@@ -40,9 +40,9 @@ class SilqReplayTests(unittest.TestCase):
         if hasattr(cls, "temporary_directory"):
             cls.temporary_directory.cleanup()
 
-    def run_replay(self, expression: str):
+    def run_silq(self, expression: str, source: str = "src/replay.slq"):
         result = subprocess.run(
-            [self.silq, f"--run={expression}", "src/replay.slq"],
+            [self.silq, f"--run={expression}", source],
             cwd=self.project,
             text=True,
             stdout=subprocess.PIPE,
@@ -52,13 +52,16 @@ class SilqReplayTests(unittest.TestCase):
         )
         if result.returncode:
             self.fail(
-                f"Silq replay failed with exit status {result.returncode}\n"
+                f"Silq run failed with exit status {result.returncode}\n"
                 f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
             )
         try:
             return ast.literal_eval(result.stdout.strip())
         except (SyntaxError, ValueError) as error:
             self.fail(f"unexpected Silq output {result.stdout!r}: {error}")
+
+    def run_replay(self, expression: str):
+        return self.run_silq(expression)
 
     def test_replay_is_deterministic(self):
         expression = "runReplay[2,2,false,false]([1,64]:!uint[16][])"
@@ -87,6 +90,18 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(shaded[0], plain[0])
         self.assertEqual(shaded[2], plain[2])
         self.assertEqual(shaded[3], plain[3])
+
+    def test_renderer_samples_patch_pixels_and_sector_heights(self):
+        frame = self.run_silq(
+            "measure(renderFrame[4,4,false](0:int[32],0:int[32],0:uint[10]))",
+            "src/doom.slq",
+        )
+        # One ceiling row, one wall row containing original patch values, and
+        # two floor rows for the 128-unit-high synthetic sector.
+        self.assertEqual(
+            frame,
+            [23, 23, 23, 23, 1, 3, 1, 2, 59, 59, 59, 59, 59, 59, 59, 59],
+        )
 
     def test_collision_trace_stops_at_synthetic_wall(self):
         inputs = ",".join(["257"] * 16)  # run + forward, from x=0 toward x=128

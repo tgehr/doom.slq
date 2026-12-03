@@ -40,6 +40,14 @@ class Lump:
     size: int
 
 
+@dataclass(frozen=True)
+class Texture:
+    name: str
+    width: int
+    height: int
+    pixels: bytes
+
+
 class Wad:
     def __init__(self, data: bytes, source: str):
         self.data = data
@@ -104,6 +112,104 @@ def stable_color(name: str, low: int, span: int) -> int:
     return low + value % span
 
 
+def checked_slice(data: bytes, offset: int, size: int, label: str) -> bytes:
+    if offset < 0 or size < 0 or offset > len(data) or size > len(data) - offset:
+        raise WadError(f"{label} lies outside its lump")
+    return data[offset : offset + size]
+
+
+def read_pnames(wad: Wad) -> list[str]:
+    data = wad.bytes(wad.first("PNAMES"))
+    checked_slice(data, 0, 4, "PNAMES header")
+    count = struct.unpack_from("<i", data)[0]
+    if count < 0:
+        raise WadError("PNAMES has a negative patch count")
+    checked_slice(data, 4, count * 8, "PNAMES entries")
+    return [name_bytes(data[4 + index * 8 : 12 + index * 8]) for index in range(count)]
+
+
+def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int, bytes]]]]:
+    checked_slice(data, 0, 8, f"patch {name} header")
+    width, height, _, _ = struct.unpack_from("<hhhh", data)
+    if width <= 0 or height <= 0:
+        raise WadError(f"patch {name} has invalid dimensions {width}x{height}")
+    checked_slice(data, 8, width * 4, f"patch {name} column directory")
+    offsets = struct.unpack_from(f"<{width}I", data, 8)
+    columns: list[list[tuple[int, bytes]]] = []
+    for column, offset in enumerate(offsets):
+        posts = []
+        position = offset
+        while True:
+            checked_slice(data, position, 1, f"patch {name} column {column}")
+            top = data[position]
+            if top == 0xFF:
+                break
+            checked_slice(data, position, 3, f"patch {name} post header")
+            length = data[position + 1]
+            checked_slice(data, position + 3, length + 1, f"patch {name} post pixels")
+            if top + length > height:
+                raise WadError(f"patch {name} post exceeds its declared height")
+            posts.append((top, data[position + 3 : position + 3 + length]))
+            position += length + 4
+        columns.append(posts)
+    return width, height, columns
+
+
+def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
+    """Compose original TEXTURE1/2 patch posts into flat palette-index images."""
+    pnames = read_pnames(wad)
+    texture_lumps = [wad.first("TEXTURE1")]
+    try:
+        texture_lumps.append(wad.first("TEXTURE2"))
+    except WadError:
+        pass
+
+    definitions = {}
+    for lump in texture_lumps:
+        data = wad.bytes(lump)
+        checked_slice(data, 0, 4, f"{lump.name} header")
+        count = struct.unpack_from("<i", data)[0]
+        if count < 0:
+            raise WadError(f"{lump.name} has a negative texture count")
+        checked_slice(data, 4, count * 4, f"{lump.name} directory")
+        offsets = struct.unpack_from(f"<{count}I", data, 4) if count else ()
+        for offset in offsets:
+            header = checked_slice(data, offset, 22, f"{lump.name} texture header")
+            raw_name, _, width, height, _, patch_count = struct.unpack("<8sihhih", header)
+            name = name_bytes(raw_name)
+            if name not in required_names:
+                continue
+            if width <= 0 or height <= 0 or width * height > 16_777_216:
+                raise WadError(f"texture {name} has invalid dimensions {width}x{height}")
+            if patch_count < 0:
+                raise WadError(f"texture {name} has a negative patch count")
+            patch_data = checked_slice(data, offset + 22, patch_count * 10, f"texture {name} patches")
+            patches = [struct.unpack_from("<hhhhh", patch_data, index * 10) for index in range(patch_count)]
+            definitions[name] = (width, height, patches)
+
+    missing = required_names - definitions.keys()
+    if missing:
+        raise WadError(f"TEXTURE1/2 is missing: {', '.join(sorted(missing))}")
+
+    textures = []
+    for name in sorted(required_names):
+        width, height, patches = definitions[name]
+        pixels = bytearray(width * height)
+        for origin_x, origin_y, patch_index, _, _ in patches:
+            if patch_index < 0 or patch_index >= len(pnames):
+                raise WadError(f"texture {name} references invalid patch {patch_index}")
+            patch_name = pnames[patch_index]
+            _, _, columns = decode_patch(wad.bytes(wad.first(patch_name)), patch_name)
+            for patch_x, posts in enumerate(columns):
+                for top, values in posts:
+                    for row, value in enumerate(values):
+                        x, y = origin_x + patch_x, origin_y + top + row
+                        if 0 <= x < width and 0 <= y < height:
+                            pixels[y * width + x] = value
+        textures.append(Texture(name, width, height, bytes(pixels)))
+    return textures
+
+
 def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
     lines = [f"def {name}():!{silq_type}[] {{"]
     if not values:
@@ -157,9 +263,9 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     for xoff, yoff, upper, lower, middle, sector in sidedefs_raw:
         if sector >= len(sectors_raw):
             raise WadError(f"{marker}/SIDEDEFS references invalid sector {sector}")
-        sidedefs.append((name_bytes(upper), name_bytes(lower), name_bytes(middle), sector))
+        sidedefs.append((xoff, yoff, name_bytes(middle), sector))
 
-    walls = []
+    wall_records = []
     skipped_two_sided = 0
     for v1, v2, flags, special, tag, right, left in linedefs:
         if left != 0xFFFF:
@@ -171,12 +277,20 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
             raise WadError(f"{marker}/LINEDEFS contains an invalid vertex or sidedef reference")
         x1, y1 = vertexes[v1]
         x2, y2 = vertexes[v2]
-        middle = sidedefs[right][2]
-        sector = sidedefs[right][3]
-        walls.append((x1, y1, x2, y2, stable_color(middle or "WALL", 32, 160), sector))
+        xoff, yoff, middle, sector = sidedefs[right]
+        wall_records.append((x1, y1, x2, y2, middle, sector, xoff, yoff, flags))
 
-    if not walls:
+    if not wall_records:
         raise WadError(f"{marker} has no renderable one-sided linedefs")
+    textures = compile_textures(wad, {wall[4] for wall in wall_records})
+    texture_indices = {texture.name: index for index, texture in enumerate(textures)}
+    walls = [
+        (
+            x1, y1, x2, y2, texture_indices[middle], sector,
+            round(math.hypot(x2 - x1, y2 - y1)), xoff, yoff, flags,
+        )
+        for x1, y1, x2, y2, middle, sector, xoff, yoff, flags in wall_records
+    ]
 
     floors, ceilings, floor_heights, ceiling_heights, lights = [], [], [], [], []
     for floor_height, ceiling_height, floor_name, ceiling_name, light, special, tag in sectors_raw:
@@ -198,6 +312,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         scalar("assetWadSize", len(wad.data)),
         scalar("assetWallCount", len(walls)),
         scalar("assetSectorCount", len(sectors_raw)),
+        scalar("assetTextureCount", len(textures)),
         scalar("assetColormapCount", len(colormap) // 256),
         scalar("assetPlayerX", player_x, "!int[32]"),
         scalar("assetPlayerY", player_y, "!int[32]"),
@@ -206,8 +321,13 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         scalar("assetAngleCount", ANGLE_COUNT),
         scalar("assetFixedOne", FIXED_ONE),
     ]
-    for index, name in enumerate(("X1", "Y1", "X2", "Y2", "Color", "Sector")):
-        silq_type = "int[32]" if index < 4 else ("uint[8]" if index == 4 else "uint[16]")
+    for name, index, silq_type in (
+        ("X1", 0, "int[32]"), ("Y1", 1, "int[32]"),
+        ("X2", 2, "int[32]"), ("Y2", 3, "int[32]"),
+        ("Texture", 4, "uint[16]"), ("Sector", 5, "uint[16]"),
+        ("Length", 6, "int[32]"), ("XOffset", 7, "int[32]"),
+        ("YOffset", 8, "int[32]"), ("Flags", 9, "uint[16]"),
+    ):
         parts.append(silq_array(f"assetWall{name}", [wall[index] for wall in walls], silq_type))
     for name, values, silq_type in (
         ("FloorColor", floors, "uint[8]"),
@@ -222,17 +342,28 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     for name, values, silq_type in (
         ("FloorColor", floors, "uint[8]"),
         ("CeilingColor", ceilings, "uint[8]"),
+        ("FloorHeight", floor_heights, "int[32]"),
+        ("CeilingHeight", ceiling_heights, "int[32]"),
         ("Light", lights, "uint[16]"),
     ):
         parts.append(silq_array(f"assetWall{name}", [values[wall[5]] for wall in walls], silq_type))
+    texture_offsets = []
+    texture_pixels = []
+    for texture in textures:
+        texture_offsets.append(len(texture_pixels))
+        texture_pixels.extend(texture.pixels)
     parts.extend((
+        silq_array("assetTextureWidth", [texture.width for texture in textures], "int[32]"),
+        silq_array("assetTextureHeight", [texture.height for texture in textures], "int[32]"),
+        silq_array("assetTextureOffset", texture_offsets, "int[32]"),
+        silq_array("assetTexturePixels", texture_pixels, "uint[8]"),
         silq_array("assetPalette0", list(palette[:768]), "uint[8]"),
         silq_array("assetColormap", list(colormap), "uint[8]"),
         trig_table("assetSin", math.sin),
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 1,
+        "format": 2,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -244,11 +375,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "two_sided_linedefs_deferred": skipped_two_sided,
         "sectors": len(sectors_raw),
         "things": len(things),
+        "textures": len(textures),
+        "texture_names": [texture.name for texture in textures],
+        "texture_pixels": len(texture_pixels),
         "palette_bytes": 768,
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry and color data; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry and composed wall textures; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 

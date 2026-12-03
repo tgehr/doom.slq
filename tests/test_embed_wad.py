@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.embed_wad import Wad, WadError, emit_assets, emit_raw, main
+from tools.embed_wad import Wad, WadError, compile_textures, emit_assets, emit_raw, main
 from tests.wad_fixtures import make_wad
 
 
@@ -23,7 +23,14 @@ class EmbedWadTests(unittest.TestCase):
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
         self.assertIn("def assetPalette0():!uint[8][]", source)
         self.assertIn("def assetColormap():!uint[8][]", source)
+        self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
         self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
+
+    def test_composes_original_patch_pixels(self):
+        textures = compile_textures(self.wad, {"STARTAN"})
+        self.assertEqual(len(textures), 1)
+        self.assertEqual((textures[0].width, textures[0].height), (4, 4))
+        self.assertEqual(textures[0].pixels, bytes(range(1, 17)))
 
     def test_raw_embedding_is_an_exact_round_trip(self):
         source = emit_raw(self.wad, 256)
@@ -34,7 +41,7 @@ class EmbedWadTests(unittest.TestCase):
             chunks[int(match.group(1))] = values
         restored = bytes(value for index in range(len(chunks)) for value in chunks[index])
         self.assertEqual(restored, self.data)
-        self.assertIn("def rawWadSize():!ℕ ⇒ 9750;", source)
+        self.assertIn(f"def rawWadSize():!ℕ ⇒ {len(self.data)};", source)
 
     def test_cli_writes_manifest_and_raw_source(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -71,6 +78,8 @@ class EmbedWadTests(unittest.TestCase):
         self.assertGreater(metadata["one_sided_walls"], 0)
         self.assertEqual(metadata["map"], "E1M1")
         self.assertEqual(metadata["colormaps"], 34)
+        self.assertGreater(metadata["textures"], 0)
+        self.assertGreater(metadata["texture_pixels"], 0)
 
 
 if __name__ == "__main__":

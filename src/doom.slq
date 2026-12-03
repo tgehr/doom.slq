@@ -3,8 +3,8 @@ import generated.doom1_assets;
 // Explicit fixed-width state: x, y, 10-bit angle, health, tic, shot count.
 // No host pointers, files, clocks, or audio/video handles cross this boundary.
 DoomState:=int[32]×int[32]×uint[10]×int[32]×uint[32]×uint[32];
-// found, ray distance, wall/floor/ceiling palette indices, sector light.
-DoomHit:=𝔹×int[64]×uint[8]×uint[8]×uint[8]×uint[16];
+// found, ray distance, wall index, and unwrapped horizontal texture coordinate.
+DoomHit:=𝔹×int[64]×uint[16]×int[64];
 
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
@@ -28,6 +28,19 @@ def widenUint8(const x:uint[8])lifted:uint[16]{
 
 def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin()[angle]; }
 def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos()[angle]; }
+
+// Textures are composed from original patch posts by the WAD compiler. X/Y are
+// unwrapped map/texture coordinates; Doom textures repeat in both directions.
+def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
+	width:=widenInt32(assetTextureWidth()[texture]);
+	height:=widenInt32(assetTextureHeight()[texture]);
+	tx:=x%width;
+	ty:=y%height;
+	if tx<0{ tx+=width; }
+	if ty<0{ ty+=height; }
+	offset:=widenInt32(assetTextureOffset()[texture]);
+	return assetTexturePixels()[offset+ty*width+tx];
+}
 
 // Segment/segment intersection for the current one-sided collision set.
 def segmentBlocked(const px:int[32],const py:int[32],const nx:int[32],const ny:int[32])lifted:𝔹{
@@ -60,10 +73,8 @@ def segmentBlocked(const px:int[32],const py:int[32],const nx:int[32],const ny:i
 def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])lifted:DoomHit{
 	found:=false:𝔹;
 	nearest:=0:int[64];
-	wallColor:=0:uint[8];
-	floorColor:=0:uint[8];
-	ceilingColor:=0:uint[8];
-	light:=160:uint[16];
+	hitWall:=0:uint[16];
+	textureX:=0:int[64];
 	for wall in 0..assetWallCount(){
 		rx64:=widenInt32(rx);
 		ry64:=widenInt32(ry);
@@ -86,15 +97,14 @@ def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])
 				if !found||distance<nearest{
 					found=true:𝔹;
 					nearest=distance;
-					wallColor=assetWallColor()[wall];
-					floorColor=assetWallFloorColor()[wall];
-					ceilingColor=assetWallCeilingColor()[wall];
-					light=assetWallLight()[wall];
+					hitWall=wall as uint[16];
+					textureX=(uNum*widenInt32(assetWallLength()[wall])) div den;
+					textureX+=widenInt32(assetWallXOffset()[wall]);
 				}
 			}
 		}
 	}
-	return (found,nearest,wallColor,floorColor,ceilingColor,light);
+	return (found,nearest,hitWall,textureX);
 }
 
 // Original COLORMAP with a documented coarse distance approximation.
@@ -112,33 +122,61 @@ def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const l
 	return assetColormap()[index];
 }
 
-// Palette-indexed frame; the host converts it with assetPalette0().
+// Palette-indexed frame; the host converts it with assetPalette0(). Walls use
+// original patch-composed textures, sector heights, and sidedef offsets.
 def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
 	assert(width>0&&height>0);
 	frame:=array(width*height,0:uint[8]);
 	for column in 0..width{
+		rayOffset:=0:uint[10];
+		rayOffset+=896; // -128 modulo 1024: left edge of a 90-degree FOV.
+		rayOffset+=column*256 div width;
 		rayAngle:=dup(angle);
-		rayAngle+=896; // -128 modulo 1024: left edge of a 90-degree FOV.
-		rayAngle+=column*256 div width;
+		rayAngle+=rayOffset;
 		rx:=doomCos(rayAngle);
 		ry:=doomSin(rayAngle);
-		(found,distance,wallColor,floorColor,ceilingColor,light):=castRay(px,py,rx,ry);
+		(found,distance,wall,textureX):=castRay(px,py,rx,ry);
+
+		// Project with perpendicular distance to avoid fisheye distortion.
+		correction:=widenInt32(doomCos(rayOffset));
+		perpendicular:=(distance*correction) div 65536;
+		if perpendicular<1{ perpendicular=1:int[64]; }
+		width64:=width as int[64];
 		height64:=height as int[64];
-		projected:=height64*64;
-		if distance>1{ projected=projected div distance; }else{ projected=height64*2; }
-		if projected>height64*2{ projected=height64*2; }
-		top:=(height64-projected) div 2;
-		bottom:=top+projected;
+		projection:=width64 div 2;
+		if projection<1{ projection=1:int[64]; }
+		center:=height64 div 2;
+
+		texture:=assetWallTexture()[wall];
+		textureHeight:=widenInt32(assetTextureHeight()[texture]);
+		floorColor:=assetWallFloorColor()[wall];
+		ceilingColor:=assetWallCeilingColor()[wall];
+		light:=assetWallLight()[wall];
+		floorHeight:=widenInt32(assetWallFloorHeight()[wall]);
+		ceilingHeight:=widenInt32(assetWallCeilingHeight()[wall]);
+		eyeFromCeiling:=ceilingHeight-floorHeight;
+		eyeFromCeiling-=41:int[64];
+		top:=center-(eyeFromCeiling*projection) div perpendicular;
+		bottom:=center+(41*projection) div perpendicular;
 		for row in 0..height{
 			pixel:=0:uint[8];
+			row64:=row as int[64];
 			if found{
-				if row<top{
-					pixel=shadeColor[shading](ceilingColor,distance,light);
+				if row64<top{
+					pixel=shadeColor[shading](ceilingColor,perpendicular,light);
 				}else{
-					if row>=bottom{
-						pixel=shadeColor[shading](floorColor,distance,light);
+					if row64>=bottom{
+						pixel=shadeColor[shading](floorColor,perpendicular,light);
 					}else{
-						pixel=shadeColor[shading](wallColor,distance,light);
+						// Default: peg the texture top to the ceiling. With Doom's
+						// lower-unpegged flag, anchor it at floor+texture height.
+						textureY:=((row64-top)*perpendicular) div projection;
+						if (assetWallFlags()[wall]&4)≠0{
+							textureY-=floorHeight+textureHeight-ceilingHeight;
+						}
+						textureY+=widenInt32(assetWallYOffset()[wall]);
+						wallColor:=sampleTexture(texture,textureX,textureY);
+						pixel=shadeColor[shading](wallColor,perpendicular,light);
 					}
 				}
 			}

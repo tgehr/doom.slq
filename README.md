@@ -1,6 +1,6 @@
 # Silq Doom vertical slice
 
-This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision and rendering, indexed-color frames, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
+This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision and rendering, original patch-composed wall textures, sector-height projection, indexed-color frames, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
 
 The implementation uses ideas and scope references from [Doom](https://github.com/id-Software/DOOM), [doomgeneric](https://github.com/ozkl/doomgeneric), and [Quandoom](https://github.com/lumorti/quandoom). It uses the current [Silq language](https://github.com/silq-lang/silq) rather than wrapping Doom's global C state.
 
@@ -116,7 +116,7 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 
 ### Typed assets used by the kernel
 
-The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It emits the player-one start, supported one-sided wall geometry, palette-index base colors, sector attributes, PLAYPAL palette zero, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map references, palette completeness, and the player start. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, and record counts.
+The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, and composes every wall texture used by the supported one-sided linedefs into flat palette-index images. It emits the player-one start, wall geometry and sidedef offsets, texture pixels and metadata, flat-derived floor/ceiling base colors, sector attributes, PLAYPAL palette zero, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, palette completeness, and the player start. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture names, and record counts.
 
 ### Optional exact raw-WAD embedding
 
@@ -134,7 +134,7 @@ Raw mode is an embedding/provenance option, not a Silq WAD parser. The current k
 make test SILQ=/path/to/silq
 ```
 
-The tests generate an original 9,750-byte synthetic IWAD in a temporary directory. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, and collision at a synthetic wall.
+The tests generate an original 9,910-byte synthetic IWAD in a temporary directory, including a 4×4 patch and TEXTURE1 definition. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact patch-pixel composition, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, pixel-level texture/height projection, and collision at a synthetic wall.
 
 To enable the additional real-WAD validation:
 
@@ -154,16 +154,17 @@ The Silq interpreter is a correctness reference, not a real-time Doom runtime. C
 
 ## Current fidelity and next milestones
 
-The slice includes features relevant to the goal of exceeding Quandoom's fidelity: indexed color with the original palette available to the host, nearest-wall occlusion instead of x-ray wall rendering, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
+The slice includes features relevant to the goal of exceeding Quandoom's fidelity: indexed color with the original palette available to the host, nearest-wall occlusion instead of x-ray wall rendering, original wall-texture sampling with sidedef offsets and Doom's one-sided vertical pegging rule, sector-height projection with fisheye correction, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
 
 Current limitations are explicit:
 
 - Only one-sided linedefs participate in rendering and collision. Two-sided lines are counted in the manifest but deferred.
 - No sprite, enemy, projectile, item, door, sector-action, menu, automap, or level-transition logic.
-- Wall/floor/ceiling base colors are stable hashes of texture or flat names, not original texture/flat sampling. Sector heights are emitted but not yet used by the renderer.
+- Only one-sided middle wall textures are sampled. Floor/ceiling colors remain stable hashes of flat names rather than original flat sampling, and animated/switch texture state is absent.
+- Wall projection uses the wall sector's floor and ceiling with a fixed 41-unit eye height; full sector traversal, view-height movement, and Doom's exact fixed-point rasterization remain deferred.
 - COLORMAP selection uses coarse distance thresholds and sector light, not Doom's complete lighting pipeline.
 - Collision is segment intersection without the full player-radius, sliding, and two-sided-line behavior.
 - Audio consists only of event IDs; there is no sound or music synthesis.
 - Fire repeats while held, and there is no weapon state machine.
 
-Recommended milestones are two-sided linedefs and sector traversal, real texture/flat sampling and height projection, player-radius collision and sliding, Thing/sprite rendering, weapon and interaction state, then the remaining game simulation. Each stage should preserve the explicit pure transition boundary and add deterministic replay comparisons.
+Recommended milestones are original floor/ceiling flat casting, two-sided linedefs and sector traversal, player-radius collision and sliding, Thing/sprite rendering, animated/switch textures, weapon and interaction state, then the remaining game simulation. Each stage should preserve the explicit pure transition boundary and add deterministic replay comparisons.
