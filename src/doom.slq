@@ -1,0 +1,216 @@
+import generated.doom1_assets;
+
+// Explicit fixed-width state: x, y, 10-bit angle, health, tic, shot count.
+// No host pointers, files, clocks, or audio/video handles cross this boundary.
+DoomState:=int[32]×int[32]×uint[10]×int[32]×uint[32]×uint[32];
+// found, ray distance, wall/floor/ceiling palette indices, sector light.
+DoomHit:=𝔹×int[64]×uint[8]×uint[8]×uint[8]×uint[16];
+
+INPUT_FORWARD:=1;
+INPUT_BACK:=2;
+INPUT_STRAFE_LEFT:=4;
+INPUT_STRAFE_RIGHT:=8;
+INPUT_TURN_LEFT:=16;
+INPUT_TURN_RIGHT:=32;
+INPUT_FIRE:=64;
+INPUT_USE:=128;
+INPUT_RUN:=256;
+
+
+def widenInt32(const x:int[32])lifted:int[64]{
+	// Bit vectors are least-significant first: replicate the sign bit high.
+	return ((x as 𝔹^32)~vector(32,x[31])) as int[64];
+}
+
+def widenUint8(const x:uint[8])lifted:uint[16]{
+	return ((x as 𝔹^8)~vector(8,0:𝔹)) as uint[16];
+}
+
+def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin()[angle]; }
+def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos()[angle]; }
+
+// Segment/segment intersection for the current one-sided collision set.
+def segmentBlocked(const px:int[32],const py:int[32],const nx:int[32],const ny:int[32])lifted:𝔹{
+	blocked:=false:𝔹;
+	for wall in 0..assetWallCount(){
+		dx:=0:int[64]; dx+=widenInt32(nx); dx-=widenInt32(px);
+		dy:=0:int[64]; dy+=widenInt32(ny); dy-=widenInt32(py);
+		qx:=0:int[64]; qx+=widenInt32(assetWallX1()[wall]); qx-=widenInt32(px);
+		qy:=0:int[64]; qy+=widenInt32(assetWallY1()[wall]); qy-=widenInt32(py);
+		sx:=0:int[64]; sx+=widenInt32(assetWallX2()[wall]); sx-=widenInt32(assetWallX1()[wall]);
+		sy:=0:int[64]; sy+=widenInt32(assetWallY2()[wall]); sy-=widenInt32(assetWallY1()[wall]);
+		den:=dx*sy-dy*sx;
+		if den≠0{
+			tNum:=qx*sy-qy*sx;
+			uNum:=qx*dy-qy*dx;
+			within:=false:𝔹;
+			if den>0{
+				if 0<=tNum&&tNum<=den&&0<=uNum&&uNum<=den{ within=true:𝔹; }
+			}else{
+				if den<=tNum&&tNum<=0&&den<=uNum&&uNum<=0{ within=true:𝔹; }
+			}
+			if within{ blocked=true:𝔹; }
+		}
+	}
+	return blocked;
+}
+
+// Nearest analytic ray/one-sided-linedef intersection. Nearer walls occlude
+// farther walls instead of Quandoom's x-ray rendering.
+def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])lifted:DoomHit{
+	found:=false:𝔹;
+	nearest:=0:int[64];
+	wallColor:=0:uint[8];
+	floorColor:=0:uint[8];
+	ceilingColor:=0:uint[8];
+	light:=160:uint[16];
+	for wall in 0..assetWallCount(){
+		rx64:=widenInt32(rx);
+		ry64:=widenInt32(ry);
+		qx:=widenInt32(assetWallX1()[wall]); qx-=widenInt32(px);
+		qy:=widenInt32(assetWallY1()[wall]); qy-=widenInt32(py);
+		sx:=widenInt32(assetWallX2()[wall]); sx-=widenInt32(assetWallX1()[wall]);
+		sy:=widenInt32(assetWallY2()[wall]); sy-=widenInt32(assetWallY1()[wall]);
+		den:=rx64*sy-ry64*sx;
+		if den≠0{
+			tNum:=qx*sy-qy*sx;
+			uNum:=qx*ry64-qy*rx64;
+			valid:=false:𝔹;
+			if den>0{
+				if tNum>0&&0<=uNum&&uNum<=den{ valid=true:𝔹; }
+			}else{
+				if tNum<0&&den<=uNum&&uNum<=0{ valid=true:𝔹; }
+			}
+			if valid{
+				distance:=(tNum*65536) div den;
+				if !found||distance<nearest{
+					found=true:𝔹;
+					nearest=distance;
+					wallColor=assetWallColor()[wall];
+					floorColor=assetWallFloorColor()[wall];
+					ceilingColor=assetWallCeilingColor()[wall];
+					light=assetWallLight()[wall];
+				}
+			}
+		}
+	}
+	return (found,nearest,wallColor,floorColor,ceilingColor,light);
+}
+
+// Original COLORMAP with a documented coarse distance approximation.
+def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const light:uint[16])lifted:uint[8]{
+	if !shading{ return color; }
+	level:=0:uint[16];
+	if light<256{ level=(256-light) div 8; }else{ level=32:uint[16]; }
+	if distance>64{ level+=1; }
+	if distance>128{ level+=2; }
+	if distance>256{ level+=4; }
+	if distance>512{ level+=8; }
+	if distance>1024{ level+=16; }
+	if level>=assetColormapCount(){ level=(assetColormapCount()-1) as uint[16]; }
+	index:=level*256+widenUint8(color);
+	return assetColormap()[index];
+}
+
+// Palette-indexed frame; the host converts it with assetPalette0().
+def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+	assert(width>0&&height>0);
+	frame:=array(width*height,0:uint[8]);
+	for column in 0..width{
+		rayAngle:=dup(angle);
+		rayAngle+=896; // -128 modulo 1024: left edge of a 90-degree FOV.
+		rayAngle+=column*256 div width;
+		rx:=doomCos(rayAngle);
+		ry:=doomSin(rayAngle);
+		(found,distance,wallColor,floorColor,ceilingColor,light):=castRay(px,py,rx,ry);
+		height64:=height as int[64];
+		projected:=height64*64;
+		if distance>1{ projected=projected div distance; }else{ projected=height64*2; }
+		if projected>height64*2{ projected=height64*2; }
+		top:=(height64-projected) div 2;
+		bottom:=top+projected;
+		for row in 0..height{
+			pixel:=0:uint[8];
+			if found{
+				if row<top{
+					pixel=shadeColor[shading](ceilingColor,distance,light);
+				}else{
+					if row>=bottom{
+						pixel=shadeColor[shading](floorColor,distance,light);
+					}else{
+						pixel=shadeColor[shading](wallColor,distance,light);
+					}
+				}
+			}
+			frame[row*width+column]=pixel;
+		}
+	}
+	return frame;
+}
+
+
+def initialDoomState():DoomState{
+	x:=0:int[32]; x+=assetPlayerX();
+	y:=0:int[32]; y+=assetPlayerY();
+	angle:=0:uint[10]; angle+=assetPlayerAngle();
+	return (x,y,angle,100:int[32],0:uint[32],0:uint[32]);
+}
+
+// One deterministic 35-Hz tic plus one frame. The previous state is consumed.
+// Timing, input collection, display, and sound playback belong to the driver.
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹](state:DoomState,const input:uint[16]):DoomState×uint[8][]×uint[8][]×𝔹{
+	(x,y,angle,health,tic,shots):=state;
+	audioEvents:=array(4,0:uint[8]);
+
+	turn:=8:uint[10];
+	if (input&INPUT_RUN)≠0{ turn=16:uint[10]; }
+	if (input&INPUT_TURN_LEFT)≠0{ angle-=turn; }
+	if (input&INPUT_TURN_RIGHT)≠0{ angle+=turn; }
+
+	speed:=4:int[32];
+	if (input&INPUT_RUN)≠0{ speed=8:int[32]; }
+	dx:=0:int[32];
+	dy:=0:int[32];
+	cosine:=doomCos(angle);
+	sine:=doomSin(angle);
+	if (input&INPUT_FORWARD)≠0{
+		dx+=(cosine*speed) div 65536;
+		dy+=(sine*speed) div 65536;
+	}
+	if (input&INPUT_BACK)≠0{
+		dx-=(cosine*speed) div 65536;
+		dy-=(sine*speed) div 65536;
+	}
+	strafeAngle:=dup(angle);
+	strafeAngle+=256;
+	strafeCos:=doomCos(strafeAngle);
+	strafeSin:=doomSin(strafeAngle);
+	if (input&INPUT_STRAFE_LEFT)≠0{
+		dx-=(strafeCos*speed) div 65536;
+		dy-=(strafeSin*speed) div 65536;
+	}
+	if (input&INPUT_STRAFE_RIGHT)≠0{
+		dx+=(strafeCos*speed) div 65536;
+		dy+=(strafeSin*speed) div 65536;
+	}
+
+	nx:=x+dx;
+	ny:=y+dy;
+	blocked:=segmentBlocked(x,y,nx,ny);
+	if blocked{
+		if audioEnabled{ audioEvents[1]=2:uint[8]; }
+	}else{
+		x+=dx;
+		y+=dy;
+	}
+	if (input&INPUT_FIRE)≠0{
+		shots+=1;
+		if audioEnabled{ audioEvents[0]=1:uint[8]; }
+	}
+	if audioEnabled&&(input&INPUT_USE)≠0{ audioEvents[2]=3:uint[8]; }
+
+	tic+=1;
+	frame:=renderFrame[width,height,shading](x,y,angle);
+	nextState:=(x,y,angle,health,tic,shots):DoomState;
+	return (nextState,frame,audioEvents,blocked);
+}

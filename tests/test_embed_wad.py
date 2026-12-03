@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.embed_wad import Wad, WadError, emit_assets, emit_raw, main
+from tests.wad_fixtures import make_wad
+
+
+class EmbedWadTests(unittest.TestCase):
+    def setUp(self):
+        self.data = make_wad()
+        self.wad = Wad(self.data, "fixture.wad")
+
+    def test_extracts_original_map_records(self):
+        source, metadata = emit_assets(self.wad, "E1M1")
+        self.assertEqual(metadata["one_sided_walls"], 4)
+        self.assertEqual(metadata["sectors"], 1)
+        self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
+        self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
+        self.assertIn("def assetPalette0():!uint[8][]", source)
+        self.assertIn("def assetColormap():!uint[8][]", source)
+        self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
+
+    def test_raw_embedding_is_an_exact_round_trip(self):
+        source = emit_raw(self.wad, 256)
+        chunks = {}
+        pattern = re.compile(r"def rawWadChunk(\d+)\(\):!uint\[8\]\[\] \{\s*return \(\[\s*(.*?)\]:!uint\[8\]\[\]\);\s*\}", re.S)
+        for match in pattern.finditer(source):
+            values = [int(value) for value in re.findall(r"\d+", match.group(2))]
+            chunks[int(match.group(1))] = values
+        restored = bytes(value for index in range(len(chunks)) for value in chunks[index])
+        self.assertEqual(restored, self.data)
+        self.assertIn("def rawWadSize():!ℕ ⇒ 9750;", source)
+
+    def test_cli_writes_manifest_and_raw_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wad_path = root / "doom1.wad"
+            output = root / "assets.slq"
+            raw = root / "raw.slq"
+            wad_path.write_bytes(self.data)
+            result = main([str(wad_path), "--output", str(output), "--raw-output", str(raw)])
+            self.assertEqual(result, 0)
+            manifest = json.loads(output.with_suffix(".json").read_text())
+            self.assertEqual(manifest["sha256"], self.wad.sha256)
+            self.assertEqual(manifest["wad_size"], len(self.data))
+            self.assertTrue(raw.is_file())
+
+    def test_rejects_malformed_inputs(self):
+        bad_inputs = (
+            b"",
+            b"NOPE" + bytes(20),
+            self.data[:8] + b"\xff\xff\xff\xff" + self.data[12:],
+        )
+        for data in bad_inputs:
+            with self.subTest(size=len(data)):
+                with self.assertRaises(WadError):
+                    Wad(data, "bad.wad")
+
+    def test_optional_real_wad(self):
+        import os
+        path = os.environ.get("DOOM1_WAD")
+        if not path:
+            self.skipTest("set DOOM1_WAD to validate a real shareware WAD")
+        data = Path(path).read_bytes()
+        _, metadata = emit_assets(Wad(data, path), "E1M1")
+        self.assertGreater(metadata["one_sided_walls"], 0)
+        self.assertEqual(metadata["map"], "E1M1")
+        self.assertEqual(metadata["colormaps"], 34)
+
+
+if __name__ == "__main__":
+    unittest.main()
