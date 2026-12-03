@@ -21,8 +21,8 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["sectors"], 1)
         self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
-        self.assertIn("def assetPalette0():!uint[8][]", source)
-        self.assertIn("def assetColormap():!uint[8][]", source)
+        self.assertIn("assetPalette0:=(", source)
+        self.assertIn("assetColormap:=(", source)
         self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
         self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
 
@@ -30,7 +30,7 @@ class EmbedWadTests(unittest.TestCase):
         textures = compile_textures(self.wad, {"STARTAN"})
         self.assertEqual(len(textures), 1)
         self.assertEqual((textures[0].width, textures[0].height), (4, 4))
-        self.assertEqual(textures[0].pixels, bytes(range(1, 17)))
+        self.assertEqual(textures[0].pixels, bytes(range(96, 112)))
 
     def test_raw_embedding_is_an_exact_round_trip(self):
         source = emit_raw(self.wad, 256)

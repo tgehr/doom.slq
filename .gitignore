@@ -3,3 +3,4 @@ generated/*.slq
 generated/*.json
 __pycache__/
 *.py[cod]
+test-output/

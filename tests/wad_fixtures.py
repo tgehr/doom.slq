@@ -11,11 +11,11 @@ def name(value: str) -> bytes:
 
 
 def make_patch() -> bytes:
-    """A 4x4 patch with original palette values 1 through 16."""
+    """A 4x4 patch with visible original palette values 96 through 111."""
     width = height = 4
     columns = []
     for x in range(width):
-        pixels = bytes(1 + x + y * width for y in range(height))
+        pixels = bytes(96 + x + y * width for y in range(height))
         columns.append(bytes((0, height, 0)) + pixels + bytes((0, 0xFF)))
     header_size = 8 + width * 4
     offsets = []

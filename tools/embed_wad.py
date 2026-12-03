@@ -210,7 +210,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
     return textures
 
 
-def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
+def silq_array_function(name: str, values: Sequence[int], silq_type: str) -> str:
     lines = [f"def {name}():!{silq_type}[] {{"]
     if not values:
         lines.append(f"\treturn []:!{silq_type}[];")
@@ -221,6 +221,18 @@ def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
             lines.append(f"\t\t{chunk},")
         lines.append(f"\t]:!{silq_type}[]);")
     lines.append("}")
+    return "\n".join(lines)
+
+
+def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
+    """Emit a global classical array, avoiding reconstruction at every lookup."""
+    if not values:
+        return f"{name}:=[]:!{silq_type}[];"
+    lines = [f"{name}:=(["]
+    for start in range(0, len(values), 16):
+        chunk = ",".join(str(value) for value in values[start : start + 16])
+        lines.append(f"\t{chunk},")
+    lines.append(f"]:!{silq_type}[]);")
     return "\n".join(lines)
 
 
@@ -402,7 +414,7 @@ def emit_raw(wad: Wad, chunk_size: int) -> str:
         scalar("rawWadChunkCount", len(chunks)),
     ]
     for index, chunk in enumerate(chunks):
-        parts.append(silq_array(f"rawWadChunk{index}", list(chunk), "uint[8]"))
+        parts.append(silq_array_function(f"rawWadChunk{index}", list(chunk), "uint[8]"))
     dispatch = ["def rawWadChunk(index:!ℕ):!uint[8][] {"]
     for index in range(len(chunks)):
         dispatch.append(f"\tif index={index} {{ return rawWadChunk{index}(); }}")

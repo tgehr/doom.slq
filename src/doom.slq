@@ -26,20 +26,20 @@ def widenUint8(const x:uint[8])lifted:uint[16]{
 	return ((x as 𝔹^8)~vector(8,0:𝔹)) as uint[16];
 }
 
-def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin()[angle]; }
-def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos()[angle]; }
+def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin[angle]; }
+def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos[angle]; }
 
 // Textures are composed from original patch posts by the WAD compiler. X/Y are
 // unwrapped map/texture coordinates; Doom textures repeat in both directions.
 def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
-	width:=widenInt32(assetTextureWidth()[texture]);
-	height:=widenInt32(assetTextureHeight()[texture]);
+	width:=widenInt32(assetTextureWidth[texture]);
+	height:=widenInt32(assetTextureHeight[texture]);
 	tx:=x%width;
 	ty:=y%height;
 	if tx<0{ tx+=width; }
 	if ty<0{ ty+=height; }
-	offset:=widenInt32(assetTextureOffset()[texture]);
-	return assetTexturePixels()[offset+ty*width+tx];
+	offset:=widenInt32(assetTextureOffset[texture]);
+	return assetTexturePixels[offset+ty*width+tx];
 }
 
 // Segment/segment intersection for the current one-sided collision set.
@@ -48,10 +48,10 @@ def segmentBlocked(const px:int[32],const py:int[32],const nx:int[32],const ny:i
 	for wall in 0..assetWallCount(){
 		dx:=0:int[64]; dx+=widenInt32(nx); dx-=widenInt32(px);
 		dy:=0:int[64]; dy+=widenInt32(ny); dy-=widenInt32(py);
-		qx:=0:int[64]; qx+=widenInt32(assetWallX1()[wall]); qx-=widenInt32(px);
-		qy:=0:int[64]; qy+=widenInt32(assetWallY1()[wall]); qy-=widenInt32(py);
-		sx:=0:int[64]; sx+=widenInt32(assetWallX2()[wall]); sx-=widenInt32(assetWallX1()[wall]);
-		sy:=0:int[64]; sy+=widenInt32(assetWallY2()[wall]); sy-=widenInt32(assetWallY1()[wall]);
+		qx:=0:int[64]; qx+=widenInt32(assetWallX1[wall]); qx-=widenInt32(px);
+		qy:=0:int[64]; qy+=widenInt32(assetWallY1[wall]); qy-=widenInt32(py);
+		sx:=0:int[64]; sx+=widenInt32(assetWallX2[wall]); sx-=widenInt32(assetWallX1[wall]);
+		sy:=0:int[64]; sy+=widenInt32(assetWallY2[wall]); sy-=widenInt32(assetWallY1[wall]);
 		den:=dx*sy-dy*sx;
 		if den≠0{
 			tNum:=qx*sy-qy*sx;
@@ -78,10 +78,10 @@ def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])
 	for wall in 0..assetWallCount(){
 		rx64:=widenInt32(rx);
 		ry64:=widenInt32(ry);
-		qx:=widenInt32(assetWallX1()[wall]); qx-=widenInt32(px);
-		qy:=widenInt32(assetWallY1()[wall]); qy-=widenInt32(py);
-		sx:=widenInt32(assetWallX2()[wall]); sx-=widenInt32(assetWallX1()[wall]);
-		sy:=widenInt32(assetWallY2()[wall]); sy-=widenInt32(assetWallY1()[wall]);
+		qx:=widenInt32(assetWallX1[wall]); qx-=widenInt32(px);
+		qy:=widenInt32(assetWallY1[wall]); qy-=widenInt32(py);
+		sx:=widenInt32(assetWallX2[wall]); sx-=widenInt32(assetWallX1[wall]);
+		sy:=widenInt32(assetWallY2[wall]); sy-=widenInt32(assetWallY1[wall]);
 		den:=rx64*sy-ry64*sx;
 		if den≠0{
 			tNum:=qx*sy-qy*sx;
@@ -98,8 +98,8 @@ def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])
 					found=true:𝔹;
 					nearest=distance;
 					hitWall=wall as uint[16];
-					textureX=(uNum*widenInt32(assetWallLength()[wall])) div den;
-					textureX+=widenInt32(assetWallXOffset()[wall]);
+					textureX=(uNum*widenInt32(assetWallLength[wall])) div den;
+					textureX+=widenInt32(assetWallXOffset[wall]);
 				}
 			}
 		}
@@ -119,7 +119,7 @@ def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const l
 	if distance>1024{ level+=16; }
 	if level>=assetColormapCount(){ level=(assetColormapCount()-1) as uint[16]; }
 	index:=level*256+widenUint8(color);
-	return assetColormap()[index];
+	return assetColormap[index];
 }
 
 // Palette-indexed frame; the host converts it with assetPalette0(). Walls use
@@ -147,13 +147,13 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:
 		if projection<1{ projection=1:int[64]; }
 		center:=height64 div 2;
 
-		texture:=assetWallTexture()[wall];
-		textureHeight:=widenInt32(assetTextureHeight()[texture]);
-		floorColor:=assetWallFloorColor()[wall];
-		ceilingColor:=assetWallCeilingColor()[wall];
-		light:=assetWallLight()[wall];
-		floorHeight:=widenInt32(assetWallFloorHeight()[wall]);
-		ceilingHeight:=widenInt32(assetWallCeilingHeight()[wall]);
+		texture:=assetWallTexture[wall];
+		textureHeight:=widenInt32(assetTextureHeight[texture]);
+		floorColor:=assetWallFloorColor[wall];
+		ceilingColor:=assetWallCeilingColor[wall];
+		light:=assetWallLight[wall];
+		floorHeight:=widenInt32(assetWallFloorHeight[wall]);
+		ceilingHeight:=widenInt32(assetWallCeilingHeight[wall]);
 		eyeFromCeiling:=ceilingHeight-floorHeight;
 		eyeFromCeiling-=41:int[64];
 		top:=center-(eyeFromCeiling*projection) div perpendicular;
@@ -171,10 +171,10 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:
 						// Default: peg the texture top to the ceiling. With Doom's
 						// lower-unpegged flag, anchor it at floor+texture height.
 						textureY:=((row64-top)*perpendicular) div projection;
-						if (assetWallFlags()[wall]&4)≠0{
+						if (assetWallFlags[wall]&4)≠0{
 							textureY-=floorHeight+textureHeight-ceilingHeight;
 						}
-						textureY+=widenInt32(assetWallYOffset()[wall]);
+						textureY+=widenInt32(assetWallYOffset[wall]);
 						wallColor:=sampleTexture(texture,textureX,textureY);
 						pixel=shadeColor[shading](wallColor,perpendicular,light);
 					}

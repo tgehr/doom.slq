@@ -41,7 +41,7 @@ The state fields are:
 | `tic` | `uint[32]` | Number of completed transition calls |
 | `shots` | `uint[32]` | Number of tics on which fire was active |
 
-The frame has `width*height` row-major `uint[8]` entries. Entries are Doom palette indices, not host RGB values. A host can convert them with the generated `assetPalette0()` table.
+The frame has `width*height` row-major `uint[8]` entries. Entries are Doom palette indices, not host RGB values. A host can convert them with the generated `assetPalette0` table.
 
 `audioEvents` contains four `uint[8]` slots. Slot 0 can contain event `1` (pistol), slot 1 event `2` (wall bump), and slot 2 event `3` (use); zero means no event. Slot 3 is reserved. Audio is an event interface, not waveform synthesis. `collision` reports whether the requested movement segment intersected a supported wall.
 
@@ -67,18 +67,22 @@ The frame has `width*height` row-major `uint[8]` entries. Entries are Doom palet
 
 Bits can be combined. Normal movement is 4 map units per tic and running is 8. Normal turning is 8 angle units and run-turning is 16. Fire currently activates on every tic while held; there is no previous-button register or weapon cooldown.
 
-The host owns timing, keyboard collection, file I/O, presentation, and sound playback. The intended host cadence is one explicit transition per 35-Hz game tic, but the kernel itself has no clock. The previous state can remain quantum between calls. Table lookups such as `assetSin()[angle]` deliberately use Silq's quantum indexing with promotable element types.
+The host owns timing, keyboard collection, file I/O, presentation, and sound playback. The intended host cadence is one explicit transition per 35-Hz game tic, but the kernel itself has no clock. The previous state can remain quantum between calls. Table lookups such as `assetSin[angle]` deliberately use Silq's quantum indexing with promotable element types. Generated arrays are global classical constants, so lookups do not reconstruct the tables.
 
 ## Build and run
 
 Install a current Silq compiler/interpreter and either place it on `PATH` or set `SILQ` to its executable. This source was validated against Silq commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208`.
 
-From the project root:
+From the project root, run the self-contained suite:
 
 ```sh
-make generate WAD=/path/to/doom1.wad
-make check SILQ=/path/to/silq
-make smoke SILQ=/path/to/silq WAD=/path/to/doom1.wad
+make verify
+```
+
+This requires Silq but not `doom1.wad`. It uses the synthetic WAD and writes viewable PNGs under `test-output/`. To generate and run the real E1M1 assets instead:
+
+```sh
+make verify-real WAD=/path/to/doom1.wad
 ```
 
 Equivalently, run the steps directly:
@@ -107,8 +111,9 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 - `make check-raw` — also type-check the complete raw-WAD module.
 - `make smoke` — run the small default replay.
 - `make test` — run Python and available Silq regression tests; does not require `doom1.wad`.
-- `make verify` — run tests, type checks, and the smoke replay.
-- `make clean` — remove generated source and Python cache files.
+- `make verify` — require Silq and run the self-contained synthetic suite, including PNG previews.
+- `make verify-real` — additionally generate, type-check, and smoke-run the user's real WAD.
+- `make clean` — remove generated source, Python caches, and test previews.
 
 `MAP`, `WAD`, `PYTHON`, `SILQ`, and `RAW_CHUNK_SIZE` are configurable Make variables.
 
@@ -116,7 +121,7 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 
 ### Typed assets used by the kernel
 
-The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, and composes every wall texture used by the supported one-sided linedefs into flat palette-index images. It emits the player-one start, wall geometry and sidedef offsets, texture pixels and metadata, flat-derived floor/ceiling base colors, sector attributes, PLAYPAL palette zero, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, palette completeness, and the player start. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture names, and record counts.
+The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, and composes every wall texture used by the supported one-sided linedefs into flat palette-index images. It emits the player-one start, wall geometry and sidedef offsets, texture pixels and metadata, flat-derived floor/ceiling base colors, sector attributes, PLAYPAL palette zero, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, palette completeness, and the player start. Typed arrays are emitted as global classical constants for direct quantum indexing. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture names, and record counts.
 
 ### Optional exact raw-WAD embedding
 
@@ -134,7 +139,14 @@ Raw mode is an embedding/provenance option, not a Silq WAD parser. The current k
 make test SILQ=/path/to/silq
 ```
 
-The tests generate an original 9,910-byte synthetic IWAD in a temporary directory, including a 4×4 patch and TEXTURE1 definition. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact patch-pixel composition, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, pixel-level texture/height projection, and collision at a synthetic wall.
+The tests generate an original 9,910-byte synthetic IWAD in a temporary directory, including a visible 4×4 patch and TEXTURE1 definition. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact patch-pixel composition, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, pixel-level texture/height projection, and collision at a synthetic wall.
+
+The preview test writes two 32×20 frames, enlarged to 384×240 RGB PNGs with nearest-neighbor scaling:
+
+- `test-output/synthetic-room.png`
+- `test-output/synthetic-room-turned.png`
+
+Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Preview generation adds roughly half a minute to the test run on the reference interpreter; shaded previews are not part of the default suite because COLORMAP evaluation is substantially slower.
 
 To enable the additional real-WAD validation:
 
@@ -142,7 +154,7 @@ To enable the additional real-WAD validation:
 DOOM1_WAD=/path/to/doom1.wad make test SILQ=/path/to/silq
 ```
 
-Python-only tests still run if Silq is absent, while interpreter tests are skipped. `make check` and `make smoke` require Silq and generated assets.
+Python-only tests still run if Silq is absent, while interpreter tests are skipped. `make verify` requires Silq. `make check`, `make smoke`, and `make verify-real` also require a real WAD supplied through `WAD`.
 
 ## OpenQASM compiler integration boundary
 

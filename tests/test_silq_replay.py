@@ -3,9 +3,11 @@ from __future__ import annotations
 import ast
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from tools.embed_wad import Wad, emit_assets
@@ -13,6 +15,40 @@ from tests.wad_fixtures import make_wad
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PREVIEW_DIRECTORY = Path(os.environ.get("SILQ_DOOM_TEST_OUTPUT", ROOT / "test-output"))
+
+
+def write_palette_png(
+    path: Path,
+    width: int,
+    height: int,
+    pixels: list[int],
+    palette: list[tuple[int, int, int]],
+    scale: int = 12,
+):
+    """Write an enlarged RGB PNG using only the Python standard library."""
+    if len(pixels) != width * height:
+        raise ValueError("frame dimensions do not match its pixel count")
+    scanlines = bytearray()
+    for y in range(height):
+        row = pixels[y * width : (y + 1) * width]
+        rgb_row = bytearray()
+        for index in row:
+            for _ in range(scale):
+                rgb_row.extend(palette[index])
+        for _ in range(scale):
+            scanlines.append(0)  # PNG filter: None
+            scanlines.extend(rgb_row)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = bytearray(b"\x89PNG\r\n\x1a\n")
+    png.extend(chunk(b"IHDR", struct.pack(">IIBBBBB", width * scale, height * scale, 8, 2, 0, 0, 0)))
+    png.extend(chunk(b"IDAT", zlib.compress(bytes(scanlines), level=9)))
+    png.extend(chunk(b"IEND", b""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
 
 
 class SilqReplayTests(unittest.TestCase):
@@ -34,6 +70,8 @@ class SilqReplayTests(unittest.TestCase):
         wad = Wad(make_wad(), "synthetic-test.wad")
         source, _ = emit_assets(wad, "E1M1")
         (cls.project / "generated" / "doom1_assets.slq").write_text(source, encoding="utf-8")
+        palette = wad.bytes(wad.first("PLAYPAL"))
+        cls.palette = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
 
     @classmethod
     def tearDownClass(cls):
@@ -100,8 +138,29 @@ class SilqReplayTests(unittest.TestCase):
         # two floor rows for the 128-unit-high synthetic sector.
         self.assertEqual(
             frame,
-            [23, 23, 23, 23, 1, 3, 1, 2, 59, 59, 59, 59, 59, 59, 59, 59],
+            [23, 23, 23, 23, 96, 98, 96, 97, 59, 59, 59, 59, 59, 59, 59, 59],
         )
+
+    def test_writes_viewable_png_previews(self):
+        # Separate simulator runs avoid holding two large quantum frames alive.
+        plain = self.run_silq(
+            "measure(renderFrame[32,20,false](0:int[32],0:int[32],0:uint[10]))",
+            "src/doom.slq",
+        )
+        turned = self.run_silq(
+            "measure(renderFrame[32,20,false](0:int[32],0:int[32],64:uint[10]))",
+            "src/doom.slq",
+        )
+        self.assertEqual((len(plain), len(turned)), (32 * 20, 32 * 20))
+        self.assertNotEqual(plain, turned)
+        outputs = (
+            ("synthetic-room.png", plain),
+            ("synthetic-room-turned.png", turned),
+        )
+        for name, frame in outputs:
+            write_palette_png(PREVIEW_DIRECTORY / name, 32, 20, frame, self.palette)
+            self.assertTrue((PREVIEW_DIRECTORY / name).is_file())
+        print(f"Rendered PNG previews: {PREVIEW_DIRECTORY}")
 
     def test_collision_trace_stops_at_synthetic_wall(self):
         inputs = ",".join(["257"] * 16)  # run + forward, from x=0 toward x=128
