@@ -3,6 +3,7 @@ SILQ ?= silq
 WAD ?= doom1.wad
 MAP ?= E1M1
 RAW_CHUNK_SIZE ?= 4096
+PREVIEW_PALETTE ?= both
 
 .PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real clean
 
@@ -28,7 +29,7 @@ smoke: check
 	$(SILQ) --run src/replay.slq
 
 test:
-	SILQ="$(SILQ)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
+	SILQ="$(SILQ)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
 
 # Self-contained: uses only the synthetic WAD created by the tests.
 verify: require-silq test

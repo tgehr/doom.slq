@@ -10,6 +10,14 @@ def outputDigest(const bytes:!uint[8][]):!ℕ{
 	return digest;
 }
 
+def frameDigest(const pixels:!uint[24][]):!ℕ{
+	digest:=2166136261:!ℕ;
+	for index in 0..pixels.length{
+		digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296;
+	}
+	return digest;
+}
+
 def defaultInput(tic:!ℕ):!uint[16]{
 	if tic<3{ return 1:!uint[16]; } // forward
 	if tic=3{ return 64:!uint[16]; } // fire
@@ -19,16 +27,16 @@ def defaultInput(tic:!ℕ):!uint[16]{
 
 // Run exactly one gameStep call per supplied input. Every quantum output is
 // consumed: frames/audio become digests, collision flags become a replay trace.
-def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹](const script:!uint[16][]){
+def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
 	state:=initialDoomState();
 	frameHashes:=[]:!ℕ[];
 	audioHashes:=[]:!ℕ[];
 	collisions:=[]:!𝔹[];
 	for index in 0..script.length{
-		(nextState,frame,audio,collision):=gameStep[width,height,audioEnabled,shading](state,script[index]);
+		(nextState,frame,audio,collision):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
 		measuredFrame:=measure(frame);
 		measuredAudio:=measure(audio);
-		frameHashes~=[outputDigest(measuredFrame)];
+		frameHashes~=[frameDigest(measuredFrame)];
 		audioHashes~=[outputDigest(measuredAudio)];
 		collisions~=[measure(collision)];
 		state=nextState;
@@ -40,5 +48,5 @@ def main(){
 	// Keep the default smoke run small; callers can supply longer scripts and
 	// larger compile-time frame dimensions through runReplay.
 	script:=[1,64]:!uint[16][];
-	return runReplay[2,2,true,false](script);
+	return runReplay[2,2,true,false,true](script);
 }

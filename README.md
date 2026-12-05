@@ -1,6 +1,6 @@
 # Silq Doom vertical slice
 
-This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision and rendering, original patch-composed wall textures, sector-height projection, indexed-color frames, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
+This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision and rendering, original patch-composed wall textures, sector-height projection, packed RGB frames with optional original color or grayscale, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
 
 The implementation uses ideas and scope references from [Doom](https://github.com/id-Software/DOOM), [doomgeneric](https://github.com/ozkl/doomgeneric), and [Quandoom](https://github.com/lumorti/quandoom). It uses the current [Silq language](https://github.com/silq-lang/silq) rather than wrapping Doom's global C state.
 
@@ -19,10 +19,10 @@ No Doom WAD or extracted commercial asset data is included. Supply your own `doo
 ```silq
 DoomState := int[32]×int[32]×uint[10]×int[32]×uint[32]×uint[32];
 
-def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹](
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](
     state:DoomState,
     const input:uint[16]
-):DoomState×uint[8][]×uint[8][]×𝔹
+):DoomState×uint[24][]×uint[8][]×𝔹
 ```
 
 `gameStep` consumes the previous state and returns:
@@ -41,7 +41,7 @@ The state fields are:
 | `tic` | `uint[32]` | Number of completed transition calls |
 | `shots` | `uint[32]` | Number of tics on which fire was active |
 
-The frame has `width*height` row-major `uint[8]` entries. Entries are Doom palette indices, not host RGB values. A host can convert them with the generated `assetPalette0` table.
+The frame has `width*height` row-major `uint[24]` entries, each packed as `0xRRGGBB`. Silq performs the palette lookup before returning the frame: `colorEnabled=true` selects the original PLAYPAL colors, while `colorEnabled=false` selects a deterministic Rec. 601 integer-luminance palette. Every grayscale pixel therefore has identical red, green, and blue channels **before it leaves Silq**. The generated `assetPalette0` and `assetGrayscale0` globals each contain 256 packed `uint[24]` values. The host only unpacks channels for display or serialization; it never chooses or recolors a palette. Palette selection does not change the quantum game state or texture sampling.
 
 `audioEvents` contains four `uint[8]` slots. Slot 0 can contain event `1` (pistol), slot 1 event `2` (wall bump), and slot 2 event `3` (use); zero means no event. Slot 3 is reserved. Audio is an event interface, not waveform synthesis. `collision` reports whether the requested movement segment intersected a supported wall.
 
@@ -50,6 +50,7 @@ The frame has `width*height` row-major `uint[8]` entries. Entries are Doom palet
 - `width`, `height`: frame dimensions; both must be positive.
 - `audioEnabled`: emits audio event IDs without changing gameplay or frames.
 - `shading`: enables approximate distance/light selection through the original COLORMAP data.
+- `colorEnabled`: produces original PLAYPAL color when true, or Silq-generated equal-channel Rec. 601 grayscale when false.
 
 ### Input bits
 
@@ -95,10 +96,10 @@ silq src/replay.slq
 silq --run src/replay.slq
 ```
 
-The default `main` runs two tics at 2×2 with audio events enabled and shading disabled. The reusable driver accepts an arbitrary classical input script:
+The default `main` runs two tics at 2×2 with audio events and color enabled and shading disabled. The reusable driver accepts an arbitrary classical input script:
 
 ```sh
-silq --run='runReplay[4,4,true,true]([1,1,64,32,0]:!uint[16][])' src/replay.slq
+silq --run='runReplay[4,4,true,true,true]([1,1,64,32,0]:!uint[16][])' src/replay.slq
 ```
 
 For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state into the following call, measures that tic's frame/audio/collision outputs, and records stable frame and audio digests. It returns the measured final state, frame hashes, audio hashes, and collision trace. The digest is for regression comparisons, not cryptography.
@@ -115,13 +116,13 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 - `make verify-real` — additionally generate, type-check, and smoke-run the user's real WAD.
 - `make clean` — remove generated source, Python caches, and test previews.
 
-`MAP`, `WAD`, `PYTHON`, `SILQ`, and `RAW_CHUNK_SIZE` are configurable Make variables.
+`MAP`, `WAD`, `PYTHON`, `SILQ`, `RAW_CHUNK_SIZE`, and `PREVIEW_PALETTE` are configurable Make variables. `PREVIEW_PALETTE` accepts `color`, `grayscale`, or `both` (the default). Each selected mode is rendered separately inside Silq.
 
 ## WAD embedding modes
 
 ### Typed assets used by the kernel
 
-The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, and composes every wall texture used by the supported one-sided linedefs into flat palette-index images. It emits the player-one start, wall geometry and sidedef offsets, texture pixels and metadata, flat-derived floor/ceiling base colors, sector attributes, PLAYPAL palette zero, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, palette completeness, and the player start. Typed arrays are emitted as global classical constants for direct quantum indexing. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture names, and record counts.
+The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, and composes every wall texture used by the supported one-sided linedefs into flat palette-index images. It emits the player-one start, wall geometry and sidedef offsets, texture pixels and metadata, flat-derived floor/ceiling base colors, sector attributes, packed original-color and grayscale PLAYPAL palette-zero tables, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, palette completeness, and the player start. Typed arrays are emitted as global classical constants for direct quantum indexing. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture names, record counts, palette modes, and packed pixel format.
 
 ### Optional exact raw-WAD embedding
 
@@ -139,14 +140,16 @@ Raw mode is an embedding/provenance option, not a Silq WAD parser. The current k
 make test SILQ=/path/to/silq
 ```
 
-The tests generate an original 9,910-byte synthetic IWAD in a temporary directory, including a visible 4×4 patch and TEXTURE1 definition. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact patch-pixel composition, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, pixel-level texture/height projection, and collision at a synthetic wall.
+The tests generate an original 9,910-byte synthetic IWAD in a temporary directory, including a visible 4×4 patch, a saturated original-color PLAYPAL, and TEXTURE1. They cover malformed-WAD rejection, deterministic generation, original map-record extraction, exact patch-pixel composition, color/grayscale conversion and `uint[24]` packing, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, exact packed-pixel texture/height projection, Silq-side grayscale channel equality, and collision at a synthetic wall.
 
-The preview test writes two 32×20 frames, enlarged to 384×240 RGB PNGs with nearest-neighbor scaling:
+The preview test renders two 32×20 viewpoints in each selected palette mode, enlarged to 384×240 RGB PNGs with nearest-neighbor scaling. By default it writes both palettes:
 
-- `test-output/synthetic-room.png`
-- `test-output/synthetic-room-turned.png`
+- `test-output/synthetic-room-color.png`
+- `test-output/synthetic-room-grayscale.png`
+- `test-output/synthetic-room-turned-color.png`
+- `test-output/synthetic-room-turned-grayscale.png`
 
-Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Preview generation adds roughly half a minute to the test run on the reference interpreter; shaded previews are not part of the default suite because COLORMAP evaluation is substantially slower.
+Use `make verify PREVIEW_PALETTE=color` or `make verify PREVIEW_PALETTE=grayscale` to emit only one mode. Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Selecting both modes performs four separate Silq renders so that each PNG serializes the actual output of its own mode; the host does not derive grayscale from the color frame. The complete packed-pixel suite took about 70 seconds on the reference interpreter. Shaded previews are not part of the default suite because COLORMAP evaluation is substantially slower.
 
 To enable the additional real-WAD validation:
 
@@ -160,13 +163,13 @@ Python-only tests still run if Silq is absent, while interpreter tests are skipp
 
 Compile the generated `generated/doom1_assets.slq` together with `src/doom.slq`; add `src/replay.slq` for repeated calls and measured traces. No compiler-specific OpenQASM command is assumed here. The benchmark entry points are `gameStep` for embedding in another driver and `runReplay`/`main` for standalone execution.
 
-A backend targeting this slice must handle fixed-width integer types, product types, lifted functions, loops, arrays whose promotable elements permit quantum indices, and measurement of output frames/events. Host RGB conversion and actual sound playback remain outside the generated circuit.
+A backend targeting this slice must handle fixed-width integer types, product types, lifted functions, loops, arrays whose promotable elements permit quantum indices, and measurement of output frames/events. Both palette selection and grayscale conversion feed the packed `uint[24]` frame inside the generated circuit. Only channel unpacking/file serialization and actual sound playback remain outside it.
 
 The Silq interpreter is a correctness reference, not a real-time Doom runtime. Cost grows with wall count, pixel count, and tic count; fixed-width arithmetic, 64-bit intersection math, and division are particularly expensive. Start with 1×1 or 2×2 frames and short scripts. Larger interpreter configurations can take minutes.
 
 ## Current fidelity and next milestones
 
-The slice includes features relevant to the goal of exceeding Quandoom's fidelity: indexed color with the original palette available to the host, nearest-wall occlusion instead of x-ray wall rendering, original wall-texture sampling with sidedef offsets and Doom's one-sided vertical pegging rule, sector-height projection with fisheye correction, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
+The slice includes features relevant to the goal of exceeding Quandoom's fidelity: packed RGB output with original PLAYPAL color or equal-channel grayscale selected inside Silq, nearest-wall occlusion instead of x-ray wall rendering, original wall-texture sampling with sidedef offsets and Doom's one-sided vertical pegging rule, sector-height projection with fisheye correction, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
 
 Current limitations are explicit:
 

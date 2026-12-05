@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import struct
 from pathlib import Path
 
@@ -30,6 +31,17 @@ def make_patch() -> bytes:
     )
 
 
+def make_palette() -> bytes:
+    """Original saturated test palette with brightness increasing by index band."""
+    palette = bytearray()
+    for index in range(256):
+        hue = (index % 32) * 8 / 256
+        saturation = 0 if index == 0 else 0.65
+        value = 0.30 + 0.65 * (index // 32) / 7
+        palette.extend(round(channel * 255) for channel in colorsys.hsv_to_rgb(hue, saturation, value))
+    return bytes(palette)
+
+
 def make_wad() -> bytes:
     patch = make_patch()
     pnames = struct.pack("<i", 1) + name("WALL0")
@@ -48,7 +60,7 @@ def make_wad() -> bytes:
         ("WALL0", patch),
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
-        ("PLAYPAL", bytes(value for index in range(256) for value in (index, index, index))),
+        ("PLAYPAL", make_palette()),
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
     ]
     header_size = 12

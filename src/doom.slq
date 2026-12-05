@@ -122,11 +122,11 @@ def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const l
 	return assetColormap[index];
 }
 
-// Palette-indexed frame; the host converts it with assetPalette0(). Walls use
-// original patch-composed textures, sector heights, and sidedef offsets.
-def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+// Packed 0xRRGGBB frame produced entirely in Silq. Grayscale mode writes equal
+// R/G/B channels; color mode uses original PLAYPAL. Walls use patch textures.
+def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[24][]{
 	assert(width>0&&height>0);
-	frame:=array(width*height,0:uint[8]);
+	frame:=array(width*height,0:uint[24]);
 	for column in 0..width{
 		rayOffset:=0:uint[10];
 		rayOffset+=896; // -128 modulo 1024: left edge of a 90-degree FOV.
@@ -180,7 +180,11 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹](const px:int[32],const py:
 					}
 				}
 			}
-			frame[row*width+column]=pixel;
+			if colorEnabled{
+				frame[row*width+column]=assetPalette0[pixel];
+			}else{
+				frame[row*width+column]=assetGrayscale0[pixel];
+			}
 		}
 	}
 	return frame;
@@ -196,7 +200,7 @@ def initialDoomState():DoomState{
 
 // One deterministic 35-Hz tic plus one frame. The previous state is consumed.
 // Timing, input collection, display, and sound playback belong to the driver.
-def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹](state:DoomState,const input:uint[16]):DoomState×uint[8][]×uint[8][]×𝔹{
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](state:DoomState,const input:uint[16]):DoomState×uint[24][]×uint[8][]×𝔹{
 	(x,y,angle,health,tic,shots):=state;
 	audioEvents:=array(4,0:uint[8]);
 
@@ -248,7 +252,7 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹](state:Doom
 	if audioEnabled&&(input&INPUT_USE)≠0{ audioEvents[2]=3:uint[8]; }
 
 	tic+=1;
-	frame:=renderFrame[width,height,shading](x,y,angle);
+	frame:=renderFrame[width,height,shading,colorEnabled](x,y,angle);
 	nextState:=(x,y,angle,health,tic,shots):DoomState;
 	return (nextState,frame,audioEvents,blocked);
 }

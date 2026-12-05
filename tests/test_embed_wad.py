@@ -6,7 +6,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.embed_wad import Wad, WadError, compile_textures, emit_assets, emit_raw, main
+from tools.embed_wad import (
+    Wad,
+    WadError,
+    compile_textures,
+    emit_assets,
+    emit_raw,
+    grayscale_palette,
+    main,
+    pack_palette,
+)
 from tests.wad_fixtures import make_wad
 
 
@@ -22,6 +31,7 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
         self.assertIn("assetPalette0:=(", source)
+        self.assertIn("assetGrayscale0:=(", source)
         self.assertIn("assetColormap:=(", source)
         self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
         self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
@@ -31,6 +41,26 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(len(textures), 1)
         self.assertEqual((textures[0].width, textures[0].height), (4, 4))
         self.assertEqual(textures[0].pixels, bytes(range(96, 112)))
+
+    def test_color_palette_has_a_deterministic_grayscale_alternative(self):
+        source, metadata = emit_assets(self.wad, "E1M1")
+        color = self.wad.bytes(self.wad.first("PLAYPAL"))[:768]
+        gray = grayscale_palette(color)
+        self.assertNotEqual(color, gray)
+        self.assertEqual(metadata["palette_modes"], ["color", "grayscale"])
+        self.assertEqual(metadata["pixel_format"], "uint[24] packed 0xRRGGBB")
+        self.assertIn("assetGrayscale0:=(", source)
+        self.assertTrue(all(gray[index] == gray[index + 1] == gray[index + 2] for index in range(0, 768, 3)))
+        self.assertEqual(
+            grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))),
+            bytes((76, 76, 76, 150, 150, 150, 29, 29, 29)),
+        )
+        self.assertEqual(
+            pack_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))),
+            [0xFF0000, 0x00FF00, 0x0000FF],
+        )
+        with self.assertRaises(WadError):
+            pack_palette(b"\x00\x00")
 
     def test_raw_embedding_is_an_exact_round_trip(self):
         source = emit_raw(self.wad, 256)
