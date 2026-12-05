@@ -10,14 +10,6 @@ def outputDigest(const bytes:!uint[8][]):!ℕ{
 	return digest;
 }
 
-def frameDigest(const pixels:!uint[24][]):!ℕ{
-	digest:=2166136261:!ℕ;
-	for index in 0..pixels.length{
-		digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296;
-	}
-	return digest;
-}
-
 def defaultInput(tic:!ℕ):!uint[16]{
 	if tic<3{ return 1:!uint[16]; } // forward
 	if tic=3{ return 64:!uint[16]; } // fire
@@ -36,7 +28,7 @@ def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabl
 		(nextState,frame,audio,collision):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
 		measuredFrame:=measure(frame);
 		measuredAudio:=measure(audio);
-		frameHashes~=[frameDigest(measuredFrame)];
+		frameHashes~=[outputDigest(measuredFrame)];
 		audioHashes~=[outputDigest(measuredAudio)];
 		collisions~=[measure(collision)];
 		state=nextState;

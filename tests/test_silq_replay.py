@@ -10,7 +10,14 @@ import unittest
 import zlib
 from pathlib import Path
 
-from tools.embed_wad import Wad, emit_assets, grayscale_palette
+from tools.embed_wad import (
+    MAP_LUMPS,
+    Wad,
+    compile_textures,
+    emit_assets,
+    grayscale_palette,
+    read_pnames,
+)
 from tests.wad_fixtures import make_wad
 
 
@@ -19,36 +26,41 @@ PREVIEW_DIRECTORY = Path(os.environ.get("SILQ_DOOM_TEST_OUTPUT", ROOT / "test-ou
 PREVIEW_PALETTE = os.environ.get("SILQ_DOOM_PREVIEW_PALETTE", "both")
 
 
-def write_rgb_png(
+def write_png(
     path: Path,
     width: int,
     height: int,
     pixels: list[int],
+    mode: str,
     scale: int = 12,
 ):
-    """Serialize Silq-produced 0xRRGGBB pixels with the Python standard library."""
-    if len(pixels) != width * height:
-        raise ValueError("frame dimensions do not match its packed pixel count")
+    """Serialize RGB triples or single-channel grayscale pixels as a PNG."""
+    if mode not in ("color", "grayscale"):
+        raise ValueError("mode must be color or grayscale")
+    channels = 3 if mode == "color" else 1
+    if len(pixels) != width * height * channels:
+        raise ValueError("frame dimensions do not match its byte count")
+    if scale <= 0:
+        raise ValueError("scale must be positive")
+    if any(not 0 <= value <= 255 for value in pixels):
+        raise ValueError("frame byte is outside the uint[8] range")
     scanlines = bytearray()
     for y in range(height):
-        row = pixels[y * width : (y + 1) * width]
-        rgb_row = bytearray()
-        for pixel in row:
-            if not 0 <= pixel <= 0xFFFFFF:
-                raise ValueError("packed pixel is outside the uint[24] range")
-            red = (pixel >> 16) & 255
-            green = (pixel >> 8) & 255
-            blue = pixel & 255
-            rgb_row.extend(bytes((red, green, blue)) * scale)
+        row = pixels[y * width * channels : (y + 1) * width * channels]
+        pixel_row = bytearray()
+        for x in range(width):
+            encoded = bytes(row[x * channels : (x + 1) * channels])
+            pixel_row.extend(encoded * scale)
         for _ in range(scale):
             scanlines.append(0)  # PNG filter: None
-            scanlines.extend(rgb_row)
+            scanlines.extend(pixel_row)
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     png = bytearray(b"\x89PNG\r\n\x1a\n")
-    png.extend(chunk(b"IHDR", struct.pack(">IIBBBBB", width * scale, height * scale, 8, 2, 0, 0, 0)))
+    color_type = 2 if mode == "color" else 0
+    png.extend(chunk(b"IHDR", struct.pack(">IIBBBBB", width * scale, height * scale, 8, color_type, 0, 0, 0)))
     png.extend(chunk(b"IDAT", zlib.compress(bytes(scanlines), level=9)))
     png.extend(chunk(b"IEND", b""))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +68,7 @@ def write_rgb_png(
 
 
 class SilqReplayTests(unittest.TestCase):
-    """Interpreter tests use an original synthetic WAD, never doom1.wad."""
+    """Regression tests use synthetic assets; real-WAD previews are opt-in."""
 
     @classmethod
     def setUpClass(cls):
@@ -75,23 +87,24 @@ class SilqReplayTests(unittest.TestCase):
         source, _ = emit_assets(wad, "E1M1")
         (cls.project / "generated" / "doom1_assets.slq").write_text(source, encoding="utf-8")
         palette = wad.bytes(wad.first("PLAYPAL"))[:768]
-        cls.palettes = {}
-        for mode, values in (("color", palette), ("grayscale", grayscale_palette(palette))):
-            cls.palettes[mode] = [tuple(values[index : index + 3]) for index in range(0, 768, 3)]
+        cls.color_palette = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
+        cls.grayscale_palette = list(grayscale_palette(palette))
+        cls.source_texture = compile_textures(wad, {"TESTWALL"})[0]
+        cls.synthetic_source = source
 
     @classmethod
     def tearDownClass(cls):
         if hasattr(cls, "temporary_directory"):
             cls.temporary_directory.cleanup()
 
-    def run_silq(self, expression: str, source: str = "src/replay.slq"):
+    def run_silq(self, expression: str, source: str = "src/replay.slq", timeout: int = 120):
         result = subprocess.run(
             [self.silq, f"--run={expression}", source],
             cwd=self.project,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=120,
+            timeout=timeout,
             check=False,
         )
         if result.returncode:
@@ -135,7 +148,20 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(shaded[2], plain[2])
         self.assertEqual(shaded[3], plain[3])
 
-    def test_renderer_produces_color_or_grayscale_rgb_in_silq(self):
+    def test_texture_sampling_matches_fixture_bytes_and_wraps(self):
+        coordinates = ((0, 0), (-1, -1), (4, 5), (7, 6))
+        samples = ",".join(
+            f"sampleTexture(0:uint[16],{x}:int[64],{y}:int[64])"
+            for x, y in coordinates
+        )
+        actual = self.run_silq(f"measure(({samples}))", "src/doom.slq")
+        expected = tuple(
+            self.source_texture.pixels[(y % 4) * 4 + (x % 4)]
+            for x, y in coordinates
+        )
+        self.assertEqual(actual, list(expected))
+
+    def test_renderer_produces_rgb_or_single_channel_grayscale_in_silq(self):
         color = self.run_silq(
             "measure(renderFrame[4,4,false,true](0:int[32],0:int[32],0:uint[10]))",
             "src/doom.slq",
@@ -144,25 +170,21 @@ class SilqReplayTests(unittest.TestCase):
             "measure(renderFrame[4,4,false,false](0:int[32],0:int[32],0:uint[10]))",
             "src/doom.slq",
         )
-        # One ceiling row, one wall row containing original patch values, and
-        # two floor rows for the 128-unit-high synthetic sector.
+        # One ceiling row, one wall row containing synthetic patch source
+        # indices, and two floor rows for the 128-unit-high fixture sector.
         indices = [23, 23, 23, 23, 96, 98, 96, 97, 59, 59, 59, 59, 59, 59, 59, 59]
-        for mode, frame in (("color", color), ("grayscale", gray)):
-            expected = [
-                (red << 16) | (green << 8) | blue
-                for index in indices
-                for red, green, blue in [self.palettes[mode][index]]
-            ]
-            self.assertEqual(frame, expected)
+        expected_color = [
+            channel
+            for index in indices
+            for channel in self.color_palette[index]
+        ]
+        self.assertEqual(color, expected_color)
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
         self.assertTrue(any(
-            (pixel >> 16) & 255 != (pixel >> 8) & 255
-            or (pixel >> 16) & 255 != pixel & 255
-            for pixel in color
+            color[offset] != color[offset + 1] or color[offset] != color[offset + 2]
+            for offset in range(0, len(color), 3)
         ))
-        self.assertTrue(all(
-            (pixel >> 16) & 255 == (pixel >> 8) & 255 == pixel & 255
-            for pixel in gray
-        ))
+        self.assertTrue(all(0 <= pixel <= 255 for pixel in gray))
 
     def test_writes_viewable_png_previews(self):
         modes = {
@@ -172,6 +194,19 @@ class SilqReplayTests(unittest.TestCase):
         }.get(PREVIEW_PALETTE)
         if modes is None:
             self.fail("SILQ_DOOM_PREVIEW_PALETTE must be color, grayscale, or both")
+        texture = self.source_texture
+        source_color = [
+            channel
+            for index in texture.pixels
+            for channel in self.color_palette[index]
+        ]
+        source_gray = [self.grayscale_palette[index] for index in texture.pixels]
+        color_reference = PREVIEW_DIRECTORY / "synthetic-texture-source-color.png"
+        gray_reference = PREVIEW_DIRECTORY / "synthetic-texture-source-grayscale.png"
+        write_png(color_reference, texture.width, texture.height, source_color, "color", scale=48)
+        write_png(gray_reference, texture.width, texture.height, source_gray, "grayscale", scale=48)
+        self.assertTrue(color_reference.is_file())
+        self.assertTrue(gray_reference.is_file())
         frames = {}
         # Separate simulator runs avoid holding multiple quantum frames alive.
         for mode in modes:
@@ -182,19 +217,77 @@ class SilqReplayTests(unittest.TestCase):
                     f"(0:int[32],0:int[32],{angle}:uint[10]))",
                     "src/doom.slq",
                 )
-                self.assertEqual(len(frame), 32 * 20)
+                self.assertEqual(len(frame), 32 * 20 * (3 if mode == "color" else 1))
                 if mode == "grayscale":
-                    self.assertTrue(all(
-                        (pixel >> 16) & 255 == (pixel >> 8) & 255 == pixel & 255
-                        for pixel in frame
-                    ))
+                    self.assertTrue(all(0 <= pixel <= 255 for pixel in frame))
                 frames[view, mode] = frame
                 path = PREVIEW_DIRECTORY / f"synthetic-{view}-{mode}.png"
-                write_rgb_png(path, 32, 20, frame)
+                write_png(path, 32, 20, frame, mode)
                 self.assertTrue(path.is_file())
         if PREVIEW_PALETTE == "both":
             self.assertNotEqual(frames["room", "color"], frames["room", "grayscale"])
         print(f"Rendered {PREVIEW_PALETTE} PNG previews in Silq: {PREVIEW_DIRECTORY}")
+
+    def test_optional_real_texture_preview(self):
+        if os.environ.get("SILQ_DOOM_REAL_PREVIEW") != "1":
+            self.skipTest("set SILQ_DOOM_REAL_PREVIEW=1 and DOOM1_WAD to render original textures")
+        path = os.environ.get("DOOM1_WAD")
+        if not path:
+            self.fail("SILQ_DOOM_REAL_PREVIEW=1 requires DOOM1_WAD")
+        real_wad = Wad(Path(path).read_bytes(), path)
+        fixture = Wad(make_wad(), "synthetic-test.wad")
+        map_names = {"E1M1", *MAP_LUMPS}
+        lumps = []
+        for lump in fixture.lumps:
+            if lump.name not in map_names:
+                continue
+            data = fixture.bytes(lump)
+            if lump.name == "SIDEDEFS":
+                data = data.replace(b"TESTWALL", b"STARTAN3")
+            lumps.append((lump.name, data))
+        asset_names = {"PLAYPAL", "COLORMAP", "PNAMES", "TEXTURE1", "TEXTURE2", *read_pnames(real_wad)}
+        lumps.extend(
+            (lump.name, real_wad.bytes(lump))
+            for lump in real_wad.lumps
+            if lump.name in asset_names
+        )
+        body = bytearray()
+        directory = bytearray()
+        for name, data in lumps:
+            directory.extend(struct.pack(
+                "<II8s",
+                12 + len(body),
+                len(data),
+                name.encode("ascii").ljust(8, b"\0"),
+            ))
+            body.extend(data)
+        header = struct.pack("<4sII", b"IWAD", len(lumps), 12 + len(body))
+        combined = Wad(header + body + directory, "synthetic-room-with-real-assets.wad")
+        real_source, metadata = emit_assets(combined, "E1M1")
+        self.assertEqual(metadata["texture_names"], ["STARTAN3"])
+
+        texture = compile_textures(real_wad, {"STARTAN3"})[0]
+        palette = real_wad.bytes(real_wad.first("PLAYPAL"))[:768]
+        triples = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
+        source_color = [channel for index in texture.pixels for channel in triples[index]]
+        source_path = PREVIEW_DIRECTORY / "original-startan3-texture.png"
+        write_png(source_path, texture.width, texture.height, source_color, "color", scale=2)
+
+        generated = self.project / "generated" / "doom1_assets.slq"
+        try:
+            generated.write_text(real_source, encoding="utf-8")
+            frame = self.run_silq(
+                "measure(renderFrame[32,20,false,true](0:int[32],0:int[32],0:uint[10]))",
+                "src/doom.slq",
+                timeout=240,
+            )
+            self.assertEqual(len(frame), 32 * 20 * 3)
+            output = PREVIEW_DIRECTORY / "original-startan3-room-color.png"
+            write_png(output, 32, 20, frame, "color")
+            self.assertTrue(output.is_file())
+        finally:
+            generated.write_text(self.synthetic_source, encoding="utf-8")
+        print(f"Rendered original STARTAN3 room and source texture: {PREVIEW_DIRECTORY}")
 
     def test_collision_trace_stops_at_synthetic_wall(self):
         inputs = ",".join(["257"] * 16)  # run + forward, from x=0 toward x=128

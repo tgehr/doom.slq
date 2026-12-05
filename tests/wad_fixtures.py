@@ -1,4 +1,4 @@
-"""Small original test WAD; no Doom assets are required by the unit tests."""
+"""Small synthetic test WAD; no Doom assets are required by the unit tests."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ def name(value: str) -> bytes:
 
 
 def make_patch() -> bytes:
-    """A 4x4 patch with visible original palette values 96 through 111."""
+    """A 4x4 synthetic patch with distinct palette indices 96 through 111."""
     width = height = 4
     columns = []
     for x in range(width):
@@ -32,7 +32,7 @@ def make_patch() -> bytes:
 
 
 def make_palette() -> bytes:
-    """Original saturated test palette with brightness increasing by index band."""
+    """Saturated synthetic palette with brightness increasing by index band."""
     palette = bytearray()
     for index in range(256):
         hue = (index % 32) * 8 / 256
@@ -46,7 +46,7 @@ def make_wad() -> bytes:
     patch = make_patch()
     pnames = struct.pack("<i", 1) + name("WALL0")
     texture = (
-        struct.pack("<8sihhih", name("STARTAN"), 0, 4, 4, 0, 1)
+        struct.pack("<8sihhih", name("TESTWALL"), 0, 4, 4, 0, 1)
         + struct.pack("<hhhhh", 0, 0, 0, 1, 0)
     )
     texture1 = struct.pack("<ii", 1, 8) + texture
@@ -54,7 +54,7 @@ def make_wad() -> bytes:
         ("E1M1", b""),
         ("THINGS", struct.pack("<hhHHH", 0, 0, 0, 1, 7)),
         ("VERTEXES", b"".join(struct.pack("<hh", *point) for point in ((-128, -128), (128, -128), (128, 128), (-128, 128)))),
-        ("SIDEDEFS", struct.pack("<hh8s8s8sH", 0, 0, name("STARTAN"), name("-"), name("STARTAN"), 0)),
+        ("SIDEDEFS", struct.pack("<hh8s8s8sH", 0, 0, name("TESTWALL"), name("-"), name("TESTWALL"), 0)),
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", index, (index + 1) % 4, 1, 0, 0, 0, 0xFFFF) for index in range(4))),
         ("SECTORS", struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name("CEIL1_1"), 160, 0, 0)),
         ("WALL0", patch),

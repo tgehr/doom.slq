@@ -5,7 +5,7 @@ MAP ?= E1M1
 RAW_CHUNK_SIZE ?= 4096
 PREVIEW_PALETTE ?= both
 
-.PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real clean
+.PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real preview-real clean
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -36,6 +36,11 @@ verify: require-silq test
 
 # Additionally generate, type-check, and run the user's real WAD.
 verify-real: require-silq test check smoke
+
+# Render the synthetic room with Doom's original STARTAN3 and PLAYPAL.
+preview-real: require-silq
+	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
+	SILQ="$(SILQ)" DOOM1_WAD="$(WAD)" SILQ_DOOM_REAL_PREVIEW=1 $(PYTHON) -m unittest tests.test_silq_replay.SilqReplayTests.test_optional_real_texture_preview -v
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq

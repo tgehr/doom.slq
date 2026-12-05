@@ -113,25 +113,15 @@ def stable_color(name: str, low: int, span: int) -> int:
 
 
 def grayscale_palette(palette: bytes) -> bytes:
-    """Convert RGB triples to Rec. 601 luma using deterministic integer math."""
+    """Convert RGB triples to one Rec. 601 luminance byte per palette entry."""
     if len(palette) % 3:
         raise WadError("palette has a partial RGB triple")
     grayscale = bytearray()
     for offset in range(0, len(palette), 3):
         red, green, blue = palette[offset : offset + 3]
         level = (299 * red + 587 * green + 114 * blue + 500) // 1000
-        grayscale.extend((level, level, level))
+        grayscale.append(level)
     return bytes(grayscale)
-
-
-def pack_palette(palette: bytes) -> list[int]:
-    """Pack RGB triples as 0xRRGGBB in quantum-compatible 24-bit pixels."""
-    if len(palette) % 3:
-        raise WadError("palette has a partial RGB triple")
-    return [
-        (palette[offset] << 16) | (palette[offset + 1] << 8) | palette[offset + 2]
-        for offset in range(0, len(palette), 3)
-    ]
 
 
 def checked_slice(data: bytes, offset: int, size: int, label: str) -> bytes:
@@ -391,8 +381,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         silq_array("assetTextureHeight", [texture.height for texture in textures], "int[32]"),
         silq_array("assetTextureOffset", texture_offsets, "int[32]"),
         silq_array("assetTexturePixels", texture_pixels, "uint[8]"),
-        silq_array("assetPalette0", pack_palette(palette[:768]), "uint[24]"),
-        silq_array("assetGrayscale0", pack_palette(grayscale_palette(palette[:768])), "uint[24]"),
+        silq_array("assetPalette0", list(palette[:768]), "uint[8]"),
+        silq_array("assetGrayscale0", list(grayscale_palette(palette[:768])), "uint[8]"),
         silq_array("assetColormap", list(colormap), "uint[8]"),
         trig_table("assetSin", math.sin),
         trig_table("assetCos", math.cos),
@@ -415,7 +405,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "texture_pixels": len(texture_pixels),
         "palette_bytes": 768,
         "palette_modes": ["color", "grayscale"],
-        "pixel_format": "uint[24] packed 0xRRGGBB",
+        "pixel_format": "color: uint[8][] RGB triples; grayscale: uint[8][] luminance",
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
