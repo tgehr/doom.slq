@@ -5,6 +5,10 @@ import generated.doom1_assets;
 DoomState:=int[32]×int[32]×uint[10]×int[32]×uint[32]×uint[32];
 // found, ray distance, wall index, and unwrapped horizontal texture coordinate.
 DoomHit:=𝔹×int[64]×uint[16]×int[64];
+// found, portal rather than solid wall, ray distance, wall/portal index, texture X.
+SceneHit:=𝔹×𝔹×int[64]×uint[16]×int[64];
+// Four nearest ordered intersections form the bounded sector traversal window.
+SceneHits:=SceneHit×SceneHit×SceneHit×SceneHit;
 
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
@@ -134,6 +138,55 @@ def castRay(const px:int[32],const py:int[32],const rx:int[32],const ry:int[32])
 	return (found,nearest,hitWall,textureX);
 }
 
+def emptySceneHit():SceneHit{
+	return (false:𝔹,false:𝔹,0:int[64],0:uint[16],0:int[64]);
+}
+
+def emptySceneHits():SceneHits{
+	return (emptySceneHit(),emptySceneHit(),emptySceneHit(),emptySceneHit());
+}
+
+// Return the nearer hit first and the other hit second. Invalid hits sink.
+def orderSceneHit(first:SceneHit,second:SceneHit)lifted:SceneHit×SceneHit{
+	(firstFound,firstPortal,firstDistance,firstIndex,firstX):=first;
+	(secondFound,secondPortal,secondDistance,secondIndex,secondX):=second;
+	firstHit:=(firstFound,firstPortal,firstDistance,firstIndex,firstX):SceneHit;
+	secondHit:=(secondFound,secondPortal,secondDistance,secondIndex,secondX):SceneHit;
+	if secondFound{
+		if !firstFound||secondDistance<firstDistance{
+			return (secondHit,firstHit);
+		}
+	}
+	return (firstHit,secondHit);
+}
+
+// Insertion sort into four fixed slots; overflow beyond the window is discarded.
+def insertSceneHit(hits:SceneHits,candidate:SceneHit)lifted:SceneHits{
+	(hit0,hit1,hit2,hit3):=hits;
+	next:=candidate;
+	(hit0,next)=orderSceneHit(hit0,next);
+	(hit1,next)=orderSceneHit(hit1,next);
+	(hit2,next)=orderSceneHit(hit2,next);
+	(hit3,next)=orderSceneHit(hit3,next);
+	return (hit0,hit1,hit2,hit3);
+}
+
+// Keep the player's eye in the first visible sector for the entire column.
+// Rebuild the hit so scene traversal can still consume it afterwards.
+def sceneEyeHeight(hit:SceneHit)lifted:SceneHit×int[64]{
+	(found,isPortal,distance,index,textureX):=hit;
+	floorHeight:=0:int[64];
+	if found{
+		if isPortal{
+			floorHeight=widenInt32(assetPortalFrontFloorHeight[index]);
+		}else{
+			floorHeight=widenInt32(assetWallFloorHeight[index]);
+		}
+	}
+	rebuilt:=(found,isPortal,distance,index,textureX):SceneHit;
+	return (rebuilt,floorHeight+41);
+}
+
 // Original COLORMAP with a documented coarse distance approximation.
 def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const light:uint[16])lifted:uint[8]{
 	if !shading{ return color; }
@@ -149,9 +202,142 @@ def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const l
 	return assetColormap[index];
 }
 
+// Resolve one ordered boundary for a pixel. Unresolved pixels continue through
+// the portal opening to the next sector. Plane samples are clipped at the near
+// portal distance, and the same eye height is used across all crossed sectors.
+def resolveSceneHit[shading:!𝔹](
+	pixel:uint[8],resolved:𝔹,hit:SceneHit,
+	const startDistance:int[64],const px:int[32],const py:int[32],
+	const rx:int[32],const ry:int[32],const correction:int[64],
+	const projection:int[64],const center:int[64],const row64:int[64],
+	const eyeHeight:int[64]
+)lifted:uint[8]×𝔹×int[64]{
+	result:=pixel;
+	done:=resolved;
+	nextStart:=startDistance;
+	(found,isPortal,distance,index,textureX):=hit;
+	if !done&&found{
+		perpendicular:=(distance*correction) div 65536;
+		if perpendicular<1{ perpendicular=1:int[64]; }
+		nextStart=perpendicular;
+		if isPortal{
+			floorFlat:=assetPortalFrontFloorFlat[index];
+			ceilingFlat:=assetPortalFrontCeilingFlat[index];
+			light:=assetPortalFrontLight[index];
+			floorHeight:=widenInt32(assetPortalFrontFloorHeight[index]);
+			ceilingHeight:=widenInt32(assetPortalFrontCeilingHeight[index]);
+			backFloor:=widenInt32(assetPortalBackFloorHeight[index]);
+			backCeiling:=widenInt32(assetPortalBackCeilingHeight[index]);
+			ceilingHeight-=eyeHeight;
+			floorDistance:=eyeHeight-floorHeight;
+			backCeiling-=eyeHeight;
+			backFloorDistance:=eyeHeight-backFloor;
+			top:=center-(ceilingHeight*projection) div perpendicular;
+			bottom:=center+(floorDistance*projection) div perpendicular;
+			backTop:=center-(backCeiling*projection) div perpendicular;
+			backBottom:=center+(backFloorDistance*projection) div perpendicular;
+			if row64<top{
+				if ceilingHeight<0{ ceilingHeight=-ceilingHeight; }
+				rowDistance:=center-row64;
+				if rowDistance<1{ rowDistance=1:int[64]; }
+				planeDistance:=(ceilingHeight*projection) div rowDistance;
+				if planeDistance<startDistance{ planeDistance=startDistance; }
+				color:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
+				result=shadeColor[shading](color,planeDistance,light);
+				done=true:𝔹;
+			}else{
+				if row64>=bottom{
+					if floorDistance<0{ floorDistance=-floorDistance; }
+					rowDistance:=row64-center;
+					if rowDistance<1{ rowDistance=1:int[64]; }
+					planeDistance:=(floorDistance*projection) div rowDistance;
+					if planeDistance<startDistance{ planeDistance=startDistance; }
+					color:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
+					result=shadeColor[shading](color,planeDistance,light);
+					done=true:𝔹;
+				}else{
+					textureHeight:=0:int[64];
+					textureY:=0:int[64];
+					if backTop>top&&row64<backTop{
+						texture:=assetPortalUpperTexture[index];
+						textureHeight=widenInt32(assetTextureHeight[texture]);
+						if (assetPortalFlags[index]&8)≠0{
+							textureY=((row64-top)*perpendicular) div projection;
+						}else{
+							textureY=((row64-backTop)*perpendicular) div projection;
+							textureY+=textureHeight;
+						}
+						textureY+=widenInt32(assetPortalYOffset[index]);
+						color:=sampleTexture(texture,textureX,textureY);
+						result=shadeColor[shading](color,perpendicular,light);
+						done=true:𝔹;
+					}else{
+						if backBottom<bottom&&row64>=backBottom{
+							texture:=assetPortalLowerTexture[index];
+							if (assetPortalFlags[index]&4)≠0{
+								textureY=((row64-bottom)*perpendicular) div projection;
+								textureY+=widenInt32(assetTextureHeight[texture]);
+							}else{
+								textureY=((row64-backBottom)*perpendicular) div projection;
+							}
+							textureY+=widenInt32(assetPortalYOffset[index]);
+							color:=sampleTexture(texture,textureX,textureY);
+							result=shadeColor[shading](color,perpendicular,light);
+							done=true:𝔹;
+						}
+					}
+				}
+			}
+		}else{
+			texture:=assetWallTexture[index];
+			textureHeight:=widenInt32(assetTextureHeight[texture]);
+			floorFlat:=assetWallFloorFlat[index];
+			ceilingFlat:=assetWallCeilingFlat[index];
+			light:=assetWallLight[index];
+			floorHeight:=widenInt32(assetWallFloorHeight[index]);
+			ceilingHeight:=widenInt32(assetWallCeilingHeight[index]);
+			ceilingHeight-=eyeHeight;
+			floorDistance:=eyeHeight-floorHeight;
+			top:=center-(ceilingHeight*projection) div perpendicular;
+			bottom:=center+(floorDistance*projection) div perpendicular;
+			if row64<top{
+				if ceilingHeight<0{ ceilingHeight=-ceilingHeight; }
+				rowDistance:=center-row64;
+				if rowDistance<1{ rowDistance=1:int[64]; }
+				planeDistance:=(ceilingHeight*projection) div rowDistance;
+				if planeDistance<startDistance{ planeDistance=startDistance; }
+				color:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
+				result=shadeColor[shading](color,planeDistance,light);
+				done=true:𝔹;
+			}else{
+				if row64>=bottom{
+					if floorDistance<0{ floorDistance=-floorDistance; }
+					rowDistance:=row64-center;
+					if rowDistance<1{ rowDistance=1:int[64]; }
+					planeDistance:=(floorDistance*projection) div rowDistance;
+					if planeDistance<startDistance{ planeDistance=startDistance; }
+					color:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
+					result=shadeColor[shading](color,planeDistance,light);
+					done=true:𝔹;
+				}else{
+					textureY:=((row64-top)*perpendicular) div projection;
+					if (assetWallFlags[index]&4)≠0{
+						textureY-=floorHeight+textureHeight-(ceilingHeight+eyeHeight);
+					}
+					textureY+=widenInt32(assetWallYOffset[index]);
+					color:=sampleTexture(texture,textureX,textureY);
+					result=shadeColor[shading](color,perpendicular,light);
+					done=true:𝔹;
+				}
+			}
+		}
+	}
+	return (result,done,nextStart);
+}
+
 // Color returns three bytes (R/G/B) per pixel; grayscale returns one luminance
 // byte per pixel. Palette selection is inside Silq, with no redundant channels.
-def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
 	assert(width>0&&height>0);
 	frame:=array(width*height*(if colorEnabled then 3 else 1),0:uint[8]);
 	for column in 0..width{
@@ -229,6 +415,125 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const p
 		}
 	}
 	return frame;
+}
+
+
+// Portal-aware renderer for maps containing two-sided linedefs. Intersections
+// are computed once from the original camera and insertion-sorted by ray distance.
+def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+	assert(width>0&&height>0);
+	frame:=array(width*height*(if colorEnabled then 3 else 1),0:uint[8]);
+	for column in 0..width{
+		rayOffset:=0:uint[10];
+		rayOffset+=896;
+		rayOffset+=column*256 div width;
+		rayAngle:=dup(angle);
+		rayAngle+=rayOffset;
+		rx:=doomCos(rayAngle);
+		ry:=doomSin(rayAngle);
+		correction:=widenInt32(doomCos(rayOffset));
+		hits:=emptySceneHits();
+		for wall in 0..assetWallCount(){
+			rx64:=widenInt32(rx);
+			ry64:=widenInt32(ry);
+			qx:=widenInt32(assetWallX1[wall]); qx-=widenInt32(px);
+			qy:=widenInt32(assetWallY1[wall]); qy-=widenInt32(py);
+			sx:=widenInt32(assetWallX2[wall]); sx-=widenInt32(assetWallX1[wall]);
+			sy:=widenInt32(assetWallY2[wall]); sy-=widenInt32(assetWallY1[wall]);
+			den:=rx64*sy-ry64*sx;
+			valid:=false:𝔹;
+			distance:=0:int[64];
+			textureX:=0:int[64];
+			if den≠0{
+				tNum:=qx*sy-qy*sx;
+				uNum:=qx*ry64-qy*rx64;
+				if den>0{
+					if tNum>0&&0<=uNum&&uNum<=den{ valid=true:𝔹; }
+				}else{
+					if tNum<0&&den<=uNum&&uNum<=0{ valid=true:𝔹; }
+				}
+				if valid{
+					distance=(tNum*65536) div den;
+					textureX=(uNum*widenInt32(assetWallLength[wall])) div den;
+					textureX+=widenInt32(assetWallXOffset[wall]);
+				}
+			}
+			candidate:=(valid,false:𝔹,distance,wall as uint[16],textureX):SceneHit;
+			hits=insertSceneHit(hits,candidate);
+		}
+		for portal in 0..assetPortalCount(){
+			rx64:=widenInt32(rx);
+			ry64:=widenInt32(ry);
+			qx:=widenInt32(assetPortalX1[portal]); qx-=widenInt32(px);
+			qy:=widenInt32(assetPortalY1[portal]); qy-=widenInt32(py);
+			sx:=widenInt32(assetPortalX2[portal]); sx-=widenInt32(assetPortalX1[portal]);
+			sy:=widenInt32(assetPortalY2[portal]); sy-=widenInt32(assetPortalY1[portal]);
+			den:=rx64*sy-ry64*sx;
+			valid:=false:𝔹;
+			distance:=0:int[64];
+			textureX:=0:int[64];
+			if den≠0{
+				tNum:=qx*sy-qy*sx;
+				uNum:=qx*ry64-qy*rx64;
+				if den>0{
+					if tNum>0&&0<=uNum&&uNum<=den{ valid=true:𝔹; }
+				}else{
+					if tNum<0&&den<=uNum&&uNum<=0{ valid=true:𝔹; }
+				}
+				if valid{
+					// A directed portal is visible only from its front sidedef.
+					if assetPortalFromRight[portal]≠0{
+						if tNum>=0{ valid=false:𝔹; }
+					}else{
+						if tNum<=0{ valid=false:𝔹; }
+					}
+				}
+				if valid{
+					distance=(tNum*65536) div den;
+					textureX=(uNum*widenInt32(assetPortalLength[portal])) div den;
+					textureX+=widenInt32(assetPortalXOffset[portal]);
+				}
+			}
+			candidate:=(valid,true:𝔹,distance,portal as uint[16],textureX):SceneHit;
+			hits=insertSceneHit(hits,candidate);
+		}
+		(hit0,hit1,hit2,hit3):=hits;
+		eyeHeight:=0:int[64];
+		(hit0,eyeHeight)=sceneEyeHeight(hit0);
+		width64:=width as int[64];
+		height64:=height as int[64];
+		projection:=width64 div 2;
+		if projection<1{ projection=1:int[64]; }
+		center:=height64 div 2;
+		for row in 0..height{
+			pixel:=0:uint[8];
+			resolved:=false:𝔹;
+			startDistance:=0:int[64];
+			row64:=row as int[64];
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
+			if colorEnabled{
+				offset:=3*(row*width+column);
+				frame[offset]=assetPalette0[3*widenUint8(pixel)];
+				frame[offset+1]=assetPalette0[3*widenUint8(pixel)+1];
+				frame[offset+2]=assetPalette0[3*widenUint8(pixel)+2];
+			}else{
+				frame[row*width+column]=assetGrayscale0[pixel];
+			}
+		}
+	}
+	return frame;
+}
+
+// Keep the original path efficient for maps with no portals. This condition is
+// a generated classical constant, so the selected path is fixed at compile time.
+def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+	if assetPortalCount()=0{
+		return renderSolidFrame[width,height,shading,colorEnabled](px,py,angle);
+	}
+	return renderPortalFrame[width,height,shading,colorEnabled](px,py,angle);
 }
 
 

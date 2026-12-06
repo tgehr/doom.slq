@@ -20,7 +20,7 @@ from tools.embed_wad import (
     grayscale_palette,
     read_pnames,
 )
-from tests.wad_fixtures import make_wad
+from tests.wad_fixtures import make_portal_wad, make_wad
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +74,184 @@ def write_png(
     path.write_bytes(png)
 
 
+# Independent oracle for the artificial two-room map. These records deliberately
+# describe the fixture geometry instead of reading embed_wad.py's output tables.
+PORTAL_TEST_WALLS = (
+    (-128, -128, 64, -128, "TESTWALL", 0),
+    (64, -128, 64, -64, "TESTWALL", 0),
+    (64, 64, 64, 128, "TESTWALL", 0),
+    (64, 128, -128, 128, "TESTWALL", 0),
+    (-128, 128, -128, -128, "TESTWALL", 0),
+    (64, 128, 96, 128, "TESTBACK", 1),
+    (96, 128, 96, -128, "TESTBACK", 1),
+    (96, -128, 64, -128, "TESTBACK", 1),
+)
+# x1, y1, x2, y2, length, front sector, back sector, approached from right.
+PORTAL_TEST_PORTALS = (
+    (64, 64, 64, -64, 128, 0, 1, 1),
+    (64, 64, 64, -64, 128, 1, 0, 0),
+)
+# floor, ceiling, floor flat, ceiling flat.
+PORTAL_TEST_SECTORS = (
+    (0, 128, "FLOOR0_1", "CEIL1_1"),
+    (16, 96, "FLOOR0_1", "CEIL1_1"),
+)
+
+
+def portal_intersection(record, px, py, rx, ry, directed=False):
+    x1, y1, x2, y2 = record[:4]
+    qx, qy = x1 - px, y1 - py
+    sx, sy = x2 - x1, y2 - y1
+    denominator = rx * sy - ry * sx
+    if denominator == 0:
+        return None
+    t_numerator = qx * sy - qy * sx
+    u_numerator = qx * ry - qy * rx
+    if denominator > 0:
+        valid = t_numerator > 0 and 0 <= u_numerator <= denominator
+    else:
+        valid = t_numerator < 0 and denominator <= u_numerator <= 0
+    if not valid:
+        return None
+    if directed:
+        from_right = record[7]
+        if (from_right and t_numerator >= 0) or (not from_right and t_numerator <= 0):
+            return None
+        length = record[4]
+    else:
+        length = round(math.hypot(sx, sy))
+    return (
+        silq_div(t_numerator * 65536, denominator),
+        silq_div(u_numerator * length, denominator),
+    )
+
+
+def expected_portal_indices(width, height, px, py, angle, textures, flats):
+    """Reproduce fixture source bytes with independent ray/portal arithmetic."""
+    projection = max(1, silq_div(width, 2))
+    center = silq_div(height, 2)
+    columns = []
+
+    def sample_texture(name, x, y):
+        texture = textures[name]
+        return texture.pixels[(y % texture.height) * texture.width + (x % texture.width)]
+
+    def sample_flat(name, x, y):
+        return flats[name][(y % 64) * 64 + (x % 64)]
+
+    def sample_plane(name, rx, ry, correction, distance):
+        world_x = px + silq_div(rx * distance, correction)
+        world_y = py + silq_div(ry * distance, correction)
+        return sample_flat(name, world_x, world_y)
+
+    for column in range(width):
+        ray_offset = (896 + silq_div(column * 256, width)) % 1024
+        ray_angle = (angle + ray_offset) % 1024
+        rx = round(math.cos(2 * math.pi * ray_angle / 1024) * 65536)
+        ry = round(math.sin(2 * math.pi * ray_angle / 1024) * 65536)
+        correction = round(math.cos(2 * math.pi * ray_offset / 1024) * 65536)
+        hits = []
+        for index, wall in enumerate(PORTAL_TEST_WALLS):
+            intersection = portal_intersection(wall, px, py, rx, ry)
+            if intersection is not None:
+                distance, texture_x = intersection
+                hits.append((distance, False, index, texture_x))
+        for index, portal in enumerate(PORTAL_TEST_PORTALS):
+            intersection = portal_intersection(portal, px, py, rx, ry, directed=True)
+            if intersection is not None:
+                distance, texture_x = intersection
+                hits.append((distance, True, index, texture_x))
+        # Python's sort is stable, matching insertion order for equal distances.
+        hits = sorted(hits, key=lambda hit: hit[0])[:4]
+        _, first_portal, first_index, _ = hits[0]
+        first_sector = (
+            PORTAL_TEST_PORTALS[first_index][5]
+            if first_portal else PORTAL_TEST_WALLS[first_index][5]
+        )
+        eye_height = PORTAL_TEST_SECTORS[first_sector][0] + 41
+        column_indices = []
+
+        for row in range(height):
+            pixel = 0
+            resolved = False
+            start_distance = 0
+            for distance, is_portal, index, texture_x in hits:
+                if resolved:
+                    continue
+                perpendicular = max(1, silq_div(distance * correction, 65536))
+                next_start = perpendicular
+                if is_portal:
+                    portal = PORTAL_TEST_PORTALS[index]
+                    front = PORTAL_TEST_SECTORS[portal[5]]
+                    back = PORTAL_TEST_SECTORS[portal[6]]
+                    ceiling_height = front[1] - eye_height
+                    floor_distance = eye_height - front[0]
+                    back_ceiling = back[1] - eye_height
+                    back_floor_distance = eye_height - back[0]
+                    top = center - silq_div(ceiling_height * projection, perpendicular)
+                    bottom = center + silq_div(floor_distance * projection, perpendicular)
+                    back_top = center - silq_div(back_ceiling * projection, perpendicular)
+                    back_bottom = center + silq_div(back_floor_distance * projection, perpendicular)
+                    if row < top:
+                        plane_distance = silq_div(
+                            abs(ceiling_height) * projection,
+                            max(1, center - row),
+                        )
+                        plane_distance = max(plane_distance, start_distance)
+                        pixel = sample_plane(front[3], rx, ry, correction, plane_distance)
+                        resolved = True
+                    elif row >= bottom:
+                        plane_distance = silq_div(
+                            abs(floor_distance) * projection,
+                            max(1, row - center),
+                        )
+                        plane_distance = max(plane_distance, start_distance)
+                        pixel = sample_plane(front[2], rx, ry, correction, plane_distance)
+                        resolved = True
+                    elif back_top > top and row < back_top:
+                        # The fixture's upper texture is pegged to back_top.
+                        texture_y = silq_div((row - back_top) * perpendicular, projection)
+                        texture_y += textures["TESTUP"].height
+                        pixel = sample_texture("TESTUP", texture_x, texture_y)
+                        resolved = True
+                    elif back_bottom < bottom and row >= back_bottom:
+                        texture_y = silq_div((row - back_bottom) * perpendicular, projection)
+                        pixel = sample_texture("TESTLOW", texture_x, texture_y)
+                        resolved = True
+                else:
+                    wall = PORTAL_TEST_WALLS[index]
+                    sector = PORTAL_TEST_SECTORS[wall[5]]
+                    ceiling_height = sector[1] - eye_height
+                    floor_distance = eye_height - sector[0]
+                    top = center - silq_div(ceiling_height * projection, perpendicular)
+                    bottom = center + silq_div(floor_distance * projection, perpendicular)
+                    if row < top:
+                        plane_distance = silq_div(
+                            abs(ceiling_height) * projection,
+                            max(1, center - row),
+                        )
+                        plane_distance = max(plane_distance, start_distance)
+                        pixel = sample_plane(sector[3], rx, ry, correction, plane_distance)
+                        resolved = True
+                    elif row >= bottom:
+                        plane_distance = silq_div(
+                            abs(floor_distance) * projection,
+                            max(1, row - center),
+                        )
+                        plane_distance = max(plane_distance, start_distance)
+                        pixel = sample_plane(sector[2], rx, ry, correction, plane_distance)
+                        resolved = True
+                    else:
+                        texture_y = silq_div((row - top) * perpendicular, projection)
+                        pixel = sample_texture(wall[4], texture_x, texture_y)
+                        resolved = True
+                start_distance = next_start
+            column_indices.append(pixel)
+        columns.append(column_indices)
+
+    return [columns[column][row] for row in range(height) for column in range(width)]
+
+
 class SilqReplayTests(unittest.TestCase):
     """Regression tests use synthetic assets; real-WAD previews are opt-in."""
 
@@ -103,6 +281,20 @@ class SilqReplayTests(unittest.TestCase):
         }
         cls.synthetic_source = source
 
+        portal_wad = Wad(make_portal_wad(), "synthetic-portal-test.wad")
+        portal_source, _ = emit_assets(portal_wad, "E1M1")
+        cls.portal_source = portal_source
+        cls.portal_textures = {
+            texture.name: texture
+            for texture in compile_textures(
+                portal_wad, {"TESTWALL", "TESTUP", "TESTLOW", "TESTBACK"}
+            )
+        }
+        cls.portal_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(portal_wad, {"FLOOR0_1", "CEIL1_1"})
+        }
+
     @classmethod
     def tearDownClass(cls):
         if hasattr(cls, "temporary_directory"):
@@ -127,6 +319,15 @@ class SilqReplayTests(unittest.TestCase):
             return ast.literal_eval(result.stdout.strip())
         except (SyntaxError, ValueError) as error:
             self.fail(f"unexpected Silq output {result.stdout!r}: {error}")
+
+    def run_with_assets(self, source: str, expression: str, timeout: int = 120):
+        generated = self.project / "generated" / "doom1_assets.slq"
+        original = generated.read_text(encoding="utf-8")
+        try:
+            generated.write_text(source, encoding="utf-8")
+            return self.run_silq(expression, "src/doom.slq", timeout=timeout)
+        finally:
+            generated.write_text(original, encoding="utf-8")
 
     def run_replay(self, expression: str):
         return self.run_silq(expression)
@@ -242,6 +443,67 @@ class SilqReplayTests(unittest.TestCase):
             for offset in range(0, len(color), 3)
         ))
         self.assertTrue(all(0 <= pixel <= 255 for pixel in gray))
+
+    def test_portal_rendering_matches_source_bytes_in_color_and_grayscale(self):
+        width, height = 8, 16
+        indices = expected_portal_indices(
+            width, height, 0, 0, 0, self.portal_textures, self.portal_flats
+        )
+        center = [indices[row * width + 4] for row in range(height)]
+        # These are calculated source bytes, not sampled output snapshots: the
+        # open band must expose the farther room between both portal textures.
+        self.assertEqual(center[3], self.portal_textures["TESTUP"].pixels[0])
+        self.assertEqual(center[4], self.portal_textures["TESTUP"].pixels[0])
+        self.assertEqual(center[6], self.portal_textures["TESTBACK"].pixels[0])
+        self.assertEqual(center[7], self.portal_textures["TESTBACK"].pixels[0])
+        self.assertEqual(center[8], self.portal_textures["TESTBACK"].pixels[0])
+        self.assertEqual(center[9], self.portal_textures["TESTLOW"].pixels[0])
+        expected_color = [
+            channel
+            for index in indices
+            for channel in self.color_palette[index]
+        ]
+        expected_gray = [self.grayscale_palette[index] for index in indices]
+        generated = self.project / "generated" / "doom1_assets.slq"
+        original = generated.read_text(encoding="utf-8")
+        try:
+            generated.write_text(self.portal_source, encoding="utf-8")
+            color = self.run_silq(
+                "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
+                "src/doom.slq",
+            )
+            gray = self.run_silq(
+                "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+                "src/doom.slq",
+            )
+        finally:
+            generated.write_text(original, encoding="utf-8")
+        self.assertEqual(color, expected_color)
+        self.assertEqual(gray, expected_gray)
+        self.assertEqual(len(color), width * height * 3)
+        self.assertEqual(len(gray), width * height)
+        color_path = PREVIEW_DIRECTORY / "synthetic-portal-room-color.png"
+        gray_path = PREVIEW_DIRECTORY / "synthetic-portal-room-grayscale.png"
+        write_png(color_path, width, height, color, "color")
+        write_png(gray_path, width, height, gray, "grayscale")
+        self.assertTrue(color_path.is_file())
+        self.assertTrue(gray_path.is_file())
+
+    def test_portal_rendering_traverses_from_the_back_sector(self):
+        width, height = 8, 16
+        indices = expected_portal_indices(
+            width, height, 80, 0, 512, self.portal_textures, self.portal_flats
+        )
+        center = [indices[row * width + 4] for row in range(height)]
+        # Looking west from x=80 must use the opposite directed portal and reveal
+        # the front room's TESTWALL, rather than the TESTBACK wall behind the eye.
+        self.assertIn(self.portal_textures["TESTWALL"].pixels[0], center)
+        self.assertNotIn(self.portal_textures["TESTBACK"].pixels[0], center)
+        gray = self.run_with_assets(
+            self.portal_source,
+            "measure(renderFrame[8,16,false,false](80:int[32],0:int[32],512:uint[10]))",
+        )
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
 
     def test_writes_viewable_png_previews(self):
         modes = {

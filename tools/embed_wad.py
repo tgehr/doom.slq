@@ -307,26 +307,45 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     for xoff, yoff, upper, lower, middle, sector in sidedefs_raw:
         if sector >= len(sectors_raw):
             raise WadError(f"{marker}/SIDEDEFS references invalid sector {sector}")
-        sidedefs.append((xoff, yoff, name_bytes(middle), sector))
+        sidedefs.append((
+            xoff, yoff, name_bytes(upper), name_bytes(lower),
+            name_bytes(middle), sector,
+        ))
 
     wall_records = []
-    skipped_two_sided = 0
+    portal_records = []
+    two_sided_linedefs = 0
     for v1, v2, flags, special, tag, right, left in linedefs:
+        if v1 >= len(vertexes) or v2 >= len(vertexes):
+            raise WadError(f"{marker}/LINEDEFS contains an invalid vertex reference")
+        x1, y1 = vertexes[v1]
+        x2, y2 = vertexes[v2]
+        length = round(math.hypot(x2 - x1, y2 - y1))
         if left != 0xFFFF:
-            skipped_two_sided += 1
+            if right == 0xFFFF or right >= len(sidedefs) or left >= len(sidedefs):
+                raise WadError(f"{marker}/LINEDEFS contains an invalid portal sidedef reference")
+            two_sided_linedefs += 1
+            for front, back, from_right in ((right, left, 1), (left, right, 0)):
+                xoff, yoff, upper, lower, middle, front_sector = sidedefs[front]
+                back_sector = sidedefs[back][5]
+                portal_records.append((
+                    x1, y1, x2, y2, length, front_sector, back_sector,
+                    upper, lower, xoff, yoff, flags, from_right,
+                ))
             continue
         if right == 0xFFFF:
             continue
-        if v1 >= len(vertexes) or v2 >= len(vertexes) or right >= len(sidedefs):
-            raise WadError(f"{marker}/LINEDEFS contains an invalid vertex or sidedef reference")
-        x1, y1 = vertexes[v1]
-        x2, y2 = vertexes[v2]
-        xoff, yoff, middle, sector = sidedefs[right]
+        if right >= len(sidedefs):
+            raise WadError(f"{marker}/LINEDEFS contains an invalid sidedef reference")
+        xoff, yoff, upper, lower, middle, sector = sidedefs[right]
         wall_records.append((x1, y1, x2, y2, middle, sector, xoff, yoff, flags))
 
     if not wall_records:
         raise WadError(f"{marker} has no renderable one-sided linedefs")
-    textures = compile_textures(wad, {wall[4] for wall in wall_records})
+    required_textures = {wall[4] for wall in wall_records}
+    for portal in portal_records:
+        required_textures.update(name for name in portal[7:9] if name != "-")
+    textures = compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
     walls = [
         (
@@ -334,6 +353,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
             round(math.hypot(x2 - x1, y2 - y1)), xoff, yoff, flags,
         )
         for x1, y1, x2, y2, middle, sector, xoff, yoff, flags in wall_records
+    ]
+    portals = [
+        (
+            x1, y1, x2, y2, length, front_sector, back_sector,
+            texture_indices.get(upper, 0), texture_indices.get(lower, 0),
+            xoff, yoff, flags, from_right,
+        )
+        for x1, y1, x2, y2, length, front_sector, back_sector, upper, lower, xoff, yoff, flags, from_right in portal_records
     ]
 
     floor_names = [name_bytes(sector[2]) for sector in sectors_raw]
@@ -357,6 +384,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         header,
         scalar("assetWadSize", len(wad.data)),
         scalar("assetWallCount", len(walls)),
+        scalar("assetPortalCount", len(portals)),
         scalar("assetSectorCount", len(sectors_raw)),
         scalar("assetTextureCount", len(textures)),
         scalar("assetFlatCount", len(flats)),
@@ -376,6 +404,25 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         ("YOffset", 8, "int[32]"), ("Flags", 9, "uint[16]"),
     ):
         parts.append(silq_array(f"assetWall{name}", [wall[index] for wall in walls], silq_type))
+    for name, index, silq_type in (
+        ("X1", 0, "int[32]"), ("Y1", 1, "int[32]"),
+        ("X2", 2, "int[32]"), ("Y2", 3, "int[32]"),
+        ("Length", 4, "int[32]"),
+        ("UpperTexture", 7, "uint[16]"), ("LowerTexture", 8, "uint[16]"),
+        ("XOffset", 9, "int[32]"), ("YOffset", 10, "int[32]"),
+        ("Flags", 11, "uint[16]"), ("FromRight", 12, "uint[8]"),
+    ):
+        parts.append(silq_array(f"assetPortal{name}", [portal[index] for portal in portals], silq_type))
+    for name, values, silq_type in (
+        ("FrontFloorFlat", [floors[portal[5]] for portal in portals], "uint[16]"),
+        ("FrontCeilingFlat", [ceilings[portal[5]] for portal in portals], "uint[16]"),
+        ("FrontFloorHeight", [floor_heights[portal[5]] for portal in portals], "int[32]"),
+        ("FrontCeilingHeight", [ceiling_heights[portal[5]] for portal in portals], "int[32]"),
+        ("BackFloorHeight", [floor_heights[portal[6]] for portal in portals], "int[32]"),
+        ("BackCeilingHeight", [ceiling_heights[portal[6]] for portal in portals], "int[32]"),
+        ("FrontLight", [lights[portal[5]] for portal in portals], "uint[16]"),
+    ):
+        parts.append(silq_array(f"assetPortal{name}", values, silq_type))
     for name, values, silq_type in (
         ("FloorFlat", floors, "uint[16]"),
         ("CeilingFlat", ceilings, "uint[16]"),
@@ -422,7 +469,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 3,
+        "format": 4,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -431,7 +478,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "vertices": len(vertexes),
         "linedefs": len(linedefs),
         "one_sided_walls": len(walls),
-        "two_sided_linedefs_deferred": skipped_two_sided,
+        "two_sided_linedefs": two_sided_linedefs,
+        "directed_portals": len(portals),
         "sectors": len(sectors_raw),
         "things": len(things),
         "textures": len(textures),
@@ -448,7 +496,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, composed wall textures, and floor/ceiling flats; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower portals, wall textures, and floor/ceiling flats; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 
@@ -515,6 +563,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     print(
         f"embedded {args.map.upper()}: {metadata['one_sided_walls']} solid walls, "
+        f"{metadata['two_sided_linedefs']} two-sided linedefs, "
         f"{metadata['sectors']} sectors, {metadata['flats']} flats, SHA-256 {metadata['sha256']}"
     )
     if args.raw_output:

@@ -17,7 +17,7 @@ from tools.embed_wad import (
     main,
     pack_flat,
 )
-from tests.wad_fixtures import make_flats, make_wad
+from tests.wad_fixtures import make_flats, make_portal_wad, make_wad
 
 
 class EmbedWadTests(unittest.TestCase):
@@ -28,9 +28,12 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
         self.assertEqual(metadata["one_sided_walls"], 4)
+        self.assertEqual(metadata["two_sided_linedefs"], 0)
+        self.assertEqual(metadata["directed_portals"], 0)
         self.assertEqual(metadata["sectors"], 1)
         self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
+        self.assertIn("def assetPortalCount():!ℕ ⇒ 0;", source)
         self.assertIn("assetPalette0:=(", source)
         self.assertIn("assetGrayscale0:=(", source)
         self.assertIn("assetColormap:=(", source)
@@ -41,6 +44,39 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["flat_pixels"], 8192)
         self.assertEqual(metadata["flat_packed_words"], 1024)
         self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
+
+    def test_extracts_both_directions_of_two_sided_linedefs(self):
+        portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
+        source, metadata = emit_assets(portal_wad, "E1M1")
+        self.assertEqual(metadata["format"], 4)
+        self.assertEqual(metadata["one_sided_walls"], 8)
+        self.assertEqual(metadata["two_sided_linedefs"], 1)
+        self.assertEqual(metadata["directed_portals"], 2)
+        self.assertEqual(metadata["sectors"], 2)
+        self.assertEqual(
+            metadata["texture_names"],
+            ["TESTBACK", "TESTLOW", "TESTUP", "TESTWALL"],
+        )
+        self.assertIn("def assetWallCount():!ℕ ⇒ 8;", source)
+        self.assertIn("def assetPortalCount():!ℕ ⇒ 2;", source)
+
+        def values(name, silq_type):
+            match = re.search(
+                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
+                source,
+                re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+
+        self.assertEqual(values("assetPortalFromRight", "uint[8]"), [1, 0])
+        self.assertEqual(values("assetPortalFrontFloorHeight", "int[32]"), [0, 16])
+        self.assertEqual(values("assetPortalBackFloorHeight", "int[32]"), [16, 0])
+        self.assertEqual(values("assetPortalFrontCeilingHeight", "int[32]"), [128, 96])
+        self.assertEqual(values("assetPortalBackCeilingHeight", "int[32]"), [96, 128])
+        self.assertEqual(values("assetPortalUpperTexture", "uint[16]"), [2, 2])
+        self.assertEqual(values("assetPortalLowerTexture", "uint[16]"), [1, 1])
+        self.assertEqual(emit_assets(portal_wad, "E1M1"), (source, metadata))
 
     def test_composes_synthetic_patch_pixels(self):
         textures = compile_textures(self.wad, {"TESTWALL"})
@@ -140,11 +176,13 @@ class EmbedWadTests(unittest.TestCase):
             self.skipTest("set DOOM1_WAD to validate a real shareware WAD")
         data = Path(path).read_bytes()
         _, metadata = emit_assets(Wad(data, path), "E1M1")
-        self.assertGreater(metadata["one_sided_walls"], 0)
+        self.assertEqual(metadata["one_sided_walls"], 302)
+        self.assertEqual(metadata["two_sided_linedefs"], 173)
+        self.assertEqual(metadata["directed_portals"], 346)
         self.assertEqual(metadata["map"], "E1M1")
         self.assertEqual(metadata["colormaps"], 34)
-        self.assertGreater(metadata["textures"], 0)
-        self.assertGreater(metadata["texture_pixels"], 0)
+        self.assertEqual(metadata["textures"], 29)
+        self.assertEqual(metadata["texture_pixels"], 320256)
         self.assertEqual(metadata["flats"], 22)
         self.assertEqual(metadata["flat_pixels"], 22 * 4096)
         self.assertEqual(metadata["flat_packed_words"], 22 * 512)

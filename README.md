@@ -1,6 +1,6 @@
 # Silq Doom vertical slice
 
-This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision and rendering, original patch-composed wall textures, perspective-correct floor/ceiling flat sampling, sector-height projection, RGB frames with optional original color or single-channel grayscale, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
+This project is a **working, tested vertical slice** toward a Doom benchmark for a Silq-to-OpenQASM compiler. It is not a full Doom port. The current kernel implements deterministic player movement, one-sided-wall collision, original patch-composed wall textures, two-sided upper/lower portal textures with bounded near-to-far sector traversal, perspective-correct floor/ceiling flat sampling, sector-height projection, RGB frames with original color or single-channel grayscale, optional COLORMAP-based shading, a shot counter, and optional audio-event output.
 
 The implementation uses ideas and scope references from [Doom](https://github.com/id-Software/DOOM), [doomgeneric](https://github.com/ozkl/doomgeneric), and [Quandoom](https://github.com/lumorti/quandoom). It uses the current [Silq language](https://github.com/silq-lang/silq) rather than wrapping Doom's global C state.
 
@@ -44,6 +44,10 @@ The state fields are:
 The frame is a row-major `uint[8][]` whose length and interpretation are selected at compile time. With `colorEnabled=true`, it contains `3*width*height` bytes: three consecutive R/G/B bytes per pixel from the original PLAYPAL. With `colorEnabled=false`, it contains only `width*height` Rec. 601 integer-luminance bytes—**8 output bits per pixel rather than 24**, with no redundant color channels. Palette lookup and grayscale selection happen inside Silq. The generated `assetPalette0` global contains 768 RGB bytes, while `assetGrayscale0` contains 256 luminance bytes. A host can serialize the former as an RGB image and the latter directly as a grayscale image; it never chooses or recolors a palette. Palette selection does not change the quantum game state or texture sampling.
 
 For a horizontal plane, the renderer derives perpendicular distance from its eye-relative height, the screen-row displacement, and the projection-plane distance. It converts that to distance along the column's ray using the same angular correction as wall projection, computes world X/Y from the fixed-point ray direction, and wraps both coordinates through the original 64×64 flat. Plane shading uses the plane's own distance rather than the wall's distance. Flat storage is lossless: the generator packs each group of eight adjacent palette bytes into one little-endian `uint[64]`, and Silq selects the requested byte bit by bit. This reduces quantum-indexed table entries without discarding source pixels. This all occurs inside the pure Silq renderer; no host-side texture or plane reconstruction is involved.
+
+For maps containing two-sided linedefs, the generator emits one directed portal record for each sidedef. A single geometric pass intersects the original camera ray with solid walls and the directed portals, then insertion-sorts the nearest four boundaries. Each pixel resolves those boundaries near to far: a solid wall, front-sector plane, or upper/lower portal texture terminates traversal, while an open portal band continues into the next boundary. Portal planes are clipped at the near traversal distance, and the eye remains 41 units above the first visible sector's floor across the whole column. Upper-unpegged flag `8` and lower-unpegged flag `4` are applied to the corresponding portal textures. Maps with no portals retain the simpler solid-wall renderer through a generated classical compile-time branch.
+
+The four-boundary window is deliberately bounded; it is not Doom's complete BSP/visplane algorithm. In particular, two-sided masked middle textures are not yet drawn, and crossing a portal does not yet change movement or collision rules.
 
 `audioEvents` contains four `uint[8]` slots. Slot 0 can contain event `1` (pistol), slot 1 event `2` (wall bump), and slot 2 event `3` (use); zero means no event. Slot 3 is reserved. Audio is an event interface, not waveform synthesis. `collision` reports whether the requested movement segment intersected a supported wall.
 
@@ -133,7 +137,7 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 
 ### Typed assets used by the kernel
 
-The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, composes every wall texture used by the supported one-sided linedefs into palette-index images, and reads every 64×64 floor/ceiling flat referenced by the map's sectors. It emits the player-one start, wall geometry and sidedef offsets, texture pixels, losslessly eight-byte-packed flat pixels with metadata, sector attributes, the original 768-byte PLAYPAL palette-zero table, a 256-byte luminance table, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture references, patch-post bounds, 4,096-byte flat sizes, palette completeness, and the player start. Typed arrays are emitted as global classical constants for direct quantum indexing. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture and flat names, record counts, palette modes, and mode-dependent frame formats.
+The default generator parses E1M1's original THINGS, LINEDEFS, SIDEDEFS, VERTEXES, and SECTORS records. It also reads PNAMES and TEXTURE1/2, decodes vanilla patch posts, composes every wall or upper/lower portal texture used by the supported linedefs into palette-index images, and reads every 64×64 floor/ceiling flat referenced by the map's sectors. One-sided lines produce solid-wall records; each two-sided line produces two directed portal records with sidedef offsets, line flags, upper/lower texture indices, and front/back sector heights. It emits the player-one start, geometry, texture pixels, losslessly eight-byte-packed flat pixels with metadata, sector attributes, the original 768-byte PLAYPAL palette-zero table, a 256-byte luminance table, COLORMAP, and fixed-point sine/cosine tables. It validates WAD bounds, record sizes, map/texture/portal references, patch-post bounds, 4,096-byte flat sizes, palette completeness, and the player start. Typed arrays are emitted as global classical constants for direct quantum indexing. The adjacent JSON manifest records the source name, SHA-256, byte size, map name, texture and flat names, one-/two-sided linedef and directed-portal counts, palette modes, and mode-dependent frame formats.
 
 ### Optional exact raw-WAD embedding
 
@@ -151,7 +155,7 @@ Raw mode is an embedding/provenance option, not a Silq WAD parser. The current k
 make test SILQ=/path/to/silq
 ```
 
-The tests generate an 18,134-byte synthetic IWAD in a temporary directory, including a deliberately artificial 4×4 TESTWALL patch, two distinct 64×64 flats, and saturated synthetic PLAYPAL—not Doom artwork. They cover malformed-WAD rejection, deterministic generation, map-record extraction, exact patch-pixel and flat composition, lossless flat packing, color/luminance conversion, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, source-byte texture/flat sampling and wrapping, known-coordinate plane mapping, exact RGB/luminance frame contents, single-channel grayscale sizing, and collision at a synthetic wall.
+The tests generate an 18,134-byte synthetic IWAD in a temporary directory, including a deliberately artificial 4×4 TESTWALL patch, two distinct 64×64 flats, and saturated synthetic PLAYPAL—not Doom artwork. A second 18,696-byte artificial fixture contains two sectors, eight one-sided walls, and one two-sided linedef emitted as two directed portals. They cover malformed-WAD rejection, deterministic generation, map and bidirectional portal-record extraction, exact patch-pixel and flat composition, lossless flat packing, color/luminance conversion, exact raw-WAD reconstruction, manifest creation, deterministic replay, movement and shot counting, audio-invariant gameplay/frames, shading toggles, source-byte texture/flat sampling and wrapping, known-coordinate plane mapping, exact RGB/luminance frame contents, single-channel grayscale sizing, and collision at a synthetic wall. The portal tests independently calculate expected source bytes from the fixture geometry, require the farther wall to be visible between upper/lower portal textures, and render from both sides of the portal.
 
 The preview test renders two 32×20 viewpoints in each selected palette mode, enlarged to 384×240 RGB or single-channel grayscale PNGs with nearest-neighbor scaling. By default it writes both palettes:
 
@@ -170,9 +174,16 @@ It also writes 512×256 contact sheets with the floor flat on the left and ceili
 - `test-output/synthetic-flats-source-color.png`
 - `test-output/synthetic-flats-source-grayscale.png`
 
+The exact portal regression always renders both output modes and writes enlarged 96×192 images:
+
+- `test-output/synthetic-portal-room-color.png`
+- `test-output/synthetic-portal-room-grayscale.png`
+
+These use only the artificial two-room fixture and visibly include its upper/lower portal bands and the farther room through the opening.
+
 `make preview-real WAD=/path/to/doom1.wad` additionally writes `original-startan3-texture.png` and `original-startan3-room-color.png`. These use real Doom wall, floor, ceiling, and palette data, unlike the self-contained synthetic previews.
 
-Use `make verify PREVIEW_PALETTE=color` or `make verify PREVIEW_PALETTE=grayscale` to emit only one mode. Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Selecting both modes performs four separate Silq renders so that each PNG serializes the actual output of its own mode; the host does not derive grayscale from the color frame. Shaded previews are not part of the default suite because COLORMAP evaluation is substantially slower.
+Use `make verify PREVIEW_PALETTE=color` or `make verify PREVIEW_PALETTE=grayscale` to emit only one mode for the four original-room previews. Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Selecting both modes performs four separate Silq renders so that each PNG serializes the actual output of its own mode; the host does not derive grayscale from the color frame. The portal regression separately performs its two exact color/grayscale renders in both configurations. Shaded previews are not part of the default suite because COLORMAP evaluation is substantially slower.
 
 To enable the additional real-WAD validation:
 
@@ -188,21 +199,22 @@ Compile the generated `generated/doom1_assets.slq` together with `src/doom.slq`;
 
 A backend targeting this slice must handle fixed-width integer types, product types, lifted functions, loops, arrays whose promotable elements permit quantum indices, and measurement of output frames/events. Both palette selection and grayscale selection feed the `uint[8]` frame inside the generated circuit: color emits 24 bits per pixel and grayscale emits only 8. Only PNG serialization and actual sound playback remain outside it.
 
-The Silq interpreter is a correctness reference, not a real-time Doom runtime. Cost grows with wall count, pixel count, and tic count; fixed-width arithmetic, 64-bit intersection math, and division are particularly expensive. Start with 1×1 or 2×2 frames and short scripts. Larger interpreter configurations can take minutes.
+The Silq interpreter is a correctness reference, not a real-time Doom runtime. Cost grows with wall and directed-portal count, pixel count, and tic count; fixed-width arithmetic, 64-bit intersection math, sorting, and division are particularly expensive. Start with 1×1 or 2×2 frames and short scripts. Larger interpreter configurations can take minutes.
 
 ## Current fidelity and next milestones
 
-The slice includes features relevant to the goal of exceeding Quandoom's fidelity: original PLAYPAL RGB output or single-channel luminance selected inside Silq, nearest-wall occlusion instead of x-ray wall rendering, original wall-texture sampling with sidedef offsets and Doom's one-sided vertical pegging rule, perspective-correct original floor/ceiling flat sampling, sector-height projection with fisheye correction, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
+The slice includes features relevant to the goal of exceeding Quandoom's fidelity: original PLAYPAL RGB output or single-channel luminance selected inside Silq, nearest-wall occlusion instead of x-ray wall rendering, original wall-texture sampling with sidedef offsets and Doom's one-sided vertical pegging rule, two-sided upper/lower portal textures and open-band traversal, perspective-correct original floor/ceiling flat sampling, sector-height projection with fisheye correction, optional COLORMAP shading, and an audio-event interface. This is **not yet a demonstration of higher full-game fidelity**.
 
 Current limitations are explicit:
 
-- Only one-sided linedefs participate in rendering and collision. Two-sided lines are counted in the manifest but deferred.
+- Portal traversal keeps only the four nearest ordered wall/portal intersections per column. It does not implement Doom's BSP traversal, REJECT visibility, exact visplane rasterization/clipping, or unlimited sector recursion.
+- Two-sided upper and lower textures are supported, but masked two-sided middle textures and their transparent texels are not yet rendered.
 - No sprite, enemy, projectile, item, door, sector-action, menu, automap, or level-transition logic.
-- Only one-sided middle wall textures and the hit wall sector's floor/ceiling flats are sampled. Animated/switch texture state is absent, and F_SKY1 is currently drawn as an ordinary flat rather than Doom's sky texture.
-- Wall and plane projection use the hit wall sector's floor and ceiling with a fixed 41-unit eye height; full sector traversal, visplane clipping, view-height movement, and Doom's exact fixed-point rasterization remain deferred.
+- Animated/switch texture state is absent, and F_SKY1 is currently drawn as an ordinary flat rather than Doom's sky texture.
+- Projection uses a fixed eye height 41 units above the first visible sector's floor for each column. View-height movement, player stepping, Doom's complete fixed-point rounding behavior, and exact screen-space clipping remain deferred.
 - COLORMAP selection uses coarse distance thresholds and sector light, not Doom's complete lighting pipeline.
-- Collision is segment intersection without the full player-radius, sliding, and two-sided-line behavior.
+- Collision still considers only one-sided linedefs and uses segment intersection without the full player radius, sliding, two-sided-line opening checks, or floor/ceiling height handling.
 - Audio consists only of event IDs; there is no sound or music synthesis.
 - Fire repeats while held, and there is no weapon state machine.
 
-Recommended milestones are two-sided linedefs and sector traversal, player-radius collision and sliding, Thing/sprite rendering, animated/switch textures, weapon and interaction state, then the remaining game simulation. Each stage should preserve the explicit pure transition boundary and add deterministic replay comparisons.
+Recommended milestones are deeper portal visibility and masked middle textures, closer BSP/visplane parity, player-radius collision and sliding with portal height checks, Thing/sprite rendering, animated/switch textures, weapon and interaction state, then the remaining game simulation. Each stage should preserve the explicit pure transition boundary and add deterministic replay comparisons.
