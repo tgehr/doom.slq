@@ -31,6 +31,32 @@ def make_patch(base: int = 96) -> bytes:
     )
 
 
+def make_masked_patch(base: int = 160) -> bytes:
+    """A 64x64 patch with opaque/transparent 16-pixel checkerboard blocks."""
+    width = height = 64
+    columns = []
+    for x in range(width):
+        column = bytearray()
+        first_block = 0 if (x // 16) % 2 == 0 else 1
+        for block in (first_block, first_block + 2):
+            top = block * 16
+            pixels = bytes(base + (x + 3 * y) % 64 for y in range(top, top + 16))
+            column.extend(bytes((top, 16, 0)) + pixels + b"\0")
+        column.append(0xFF)
+        columns.append(bytes(column))
+    header_size = 8 + width * 4
+    offsets = []
+    position = header_size
+    for column in columns:
+        offsets.append(position)
+        position += len(column)
+    return (
+        struct.pack("<hhhh", width, height, 0, 0)
+        + struct.pack(f"<{width}I", *offsets)
+        + b"".join(columns)
+    )
+
+
 def make_flats() -> tuple[bytes, bytes]:
     """Distinct synthetic 64x64 floor and ceiling palette-index patterns."""
     floor = bytes(32 + (3 * x + 5 * y) % 32 for y in range(64) for x in range(64))
@@ -88,15 +114,20 @@ def make_wad() -> bytes:
     return build_wad(lumps)
 
 
-def make_portal_wad() -> bytes:
+def make_portal_wad(masked: bool = False, lower_unpegged: bool = False) -> bytes:
     """Two artificial rooms joined by a textured upper/lower portal step."""
-    patch_names = ("WALL0", "WALL1", "WALL2", "WALL3")
+    patch_names = ["WALL0", "WALL1", "WALL2", "WALL3"]
     patches = [make_patch(base) for base in (96, 112, 128, 144)]
-    texture_names = ("TESTWALL", "TESTUP", "TESTLOW", "TESTBACK")
+    texture_names = ["TESTWALL", "TESTUP", "TESTLOW", "TESTBACK"]
+    if masked:
+        patch_names.append("MID0")
+        patches.append(make_masked_patch())
+        texture_names.append("TESTMID")
     entries = []
     for patch_index, texture_name in enumerate(texture_names):
+        size = 64 if texture_name == "TESTMID" else 4
         entries.append(
-            struct.pack("<8sihhih", name(texture_name), 0, 4, 4, 0, 1)
+            struct.pack("<8sihhih", name(texture_name), 0, size, size, 0, 1)
             + struct.pack("<hhhhh", 0, 0, patch_index, 1, 0)
         )
     offsets = []
@@ -104,20 +135,22 @@ def make_portal_wad() -> bytes:
     for entry in entries:
         offsets.append(position)
         position += len(entry)
-    pnames = struct.pack("<i", 4) + b"".join(name(value) for value in patch_names)
-    texture1 = struct.pack("<i4I", 4, *offsets) + b"".join(entries)
+    pnames = struct.pack("<i", len(patch_names)) + b"".join(name(value) for value in patch_names)
+    texture1 = struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)
     floor, ceiling = make_flats()
+    portal_middle = name("TESTMID") if masked else name("-")
+    portal_flags = 4 if lower_unpegged else 0
     sidedefs = b"".join((
         struct.pack("<hh8s8s8sH", 0, 0, name("TESTWALL"), name("-"), name("TESTWALL"), 0),
-        struct.pack("<hh8s8s8sH", 0, 0, name("TESTUP"), name("TESTLOW"), name("-"), 0),
+        struct.pack("<hh8s8s8sH", 0, 0, name("TESTUP"), name("TESTLOW"), portal_middle, 0),
         struct.pack("<hh8s8s8sH", 0, 0, name("TESTBACK"), name("-"), name("TESTBACK"), 1),
-        struct.pack("<hh8s8s8sH", 0, 0, name("TESTUP"), name("TESTLOW"), name("-"), 1),
+        struct.pack("<hh8s8s8sH", 0, 0, name("TESTUP"), name("TESTLOW"), portal_middle, 1),
     ))
     vertices = ((-128, -128), (64, -128), (64, -64), (64, 64), (64, 128), (96, 128), (96, -128), (-128, 128))
     lines = (
         (0, 1, 1, 0, 0, 0, 0xFFFF),
         (1, 2, 1, 0, 0, 0, 0xFFFF),
-        (3, 2, 0, 0, 0, 1, 3),
+        (3, 2, portal_flags, 0, 0, 1, 3),
         (3, 4, 1, 0, 0, 0, 0xFFFF),
         (4, 7, 1, 0, 0, 0, 0xFFFF),
         (7, 0, 1, 0, 0, 0, 0xFFFF),
@@ -144,6 +177,11 @@ def make_portal_wad() -> bytes:
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
     ]
     return build_wad(lumps)
+
+
+def make_masked_portal_wad(lower_unpegged: bool = False) -> bytes:
+    """The same two-room map with an opaque/transparent TESTMID portal texture."""
+    return make_portal_wad(masked=True, lower_unpegged=lower_unpegged)
 
 
 def write_fixture(path: Path) -> Path:

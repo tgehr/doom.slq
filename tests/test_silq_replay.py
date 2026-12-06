@@ -20,7 +20,7 @@ from tools.embed_wad import (
     grayscale_palette,
     read_pnames,
 )
-from tests.wad_fixtures import make_portal_wad, make_wad
+from tests.wad_fixtures import make_masked_portal_wad, make_portal_wad, make_wad
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +126,9 @@ def portal_intersection(record, px, py, rx, ry, directed=False):
     )
 
 
-def expected_portal_indices(width, height, px, py, angle, textures, flats):
+def expected_portal_indices(
+    width, height, px, py, angle, textures, flats, masked=False, lower_unpegged=False
+):
     """Reproduce fixture source bytes with independent ray/portal arithmetic."""
     projection = max(1, silq_div(width, 2))
     center = silq_div(height, 2)
@@ -135,6 +137,15 @@ def expected_portal_indices(width, height, px, py, angle, textures, flats):
     def sample_texture(name, x, y):
         texture = textures[name]
         return texture.pixels[(y % texture.height) * texture.width + (x % texture.width)]
+
+    def sample_masked_texture(name, x, y):
+        texture = textures[name]
+        if not 0 <= y < texture.height:
+            return None
+        offset = y * texture.width + (x % texture.width)
+        if not texture.opaque[offset]:
+            return None
+        return texture.pixels[offset]
 
     def sample_flat(name, x, y):
         return flats[name][(y % 64) * 64 + (x % 64)]
@@ -218,6 +229,21 @@ def expected_portal_indices(width, height, px, py, angle, textures, flats):
                         texture_y = silq_div((row - back_bottom) * perpendicular, projection)
                         pixel = sample_texture("TESTLOW", texture_x, texture_y)
                         resolved = True
+                    elif masked:
+                        # TESTMID's opacity is checked independently of palette
+                        # index zero; exercise both Doom anchoring conventions.
+                        if lower_unpegged:
+                            middle_top = min(bottom, back_bottom)
+                            middle_top -= silq_div(
+                                textures["TESTMID"].height * projection, perpendicular
+                            )
+                        else:
+                            middle_top = max(top, back_top)
+                        texture_y = silq_div((row - middle_top) * perpendicular, projection)
+                        masked_pixel = sample_masked_texture("TESTMID", texture_x, texture_y)
+                        if masked_pixel is not None:
+                            pixel = masked_pixel
+                            resolved = True
                 else:
                     wall = PORTAL_TEST_WALLS[index]
                     sector = PORTAL_TEST_SECTORS[wall[5]]
@@ -293,6 +319,25 @@ class SilqReplayTests(unittest.TestCase):
         cls.portal_flats = {
             flat.name: flat.pixels
             for flat in compile_flats(portal_wad, {"FLOOR0_1", "CEIL1_1"})
+        }
+
+        masked_wad = Wad(make_masked_portal_wad(), "synthetic-masked-portal-test.wad")
+        masked_source, _ = emit_assets(masked_wad, "E1M1")
+        cls.masked_source = masked_source
+        masked_lower_wad = Wad(
+            make_masked_portal_wad(lower_unpegged=True),
+            "synthetic-masked-lower-portal-test.wad",
+        )
+        cls.masked_lower_source, _ = emit_assets(masked_lower_wad, "E1M1")
+        cls.masked_textures = {
+            texture.name: texture
+            for texture in compile_textures(
+                masked_wad, {"TESTWALL", "TESTUP", "TESTLOW", "TESTBACK", "TESTMID"}
+            )
+        }
+        cls.masked_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(masked_wad, {"FLOOR0_1", "CEIL1_1"})
         }
 
     @classmethod
@@ -502,6 +547,72 @@ class SilqReplayTests(unittest.TestCase):
         gray = self.run_with_assets(
             self.portal_source,
             "measure(renderFrame[8,16,false,false](80:int[32],0:int[32],512:uint[10]))",
+        )
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+
+    def test_masked_middle_textures_preserve_transparency_and_occlusion(self):
+        width, height = 8, 16
+        indices = expected_portal_indices(
+            width, height, 0, 0, 0, self.masked_textures, self.masked_flats, masked=True
+        )
+        center = [indices[row * width + 4] for row in range(height)]
+        middle = self.masked_textures["TESTMID"]
+        back = self.masked_textures["TESTBACK"]
+        # At these independently calculated texture coordinates, opaque TESTMID
+        # rows alternate with transparent holes revealing the farther TESTBACK.
+        self.assertEqual(middle.opaque[0], 1)
+        self.assertEqual(middle.opaque[16 * 64], 0)
+        self.assertEqual(middle.opaque[32 * 64], 1)
+        self.assertEqual(middle.opaque[48 * 64], 0)
+        self.assertEqual(center[5], middle.pixels[0])
+        self.assertEqual(center[6], back.pixels[0])
+        self.assertEqual(center[7], middle.pixels[32 * 64])
+        self.assertEqual(center[8], back.pixels[0])
+        expected_color = [
+            channel
+            for index in indices
+            for channel in self.color_palette[index]
+        ]
+        expected_gray = [self.grayscale_palette[index] for index in indices]
+        generated = self.project / "generated" / "doom1_assets.slq"
+        original = generated.read_text(encoding="utf-8")
+        try:
+            generated.write_text(self.masked_source, encoding="utf-8")
+            color = self.run_silq(
+                "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
+                "src/doom.slq",
+                timeout=180,
+            )
+            gray = self.run_silq(
+                "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+                "src/doom.slq",
+                timeout=180,
+            )
+        finally:
+            generated.write_text(original, encoding="utf-8")
+        self.assertEqual(color, expected_color)
+        self.assertEqual(gray, expected_gray)
+        color_path = PREVIEW_DIRECTORY / "synthetic-masked-portal-color.png"
+        gray_path = PREVIEW_DIRECTORY / "synthetic-masked-portal-grayscale.png"
+        write_png(color_path, width, height, color, "color")
+        write_png(gray_path, width, height, gray, "grayscale")
+        self.assertTrue(color_path.is_file())
+        self.assertTrue(gray_path.is_file())
+
+    def test_masked_middle_texture_works_from_back_sector_when_lower_unpegged(self):
+        width, height = 8, 16
+        indices = expected_portal_indices(
+            width, height, 80, 0, 512, self.masked_textures, self.masked_flats,
+            masked=True, lower_unpegged=True,
+        )
+        unmasked = expected_portal_indices(
+            width, height, 80, 0, 512, self.masked_textures, self.masked_flats
+        )
+        self.assertNotEqual(indices, unmasked)
+        gray = self.run_with_assets(
+            self.masked_lower_source,
+            "measure(renderFrame[8,16,false,false](80:int[32],0:int[32],512:uint[10]))",
+            timeout=180,
         )
         self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
 

@@ -33,6 +33,19 @@ def widenUint8(const x:uint[8])lifted:uint[16]{
 def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin[angle]; }
 def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos[angle]; }
 
+// Eight adjacent source bytes share one little-endian uint64 table entry.
+// This preserves every composed texel while reducing quantum-indexed entries.
+def samplePackedTexture(const texture:uint[16],const pixelIndex:int[64])lifted:uint[8]{
+	offset:=widenInt32(assetTexturePackedOffset[texture]);
+	packed:=assetTexturePacked[offset+(pixelIndex div 8)];
+	selector:=pixelIndex&7;
+	pixel:=0:uint[8];
+	for bit in 0..8{
+		pixel[bit]=packed[selector*8+bit];
+	}
+	return pixel;
+}
+
 // Textures are composed from original patch posts by the WAD compiler. X/Y are
 // unwrapped map/texture coordinates; Doom textures repeat in both directions.
 def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
@@ -42,8 +55,28 @@ def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:
 	ty:=y%height;
 	if tx<0{ tx+=width; }
 	if ty<0{ ty+=height; }
-	offset:=widenInt32(assetTextureOffset[texture]);
-	return assetTexturePixels[offset+ty*width+tx];
+	return samplePackedTexture(texture,ty*width+tx);
+}
+
+// Masked middle textures wrap horizontally but not vertically. Vanilla masked
+// posts are drawn once, and absent posts/out-of-range rows remain transparent.
+// Palette index zero is a valid color; the independent packed opacity bit controls it.
+def sampleMaskedTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
+	width:=widenInt32(assetTextureWidth[texture]);
+	height:=widenInt32(assetTextureHeight[texture]);
+	tx:=x%width;
+	if tx<0{ tx+=width; }
+	color:=0:uint[8];
+	opaque:=false:𝔹;
+	if 0<=y&&y<height{
+		pixelIndex:=y*width+tx;
+		color=samplePackedTexture(texture,pixelIndex);
+		packedOffset:=widenInt32(assetTextureOpaqueOffset[texture]);
+		packed:=assetTextureOpaquePacked[packedOffset+(pixelIndex div 64)];
+		selector:=pixelIndex&63;
+		opaque=packed[selector];
+	}
+	return (color,opaque);
 }
 
 // Doom flats are 64x64 palette-index images repeated over world coordinates.
@@ -284,6 +317,30 @@ def resolveSceneHit[shading:!𝔹](
 							color:=sampleTexture(texture,textureX,textureY);
 							result=shadeColor[shading](color,perpendicular,light);
 							done=true:𝔹;
+						}else{
+							// Masked middle textures occupy the open band. Opaque posts
+							// occlude farther hits; transparent posts continue traversal.
+							if assetPortalHasMiddle[index]≠0{
+								texture:=assetPortalMiddleTexture[index];
+								textureHeight=widenInt32(assetTextureHeight[texture]);
+								middleTop:=top;
+								if (assetPortalFlags[index]&4)≠0{
+									// Lower-unpegged: bottom at the higher of both floors.
+									middleTop=bottom;
+									if backBottom<middleTop{ middleTop=backBottom; }
+									middleTop-=(textureHeight*projection) div perpendicular;
+								}else{
+									// Default: top at the lower of both ceilings.
+									if backTop>middleTop{ middleTop=backTop; }
+								}
+								textureY=((row64-middleTop)*perpendicular) div projection;
+								textureY+=widenInt32(assetPortalYOffset[index]);
+								(maskedColor,opaque):=sampleMaskedTexture(texture,textureX,textureY);
+								if opaque{
+									result=shadeColor[shading](maskedColor,perpendicular,light);
+									done=true:𝔹;
+								}
+							}
 						}
 					}
 				}

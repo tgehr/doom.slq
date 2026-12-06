@@ -46,6 +46,7 @@ class Texture:
     width: int
     height: int
     pixels: bytes
+    opaque: bytes
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
     for name in sorted(required_names):
         width, height, patches = definitions[name]
         pixels = bytearray(width * height)
+        opaque = bytearray(width * height)
         for origin_x, origin_y, patch_index, _, _ in patches:
             if patch_index < 0 or patch_index >= len(pnames):
                 raise WadError(f"texture {name} references invalid patch {patch_index}")
@@ -216,8 +218,10 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
                     for row, value in enumerate(values):
                         x, y = origin_x + patch_x, origin_y + top + row
                         if 0 <= x < width and 0 <= y < height:
-                            pixels[y * width + x] = value
-        textures.append(Texture(name, width, height, bytes(pixels)))
+                            offset = y * width + x
+                            pixels[offset] = value
+                            opaque[offset] = 1
+        textures.append(Texture(name, width, height, bytes(pixels), bytes(opaque)))
     return textures
 
 
@@ -232,13 +236,28 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
     return flats
 
 
-def pack_flat(pixels: bytes) -> list[int]:
+def pack_texture_pixels(pixels: bytes) -> list[int]:
     """Pack eight adjacent palette bytes into each little-endian uint64 word."""
-    if len(pixels) != 64 * 64:
-        raise ValueError(f"flat has {len(pixels)} bytes, expected 4096")
     return [
         int.from_bytes(pixels[start : start + 8], "little")
         for start in range(0, len(pixels), 8)
+    ]
+
+
+def pack_flat(pixels: bytes) -> list[int]:
+    """Validate and pack one original 64x64 flat without losing source bytes."""
+    if len(pixels) != 64 * 64:
+        raise ValueError(f"flat has {len(pixels)} bytes, expected 4096")
+    return pack_texture_pixels(pixels)
+
+
+def pack_texture_opacity(opaque: bytes) -> list[int]:
+    """Pack 64 opacity bits per uint64, padding only the texture's last word."""
+    if any(value not in (0, 1) for value in opaque):
+        raise ValueError("texture opacity must contain only zero or one")
+    return [
+        sum(value << bit for bit, value in enumerate(opaque[start : start + 64]))
+        for start in range(0, len(opaque), 64)
     ]
 
 
@@ -330,7 +349,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
                 back_sector = sidedefs[back][5]
                 portal_records.append((
                     x1, y1, x2, y2, length, front_sector, back_sector,
-                    upper, lower, xoff, yoff, flags, from_right,
+                    upper, lower, middle, xoff, yoff, flags, from_right,
                 ))
             continue
         if right == 0xFFFF:
@@ -344,7 +363,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         raise WadError(f"{marker} has no renderable one-sided linedefs")
     required_textures = {wall[4] for wall in wall_records}
     for portal in portal_records:
-        required_textures.update(name for name in portal[7:9] if name != "-")
+        required_textures.update(name for name in portal[7:10] if name != "-")
     textures = compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
     walls = [
@@ -358,9 +377,10 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         (
             x1, y1, x2, y2, length, front_sector, back_sector,
             texture_indices.get(upper, 0), texture_indices.get(lower, 0),
+            texture_indices.get(middle, 0), int(middle != "-"),
             xoff, yoff, flags, from_right,
         )
-        for x1, y1, x2, y2, length, front_sector, back_sector, upper, lower, xoff, yoff, flags, from_right in portal_records
+        for x1, y1, x2, y2, length, front_sector, back_sector, upper, lower, middle, xoff, yoff, flags, from_right in portal_records
     ]
 
     floor_names = [name_bytes(sector[2]) for sector in sectors_raw]
@@ -409,8 +429,9 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         ("X2", 2, "int[32]"), ("Y2", 3, "int[32]"),
         ("Length", 4, "int[32]"),
         ("UpperTexture", 7, "uint[16]"), ("LowerTexture", 8, "uint[16]"),
-        ("XOffset", 9, "int[32]"), ("YOffset", 10, "int[32]"),
-        ("Flags", 11, "uint[16]"), ("FromRight", 12, "uint[8]"),
+        ("MiddleTexture", 9, "uint[16]"), ("HasMiddle", 10, "uint[8]"),
+        ("XOffset", 11, "int[32]"), ("YOffset", 12, "int[32]"),
+        ("Flags", 13, "uint[16]"), ("FromRight", 14, "uint[8]"),
     ):
         parts.append(silq_array(f"assetPortal{name}", [portal[index] for portal in portals], silq_type))
     for name, values, silq_type in (
@@ -452,16 +473,26 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         silq_array("assetFlatPackedOffset", flat_offsets, "int[32]"),
         silq_array("assetFlatPacked", flat_packed, "uint[64]"),
     ))
-    texture_offsets = []
+    texture_packed_offsets = []
+    texture_packed = []
     texture_pixels = []
+    texture_opaque_offsets = []
+    texture_opaque_packed = []
+    texture_opacity_bytes = 0
     for texture in textures:
-        texture_offsets.append(len(texture_pixels))
+        texture_packed_offsets.append(len(texture_packed))
+        texture_packed.extend(pack_texture_pixels(texture.pixels))
         texture_pixels.extend(texture.pixels)
+        texture_opaque_offsets.append(len(texture_opaque_packed))
+        texture_opaque_packed.extend(pack_texture_opacity(texture.opaque))
+        texture_opacity_bytes += len(texture.opaque)
     parts.extend((
         silq_array("assetTextureWidth", [texture.width for texture in textures], "int[32]"),
         silq_array("assetTextureHeight", [texture.height for texture in textures], "int[32]"),
-        silq_array("assetTextureOffset", texture_offsets, "int[32]"),
-        silq_array("assetTexturePixels", texture_pixels, "uint[8]"),
+        silq_array("assetTexturePackedOffset", texture_packed_offsets, "int[32]"),
+        silq_array("assetTexturePacked", texture_packed, "uint[64]"),
+        silq_array("assetTextureOpaqueOffset", texture_opaque_offsets, "int[32]"),
+        silq_array("assetTextureOpaquePacked", texture_opaque_packed, "uint[64]"),
         silq_array("assetPalette0", list(palette[:768]), "uint[8]"),
         silq_array("assetGrayscale0", list(grayscale_palette(palette[:768])), "uint[8]"),
         silq_array("assetColormap", list(colormap), "uint[8]"),
@@ -469,7 +500,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 4,
+        "format": 5,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -480,11 +511,17 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "one_sided_walls": len(walls),
         "two_sided_linedefs": two_sided_linedefs,
         "directed_portals": len(portals),
+        "masked_portals": sum(portal[10] for portal in portals),
         "sectors": len(sectors_raw),
         "things": len(things),
         "textures": len(textures),
         "texture_names": [texture.name for texture in textures],
         "texture_pixels": len(texture_pixels),
+        "texture_packed_words": len(texture_packed),
+        "texture_packing": "8 little-endian palette bytes per uint[64]",
+        "texture_opacity_bytes": texture_opacity_bytes,
+        "texture_opacity_packed_words": len(texture_opaque_packed),
+        "texture_opacity_packing": "64 little-endian opacity bits per uint[64]",
         "flats": len(flats),
         "flat_names": [flat.name for flat in flats],
         "flat_pixels": len(flat_pixels),
@@ -496,7 +533,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, one-sided walls, two-sided upper/lower portals, wall textures, and floor/ceiling flats; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, and floor/ceiling flats; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 

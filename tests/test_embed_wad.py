@@ -16,8 +16,9 @@ from tools.embed_wad import (
     grayscale_palette,
     main,
     pack_flat,
+    pack_texture_opacity,
 )
-from tests.wad_fixtures import make_flats, make_portal_wad, make_wad
+from tests.wad_fixtures import make_flats, make_masked_portal_wad, make_portal_wad, make_wad
 
 
 class EmbedWadTests(unittest.TestCase):
@@ -30,6 +31,7 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
+        self.assertEqual(metadata["masked_portals"], 0)
         self.assertEqual(metadata["sectors"], 1)
         self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
@@ -38,6 +40,8 @@ class EmbedWadTests(unittest.TestCase):
         self.assertIn("assetGrayscale0:=(", source)
         self.assertIn("assetColormap:=(", source)
         self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
+        self.assertIn("assetTexturePacked:=(", source)
+        self.assertIn("assetTextureOpaquePacked:=(", source)
         self.assertIn("def assetFlatCount():!ℕ ⇒ 2;", source)
         self.assertIn("assetFlatPacked:=(", source)
         self.assertEqual(metadata["flat_names"], ["CEIL1_1", "FLOOR0_1"])
@@ -48,10 +52,11 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 4)
+        self.assertEqual(metadata["format"], 5)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
+        self.assertEqual(metadata["masked_portals"], 0)
         self.assertEqual(metadata["sectors"], 2)
         self.assertEqual(
             metadata["texture_names"],
@@ -76,13 +81,54 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(values("assetPortalBackCeilingHeight", "int[32]"), [96, 128])
         self.assertEqual(values("assetPortalUpperTexture", "uint[16]"), [2, 2])
         self.assertEqual(values("assetPortalLowerTexture", "uint[16]"), [1, 1])
+        self.assertEqual(values("assetPortalHasMiddle", "uint[8]"), [0, 0])
         self.assertEqual(emit_assets(portal_wad, "E1M1"), (source, metadata))
+
+    def test_preserves_masked_middle_texture_opacity(self):
+        masked_wad = Wad(make_masked_portal_wad(), "masked-portal-fixture.wad")
+        source, metadata = emit_assets(masked_wad, "E1M1")
+        self.assertEqual(metadata["masked_portals"], 2)
+        self.assertEqual(
+            metadata["texture_names"],
+            ["TESTBACK", "TESTLOW", "TESTMID", "TESTUP", "TESTWALL"],
+        )
+        self.assertEqual(metadata["texture_pixels"], 4 * 16 + 64 * 64)
+        self.assertEqual(metadata["texture_packed_words"], 4 * 2 + 64 * 8)
+        self.assertEqual(metadata["texture_opacity_bytes"], metadata["texture_pixels"])
+        self.assertEqual(metadata["texture_opacity_packed_words"], 4 + 64)
+        self.assertIn("assetTextureOpaquePacked:=(", source)
+        match = re.search(r"assetPortalHasMiddle:=\(\[(.*?)\]:!uint\[8\]\[\]\);", source, re.S)
+        self.assertIsNotNone(match)
+        self.assertEqual(re.findall(r"\d+", match.group(1)), ["1", "1"])
+
+        texture = compile_textures(masked_wad, {"TESTMID"})[0]
+        expected_pixels = bytes(
+            160 + (x + 3 * y) % 64
+            for y in range(64)
+            for x in range(64)
+        )
+        expected_opaque = bytes(
+            int((x // 16 + y // 16) % 2 == 0)
+            for y in range(64)
+            for x in range(64)
+        )
+        # Opaque checker blocks contain every source byte; transparent holes are
+        # zero in the color table but distinguished by the independent mask.
+        for y in range(64):
+            for x in range(64):
+                if expected_opaque[y * 64 + x]:
+                    self.assertEqual(texture.pixels[y * 64 + x], expected_pixels[y * 64 + x])
+                else:
+                    self.assertEqual(texture.pixels[y * 64 + x], 0)
+        self.assertEqual(texture.opaque, expected_opaque)
+        self.assertEqual(emit_assets(masked_wad, "E1M1"), (source, metadata))
 
     def test_composes_synthetic_patch_pixels(self):
         textures = compile_textures(self.wad, {"TESTWALL"})
         self.assertEqual(len(textures), 1)
         self.assertEqual((textures[0].width, textures[0].height), (4, 4))
         self.assertEqual(textures[0].pixels, bytes(range(96, 112)))
+        self.assertEqual(textures[0].opaque, bytes([1]) * 16)
 
     def test_reads_synthetic_flat_pixels(self):
         floor, ceiling = make_flats()
@@ -100,6 +146,20 @@ class EmbedWadTests(unittest.TestCase):
             for byte in range(8)
         )
         self.assertEqual(unpacked, floor)
+
+    def test_packs_texture_opacity_losslessly(self):
+        opaque = bytes((index * 7) % 2 for index in range(130))
+        packed = pack_texture_opacity(opaque)
+        self.assertEqual(len(packed), 3)
+        unpacked = bytes(
+            (word >> bit) & 1
+            for word in packed
+            for bit in range(64)
+        )
+        self.assertEqual(unpacked[:len(opaque)], opaque)
+        self.assertEqual(unpacked[len(opaque):], bytes(64 - len(opaque) % 64))
+        with self.assertRaises(ValueError):
+            pack_texture_opacity(b"\x02")
 
     def test_rejects_partial_flat_data(self):
         class TruncatedFlatWad(Wad):
@@ -179,10 +239,14 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["one_sided_walls"], 302)
         self.assertEqual(metadata["two_sided_linedefs"], 173)
         self.assertEqual(metadata["directed_portals"], 346)
+        self.assertEqual(metadata["masked_portals"], 13)
         self.assertEqual(metadata["map"], "E1M1")
         self.assertEqual(metadata["colormaps"], 34)
-        self.assertEqual(metadata["textures"], 29)
-        self.assertEqual(metadata["texture_pixels"], 320256)
+        self.assertEqual(metadata["textures"], 32)
+        self.assertEqual(metadata["texture_pixels"], 344832)
+        self.assertEqual(metadata["texture_packed_words"], 43104)
+        self.assertEqual(metadata["texture_opacity_bytes"], 344832)
+        self.assertEqual(metadata["texture_opacity_packed_words"], 5388)
         self.assertEqual(metadata["flats"], 22)
         self.assertEqual(metadata["flat_pixels"], 22 * 4096)
         self.assertEqual(metadata["flat_packed_words"], 22 * 512)
