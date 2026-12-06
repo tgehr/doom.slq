@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import os
 import shutil
 import struct
@@ -13,6 +14,7 @@ from pathlib import Path
 from tools.embed_wad import (
     MAP_LUMPS,
     Wad,
+    compile_flats,
     compile_textures,
     emit_assets,
     grayscale_palette,
@@ -24,6 +26,11 @@ from tests.wad_fixtures import make_wad
 ROOT = Path(__file__).resolve().parents[1]
 PREVIEW_DIRECTORY = Path(os.environ.get("SILQ_DOOM_TEST_OUTPUT", ROOT / "test-output"))
 PREVIEW_PALETTE = os.environ.get("SILQ_DOOM_PREVIEW_PALETTE", "both")
+
+
+def silq_div(numerator: int, denominator: int) -> int:
+    """Match Silq's floor division for the renderer's positive divisors."""
+    return numerator // denominator
 
 
 def write_png(
@@ -90,6 +97,10 @@ class SilqReplayTests(unittest.TestCase):
         cls.color_palette = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
         cls.grayscale_palette = list(grayscale_palette(palette))
         cls.source_texture = compile_textures(wad, {"TESTWALL"})[0]
+        cls.source_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(wad, {"FLOOR0_1", "CEIL1_1"})
+        }
         cls.synthetic_source = source
 
     @classmethod
@@ -161,6 +172,31 @@ class SilqReplayTests(unittest.TestCase):
         )
         self.assertEqual(actual, list(expected))
 
+    def test_flat_sampling_matches_fixture_bytes_and_wraps(self):
+        coordinates = ((0, 0), (-1, -1), (64, 65), (127, -2))
+        samples = ",".join(
+            f"sampleFlat({index}:uint[16],{x}:int[64],{y}:int[64])"
+            for index, (x, y) in zip((0, 1, 0, 1), coordinates)
+        )
+        actual = self.run_silq(f"measure(({samples}))", "src/doom.slq")
+        names = ("CEIL1_1", "FLOOR0_1", "CEIL1_1", "FLOOR0_1")
+        expected = [
+            self.source_flats[name][(y % 64) * 64 + (x % 64)]
+            for name, (x, y) in zip(names, coordinates)
+        ]
+        self.assertEqual(actual, expected)
+
+    def test_plane_sampling_uses_world_coordinates(self):
+        actual = self.run_silq(
+            "measure((samplePlane(1:uint[16],0:int[32],0:int[32],"
+            "65536:int[32],0:int[32],65536:int[64],72:int[64]),"
+            "samplePlane(1:uint[16],0:int[32],1:int[32],"
+            "46341:int[32],-46341:int[32],46341:int[64],64:int[64])))",
+            "src/doom.slq",
+        )
+        floor = self.source_flats["FLOOR0_1"]
+        self.assertEqual(actual, [floor[8], floor[64]])
+
     def test_renderer_produces_rgb_or_single_channel_grayscale_in_silq(self):
         color = self.run_silq(
             "measure(renderFrame[4,4,false,true](0:int[32],0:int[32],0:uint[10]))",
@@ -171,8 +207,29 @@ class SilqReplayTests(unittest.TestCase):
             "src/doom.slq",
         )
         # One ceiling row, one wall row containing synthetic patch source
-        # indices, and two floor rows for the 128-unit-high fixture sector.
-        indices = [23, 23, 23, 23, 96, 98, 96, 97, 59, 59, 59, 59, 59, 59, 59, 59]
+        # indices, and two floor rows. Independently reproduce the plane mapping
+        # from the fixture's 128-unit sector and fixed 41-unit eye height.
+        wall_indices = [96, 98, 96, 97]
+        indices = []
+        for row in range(4):
+            for column in range(4):
+                if row == 1:
+                    indices.append(wall_indices[column])
+                    continue
+                ray_offset = (896 + column * 256 // 4) % 1024
+                theta = 2 * math.pi * ray_offset / 1024
+                rx = round(math.cos(theta) * 65536)
+                ry = round(math.sin(theta) * 65536)
+                correction = rx  # The player angle is zero in this fixture.
+                if row == 0:
+                    flat = self.source_flats["CEIL1_1"]
+                    plane_distance = silq_div(87 * 2, 2 - row)
+                else:
+                    flat = self.source_flats["FLOOR0_1"]
+                    plane_distance = silq_div(41 * 2, max(1, row - 2))
+                world_x = silq_div(rx * plane_distance, correction)
+                world_y = silq_div(ry * plane_distance, correction)
+                indices.append(flat[(world_y % 64) * 64 + (world_x % 64)])
         expected_color = [
             channel
             for index in indices
@@ -207,6 +264,23 @@ class SilqReplayTests(unittest.TestCase):
         write_png(gray_reference, texture.width, texture.height, source_gray, "grayscale", scale=48)
         self.assertTrue(color_reference.is_file())
         self.assertTrue(gray_reference.is_file())
+        flat_indices = []
+        for y in range(64):
+            for name in ("FLOOR0_1", "CEIL1_1"):
+                flat = self.source_flats[name]
+                flat_indices.extend(flat[y * 64 : (y + 1) * 64])
+        flat_color = [
+            channel
+            for index in flat_indices
+            for channel in self.color_palette[index]
+        ]
+        flat_gray = [self.grayscale_palette[index] for index in flat_indices]
+        flat_color_reference = PREVIEW_DIRECTORY / "synthetic-flats-source-color.png"
+        flat_gray_reference = PREVIEW_DIRECTORY / "synthetic-flats-source-grayscale.png"
+        write_png(flat_color_reference, 128, 64, flat_color, "color", scale=4)
+        write_png(flat_gray_reference, 128, 64, flat_gray, "grayscale", scale=4)
+        self.assertTrue(flat_color_reference.is_file())
+        self.assertTrue(flat_gray_reference.is_file())
         frames = {}
         # Separate simulator runs avoid holding multiple quantum frames alive.
         for mode in modes:
@@ -244,8 +318,14 @@ class SilqReplayTests(unittest.TestCase):
             data = fixture.bytes(lump)
             if lump.name == "SIDEDEFS":
                 data = data.replace(b"TESTWALL", b"STARTAN3")
+            elif lump.name == "SECTORS":
+                data = data.replace(b"FLOOR0_1", b"FLOOR1_1")
+                data = data.replace(b"CEIL1_1", b"CEIL3_5")
             lumps.append((lump.name, data))
-        asset_names = {"PLAYPAL", "COLORMAP", "PNAMES", "TEXTURE1", "TEXTURE2", *read_pnames(real_wad)}
+        asset_names = {
+            "PLAYPAL", "COLORMAP", "PNAMES", "TEXTURE1", "TEXTURE2",
+            "FLOOR1_1", "CEIL3_5", *read_pnames(real_wad),
+        }
         lumps.extend(
             (lump.name, real_wad.bytes(lump))
             for lump in real_wad.lumps
@@ -265,6 +345,7 @@ class SilqReplayTests(unittest.TestCase):
         combined = Wad(header + body + directory, "synthetic-room-with-real-assets.wad")
         real_source, metadata = emit_assets(combined, "E1M1")
         self.assertEqual(metadata["texture_names"], ["STARTAN3"])
+        self.assertEqual(metadata["flat_names"], ["CEIL3_5", "FLOOR1_1"])
 
         texture = compile_textures(real_wad, {"STARTAN3"})[0]
         palette = real_wad.bytes(real_wad.first("PLAYPAL"))[:768]

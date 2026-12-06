@@ -31,6 +31,13 @@ def make_patch() -> bytes:
     )
 
 
+def make_flats() -> tuple[bytes, bytes]:
+    """Distinct synthetic 64x64 floor and ceiling palette-index patterns."""
+    floor = bytes(32 + (3 * x + 5 * y) % 32 for y in range(64) for x in range(64))
+    ceiling = bytes(64 + (7 * x + 11 * y) % 32 for y in range(64) for x in range(64))
+    return floor, ceiling
+
+
 def make_palette() -> bytes:
     """Saturated synthetic palette with brightness increasing by index band."""
     palette = bytearray()
@@ -44,6 +51,7 @@ def make_palette() -> bytes:
 
 def make_wad() -> bytes:
     patch = make_patch()
+    floor, ceiling = make_flats()
     pnames = struct.pack("<i", 1) + name("WALL0")
     texture = (
         struct.pack("<8sihhih", name("TESTWALL"), 0, 4, 4, 0, 1)
@@ -58,6 +66,8 @@ def make_wad() -> bytes:
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", index, (index + 1) % 4, 1, 0, 0, 0, 0xFFFF) for index in range(4))),
         ("SECTORS", struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name("CEIL1_1"), 160, 0, 0)),
         ("WALL0", patch),
+        ("FLOOR0_1", floor),
+        ("CEIL1_1", ceiling),
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
         ("PLAYPAL", make_palette()),

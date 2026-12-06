@@ -42,6 +42,33 @@ def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:
 	return assetTexturePixels[offset+ty*width+tx];
 }
 
+// Doom flats are 64x64 palette-index images repeated over world coordinates.
+def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
+	// Two's-complement low bits are modulo 64, including negative coordinates.
+	tx:=x&63;
+	ty:=y&63;
+	// Eight adjacent source bytes share one little-endian 64-bit table entry.
+	// This preserves all pixels while reducing quantum-indexed table entries.
+	offset:=widenInt32(assetFlatPackedOffset[flat]);
+	packed:=assetFlatPacked[offset+ty*8+(tx div 8)];
+	selector:=tx&7;
+	pixel:=0:uint[8];
+	for bit in 0..8{
+		pixel[bit]=packed[selector*8+bit];
+	}
+	return pixel;
+}
+
+// Intersect a view ray with a horizontal plane. planeDistance is perpendicular
+// camera distance; dividing by the angular correction converts it to ray distance.
+def samplePlane(const flat:uint[16],const px:int[32],const py:int[32],const rx:int[32],const ry:int[32],const correction:int[64],const planeDistance:int[64])lifted:uint[8]{
+	worldX:=widenInt32(px);
+	worldY:=widenInt32(py);
+	worldX+=(widenInt32(rx)*planeDistance) div correction;
+	worldY+=(widenInt32(ry)*planeDistance) div correction;
+	return sampleFlat(flat,worldX,worldY);
+}
+
 // Segment/segment intersection for the current one-sided collision set.
 def segmentBlocked(const px:int[32],const py:int[32],const nx:int[32],const ny:int[32])lifted:𝔹{
 	blocked:=false:𝔹;
@@ -149,8 +176,8 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const p
 
 		texture:=assetWallTexture[wall];
 		textureHeight:=widenInt32(assetTextureHeight[texture]);
-		floorColor:=assetWallFloorColor[wall];
-		ceilingColor:=assetWallCeilingColor[wall];
+		floorFlat:=assetWallFloorFlat[wall];
+		ceilingFlat:=assetWallCeilingFlat[wall];
 		light:=assetWallLight[wall];
 		floorHeight:=widenInt32(assetWallFloorHeight[wall]);
 		ceilingHeight:=widenInt32(assetWallCeilingHeight[wall]);
@@ -163,10 +190,21 @@ def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const p
 			row64:=row as int[64];
 			if found{
 				if row64<top{
-					pixel=shadeColor[shading](ceilingColor,perpendicular,light);
+					planeHeight:=ceilingHeight-floorHeight;
+					planeHeight-=41:int[64];
+					if planeHeight<0{ planeHeight=-planeHeight; }
+					rowDistance:=center-row64;
+					if rowDistance<1{ rowDistance=1:int[64]; }
+					planeDistance:=(planeHeight*projection) div rowDistance;
+					ceilingColor:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
+					pixel=shadeColor[shading](ceilingColor,planeDistance,light);
 				}else{
 					if row64>=bottom{
-						pixel=shadeColor[shading](floorColor,perpendicular,light);
+						rowDistance:=row64-center;
+						if rowDistance<1{ rowDistance=1:int[64]; }
+						planeDistance:=(41*projection) div rowDistance;
+						floorColor:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
+						pixel=shadeColor[shading](floorColor,planeDistance,light);
 					}else{
 						// Default: peg the texture top to the ceiling. With Doom's
 						// lower-unpegged flag, anchor it at floor+texture height.

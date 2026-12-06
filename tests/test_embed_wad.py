@@ -9,13 +9,15 @@ from pathlib import Path
 from tools.embed_wad import (
     Wad,
     WadError,
+    compile_flats,
     compile_textures,
     emit_assets,
     emit_raw,
     grayscale_palette,
     main,
+    pack_flat,
 )
-from tests.wad_fixtures import make_wad
+from tests.wad_fixtures import make_flats, make_wad
 
 
 class EmbedWadTests(unittest.TestCase):
@@ -33,6 +35,11 @@ class EmbedWadTests(unittest.TestCase):
         self.assertIn("assetGrayscale0:=(", source)
         self.assertIn("assetColormap:=(", source)
         self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
+        self.assertIn("def assetFlatCount():!ℕ ⇒ 2;", source)
+        self.assertIn("assetFlatPacked:=(", source)
+        self.assertEqual(metadata["flat_names"], ["CEIL1_1", "FLOOR0_1"])
+        self.assertEqual(metadata["flat_pixels"], 8192)
+        self.assertEqual(metadata["flat_packed_words"], 1024)
         self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
 
     def test_composes_synthetic_patch_pixels(self):
@@ -40,6 +47,32 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(len(textures), 1)
         self.assertEqual((textures[0].width, textures[0].height), (4, 4))
         self.assertEqual(textures[0].pixels, bytes(range(96, 112)))
+
+    def test_reads_synthetic_flat_pixels(self):
+        floor, ceiling = make_flats()
+        flats = compile_flats(self.wad, {"FLOOR0_1", "CEIL1_1"})
+        self.assertEqual([flat.name for flat in flats], ["CEIL1_1", "FLOOR0_1"])
+        self.assertEqual([flat.pixels for flat in flats], [ceiling, floor])
+
+    def test_packs_flat_pixels_losslessly(self):
+        floor, _ = make_flats()
+        packed = pack_flat(floor)
+        self.assertEqual(len(packed), 512)
+        unpacked = bytes(
+            (word >> (8 * byte)) & 0xFF
+            for word in packed
+            for byte in range(8)
+        )
+        self.assertEqual(unpacked, floor)
+
+    def test_rejects_partial_flat_data(self):
+        class TruncatedFlatWad(Wad):
+            def bytes(self, lump):
+                data = super().bytes(lump)
+                return data[:-1] if lump.name == "FLOOR0_1" else data
+
+        with self.assertRaisesRegex(WadError, "flat FLOOR0_1.*expected 4096"):
+            compile_flats(TruncatedFlatWad(self.data, "short-flat.wad"), {"FLOOR0_1"})
 
     def test_color_palette_has_a_deterministic_grayscale_alternative(self):
         source, metadata = emit_assets(self.wad, "E1M1")
@@ -112,6 +145,9 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["colormaps"], 34)
         self.assertGreater(metadata["textures"], 0)
         self.assertGreater(metadata["texture_pixels"], 0)
+        self.assertEqual(metadata["flats"], 22)
+        self.assertEqual(metadata["flat_pixels"], 22 * 4096)
+        self.assertEqual(metadata["flat_packed_words"], 22 * 512)
 
 
 if __name__ == "__main__":
