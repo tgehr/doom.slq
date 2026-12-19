@@ -364,6 +364,15 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     required_textures = {wall[4] for wall in wall_records}
     for portal in portal_records:
         required_textures.update(name for name in portal[7:10] if name != "-")
+    sky_sectors = [
+        sector for sector in sectors_raw
+        if name_bytes(sector[2]) == "F_SKY1" or name_bytes(sector[3]) == "F_SKY1"
+    ]
+    sky_texture_name = None
+    if sky_sectors:
+        episode = int(marker[1]) if MAP_MARKER.fullmatch(marker) else 1
+        sky_texture_name = f"SKY{episode}"
+        required_textures.add(sky_texture_name)
     textures = compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
     walls = [
@@ -415,6 +424,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         scalar("assetAngleBits", ANGLE_BITS),
         scalar("assetAngleCount", ANGLE_COUNT),
         scalar("assetFixedOne", FIXED_ONE),
+        scalar("assetHasSky", int(bool(sky_sectors))),
+        scalar("assetSkyTexture", texture_indices.get(sky_texture_name, 0), "!uint[16]"),
     ]
     for name, index, silq_type in (
         ("X1", 0, "int[32]"), ("Y1", 1, "int[32]"),
@@ -472,6 +483,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     parts.extend((
         silq_array("assetFlatPackedOffset", flat_offsets, "int[32]"),
         silq_array("assetFlatPacked", flat_packed, "uint[64]"),
+        silq_array("assetFlatIsSky", [int(flat.name == "F_SKY1") for flat in flats], "uint[8]"),
     ))
     texture_packed_offsets = []
     texture_packed = []
@@ -500,7 +512,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 5,
+        "format": 6,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -527,13 +539,21 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "flat_pixels": len(flat_pixels),
         "flat_packed_words": len(flat_packed),
         "flat_packing": "8 little-endian palette bytes per uint[64]",
+        "sky_sectors": len(sky_sectors),
+        "sky_texture": sky_texture_name,
+        "sky_texture_pixels": (
+            textures[texture_indices[sky_texture_name]].width
+            * textures[texture_indices[sky_texture_name]].height
+            if sky_texture_name is not None else 0
+        ),
+        "sky_mapping": "1024 angular columns per revolution; texture midpoint 100; fullbright",
         "palette_bytes": 768,
         "palette_modes": ["color", "grayscale"],
         "pixel_format": "color: uint[8][] RGB triples; grayscale: uint[8][] luminance",
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, and floor/ceiling flats; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, floor/ceiling flats, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 

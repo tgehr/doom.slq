@@ -57,6 +57,26 @@ def make_masked_patch(base: int = 160) -> bytes:
     )
 
 
+def make_sky_patch(base: int = 80) -> bytes:
+    """A fully opaque 256x128 patch with Doom's standard sky dimensions."""
+    width, height = 256, 128
+    columns = []
+    for x in range(width):
+        pixels = bytes(base + (x + 3 * y) % 128 for y in range(height))
+        columns.append(bytes((0, height, 0)) + pixels + bytes((0, 0xFF)))
+    header_size = 8 + width * 4
+    offsets = []
+    position = header_size
+    for column in columns:
+        offsets.append(position)
+        position += len(column)
+    return (
+        struct.pack("<hhhh", width, height, 0, 0)
+        + struct.pack(f"<{width}I", *offsets)
+        + b"".join(columns)
+    )
+
+
 def make_flats() -> tuple[bytes, bytes]:
     """Distinct synthetic 64x64 floor and ceiling palette-index patterns."""
     floor = bytes(32 + (3 * x + 5 * y) % 32 for y in range(64) for x in range(64))
@@ -87,34 +107,60 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
     return header + body + directory
 
 
-def make_wad() -> bytes:
-    patch = make_patch()
+def make_wad(sky: bool = False) -> bytes:
+    patch_names = ["WALL0"]
+    patches = [make_patch()]
+    texture_names = ["TESTWALL"]
+    if sky:
+        patch_names.append("SKY0")
+        patches.append(make_sky_patch())
+        texture_names.append("SKY1")
+    entries = []
+    for patch_index, texture_name in enumerate(texture_names):
+        width = 256 if texture_name == "SKY1" else 4
+        height = 128 if texture_name == "SKY1" else 4
+        entries.append(
+            struct.pack("<8sihhih", name(texture_name), 0, width, height, 0, 1)
+            + struct.pack("<hhhhh", 0, 0, patch_index, 1, 0)
+        )
+    offsets = []
+    position = 4 + 4 * len(entries)
+    for entry in entries:
+        offsets.append(position)
+        position += len(entry)
+    pnames = struct.pack("<i", len(patch_names)) + b"".join(name(value) for value in patch_names)
+    texture1 = struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)
     floor, ceiling = make_flats()
-    pnames = struct.pack("<i", 1) + name("WALL0")
-    texture = (
-        struct.pack("<8sihhih", name("TESTWALL"), 0, 4, 4, 0, 1)
-        + struct.pack("<hhhhh", 0, 0, 0, 1, 0)
-    )
-    texture1 = struct.pack("<ii", 1, 8) + texture
+    ceiling_name = "F_SKY1" if sky else "CEIL1_1"
     lumps: list[tuple[str, bytes]] = [
         ("E1M1", b""),
         ("THINGS", struct.pack("<hhHHH", 0, 0, 0, 1, 7)),
         ("VERTEXES", b"".join(struct.pack("<hh", *point) for point in ((-128, -128), (128, -128), (128, 128), (-128, 128)))),
         ("SIDEDEFS", struct.pack("<hh8s8s8sH", 0, 0, name("TESTWALL"), name("-"), name("TESTWALL"), 0)),
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", index, (index + 1) % 4, 1, 0, 0, 0, 0xFFFF) for index in range(4))),
-        ("SECTORS", struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name("CEIL1_1"), 160, 0, 0)),
-        ("WALL0", patch),
+        ("SECTORS", struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name(ceiling_name), 160, 0, 0)),
+        *zip(patch_names, patches),
         ("FLOOR0_1", floor),
         ("CEIL1_1", ceiling),
+    ]
+    if sky:
+        # Doom still requires a 64x64 marker flat; the renderer uses SKY1 instead.
+        lumps.append(("F_SKY1", ceiling))
+    lumps.extend((
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
         ("PLAYPAL", make_palette()),
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
-    ]
+    ))
     return build_wad(lumps)
 
 
-def make_portal_wad(masked: bool = False, lower_unpegged: bool = False) -> bytes:
+def make_sky_wad() -> bytes:
+    """The artificial one-room fixture with an F_SKY1 ceiling and SKY1 texture."""
+    return make_wad(sky=True)
+
+
+def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: bool = False) -> bytes:
     """Two artificial rooms joined by a textured upper/lower portal step."""
     patch_names = ["WALL0", "WALL1", "WALL2", "WALL3"]
     patches = [make_patch(base) for base in (96, 112, 128, 144)]
@@ -123,11 +169,16 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False) -> bytes
         patch_names.append("MID0")
         patches.append(make_masked_patch())
         texture_names.append("TESTMID")
+    if sky:
+        patch_names.append("SKY0")
+        patches.append(make_sky_patch())
+        texture_names.append("SKY1")
     entries = []
     for patch_index, texture_name in enumerate(texture_names):
-        size = 64 if texture_name == "TESTMID" else 4
+        width = 256 if texture_name == "SKY1" else 64 if texture_name == "TESTMID" else 4
+        height = 128 if texture_name == "SKY1" else width
         entries.append(
-            struct.pack("<8sihhih", name(texture_name), 0, size, size, 0, 1)
+            struct.pack("<8sihhih", name(texture_name), 0, width, height, 0, 1)
             + struct.pack("<hhhhh", 0, 0, patch_index, 1, 0)
         )
     offsets = []
@@ -165,12 +216,13 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False) -> bytes
         ("SIDEDEFS", sidedefs),
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", *line) for line in lines)),
         ("SECTORS", b"".join((
-            struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name("CEIL1_1"), 160, 0, 0),
+            struct.pack("<hh8s8sHHH", 0, 128, name("FLOOR0_1"), name("F_SKY1" if sky else "CEIL1_1"), 160, 0, 0),
             struct.pack("<hh8s8sHHH", 16, 96, name("FLOOR0_1"), name("CEIL1_1"), 200, 0, 0),
         ))),
         *zip(patch_names, patches),
         ("FLOOR0_1", floor),
         ("CEIL1_1", ceiling),
+        *([("F_SKY1", ceiling)] if sky else []),
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
         ("PLAYPAL", make_palette()),
@@ -182,6 +234,11 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False) -> bytes
 def make_masked_portal_wad(lower_unpegged: bool = False) -> bytes:
     """The same two-room map with an opaque/transparent TESTMID portal texture."""
     return make_portal_wad(masked=True, lower_unpegged=lower_unpegged)
+
+
+def make_sky_portal_wad() -> bytes:
+    """Two artificial rooms with an F_SKY1 ceiling in the front sector."""
+    return make_portal_wad(sky=True)
 
 
 def write_fixture(path: Path) -> Path:

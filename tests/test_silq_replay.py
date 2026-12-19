@@ -20,7 +20,9 @@ from tools.embed_wad import (
     grayscale_palette,
     read_pnames,
 )
-from tests.wad_fixtures import make_masked_portal_wad, make_portal_wad, make_wad
+from tests.wad_fixtures import (
+    make_masked_portal_wad, make_portal_wad, make_sky_portal_wad, make_sky_wad, make_wad,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,11 +129,15 @@ def portal_intersection(record, px, py, rx, ry, directed=False):
 
 
 def expected_portal_indices(
-    width, height, px, py, angle, textures, flats, masked=False, lower_unpegged=False
+    width, height, px, py, angle, textures, flats, masked=False, lower_unpegged=False,
+    sky=None,
 ):
     """Reproduce fixture source bytes with independent ray/portal arithmetic."""
     projection = max(1, silq_div(width, 2))
     center = silq_div(height, 2)
+    sectors = list(PORTAL_TEST_SECTORS)
+    if sky is not None:
+        sectors[0] = (0, 128, "FLOOR0_1", "F_SKY1")
     columns = []
 
     def sample_texture(name, x, y):
@@ -151,6 +157,14 @@ def expected_portal_indices(
         return flats[name][(y % 64) * 64 + (x % 64)]
 
     def sample_plane(name, rx, ry, correction, distance):
+        if name == "F_SKY1":
+            assert sky is not None
+            scale = silq_div(320 * 65536, width)
+            fraction = 100 * 65536 + (row - center) * scale
+            texture_y = silq_div(fraction, 65536)
+            return sky.pixels[
+                (texture_y % sky.height) * sky.width + ray_angle % sky.width
+            ]
         world_x = px + silq_div(rx * distance, correction)
         world_y = py + silq_div(ry * distance, correction)
         return sample_flat(name, world_x, world_y)
@@ -179,7 +193,7 @@ def expected_portal_indices(
             PORTAL_TEST_PORTALS[first_index][5]
             if first_portal else PORTAL_TEST_WALLS[first_index][5]
         )
-        eye_height = PORTAL_TEST_SECTORS[first_sector][0] + 41
+        eye_height = sectors[first_sector][0] + 41
         column_indices = []
 
         for row in range(height):
@@ -193,8 +207,8 @@ def expected_portal_indices(
                 next_start = perpendicular
                 if is_portal:
                     portal = PORTAL_TEST_PORTALS[index]
-                    front = PORTAL_TEST_SECTORS[portal[5]]
-                    back = PORTAL_TEST_SECTORS[portal[6]]
+                    front = sectors[portal[5]]
+                    back = sectors[portal[6]]
                     ceiling_height = front[1] - eye_height
                     floor_distance = eye_height - front[0]
                     back_ceiling = back[1] - eye_height
@@ -246,7 +260,7 @@ def expected_portal_indices(
                             resolved = True
                 else:
                     wall = PORTAL_TEST_WALLS[index]
-                    sector = PORTAL_TEST_SECTORS[wall[5]]
+                    sector = sectors[wall[5]]
                     ceiling_height = sector[1] - eye_height
                     floor_distance = eye_height - sector[0]
                     top = center - silq_div(ceiling_height * projection, perpendicular)
@@ -278,6 +292,60 @@ def expected_portal_indices(
     return [columns[column][row] for row in range(height) for column in range(width)]
 
 
+def expected_sky_room_frame(width, height, angle, wall, sky, floor):
+    """Independent solid-room oracle with Doom's angular/fullbright sky mapping."""
+    projection = max(1, silq_div(width, 2))
+    center = silq_div(height, 2)
+    walls = (
+        (-128, -128, 128, -128),
+        (128, -128, 128, 128),
+        (128, 128, -128, 128),
+        (-128, 128, -128, -128),
+    )
+    indices = []
+    sky_mask = []
+    for column in range(width):
+        ray_offset = (896 + silq_div(column * 256, width)) % 1024
+        ray_angle = (angle + ray_offset) % 1024
+        rx = round(math.cos(2 * math.pi * ray_angle / 1024) * 65536)
+        ry = round(math.sin(2 * math.pi * ray_angle / 1024) * 65536)
+        correction = round(math.cos(2 * math.pi * ray_offset / 1024) * 65536)
+        hits = []
+        for segment in walls:
+            intersection = portal_intersection(segment, 0, 0, rx, ry)
+            if intersection is not None:
+                hits.append(intersection)
+        distance, texture_x = min(hits, key=lambda hit: hit[0])
+        perpendicular = max(1, silq_div(distance * correction, 65536))
+        top = center - silq_div(87 * projection, perpendicular)
+        bottom = center + silq_div(41 * projection, perpendicular)
+        for row in range(height):
+            is_sky = row < top
+            if is_sky:
+                scale = silq_div(320 * 65536, width)
+                fraction = 100 * 65536 + (row - center) * scale
+                texture_y = silq_div(fraction, 65536)
+                pixel = sky.pixels[
+                    (texture_y % sky.height) * sky.width + ray_angle % sky.width
+                ]
+            elif row >= bottom:
+                plane_distance = silq_div(41 * projection, max(1, row - center))
+                world_x = silq_div(rx * plane_distance, correction)
+                world_y = silq_div(ry * plane_distance, correction)
+                pixel = floor[(world_y % 64) * 64 + (world_x % 64)]
+            else:
+                texture_y = silq_div((row - top) * perpendicular, projection)
+                pixel = wall.pixels[
+                    (texture_y % wall.height) * wall.width + texture_x % wall.width
+                ]
+            indices.append(pixel)
+            sky_mask.append(is_sky)
+    return (
+        [indices[column * height + row] for row in range(height) for column in range(width)],
+        [sky_mask[column * height + row] for row in range(height) for column in range(width)],
+    )
+
+
 class SilqReplayTests(unittest.TestCase):
     """Regression tests use synthetic assets; real-WAD previews are opt-in."""
 
@@ -306,6 +374,25 @@ class SilqReplayTests(unittest.TestCase):
             for flat in compile_flats(wad, {"FLOOR0_1", "CEIL1_1"})
         }
         cls.synthetic_source = source
+
+        sky_wad = Wad(make_sky_wad(), "synthetic-sky-test.wad")
+        cls.sky_source, _ = emit_assets(sky_wad, "E1M1")
+        cls.sky_texture = compile_textures(sky_wad, {"SKY1"})[0]
+
+        sky_portal_wad = Wad(make_sky_portal_wad(), "synthetic-sky-portal-test.wad")
+        cls.sky_portal_source, _ = emit_assets(sky_portal_wad, "E1M1")
+        cls.sky_portal_textures = {
+            texture.name: texture
+            for texture in compile_textures(
+                sky_portal_wad, {"TESTWALL", "TESTUP", "TESTLOW", "TESTBACK", "SKY1"}
+            )
+        }
+        cls.sky_portal_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(
+                sky_portal_wad, {"FLOOR0_1", "CEIL1_1", "F_SKY1"}
+            )
+        }
 
         portal_wad = Wad(make_portal_wad(), "synthetic-portal-test.wad")
         portal_source, _ = emit_assets(portal_wad, "E1M1")
@@ -404,6 +491,75 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(shaded[0], plain[0])
         self.assertEqual(shaded[2], plain[2])
         self.assertEqual(shaded[3], plain[3])
+
+    def test_sky_rendering_uses_original_texture_and_stays_fullbright(self):
+        width, height = 8, 16
+        indices, sky_mask = expected_sky_room_frame(
+            width, height, 0, self.source_texture, self.sky_texture,
+            self.source_flats["FLOOR0_1"],
+        )
+        self.assertTrue(any(sky_mask))
+        self.assertTrue(any(not value for value in sky_mask))
+        expected_color = [
+            channel
+            for index in indices
+            for channel in self.color_palette[index]
+        ]
+        expected_gray = [self.grayscale_palette[index] for index in indices]
+        color = self.run_with_assets(
+            self.sky_source,
+            "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
+            timeout=180,
+        )
+        gray = self.run_with_assets(
+            self.sky_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+            timeout=180,
+        )
+        shaded = self.run_with_assets(
+            self.sky_source,
+            "measure(renderFrame[8,16,true,false](0:int[32],0:int[32],0:uint[10]))",
+            timeout=180,
+        )
+        self.assertEqual(color, expected_color)
+        self.assertEqual(gray, expected_gray)
+        self.assertEqual(len(color), width * height * 3)
+        self.assertEqual(len(gray), width * height)
+        self.assertNotEqual(shaded, gray)
+        for index, is_sky in enumerate(sky_mask):
+            if is_sky:
+                self.assertEqual(shaded[index], gray[index])
+        self.assertTrue(any(
+            shaded[index] != gray[index]
+            for index, is_sky in enumerate(sky_mask)
+            if not is_sky
+        ))
+        color_path = PREVIEW_DIRECTORY / "synthetic-sky-room-color.png"
+        gray_path = PREVIEW_DIRECTORY / "synthetic-sky-room-grayscale.png"
+        write_png(color_path, width, height, color, "color")
+        write_png(gray_path, width, height, gray, "grayscale")
+        self.assertTrue(color_path.is_file())
+        self.assertTrue(gray_path.is_file())
+
+    def test_sky_rendering_through_portal(self):
+        width, height = 8, 16
+        indices = expected_portal_indices(
+            width, height, 0, 0, 0,
+            self.sky_portal_textures, self.sky_portal_flats, sky=self.sky_texture,
+        )
+        # The first pixel is above the near portal in the front F_SKY1 sector.
+        scale = silq_div(320 * 65536, width)
+        texture_y = silq_div(100 * 65536 - silq_div(height, 2) * scale, 65536)
+        self.assertEqual(
+            indices[0],
+            self.sky_texture.pixels[(texture_y % 128) * 256 + 896 % 256],
+        )
+        gray = self.run_with_assets(
+            self.sky_portal_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+            timeout=360,
+        )
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
 
     def test_texture_sampling_matches_fixture_bytes_and_wraps(self):
         coordinates = ((0, 0), (-1, -1), (4, 5), (7, 6))
@@ -663,6 +819,7 @@ class SilqReplayTests(unittest.TestCase):
                     f"measure(renderFrame[32,20,false,{color_enabled}]"
                     f"(0:int[32],0:int[32],{angle}:uint[10]))",
                     "src/doom.slq",
+                    timeout=240,
                 )
                 self.assertEqual(len(frame), 32 * 20 * (3 if mode == "color" else 1))
                 if mode == "grayscale":

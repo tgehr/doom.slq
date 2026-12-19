@@ -30,6 +30,10 @@ def widenUint8(const x:uint[8])lifted:uint[16]{
 	return ((x as 𝔹^8)~vector(8,0:𝔹)) as uint[16];
 }
 
+def widenUint10(const x:uint[10])lifted:int[64]{
+	return ((x as 𝔹^10)~vector(54,0:𝔹)) as int[64];
+}
+
 def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin[angle]; }
 def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos[angle]; }
 
@@ -104,6 +108,32 @@ def samplePlane(const flat:uint[16],const px:int[32],const py:int[32],const rx:i
 	worldX+=(widenInt32(rx)*planeDistance) div correction;
 	worldY+=(widenInt32(ry)*planeDistance) div correction;
 	return sampleFlat(flat,worldX,worldY);
+}
+
+// Doom maps 1024 angular units to one sky revolution. Its reference 320-wide
+// viewport uses one source row per screen row around texture midpoint 100.
+// Other widths retain the original pspriteiscale fixed-point scaling rule.
+def sampleSky(const rayAngle:uint[10],const row:int[64],const center:int[64],const viewWidth:int[64])lifted:uint[8]{
+	scale:=(320*65536) div viewWidth;
+	fraction:=100*65536+(row-center)*scale;
+	textureY:=fraction div 65536;
+	return sampleTexture(assetSkyTexture(),widenUint10(rayAngle),textureY);
+}
+
+// F_SKY1 is a marker, not ordinary world-mapped flat artwork. The boolean lets
+// the caller keep sky pixels fullbright while applying COLORMAP to normal planes.
+def samplePlaneOrSky(
+	const flat:uint[16],const px:int[32],const py:int[32],
+	const rx:int[32],const ry:int[32],const correction:int[64],
+	const planeDistance:int[64],const rayAngle:uint[10],const row:int[64],
+	const center:int[64],const viewWidth:int[64]
+)lifted:uint[8]×𝔹{
+	if assetHasSky()≠0{
+		if assetFlatIsSky[flat]≠0{
+			return (sampleSky(rayAngle,row,center,viewWidth),true:𝔹);
+		}
+	}
+	return (samplePlane(flat,px,py,rx,ry,correction,planeDistance),false:𝔹);
 }
 
 // Segment/segment intersection for the current one-sided collision set.
@@ -235,15 +265,20 @@ def shadeColor[shading:!𝔹](const color:uint[8],const distance:int[64],const l
 	return assetColormap[index];
 }
 
+def shadePlane[shading:!𝔹](const color:uint[8],const sky:𝔹,const distance:int[64],const light:uint[16])lifted:uint[8]{
+	if sky{ return color; }
+	return shadeColor[shading](color,distance,light);
+}
+
 // Resolve one ordered boundary for a pixel. Unresolved pixels continue through
 // the portal opening to the next sector. Plane samples are clipped at the near
 // portal distance, and the same eye height is used across all crossed sectors.
 def resolveSceneHit[shading:!𝔹](
 	pixel:uint[8],resolved:𝔹,hit:SceneHit,
 	const startDistance:int[64],const px:int[32],const py:int[32],
-	const rx:int[32],const ry:int[32],const correction:int[64],
+	const rx:int[32],const ry:int[32],const rayAngle:uint[10],const correction:int[64],
 	const projection:int[64],const center:int[64],const row64:int[64],
-	const eyeHeight:int[64]
+	const viewWidth:int[64],const eyeHeight:int[64]
 )lifted:uint[8]×𝔹×int[64]{
 	result:=pixel;
 	done:=resolved;
@@ -275,8 +310,8 @@ def resolveSceneHit[shading:!𝔹](
 				if rowDistance<1{ rowDistance=1:int[64]; }
 				planeDistance:=(ceilingHeight*projection) div rowDistance;
 				if planeDistance<startDistance{ planeDistance=startDistance; }
-				color:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
-				result=shadeColor[shading](color,planeDistance,light);
+				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+				result=shadePlane[shading](color,sky,planeDistance,light);
 				done=true:𝔹;
 			}else{
 				if row64>=bottom{
@@ -285,8 +320,8 @@ def resolveSceneHit[shading:!𝔹](
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(floorDistance*projection) div rowDistance;
 					if planeDistance<startDistance{ planeDistance=startDistance; }
-					color:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
-					result=shadeColor[shading](color,planeDistance,light);
+					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+					result=shadePlane[shading](color,sky,planeDistance,light);
 					done=true:𝔹;
 				}else{
 					textureHeight:=0:int[64];
@@ -363,8 +398,8 @@ def resolveSceneHit[shading:!𝔹](
 				if rowDistance<1{ rowDistance=1:int[64]; }
 				planeDistance:=(ceilingHeight*projection) div rowDistance;
 				if planeDistance<startDistance{ planeDistance=startDistance; }
-				color:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
-				result=shadeColor[shading](color,planeDistance,light);
+				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+				result=shadePlane[shading](color,sky,planeDistance,light);
 				done=true:𝔹;
 			}else{
 				if row64>=bottom{
@@ -373,8 +408,8 @@ def resolveSceneHit[shading:!𝔹](
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(floorDistance*projection) div rowDistance;
 					if planeDistance<startDistance{ planeDistance=startDistance; }
-					color:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
-					result=shadeColor[shading](color,planeDistance,light);
+					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+					result=shadePlane[shading](color,sky,planeDistance,light);
 					done=true:𝔹;
 				}else{
 					textureY:=((row64-top)*perpendicular) div projection;
@@ -439,15 +474,15 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 					rowDistance:=center-row64;
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(planeHeight*projection) div rowDistance;
-					ceilingColor:=samplePlane(ceilingFlat,px,py,rx,ry,correction,planeDistance);
-					pixel=shadeColor[shading](ceilingColor,planeDistance,light);
+					(ceilingColor,ceilingSky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64);
+					pixel=shadePlane[shading](ceilingColor,ceilingSky,planeDistance,light);
 				}else{
 					if row64>=bottom{
 						rowDistance:=row64-center;
 						if rowDistance<1{ rowDistance=1:int[64]; }
 						planeDistance:=(41*projection) div rowDistance;
-						floorColor:=samplePlane(floorFlat,px,py,rx,ry,correction,planeDistance);
-						pixel=shadeColor[shading](floorColor,planeDistance,light);
+						(floorColor,floorSky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64);
+						pixel=shadePlane[shading](floorColor,floorSky,planeDistance,light);
 					}else{
 						// Default: peg the texture top to the ceiling. With Doom's
 						// lower-unpegged flag, anchor it at floor+texture height.
@@ -567,10 +602,10 @@ def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](c
 			resolved:=false:𝔹;
 			startDistance:=0:int[64];
 			row64:=row as int[64];
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,correction,projection,center,row64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
 			if colorEnabled{
 				offset:=3*(row*width+column);
 				frame[offset]=assetPalette0[3*widenUint8(pixel)];

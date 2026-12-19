@@ -18,7 +18,7 @@ from tools.embed_wad import (
     pack_flat,
     pack_texture_opacity,
 )
-from tests.wad_fixtures import make_flats, make_masked_portal_wad, make_portal_wad, make_wad
+from tests.wad_fixtures import make_flats, make_masked_portal_wad, make_portal_wad, make_sky_wad, make_wad
 
 
 class EmbedWadTests(unittest.TestCase):
@@ -28,10 +28,13 @@ class EmbedWadTests(unittest.TestCase):
 
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
+        self.assertEqual(metadata["format"], 6)
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
         self.assertEqual(metadata["masked_portals"], 0)
+        self.assertEqual(metadata["sky_sectors"], 0)
+        self.assertIsNone(metadata["sky_texture"])
         self.assertEqual(metadata["sectors"], 1)
         self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
         self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
@@ -52,7 +55,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 5)
+        self.assertEqual(metadata["format"], 6)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
@@ -122,6 +125,41 @@ class EmbedWadTests(unittest.TestCase):
                     self.assertEqual(texture.pixels[y * 64 + x], 0)
         self.assertEqual(texture.opaque, expected_opaque)
         self.assertEqual(emit_assets(masked_wad, "E1M1"), (source, metadata))
+
+    def test_extracts_episode_sky_texture_and_marker(self):
+        data = make_sky_wad()
+        sky_wad = Wad(data, "sky-fixture.wad")
+        source, metadata = emit_assets(sky_wad, "E1M1")
+        self.assertEqual(metadata["format"], 6)
+        self.assertEqual(metadata["sky_sectors"], 1)
+        self.assertEqual(metadata["sky_texture"], "SKY1")
+        self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
+        self.assertEqual(metadata["texture_names"], ["SKY1", "TESTWALL"])
+        self.assertEqual(metadata["flat_names"], ["FLOOR0_1", "F_SKY1"])
+        self.assertEqual(metadata["texture_pixels"], 256 * 128 + 16)
+        self.assertEqual(metadata["texture_packed_words"], 256 * 128 // 8 + 2)
+        self.assertEqual(metadata["texture_opacity_packed_words"], 256 * 128 // 64 + 1)
+        self.assertIn("def assetHasSky():!ℕ ⇒ 1;", source)
+        self.assertIn("def assetSkyTexture():!uint[16] ⇒ (0:!uint[16]);", source)
+        match = re.search(r"assetFlatIsSky:=\(\[(.*?)\]:!uint\[8\]\[\]\);", source, re.S)
+        self.assertIsNotNone(match)
+        self.assertEqual(re.findall(r"\d+", match.group(1)), ["0", "1"])
+
+        texture = compile_textures(sky_wad, {"SKY1"})[0]
+        expected = bytes(
+            80 + (x + 3 * y) % 128
+            for y in range(128)
+            for x in range(256)
+        )
+        self.assertEqual(texture.pixels, expected)
+        self.assertEqual(texture.opaque, bytes([1]) * (256 * 128))
+        self.assertEqual(emit_assets(sky_wad, "E1M1"), (source, metadata))
+
+        episode_two_data = data.replace(b"E1M1", b"E2M1").replace(
+            b"SKY1".ljust(8, b"\0"), b"SKY2".ljust(8, b"\0")
+        )
+        _, episode_two = emit_assets(Wad(episode_two_data, "episode-two.wad"), "E2M1")
+        self.assertEqual(episode_two["sky_texture"], "SKY2")
 
     def test_composes_synthetic_patch_pixels(self):
         textures = compile_textures(self.wad, {"TESTWALL"})
@@ -242,11 +280,14 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["masked_portals"], 13)
         self.assertEqual(metadata["map"], "E1M1")
         self.assertEqual(metadata["colormaps"], 34)
-        self.assertEqual(metadata["textures"], 32)
-        self.assertEqual(metadata["texture_pixels"], 344832)
-        self.assertEqual(metadata["texture_packed_words"], 43104)
-        self.assertEqual(metadata["texture_opacity_bytes"], 344832)
-        self.assertEqual(metadata["texture_opacity_packed_words"], 5388)
+        self.assertEqual(metadata["textures"], 33)
+        self.assertEqual(metadata["texture_pixels"], 377600)
+        self.assertEqual(metadata["texture_packed_words"], 47200)
+        self.assertEqual(metadata["texture_opacity_bytes"], 377600)
+        self.assertEqual(metadata["texture_opacity_packed_words"], 5900)
+        self.assertEqual(metadata["sky_sectors"], 7)
+        self.assertEqual(metadata["sky_texture"], "SKY1")
+        self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
         self.assertEqual(metadata["flats"], 22)
         self.assertEqual(metadata["flat_pixels"], 22 * 4096)
         self.assertEqual(metadata["flat_packed_words"], 22 * 512)
