@@ -9,6 +9,9 @@ DoomHit:=𝔹×int[64]×uint[16]×int[64];
 SceneHit:=𝔹×𝔹×int[64]×uint[16]×int[64];
 // Four nearest ordered intersections form the bounded sector traversal window.
 SceneHits:=SceneHit×SceneHit×SceneHit×SceneHit;
+// found, camera-forward depth, Thing index, source X, inverse projection scale.
+ThingHit:=𝔹×int[64]×uint[16]×int[64]×int[64];
+ThingHits:=ThingHit×ThingHit×ThingHit×ThingHit;
 
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
@@ -103,6 +106,26 @@ def sampleMaskedTexture(const texture:uint[16],const x:int[64],const y:int[64])l
 		packed:=assetTextureOpaquePacked[packedOffset+(pixelIndex div 64)];
 		selector:=pixelIndex&63;
 		opaque=packed[selector];
+	}
+	return (color,opaque);
+}
+
+// Sprites are single masked patches: no coordinate wrapping, independent opacity,
+// and lossless eight-byte/64-bit packing just like wall textures.
+def sampleSprite(const sprite:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
+	color:=0:uint[8];
+	opaque:=false:𝔹;
+	width:=widenInt32(assetSpriteWidth[sprite]);
+	height:=widenInt32(assetSpriteHeight[sprite]);
+	if 0<=x&&x<width&&0<=y&&y<height{
+		pixelIndex:=y*width+x;
+		offset:=widenInt32(assetSpritePackedOffset[sprite]);
+		packed:=assetSpritePacked[offset+(pixelIndex div 8)];
+		selector:=pixelIndex&7;
+		for bit in 0..8{ color[bit]=packed[selector*8+bit]; }
+		opacityOffset:=widenInt32(assetSpriteOpaqueOffset[sprite]);
+		opacityWord:=assetSpriteOpaquePacked[opacityOffset+(pixelIndex div 64)];
+		opaque=opacityWord[pixelIndex&63];
 	}
 	return (color,opaque);
 }
@@ -258,6 +281,67 @@ def insertSceneHit(hits:SceneHits,candidate:SceneHit)lifted:SceneHits{
 	return (hit0,hit1,hit2,hit3);
 }
 
+def emptyThingHit():ThingHit{
+	return (false:𝔹,0:int[64],0:uint[16],0:int[64],0:int[64]);
+}
+
+def emptyThingHits():ThingHits{
+	return (emptyThingHit(),emptyThingHit(),emptyThingHit(),emptyThingHit());
+}
+
+def orderThingHit(first:ThingHit,second:ThingHit)lifted:ThingHit×ThingHit{
+	(firstFound,firstDepth,firstThing,firstX,firstScale):=first;
+	(secondFound,secondDepth,secondThing,secondX,secondScale):=second;
+	firstHit:=(firstFound,firstDepth,firstThing,firstX,firstScale):ThingHit;
+	secondHit:=(secondFound,secondDepth,secondThing,secondX,secondScale):ThingHit;
+	if secondFound{
+		if !firstFound||secondDepth<firstDepth{ return (secondHit,firstHit); }
+	}
+	return (firstHit,secondHit);
+}
+
+def insertThingHit(hits:ThingHits,candidate:ThingHit)lifted:ThingHits{
+	(hit0,hit1,hit2,hit3):=hits;
+	next:=candidate;
+	(hit0,next)=orderThingHit(hit0,next);
+	(hit1,next)=orderThingHit(hit1,next);
+	(hit2,next)=orderThingHit(hit2,next);
+	(hit3,next)=orderThingHit(hit3,next);
+	return (hit0,hit1,hit2,hit3);
+}
+
+// Project non-rotating initial Things into one screen column. Lateral signs use
+// this renderer's existing left-edge -45-degree convention. Four nearest visible
+// projections are retained; source X includes clipping at the viewport edge.
+def projectThings(const px:int[32],const py:int[32],const angle:uint[10],const column:int[64],const viewWidth:int[64],const projection:int[64])lifted:ThingHits{
+	hits:=emptyThingHits();
+	if assetThingCount()=0{ return hits; }
+	center:=viewWidth div 2;
+	viewCos:=widenInt32(doomCos(angle));
+	viewSin:=widenInt32(doomSin(angle));
+	for thing in 0..assetThingCount(){
+		dx:=widenInt32(assetThingX[thing]); dx-=widenInt32(px);
+		dy:=widenInt32(assetThingY[thing]); dy-=widenInt32(py);
+		depth:=(dx*viewCos+dy*viewSin) div 65536;
+		if depth>=4{
+			lateral:=(dy*viewCos-dx*viewSin) div 65536;
+			sprite:=assetThingSprite[thing];
+			left:=widenInt32(assetSpriteLeftOffset[sprite]);
+			width:=widenInt32(assetSpriteWidth[sprite]);
+			xscale:=(projection*65536) div depth;
+			x1:=center+((lateral-left)*xscale) div 65536;
+			x2:=center+((lateral-left+width)*xscale) div 65536-1;
+			if x1<=column&&column<=x2{
+				iscale:=(65536*65536) div xscale;
+				textureX:=((column-x1)*iscale) div 65536;
+				candidate:=(true:𝔹,depth,thing as uint[16],textureX,iscale):ThingHit;
+				hits=insertThingHit(hits,candidate);
+			}
+		}
+	}
+	return hits;
+}
+
 // Keep the player's eye in the first visible sector for the entire column.
 // Rebuild the hit so scene traversal can still consume it afterwards.
 def sceneEyeHeight(hit:SceneHit)lifted:SceneHit×int[64]{
@@ -294,18 +378,42 @@ def shadePlane[shading:!𝔹](const color:uint[8],const sky:𝔹,const distance:
 	return shadeColor[shading](color,distance,light);
 }
 
+// The nearest opaque sprite texel in front of the resolved scene depth wins.
+// Transparent posts leave both the base scene and farther Things available.
+def resolveThingHit[shading:!𝔹](pixel:uint[8],resolved:𝔹,hit:ThingHit,const row:int[64],const center:int[64],const sceneDepth:int[64],const eyeHeight:int[64])lifted:uint[8]×𝔹{
+	result:=pixel;
+	done:=resolved;
+	if assetThingCount()≠0{
+		(found,depth,thing,textureX,iscale):=hit;
+		if !done&&found&&depth<sceneDepth{
+			sprite:=assetThingSprite[thing];
+			textureMid:=widenInt32(assetThingZ[thing]);
+			textureMid+=widenInt32(assetSpriteTopOffset[sprite]);
+			textureMid-=eyeHeight;
+			textureY:=textureMid+((row-center)*iscale) div 65536;
+			(color,opaque):=sampleSprite(sprite,textureX,textureY);
+			if opaque{
+				result=shadePlane[shading](color,assetThingFullbright[thing]≠0,depth,assetThingLight[thing]);
+				done=true:𝔹;
+			}
+		}
+	}
+	return (result,done);
+}
+
 // Resolve one ordered boundary for a pixel. Unresolved pixels continue through
 // the portal opening to the next sector. Plane samples are clipped at the near
 // portal distance, and the same eye height is used across all crossed sectors.
 def resolveSceneHit[shading:!𝔹](
-	pixel:uint[8],resolved:𝔹,hit:SceneHit,
+	pixel:uint[8],resolved:𝔹,resolvedDistance:int[64],hit:SceneHit,
 	const startDistance:int[64],const px:int[32],const py:int[32],
 	const rx:int[32],const ry:int[32],const rayAngle:uint[10],const correction:int[64],
 	const projection:int[64],const center:int[64],const row64:int[64],
 	const viewWidth:int[64],const eyeHeight:int[64],const tic:uint[32]
-)lifted:uint[8]×𝔹×int[64]{
+)lifted:uint[8]×𝔹×int[64]×int[64]{
 	result:=pixel;
 	done:=resolved;
+	resultDistance:=resolvedDistance;
 	nextStart:=startDistance;
 	(found,isPortal,distance,index,textureX):=hit;
 	if !done&&found{
@@ -336,6 +444,7 @@ def resolveSceneHit[shading:!𝔹](
 				if planeDistance<startDistance{ planeDistance=startDistance; }
 				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 				result=shadePlane[shading](color,sky,planeDistance,light);
+				resultDistance=planeDistance;
 				done=true:𝔹;
 			}else{
 				if row64>=bottom{
@@ -346,6 +455,7 @@ def resolveSceneHit[shading:!𝔹](
 					if planeDistance<startDistance{ planeDistance=startDistance; }
 					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 					result=shadePlane[shading](color,sky,planeDistance,light);
+					resultDistance=planeDistance;
 					done=true:𝔹;
 				}else{
 					textureHeight:=0:int[64];
@@ -361,6 +471,7 @@ def resolveSceneHit[shading:!𝔹](
 						}
 						textureY+=widenInt32(assetPortalYOffset[index]);
 						color:=sampleTexture(texture,textureX,textureY);
+						resultDistance=perpendicular;
 						result=shadeColor[shading](color,perpendicular,light);
 						done=true:𝔹;
 					}else{
@@ -374,6 +485,7 @@ def resolveSceneHit[shading:!𝔹](
 							}
 							textureY+=widenInt32(assetPortalYOffset[index]);
 							color:=sampleTexture(texture,textureX,textureY);
+							resultDistance=perpendicular;
 							result=shadeColor[shading](color,perpendicular,light);
 							done=true:𝔹;
 						}else{
@@ -396,6 +508,7 @@ def resolveSceneHit[shading:!𝔹](
 								textureY+=widenInt32(assetPortalYOffset[index]);
 								(maskedColor,opaque):=sampleMaskedTexture(texture,textureX,textureY);
 								if opaque{
+									resultDistance=perpendicular;
 									result=shadeColor[shading](maskedColor,perpendicular,light);
 									done=true:𝔹;
 								}
@@ -424,6 +537,7 @@ def resolveSceneHit[shading:!𝔹](
 				if planeDistance<startDistance{ planeDistance=startDistance; }
 				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 				result=shadePlane[shading](color,sky,planeDistance,light);
+				resultDistance=planeDistance;
 				done=true:𝔹;
 			}else{
 				if row64>=bottom{
@@ -434,6 +548,7 @@ def resolveSceneHit[shading:!𝔹](
 					if planeDistance<startDistance{ planeDistance=startDistance; }
 					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 					result=shadePlane[shading](color,sky,planeDistance,light);
+					resultDistance=planeDistance;
 					done=true:𝔹;
 				}else{
 					textureY:=((row64-top)*perpendicular) div projection;
@@ -442,13 +557,14 @@ def resolveSceneHit[shading:!𝔹](
 					}
 					textureY+=widenInt32(assetWallYOffset[index]);
 					color:=sampleTexture(texture,textureX,textureY);
+					resultDistance=perpendicular;
 					result=shadeColor[shading](color,perpendicular,light);
 					done=true:𝔹;
 				}
 			}
 		}
 	}
-	return (result,done,nextStart);
+	return (result,done,nextStart,resultDistance);
 }
 
 // Color returns three bytes (R/G/B) per pixel; grayscale returns one luminance
@@ -475,6 +591,8 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 		projection:=width64 div 2;
 		if projection<1{ projection=1:int[64]; }
 		center:=height64 div 2;
+		thingHits:=projectThings(px,py,angle,column as int[64],width64,projection);
+		(thing0,thing1,thing2,thing3):=thingHits;
 
 		texture:=animatedTexture(assetWallTexture[wall],tic);
 		textureHeight:=widenInt32(assetTextureHeight[texture]);
@@ -489,6 +607,7 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 		bottom:=center+(41*projection) div perpendicular;
 		for row in 0..height{
 			pixel:=0:uint[8];
+			sceneDepth:=2147483647:int[64];
 			row64:=row as int[64];
 			if found{
 				if row64<top{
@@ -500,6 +619,7 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 					planeDistance:=(planeHeight*projection) div rowDistance;
 					(ceilingColor,ceilingSky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64,tic);
 					pixel=shadePlane[shading](ceilingColor,ceilingSky,planeDistance,light);
+					sceneDepth=planeDistance;
 				}else{
 					if row64>=bottom{
 						rowDistance:=row64-center;
@@ -507,6 +627,7 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 						planeDistance:=(41*projection) div rowDistance;
 						(floorColor,floorSky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64,tic);
 						pixel=shadePlane[shading](floorColor,floorSky,planeDistance,light);
+						sceneDepth=planeDistance;
 					}else{
 						// Default: peg the texture top to the ceiling. With Doom's
 						// lower-unpegged flag, anchor it at floor+texture height.
@@ -517,9 +638,15 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 						textureY+=widenInt32(assetWallYOffset[wall]);
 						wallColor:=sampleTexture(texture,textureX,textureY);
 						pixel=shadeColor[shading](wallColor,perpendicular,light);
+						sceneDepth=perpendicular;
 					}
 				}
 			}
+			thingResolved:=false:𝔹;
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing0,row64,center,sceneDepth,floorHeight+41);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing1,row64,center,sceneDepth,floorHeight+41);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing2,row64,center,sceneDepth,floorHeight+41);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing3,row64,center,sceneDepth,floorHeight+41);
 			if colorEnabled{
 				offset:=3*(row*width+column);
 				frame[offset]=assetPalette0[3*widenUint8(pixel)];
@@ -621,15 +748,23 @@ def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](c
 		projection:=width64 div 2;
 		if projection<1{ projection=1:int[64]; }
 		center:=height64 div 2;
+		thingHits:=projectThings(px,py,angle,column as int[64],width64,projection);
+		(thing0,thing1,thing2,thing3):=thingHits;
 		for row in 0..height{
 			pixel:=0:uint[8];
 			resolved:=false:𝔹;
+			sceneDepth:=2147483647:int[64];
 			startDistance:=0:int[64];
 			row64:=row as int[64];
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance,sceneDepth)=resolveSceneHit[shading](pixel,resolved,sceneDepth,hit0,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance,sceneDepth)=resolveSceneHit[shading](pixel,resolved,sceneDepth,hit1,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance,sceneDepth)=resolveSceneHit[shading](pixel,resolved,sceneDepth,hit2,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance,sceneDepth)=resolveSceneHit[shading](pixel,resolved,sceneDepth,hit3,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			thingResolved:=false:𝔹;
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing0,row64,center,sceneDepth,eyeHeight);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing1,row64,center,sceneDepth,eyeHeight);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing2,row64,center,sceneDepth,eyeHeight);
+			(pixel,thingResolved)=resolveThingHit[shading](pixel,thingResolved,thing3,row64,center,sceneDepth,eyeHeight);
 			if colorEnabled{
 				offset:=3*(row*width+column);
 				frame[offset]=assetPalette0[3*widenUint8(pixel)];

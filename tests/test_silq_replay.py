@@ -15,6 +15,7 @@ from tools.embed_wad import (
     MAP_LUMPS,
     Wad,
     compile_flats,
+    compile_sprites,
     compile_textures,
     emit_assets,
     grayscale_palette,
@@ -22,7 +23,8 @@ from tools.embed_wad import (
 )
 from tests.wad_fixtures import (
     make_animated_portal_wad, make_animated_wad, make_masked_portal_wad,
-    make_portal_wad, make_sky_portal_wad, make_sky_wad, make_wad,
+    make_portal_wad, make_sky_portal_wad, make_sky_wad, make_sprite_portal_wad,
+    make_sprite_wad, make_wad,
 )
 
 
@@ -112,6 +114,19 @@ ANIMATION_FLAT_REFERENCES = {
     "FLOOR0_1": ("NUKAGE3", 0, ("NUKAGE1", "NUKAGE2", "NUKAGE3")),
     "CEIL1_1": ("FWATER2", 3, ("FWATER1", "FWATER2", "FWATER3", "FWATER4")),
 }
+# x, y, z, source sprite, sector light, fullbright. These independent records
+# describe initial map Things, including an intentionally occluded third Thing.
+SPRITE_ROOM_THINGS = (
+    (64, 17, 0, "STIMA0", 160, False),
+    (80, 18, 0, "SOULA0", 160, True),
+    (160, 17, 0, "STIMA0", 160, False),
+)
+SPRITE_PORTAL_THINGS = (
+    (32, 9, 0, "STIMA0", 160, False),
+    (80, 18, 16, "SOULA0", 200, True),
+    (112, 26, 16, "STIMA0", 200, False),
+)
+PORTAL_TEST_LIGHTS = (160, 200)
 
 
 def animated_name(reference, tic):
@@ -125,6 +140,71 @@ def animation_aliases(tic):
         {role: animated_name(reference, tic) for role, reference in ANIMATION_TEXTURE_REFERENCES.items()},
         {role: animated_name(reference, tic) for role, reference in ANIMATION_FLAT_REFERENCES.items()},
     )
+
+
+def expected_thing_hits(width, px, py, angle, column, things, sprites):
+    """Independently project map Things and retain four stable depth slots."""
+    projection = max(1, silq_div(width, 2))
+    center = silq_div(width, 2)
+    view_cos = round(math.cos(2 * math.pi * angle / 1024) * 65536)
+    view_sin = round(math.sin(2 * math.pi * angle / 1024) * 65536)
+    hits = []
+    for thing_index, thing in enumerate(things):
+        thing_x, thing_y, _, sprite_name, _, _ = thing
+        sprite = sprites[sprite_name]
+        dx, dy = thing_x - px, thing_y - py
+        depth = silq_div(dx * view_cos + dy * view_sin, 65536)
+        if depth < 4:
+            continue
+        lateral = silq_div(dy * view_cos - dx * view_sin, 65536)
+        xscale = silq_div(projection * 65536, depth)
+        x1 = center + silq_div((lateral - sprite.left_offset) * xscale, 65536)
+        x2 = center + silq_div(
+            (lateral - sprite.left_offset + sprite.width) * xscale, 65536
+        ) - 1
+        if x1 <= column <= x2:
+            iscale = silq_div(65536 * 65536, xscale)
+            texture_x = silq_div((column - x1) * iscale, 65536)
+            hits.append((depth, thing_index, texture_x, iscale))
+    hits.sort(key=lambda hit: hit[0])
+    return hits[:4]
+
+
+def expected_shade(color, distance, light, colormap):
+    """Apply the renderer's documented coarse original-COLORMAP selection."""
+    level = (256 - light) // 8 if light < 256 else 32
+    for threshold, increment in ((64, 1), (128, 2), (256, 4), (512, 8), (1024, 16)):
+        if distance > threshold:
+            level += increment
+    level = min(level, len(colormap) // 256 - 1)
+    return colormap[level * 256 + color]
+
+
+def composite_expected_things(
+    pixel, scene_depth, row, center, eye_height, hits, things, sprites,
+    shading=False, colormap=None,
+):
+    """Resolve near-to-far sprite posts against one independently traced scene pixel."""
+    resolved = False
+    for depth, thing_index, texture_x, iscale in hits:
+        if resolved:
+            continue
+        if depth >= scene_depth:
+            continue
+        thing = things[thing_index]
+        sprite = sprites[thing[3]]
+        texture_mid = thing[2] + sprite.top_offset - eye_height
+        texture_y = texture_mid + silq_div((row - center) * iscale, 65536)
+        if not (0 <= texture_x < sprite.width and 0 <= texture_y < sprite.height):
+            continue
+        offset = texture_y * sprite.width + texture_x
+        if not sprite.opaque[offset]:
+            continue
+        pixel = sprite.pixels[offset]
+        if shading and not thing[5]:
+            pixel = expected_shade(pixel, depth, thing[4], colormap)
+        resolved = True
+    return pixel
 
 
 def portal_intersection(record, px, py, rx, ry, directed=False):
@@ -157,7 +237,8 @@ def portal_intersection(record, px, py, rx, ry, directed=False):
 
 def expected_portal_indices(
     width, height, px, py, angle, textures, flats, masked=False, lower_unpegged=False,
-    sky=None, texture_aliases=None, flat_aliases=None,
+    sky=None, texture_aliases=None, flat_aliases=None, things=(), sprites=None,
+    shading=False, colormap=None,
 ):
     """Reproduce fixture source bytes with independent ray/portal arithmetic."""
     projection = max(1, silq_div(width, 2))
@@ -223,11 +304,18 @@ def expected_portal_indices(
             if first_portal else PORTAL_TEST_WALLS[first_index][5]
         )
         eye_height = sectors[first_sector][0] + 41
+        thing_hits = (
+            expected_thing_hits(width, px, py, angle, column, things, sprites)
+            if sprites is not None else []
+        )
         column_indices = []
 
         for row in range(height):
             pixel = 0
             resolved = False
+            scene_depth = 2147483647
+            scene_light = PORTAL_TEST_LIGHTS[first_sector]
+            scene_fullbright = False
             start_distance = 0
             for distance, is_portal, index, texture_x in hits:
                 if resolved:
@@ -253,6 +341,9 @@ def expected_portal_indices(
                         )
                         plane_distance = max(plane_distance, start_distance)
                         pixel = sample_plane(front[3], rx, ry, correction, plane_distance)
+                        scene_depth = plane_distance
+                        scene_light = PORTAL_TEST_LIGHTS[portal[5]]
+                        scene_fullbright = front[3] == "F_SKY1"
                         resolved = True
                     elif row >= bottom:
                         plane_distance = silq_div(
@@ -261,16 +352,23 @@ def expected_portal_indices(
                         )
                         plane_distance = max(plane_distance, start_distance)
                         pixel = sample_plane(front[2], rx, ry, correction, plane_distance)
+                        scene_depth = plane_distance
+                        scene_light = PORTAL_TEST_LIGHTS[portal[5]]
+                        scene_fullbright = front[2] == "F_SKY1"
                         resolved = True
                     elif back_top > top and row < back_top:
                         # The fixture's upper texture is pegged to back_top.
                         texture_y = silq_div((row - back_top) * perpendicular, projection)
                         texture_y += textures[texture_aliases.get("TESTUP", "TESTUP")].height
                         pixel = sample_texture("TESTUP", texture_x, texture_y)
+                        scene_depth = perpendicular
+                        scene_light = PORTAL_TEST_LIGHTS[portal[5]]
                         resolved = True
                     elif back_bottom < bottom and row >= back_bottom:
                         texture_y = silq_div((row - back_bottom) * perpendicular, projection)
                         pixel = sample_texture("TESTLOW", texture_x, texture_y)
+                        scene_depth = perpendicular
+                        scene_light = PORTAL_TEST_LIGHTS[portal[5]]
                         resolved = True
                     elif masked:
                         # TESTMID's opacity is checked independently of palette
@@ -286,6 +384,8 @@ def expected_portal_indices(
                         masked_pixel = sample_masked_texture("TESTMID", texture_x, texture_y)
                         if masked_pixel is not None:
                             pixel = masked_pixel
+                            scene_depth = perpendicular
+                            scene_light = PORTAL_TEST_LIGHTS[portal[5]]
                             resolved = True
                 else:
                     wall = PORTAL_TEST_WALLS[index]
@@ -301,6 +401,9 @@ def expected_portal_indices(
                         )
                         plane_distance = max(plane_distance, start_distance)
                         pixel = sample_plane(sector[3], rx, ry, correction, plane_distance)
+                        scene_depth = plane_distance
+                        scene_light = PORTAL_TEST_LIGHTS[wall[5]]
+                        scene_fullbright = sector[3] == "F_SKY1"
                         resolved = True
                     elif row >= bottom:
                         plane_distance = silq_div(
@@ -309,19 +412,33 @@ def expected_portal_indices(
                         )
                         plane_distance = max(plane_distance, start_distance)
                         pixel = sample_plane(sector[2], rx, ry, correction, plane_distance)
+                        scene_depth = plane_distance
+                        scene_light = PORTAL_TEST_LIGHTS[wall[5]]
+                        scene_fullbright = sector[2] == "F_SKY1"
                         resolved = True
                     else:
                         texture_y = silq_div((row - top) * perpendicular, projection)
                         pixel = sample_texture(wall[4], texture_x, texture_y)
+                        scene_depth = perpendicular
+                        scene_light = PORTAL_TEST_LIGHTS[wall[5]]
                         resolved = True
                 start_distance = next_start
+            if shading and not scene_fullbright:
+                pixel = expected_shade(pixel, scene_depth, scene_light, colormap)
+            pixel = composite_expected_things(
+                pixel, scene_depth, row, center, eye_height, thing_hits,
+                things, sprites, shading=shading, colormap=colormap,
+            )
             column_indices.append(pixel)
         columns.append(column_indices)
 
     return [columns[column][row] for row in range(height) for column in range(width)]
 
 
-def expected_animated_room_indices(width, height, angle, wall, ceiling, floor):
+def expected_animated_room_indices(
+    width, height, angle, wall, ceiling, floor, things=(), sprites=None,
+    shading=False, colormap=None,
+):
     """Independent solid-room oracle using already selected animation frames."""
     projection = max(1, silq_div(width, 2))
     center = silq_div(height, 2)
@@ -345,23 +462,37 @@ def expected_animated_room_indices(width, height, angle, wall, ceiling, floor):
         perpendicular = max(1, silq_div(distance * correction, 65536))
         top = center - silq_div(87 * projection, perpendicular)
         bottom = center + silq_div(41 * projection, perpendicular)
+        thing_hits = (
+            expected_thing_hits(width, 0, 0, angle, column, things, sprites)
+            if sprites is not None else []
+        )
         column_indices = []
         for row in range(height):
+            scene_depth = 2147483647
             if row < top:
                 plane_distance = silq_div(87 * projection, max(1, center - row))
                 world_x = silq_div(rx * plane_distance, correction)
                 world_y = silq_div(ry * plane_distance, correction)
                 pixel = ceiling[(world_y % 64) * 64 + (world_x % 64)]
+                scene_depth = plane_distance
             elif row >= bottom:
                 plane_distance = silq_div(41 * projection, max(1, row - center))
                 world_x = silq_div(rx * plane_distance, correction)
                 world_y = silq_div(ry * plane_distance, correction)
                 pixel = floor[(world_y % 64) * 64 + (world_x % 64)]
+                scene_depth = plane_distance
             else:
                 texture_y = silq_div((row - top) * perpendicular, projection)
                 pixel = wall.pixels[
                     (texture_y % wall.height) * wall.width + texture_x % wall.width
                 ]
+                scene_depth = perpendicular
+            if shading:
+                pixel = expected_shade(pixel, scene_depth, 160, colormap)
+            pixel = composite_expected_things(
+                pixel, scene_depth, row, center, 41, thing_hits,
+                things, sprites, shading=shading, colormap=colormap,
+            )
             column_indices.append(pixel)
         columns.append(column_indices)
     return [columns[column][row] for row in range(height) for column in range(width)]
@@ -443,6 +574,7 @@ class SilqReplayTests(unittest.TestCase):
         palette = wad.bytes(wad.first("PLAYPAL"))[:768]
         cls.color_palette = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
         cls.grayscale_palette = list(grayscale_palette(palette))
+        cls.colormap = wad.bytes(wad.first("COLORMAP"))
         cls.source_texture = compile_textures(wad, {"TESTWALL"})[0]
         cls.source_flats = {
             flat.name: flat.pixels
@@ -500,6 +632,31 @@ class SilqReplayTests(unittest.TestCase):
         cls.masked_flats = {
             flat.name: flat.pixels
             for flat in compile_flats(masked_wad, {"FLOOR0_1", "CEIL1_1"})
+        }
+
+        sprite_wad = Wad(make_sprite_wad(), "synthetic-sprite-test.wad")
+        cls.sprite_source, cls.sprite_metadata = emit_assets(sprite_wad, "E1M1")
+        cls.sprites = {
+            sprite.name: sprite
+            for sprite in compile_sprites(sprite_wad, {"STIMA0", "SOULA0"})
+        }
+        sprite_portal_wad = Wad(make_sprite_portal_wad(), "synthetic-sprite-portal-test.wad")
+        cls.sprite_portal_source, cls.sprite_portal_metadata = emit_assets(
+            sprite_portal_wad, "E1M1"
+        )
+        cls.portal_sprites = {
+            sprite.name: sprite
+            for sprite in compile_sprites(sprite_portal_wad, {"STIMA0", "SOULA0"})
+        }
+        cls.sprite_portal_textures = {
+            texture.name: texture
+            for texture in compile_textures(
+                sprite_portal_wad, {"TESTWALL", "TESTUP", "TESTLOW", "TESTBACK", "TESTMID"}
+            )
+        }
+        cls.sprite_portal_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(sprite_portal_wad, {"FLOOR0_1", "CEIL1_1"})
         }
 
         animated_wad = Wad(make_animated_wad(), "synthetic-animated-test.wad")
@@ -776,6 +933,120 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(result[0], (0, 0, 0, 100, 8, 0))
         self.assertEqual(result[1], [self.grayscale_palette[index] for index in indices])
         self.assertEqual(result[3], 0)
+
+    def test_sprite_sampling_projection_and_scene_depth_resolution(self):
+        near = "(true:𝔹,64:int[64],0:uint[16],0:int[64],65536:int[64]):ThingHit"
+        far = "(true:𝔹,80:int[64],1:uint[16],0:int[64],65536:int[64]):ThingHit"
+        expressions = [
+            "sampleSprite(1:uint[16],0:int[64],0:int[64])",
+            "sampleSprite(1:uint[16],0:int[64],2:int[64])",
+            "sampleSprite(1:uint[16],2:int[64],1:int[64])",
+            "sampleSprite(1:uint[16],-1:int[64],0:int[64])",
+            "sampleSprite(1:uint[16],4:int[64],0:int[64])",
+            f"resolveThingHit[true](37:uint[8],false:𝔹,{near},0:int[64],2:int[64],128:int[64],41:int[64])",
+            f"resolveThingHit[true](37:uint[8],false:𝔹,{near},0:int[64],2:int[64],64:int[64],41:int[64])",
+            f"resolveThingHit[true](37:uint[8],false:𝔹,{near},2:int[64],2:int[64],128:int[64],41:int[64])",
+            f"resolveThingHit[true](37:uint[8],false:𝔹,{far},2:int[64],2:int[64],128:int[64],41:int[64])",
+            "projectThings(0:int[32],0:int[32],0:uint[10],4:int[64],8:int[64],4:int[64])",
+        ]
+        actual = self.run_with_assets(
+            self.sprite_source, f"measure(({','.join(expressions)}))", timeout=180
+        )
+        stim = self.sprites["STIMA0"]
+        self.assertEqual(actual[:5], (
+            (stim.pixels[0], 1),
+            (0, 0),
+            (stim.pixels[6], 1),
+            (0, 0),
+            (0, 0),
+        ))
+        # Non-fullbright STIM is shaded; fullbright SOUL is not. A transparent
+        # near post and a Thing at equal scene depth both leave the base pixel.
+        self.assertEqual(actual[5], (148, 1))
+        self.assertEqual(actual[6], (37, 0))
+        self.assertEqual(actual[7], (37, 0))
+        self.assertEqual(actual[8], (192, 1))
+        projected = [
+            (1, depth, thing, texture_x, iscale)
+            for depth, thing, texture_x, iscale in expected_thing_hits(
+                8, 0, 0, 0, 4, SPRITE_ROOM_THINGS, self.sprites
+            )
+        ]
+        projected.extend([(0, 0, 0, 0, 0)] * (4 - len(projected)))
+        self.assertEqual(actual[9], projected)
+
+    def test_static_sprite_room_matches_source_in_color_and_grayscale(self):
+        width, height = 8, 16
+        base = expected_animated_room_indices(
+            width, height, 0, self.source_texture,
+            self.source_flats["CEIL1_1"], self.source_flats["FLOOR0_1"],
+        )
+        indices = expected_animated_room_indices(
+            width, height, 0, self.source_texture,
+            self.source_flats["CEIL1_1"], self.source_flats["FLOOR0_1"],
+            things=SPRITE_ROOM_THINGS, sprites=self.sprites,
+        )
+        self.assertNotEqual(indices, base)
+        self.assertEqual(indices[8 * width + 4], self.sprites["SOULA0"].pixels[0])
+        color = self.run_with_assets(
+            self.sprite_source,
+            "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
+            timeout=240,
+        )
+        gray = self.run_with_assets(
+            self.sprite_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+            timeout=240,
+        )
+        self.assertEqual(color, [
+            channel for index in indices for channel in self.color_palette[index]
+        ])
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+        self.assertEqual(len(color), width * height * 3)
+        self.assertEqual(len(gray), width * height)
+        write_png(PREVIEW_DIRECTORY / "synthetic-sprite-room-color.png", width, height, color, "color")
+        write_png(PREVIEW_DIRECTORY / "synthetic-sprite-room-grayscale.png", width, height, gray, "grayscale")
+
+    def test_static_sprites_through_masked_portal_match_source_bytes(self):
+        width, height = 8, 16
+        base = expected_portal_indices(
+            width, height, 0, 0, 0,
+            self.sprite_portal_textures, self.sprite_portal_flats, masked=True,
+        )
+        indices = expected_portal_indices(
+            width, height, 0, 0, 0,
+            self.sprite_portal_textures, self.sprite_portal_flats, masked=True,
+            things=SPRITE_PORTAL_THINGS, sprites=self.portal_sprites,
+        )
+        self.assertNotEqual(indices, base)
+        # The near STIM post is transparent, the portal opening exposes the back
+        # sector's floor-placed SOUL, and the farther wall still wins at x=112.
+        self.assertEqual(base[8 * width + 4], self.sprite_portal_textures["TESTBACK"].pixels[0])
+        self.assertEqual(indices[8 * width + 4], self.portal_sprites["SOULA0"].pixels[0])
+        gray = self.run_with_assets(
+            self.sprite_portal_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+            timeout=300,
+        )
+        self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+        write_png(
+            PREVIEW_DIRECTORY / "synthetic-sprite-portal-grayscale.png",
+            width, height, gray, "grayscale",
+        )
+
+    def test_sprite_game_step_is_deterministic_and_preserves_gameplay_state(self):
+        expression = (
+            "measure(gameStep[1,1,false,false,false]("
+            "(0:int[32],0:int[32],0:uint[10],100:int[32],9:uint[32],2:uint[32]):DoomState,"
+            "0:uint[16]))"
+        )
+        first = self.run_with_assets(self.sprite_source, expression, timeout=180)
+        second = self.run_with_assets(self.sprite_source, expression, timeout=180)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], (0, 0, 0, 100, 10, 2))
+        self.assertEqual(first[2], [0, 0, 0, 0])
+        self.assertEqual(first[3], 0)
+        self.assertEqual(len(first[1]), 1)
 
     def test_texture_sampling_matches_fixture_bytes_and_wraps(self):
         coordinates = ((0, 0), (-1, -1), (4, 5), (7, 6))

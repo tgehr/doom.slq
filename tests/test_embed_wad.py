@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from tools.embed_wad import (
     Wad,
     WadError,
     compile_flats,
+    compile_sprites,
     compile_textures,
     emit_assets,
     emit_raw,
@@ -17,10 +19,12 @@ from tools.embed_wad import (
     main,
     pack_flat,
     pack_texture_opacity,
+    thing_sector,
 )
 from tests.wad_fixtures import (
-    make_animated_portal_wad, make_flats, make_masked_portal_wad,
-    make_portal_wad, make_sky_wad, make_wad,
+    build_wad, make_animated_portal_wad, make_ceiling_sprite_wad, make_flats,
+    make_masked_portal_wad, make_portal_wad, make_sky_wad, make_sprite_patch, make_sprite_portal_wad,
+    make_sprite_wad, make_wad,
 )
 
 
@@ -31,7 +35,7 @@ class EmbedWadTests(unittest.TestCase):
 
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
-        self.assertEqual(metadata["format"], 7)
+        self.assertEqual(metadata["format"], 8)
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
@@ -58,7 +62,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 7)
+        self.assertEqual(metadata["format"], 8)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
@@ -133,7 +137,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sky_wad()
         sky_wad = Wad(data, "sky-fixture.wad")
         source, metadata = emit_assets(sky_wad, "E1M1")
-        self.assertEqual(metadata["format"], 7)
+        self.assertEqual(metadata["format"], 8)
         self.assertEqual(metadata["sky_sectors"], 1)
         self.assertEqual(metadata["sky_texture"], "SKY1")
         self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
@@ -167,7 +171,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_expands_used_animation_groups_with_original_wad_indices(self):
         animated_wad = Wad(make_animated_portal_wad(), "animated-fixture.wad")
         source, metadata = emit_assets(animated_wad, "E1M1")
-        self.assertEqual(metadata["format"], 7)
+        self.assertEqual(metadata["format"], 8)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["directed_portals"], 2)
         self.assertEqual(
@@ -215,6 +219,126 @@ class EmbedWadTests(unittest.TestCase):
         self.assertIn("def assetHasTextureAnimation():!ℕ ⇒ 1;", source)
         self.assertIn("def assetHasFlatAnimation():!ℕ ⇒ 1;", source)
         self.assertEqual(emit_assets(animated_wad, "E1M1"), (source, metadata))
+
+    def test_composes_and_selects_static_thing_sprites(self):
+        data = make_sprite_wad()
+        sprite_wad = Wad(data, "sprite-fixture.wad")
+        source, metadata = emit_assets(sprite_wad, "E1M1")
+        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["things"], 7)
+        self.assertEqual(metadata["rendered_things"], 3)
+        self.assertEqual(metadata["sprites"], 2)
+        self.assertEqual(metadata["sprite_names"], ["SOULA0", "STIMA0"])
+        self.assertEqual(metadata["sprite_pixels"], 32)
+        self.assertEqual(metadata["sprite_packed_words"], 4)
+        self.assertEqual(metadata["sprite_opacity_bytes"], 32)
+        self.assertEqual(metadata["sprite_opacity_packed_words"], 2)
+        self.assertIn("def assetThingCount():!ℕ ⇒ 3;", source)
+        self.assertIn("def assetSpriteCount():!ℕ ⇒ 2;", source)
+
+        sprites = compile_sprites(sprite_wad, {"STIMA0", "SOULA0"})
+        self.assertEqual([sprite.name for sprite in sprites], ["SOULA0", "STIMA0"])
+        for sprite, base, left, top_offset in zip(sprites, (192, 160), (1, 2), (41, 43)):
+            expected_pixels = bytearray(16)
+            expected_opaque = bytearray(16)
+            for x in range(4):
+                top, length = ((0, 2) if x == 0 else (1, 2) if x == 2 else (0, 4))
+                for y in range(top, top + length):
+                    expected_pixels[y * 4 + x] = base + x + 4 * y
+                    expected_opaque[y * 4 + x] = 1
+            self.assertEqual((sprite.width, sprite.height), (4, 4))
+            self.assertEqual((sprite.left_offset, sprite.top_offset), (left, top_offset))
+            self.assertEqual(sprite.pixels, bytes(expected_pixels))
+            self.assertEqual(sprite.opaque, bytes(expected_opaque))
+
+        def values(name, silq_type):
+            match = re.search(
+                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
+                source,
+                re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+
+        self.assertEqual(values("assetThingX", "int[32]"), [64, 80, 160])
+        self.assertEqual(values("assetThingY", "int[32]"), [17, 18, 17])
+        self.assertEqual(values("assetThingZ", "int[32]"), [0, 0, 0])
+        self.assertEqual(values("assetThingSprite", "uint[16]"), [1, 0, 1])
+        self.assertEqual(values("assetThingLight", "uint[16]"), [160, 160, 160])
+        self.assertEqual(values("assetThingFullbright", "uint[8]"), [0, 1, 0])
+        self.assertEqual(values("assetSpriteLeftOffset", "int[32]"), [1, 2])
+        self.assertEqual(values("assetSpriteTopOffset", "int[32]"), [41, 43])
+        self.assertEqual(emit_assets(sprite_wad, "E1M1"), (source, metadata))
+
+        # Palette entry zero is an opaque color when its independent post bit is set.
+        zero_wad = Wad(build_wad([
+            ("S_START", b""), ("ZEROA0", make_sprite_patch(0, 0, 0)), ("S_END", b""),
+        ]), "zero-sprite.wad")
+        zero = compile_sprites(zero_wad, {"ZEROA0"})[0]
+        self.assertEqual(zero.pixels[0], 0)
+        self.assertEqual(zero.opaque[0], 1)
+        self.assertEqual(zero.opaque[2], 0)
+
+    def test_places_static_things_in_front_and_back_portal_sectors(self):
+        portal_wad = Wad(make_sprite_portal_wad(), "sprite-portal-fixture.wad")
+        source, metadata = emit_assets(portal_wad, "E1M1")
+        self.assertEqual(metadata["rendered_things"], 3)
+        self.assertEqual(metadata["sprite_names"], ["SOULA0", "STIMA0"])
+
+        def values(name, silq_type):
+            match = re.search(
+                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
+                source,
+                re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+
+        self.assertEqual(values("assetThingX", "int[32]"), [32, 80, 112])
+        self.assertEqual(values("assetThingY", "int[32]"), [9, 18, 26])
+        self.assertEqual(values("assetThingZ", "int[32]"), [0, 16, 16])
+        self.assertEqual(values("assetThingLight", "uint[16]"), [160, 200, 200])
+        self.assertEqual(values("assetThingFullbright", "uint[8]"), [0, 1, 0])
+        self.assertEqual(values("assetSpriteTopOffset", "int[32]"), [25, 43])
+        self.assertEqual(emit_assets(portal_wad, "E1M1"), (source, metadata))
+
+    def test_locates_thing_sectors_through_synthetic_bsp(self):
+        bsp_wad = Wad(build_wad([
+            ("SEGS", b"".join((
+                struct.pack("<HHHHHH", 0, 1, 0, 0, 0, 0),
+                struct.pack("<HHHHHH", 1, 0, 0, 1, 0, 0),
+            ))),
+            ("SSECTORS", struct.pack("<HHHH", 1, 0, 1, 1)),
+            ("NODES", struct.pack(
+                "<hhhhhhhhhhhhHH", 64, 0, 0, 64,
+                0, 0, 0, 0, 0, 0, 0, 0, 0x8001, 0x8000,
+            )),
+        ]), "synthetic-bsp.wad")
+        lumps = {lump.name: lump for lump in bsp_wad.lumps}
+        linedefs = (
+            (0, 1, 0, 0, 0, 0, 0xFFFF),
+            (1, 0, 0, 0, 0, 1, 0xFFFF),
+        )
+        sidedefs = (
+            (0, 0, "-", "-", "-", 0),
+            (0, 0, "-", "-", "-", 1),
+        )
+        for point, expected in (((32, 9), 0), ((80, 18), 1), ((112, 26), 1)):
+            with self.subTest(point=point):
+                self.assertEqual(thing_sector(
+                    bsp_wad, lumps, *point, linedefs, sidedefs, ((0, 0), (1, 0)), 2,
+                ), expected)
+
+    def test_places_spawn_ceiling_thing_from_mobj_height(self):
+        ceiling_wad = Wad(make_ceiling_sprite_wad(), "ceiling-sprite-fixture.wad")
+        source, metadata = emit_assets(ceiling_wad, "E1M1")
+        self.assertEqual(metadata["rendered_things"], 4)
+        self.assertEqual(metadata["sprite_names"], ["GOR1A0", "SOULA0", "STIMA0"])
+        match = re.search(r"assetThingZ:=\(\[(.*?)\]:!int\[32\]\[\]\);", source, re.S)
+        self.assertIsNotNone(match)
+        self.assertEqual([int(value) for value in re.findall(r"-?\d+", match.group(1))], [0, 0, 0, 60])
+        self.assertIn("def assetSpriteCount():!ℕ ⇒ 3;", source)
+        self.assertEqual(emit_assets(ceiling_wad, "E1M1"), (source, metadata))
 
     def test_composes_synthetic_patch_pixels(self):
         textures = compile_textures(self.wad, {"TESTWALL"})
@@ -346,6 +470,14 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["flats"], 24)
         self.assertEqual(metadata["flat_pixels"], 24 * 4096)
         self.assertEqual(metadata["flat_packed_words"], 24 * 512)
+        self.assertEqual(metadata["rendered_things"], 85)
+        self.assertEqual(metadata["sprites"], 18)
+        self.assertEqual(metadata["sprite_pixels"], 15071)
+        self.assertEqual(metadata["sprite_names"], [
+            "AMMOA0", "ARM1A0", "ARM2A0", "BAR1A0", "BON1A0", "BON2A0",
+            "CBRAA0", "CLIPA0", "COLUA0", "ELECA0", "MEDIA0", "PLAYN0",
+            "PLAYW0", "POL5A0", "SBOXA0", "SHELA0", "SHOTA0", "STIMA0",
+        ])
         self.assertEqual(metadata["texture_animations"], [])
         self.assertEqual(
             metadata["flat_animations"],

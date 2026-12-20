@@ -31,6 +31,25 @@ def make_patch(base: int = 96) -> bytes:
     )
 
 
+def make_sprite_patch(base: int, left_offset: int, top_offset: int) -> bytes:
+    """A 4x4 artificial sprite with transparent posts and nonzero offsets."""
+    columns = []
+    for x in range(4):
+        top, length = ((0, 2) if x == 0 else (1, 2) if x == 2 else (0, 4))
+        pixels = bytes(base + x + 4 * y for y in range(top, top + length))
+        columns.append(bytes((top, length, 0)) + pixels + bytes((0, 0xFF)))
+    offsets = []
+    position = 8 + 4 * 4
+    for column in columns:
+        offsets.append(position)
+        position += len(column)
+    return (
+        struct.pack("<hhhh", 4, 4, left_offset, top_offset)
+        + struct.pack("<4I", *offsets)
+        + b"".join(columns)
+    )
+
+
 def make_masked_patch(base: int = 160) -> bytes:
     """A 64x64 patch with opaque/transparent 16-pixel checkerboard blocks."""
     width = height = 64
@@ -107,7 +126,7 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
     return header + body + directory
 
 
-def make_wad(sky: bool = False) -> bytes:
+def make_wad(sky: bool = False, sprites: bool = False, hanging: bool = False) -> bytes:
     patch_names = ["WALL0"]
     patches = [make_patch()]
     texture_names = ["TESTWALL"]
@@ -132,9 +151,21 @@ def make_wad(sky: bool = False) -> bytes:
     texture1 = struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)
     floor, ceiling = make_flats()
     ceiling_name = "F_SKY1" if sky else "CEIL1_1"
+    things = [(0, 0, 0, 1, 7)]
+    if sprites:
+        things.extend((
+            (64, 17, 0, 2011, 7),      # near non-fullbright stimpack
+            (80, 18, 0, 2013, 7),      # farther fullbright soulsphere
+            (160, 17, 0, 2011, 7),     # behind the solid east wall
+            (48, 48, 0, 3004, 7),      # rotating actor: deferred
+            (32, 32, 0, 2013, 18),     # multiplayer-only: excluded
+            (32, -32, 0, 2011, 1),     # easy-only: excluded on medium
+        ))
+        if hanging:
+            things.append((160, -32, 0, 49, 7))  # GOR1: ceiling minus 68-unit height
     lumps: list[tuple[str, bytes]] = [
         ("E1M1", b""),
-        ("THINGS", struct.pack("<hhHHH", 0, 0, 0, 1, 7)),
+        ("THINGS", b"".join(struct.pack("<hhHHH", *thing) for thing in things)),
         ("VERTEXES", b"".join(struct.pack("<hh", *point) for point in ((-128, -128), (128, -128), (128, 128), (-128, 128)))),
         ("SIDEDEFS", struct.pack("<hh8s8s8sH", 0, 0, name("TESTWALL"), name("-"), name("TESTWALL"), 0)),
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", index, (index + 1) % 4, 1, 0, 0, 0, 0xFFFF) for index in range(4))),
@@ -146,6 +177,15 @@ def make_wad(sky: bool = False) -> bytes:
     if sky:
         # Doom still requires a 64x64 marker flat; the renderer uses SKY1 instead.
         lumps.append(("F_SKY1", ceiling))
+    if sprites:
+        lumps.extend((
+            ("S_START", b""),
+            ("STIMA0", make_sprite_patch(160, 2, 43)),
+            ("SOULA0", make_sprite_patch(192, 1, 41)),
+        ))
+        if hanging:
+            lumps.append(("GOR1A0", make_sprite_patch(208, 1, 20)))
+        lumps.append(("S_END", b""))
     lumps.extend((
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
@@ -160,7 +200,17 @@ def make_sky_wad() -> bytes:
     return make_wad(sky=True)
 
 
-def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: bool = False) -> bytes:
+def make_sprite_wad() -> bytes:
+    """Artificial room with visible, overlapping, and occluded static Things."""
+    return make_wad(sprites=True)
+
+
+def make_ceiling_sprite_wad() -> bytes:
+    """Sprite fixture with an additional synthetic ceiling-spawned hanging Thing."""
+    return make_wad(sprites=True, hanging=True)
+
+
+def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: bool = False, sprites: bool = False) -> bytes:
     """Two artificial rooms joined by a textured upper/lower portal step."""
     patch_names = ["WALL0", "WALL1", "WALL2", "WALL3"]
     patches = [make_patch(base) for base in (96, 112, 128, 144)]
@@ -198,6 +248,13 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: boo
         struct.pack("<hh8s8s8sH", 0, 0, name("TESTUP"), name("TESTLOW"), portal_middle, 1),
     ))
     vertices = ((-128, -128), (64, -128), (64, -64), (64, 64), (64, 128), (96, 128), (96, -128), (-128, 128))
+    things = [(0, 0, 0, 1, 7)]
+    if sprites:
+        things.extend((
+            (32, 9, 0, 2011, 7),       # front-room sprite
+            (80, 18, 0, 2013, 7),      # visible only through the portal opening
+            (112, 26, 0, 2011, 7),     # behind the farther solid wall
+        ))
     lines = (
         (0, 1, 1, 0, 0, 0, 0xFFFF),
         (1, 2, 1, 0, 0, 0, 0xFFFF),
@@ -211,7 +268,7 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: boo
     )
     lumps = [
         ("E1M1", b""),
-        ("THINGS", struct.pack("<hhHHH", 0, 0, 0, 1, 7)),
+        ("THINGS", b"".join(struct.pack("<hhHHH", *thing) for thing in things)),
         ("VERTEXES", b"".join(struct.pack("<hh", *point) for point in vertices)),
         ("SIDEDEFS", sidedefs),
         ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", *line) for line in lines)),
@@ -223,6 +280,12 @@ def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: boo
         ("FLOOR0_1", floor),
         ("CEIL1_1", ceiling),
         *([("F_SKY1", ceiling)] if sky else []),
+        *([
+            ("S_START", b""),
+            ("STIMA0", make_sprite_patch(160, 2, 43)),
+            ("SOULA0", make_sprite_patch(192, 1, 25)),
+            ("S_END", b""),
+        ] if sprites else []),
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
         ("PLAYPAL", make_palette()),
@@ -239,6 +302,11 @@ def make_masked_portal_wad(lower_unpegged: bool = False) -> bytes:
 def make_sky_portal_wad() -> bytes:
     """Two artificial rooms with an F_SKY1 ceiling in the front sector."""
     return make_portal_wad(sky=True)
+
+
+def make_sprite_portal_wad() -> bytes:
+    """Masked two-room fixture with static Things in front and back sectors."""
+    return make_portal_wad(masked=True, sprites=True)
 
 
 def make_animation_masked_patch(base: int) -> bytes:

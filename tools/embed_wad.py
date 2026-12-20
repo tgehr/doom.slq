@@ -56,6 +56,134 @@ FLAT_ANIMATIONS = (
     ("SLIME05", "SLIME08"),
     ("SLIME09", "SLIME12"),
 )
+# doomednum, spawn sprite prefix/frame, fullbright, mobj height, spawn-ceiling.
+# Derived from Doom's states[] and mobjinfo[]; only non-rotating lumps currently
+# selected by the renderer are embedded, but the complete spawn mapping is kept.
+_THING_SPRITE_DATA = """
+3004 POSS A 0 56 0
+9 SPOS A 0 56 0
+64 VILE A 0 56 0
+66 SKEL A 0 56 0
+67 FATT A 0 64 0
+65 CPOS A 0 56 0
+3001 TROO A 0 56 0
+3002 SARG A 0 56 0
+58 SARG A 0 56 0
+3005 HEAD A 0 56 0
+3003 BOSS A 0 64 0
+69 BOS2 A 0 64 0
+3006 SKUL A 1 56 0
+7 SPID A 0 100 0
+68 BSPI A 0 64 0
+16 CYBR A 0 110 0
+71 PAIN A 0 56 0
+84 SSWV A 0 56 0
+72 KEEN A 0 72 1
+88 BBRN A 0 16 0
+89 SSWV A 0 32 0
+87 TROO A 0 32 0
+2035 BAR1 A 0 42 0
+14 TROO A 0 16 0
+2018 ARM1 A 0 16 0
+2019 ARM2 A 0 16 0
+2014 BON1 A 0 16 0
+2015 BON2 A 0 16 0
+5 BKEY A 0 16 0
+13 RKEY A 0 16 0
+6 YKEY A 0 16 0
+39 YSKU A 0 16 0
+38 RSKU A 0 16 0
+40 BSKU A 0 16 0
+2011 STIM A 0 16 0
+2012 MEDI A 0 16 0
+2013 SOUL A 1 16 0
+2022 PINV A 1 16 0
+2023 PSTR A 1 16 0
+2024 PINS A 1 16 0
+2025 SUIT A 1 16 0
+2026 PMAP A 1 16 0
+2045 PVIS A 1 16 0
+83 MEGA A 1 16 0
+2007 CLIP A 0 16 0
+2048 AMMO A 0 16 0
+2010 ROCK A 0 16 0
+2046 BROK A 0 16 0
+2047 CELL A 0 16 0
+17 CELP A 0 16 0
+2008 SHEL A 0 16 0
+2049 SBOX A 0 16 0
+8 BPAK A 0 16 0
+2006 BFUG A 0 16 0
+2002 MGUN A 0 16 0
+2005 CSAW A 0 16 0
+2003 LAUN A 0 16 0
+2004 PLAS A 0 16 0
+2001 SHOT A 0 16 0
+82 SGN2 A 0 16 0
+85 TLMP A 1 16 0
+86 TLP2 A 1 16 0
+2028 COLU A 1 16 0
+30 COL1 A 0 16 0
+31 COL2 A 0 16 0
+32 COL3 A 0 16 0
+33 COL4 A 0 16 0
+37 COL6 A 0 16 0
+36 COL5 A 0 16 0
+41 CEYE A 1 16 0
+42 FSKU A 1 16 0
+43 TRE1 A 0 16 0
+44 TBLU A 1 16 0
+45 TGRN A 1 16 0
+46 TRED A 1 16 0
+55 SMBT A 1 16 0
+56 SMGT A 1 16 0
+57 SMRT A 1 16 0
+47 SMIT A 0 16 0
+48 ELEC A 0 16 0
+34 CAND A 1 16 0
+35 CBRA A 1 16 0
+49 GOR1 A 0 68 1
+50 GOR2 A 0 84 1
+51 GOR3 A 0 84 1
+52 GOR4 A 0 68 1
+53 GOR5 A 0 52 1
+59 GOR2 A 0 84 1
+60 GOR4 A 0 68 1
+61 GOR3 A 0 52 1
+62 GOR5 A 0 52 1
+63 GOR1 A 0 68 1
+22 HEAD L 0 16 0
+15 PLAY N 0 16 0
+18 POSS L 0 16 0
+21 SARG N 0 16 0
+23 SKUL K 0 16 0
+20 TROO M 0 16 0
+19 SPOS L 0 16 0
+10 PLAY W 0 16 0
+12 PLAY W 0 16 0
+28 POL2 A 0 16 0
+24 POL5 A 0 16 0
+27 POL4 A 0 16 0
+29 POL3 A 1 16 0
+25 POL1 A 0 16 0
+26 POL6 A 0 16 0
+54 TRE2 A 0 16 0
+70 FCAN A 1 16 0
+73 HDB1 A 0 88 1
+74 HDB2 A 0 88 1
+75 HDB3 A 0 64 1
+76 HDB4 A 0 64 1
+77 HDB5 A 0 64 1
+78 HDB6 A 0 64 1
+79 POB1 A 0 16 0
+80 POB2 A 0 16 0
+"""
+THING_SPRITES = {
+    int(number): (prefix, frame, int(fullbright), int(height), int(ceiling))
+    for number, prefix, frame, fullbright, height, ceiling in (
+        line.split() for line in _THING_SPRITE_DATA.splitlines() if line.strip()
+    )
+}
 
 
 class WadError(ValueError):
@@ -82,6 +210,17 @@ class Texture:
 class Flat:
     name: str
     pixels: bytes
+
+
+@dataclass(frozen=True)
+class Sprite:
+    name: str
+    width: int
+    height: int
+    left_offset: int
+    top_offset: int
+    pixels: bytes
+    opaque: bytes
 
 
 @dataclass(frozen=True)
@@ -294,6 +433,43 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
     return flats
 
 
+def read_sprite_order(wad: Wad) -> list[str]:
+    """Return sprite lump names between S_START and S_END, excluding markers."""
+    start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "S_START"), None)
+    end = next((index for index, lump in enumerate(wad.lumps) if lump.name == "S_END"), None)
+    if start is None and end is None:
+        return []
+    if start is None or end is None or end < start:
+        raise WadError("sprite namespace requires ordered S_START/S_END markers")
+    return [lump.name for lump in wad.lumps[start + 1 : end]]
+
+
+def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
+    """Compose required original sprite posts with independent transparency."""
+    available = set(read_sprite_order(wad))
+    missing = required_names - available
+    if missing:
+        raise WadError(f"S_START/S_END is missing: {', '.join(sorted(missing))}")
+    sprites = []
+    for name in sorted(required_names):
+        data = wad.bytes(wad.first(name))
+        width, height, left_offset, top_offset = struct.unpack("<hhhh", checked_slice(data, 0, 8, f"sprite {name} header"))
+        _, _, columns = decode_patch(data, name)
+        pixels = bytearray(width * height)
+        opaque = bytearray(width * height)
+        for x, posts in enumerate(columns):
+            for top, values in posts:
+                for row, value in enumerate(values):
+                    offset = (top + row) * width + x
+                    pixels[offset] = value
+                    opaque[offset] = 1
+        sprites.append(Sprite(
+            name, width, height, left_offset, top_offset,
+            bytes(pixels), bytes(opaque),
+        ))
+    return sprites
+
+
 def read_flat_order(wad: Wad) -> list[str]:
     """Return original flat indices between F_START and F_END, excluding markers."""
     start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_START"), None)
@@ -423,6 +599,86 @@ def trig_table(name: str, function) -> str:
     return silq_array(name, values, "int[32]")
 
 
+def thing_sector(
+    wad: Wad, lumps: dict[str, Lump], x: int, y: int,
+    linedefs: Sequence[tuple[int, ...]], sidedefs: Sequence[tuple],
+    vertexes: Sequence[tuple[int, ...]], sector_count: int,
+) -> int:
+    """Locate a Thing's sector through the original BSP, with a geometric fallback."""
+    if {"SEGS", "SSECTORS", "NODES"}.issubset(lumps):
+        segs = list(records(wad.bytes(lumps["SEGS"]), "SEGS", 12, "<HHHHHH"))
+        subsectors = list(records(wad.bytes(lumps["SSECTORS"]), "SSECTORS", 4, "<HH"))
+        nodes = list(records(wad.bytes(lumps["NODES"]), "NODES", 28, "<hhhhhhhhhhhhHH"))
+        if not subsectors:
+            raise WadError("SSECTORS is empty")
+        nodenum = len(nodes) - 1 if nodes else 0x8000
+        while nodes and not (nodenum & 0x8000):
+            if nodenum >= len(nodes):
+                raise WadError("NODES contains an invalid child reference")
+            node = nodes[nodenum]
+            nx, ny, dx, dy = node[:4]
+            if dx == 0:
+                side = int(dy > 0) if x <= nx else int(dy < 0)
+            elif dy == 0:
+                side = int(dx < 0) if y <= ny else int(dx > 0)
+            else:
+                left = dy * (x - nx)
+                right = (y - ny) * dx
+                side = int(right >= left)
+            nodenum = node[12 + side]
+        subsector = nodenum & 0x7FFF
+        if subsector >= len(subsectors):
+            raise WadError("NODES references an invalid subsector")
+        seg_index = subsectors[subsector][1]
+        if seg_index >= len(segs):
+            raise WadError("SSECTORS references an invalid seg")
+        seg = segs[seg_index]
+        if seg[3] >= len(linedefs):
+            raise WadError("SEGS references an invalid linedef")
+        line = linedefs[seg[3]]
+        sidedef = line[5] if seg[4] == 0 else line[6]
+        if sidedef == 0xFFFF or sidedef >= len(sidedefs):
+            raise WadError("SEGS resolves to an invalid sidedef")
+        return sidedefs[sidedef][5]
+
+    # Small synthetic maps have no BSP. Use even/odd containment for their
+    # sector polygons; an out-of-bounds Thing uses the nearest sector boundary.
+    sector_segments = [[] for _ in range(sector_count)]
+    for line in linedefs:
+        x1, y1 = vertexes[line[0]]
+        x2, y2 = vertexes[line[1]]
+        for sidedef in (line[5], line[6]):
+            if sidedef != 0xFFFF:
+                sector_segments[sidedefs[sidedef][5]].append((x1, y1, x2, y2))
+    nearest = None
+    for sector, segments in enumerate(sector_segments):
+        inside = False
+        for x1, y1, x2, y2 in segments:
+            if (y1 > y) != (y2 > y):
+                crossing_x = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                if x < crossing_x:
+                    inside = not inside
+            segment_x, segment_y = x2 - x1, y2 - y1
+            length_squared = segment_x * segment_x + segment_y * segment_y
+            projection = (x - x1) * segment_x + (y - y1) * segment_y
+            if length_squared and 0 < projection < length_squared:
+                nearest_x = x1 + projection * segment_x / length_squared
+                nearest_y = y1 + projection * segment_y / length_squared
+            elif projection > 0 and length_squared:
+                nearest_x, nearest_y = x2, y2
+            else:
+                nearest_x, nearest_y = x1, y1
+            distance = (x - nearest_x) ** 2 + (y - nearest_y) ** 2
+            candidate = (distance, sector)
+            if nearest is None or candidate < nearest:
+                nearest = candidate
+        if inside:
+            return sector
+    if nearest is None:
+        raise WadError("cannot locate a Thing without sector geometry")
+    return nearest[1]
+
+
 def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     lumps = wad.map(marker)
     things_data = wad.bytes(lumps["THINGS"])
@@ -541,6 +797,41 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     ceiling_heights = [sector[1] for sector in sectors_raw]
     lights = [sector[4] for sector in sectors_raw]
 
+    # Medium skill, single-player initial spawn set. Actor rotations and state
+    # animation are deferred; non-rotating spawn sprites retain original posts.
+    sprite_order = read_sprite_order(wad)
+    available_sprites = set(sprite_order)
+    sprite_thing_records = []
+    for thing_x, thing_y, _, doomednum, thing_flags in things:
+        if doomednum <= 4 or doomednum == 11:
+            continue
+        if (thing_flags & 16) or not (thing_flags & 2):
+            continue
+        spawn = THING_SPRITES.get(doomednum)
+        if spawn is None:
+            continue
+        prefix, frame, fullbright, mobj_height, spawn_ceiling = spawn
+        sprite_name = f"{prefix}{frame}0"
+        if sprite_name not in available_sprites:
+            continue
+        sector = thing_sector(
+            wad, lumps, thing_x, thing_y,
+            linedefs, sidedefs, vertexes, len(sectors_raw),
+        )
+        thing_z = (
+            ceiling_heights[sector] - mobj_height
+            if spawn_ceiling else floor_heights[sector]
+        )
+        sprite_thing_records.append((
+            thing_x, thing_y, thing_z, sprite_name, lights[sector], fullbright,
+        ))
+    sprites = compile_sprites(wad, {record[3] for record in sprite_thing_records})
+    sprite_indices = {sprite.name: index for index, sprite in enumerate(sprites)}
+    render_things = [
+        (x, y, z, sprite_indices[sprite_name], light, fullbright)
+        for x, y, z, sprite_name, light, fullbright in sprite_thing_records
+    ]
+
     angle = (player_angle * ANGLE_COUNT) // 360
     header = f"""// Generated by tools/embed_wad.py; do not edit.
 // Source: {wad.source}
@@ -556,6 +847,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         scalar("assetSectorCount", len(sectors_raw)),
         scalar("assetTextureCount", len(textures)),
         scalar("assetFlatCount", len(flats)),
+        scalar("assetThingCount", len(render_things)),
+        scalar("assetSpriteCount", len(sprites)),
         scalar("assetColormapCount", len(colormap) // 256),
         scalar("assetPlayerX", player_x, "!int[32]"),
         scalar("assetPlayerY", player_y, "!int[32]"),
@@ -614,6 +907,12 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         ("Light", lights, "uint[16]"),
     ):
         parts.append(silq_array(f"assetWall{name}", [values[wall[5]] for wall in walls], silq_type))
+    for name, index, silq_type in (
+        ("X", 0, "int[32]"), ("Y", 1, "int[32]"), ("Z", 2, "int[32]"),
+        ("Sprite", 3, "uint[16]"), ("Light", 4, "uint[16]"),
+        ("Fullbright", 5, "uint[8]"),
+    ):
+        parts.append(silq_array(f"assetThing{name}", [thing[index] for thing in render_things], silq_type))
     flat_offsets = []
     flat_pixels = []
     flat_packed = []
@@ -650,6 +949,19 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
+    sprite_packed_offsets = []
+    sprite_opaque_offsets = []
+    sprite_packed = []
+    sprite_opaque_packed = []
+    sprite_pixels = []
+    sprite_opacity_bytes = 0
+    for sprite in sprites:
+        sprite_packed_offsets.append(len(sprite_packed))
+        sprite_packed.extend(pack_texture_pixels(sprite.pixels))
+        sprite_opaque_offsets.append(len(sprite_opaque_packed))
+        sprite_opaque_packed.extend(pack_texture_opacity(sprite.opaque))
+        sprite_pixels.extend(sprite.pixels)
+        sprite_opacity_bytes += len(sprite.opaque)
     parts.extend((
         silq_array("assetTextureWidth", [texture.width for texture in textures], "int[32]"),
         silq_array("assetTextureHeight", [texture.height for texture in textures], "int[32]"),
@@ -662,6 +974,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         silq_array("assetTextureAnimationCount", texture_animation[2], "uint[32]"),
         silq_array("assetTextureAnimationSpeed", texture_animation[3], "uint[32]"),
         silq_array("assetTextureAnimationFrames", texture_animation[4], "uint[16]"),
+        silq_array("assetSpriteWidth", [sprite.width for sprite in sprites], "int[32]"),
+        silq_array("assetSpriteHeight", [sprite.height for sprite in sprites], "int[32]"),
+        silq_array("assetSpriteLeftOffset", [sprite.left_offset for sprite in sprites], "int[32]"),
+        silq_array("assetSpriteTopOffset", [sprite.top_offset for sprite in sprites], "int[32]"),
+        silq_array("assetSpritePackedOffset", sprite_packed_offsets, "int[32]"),
+        silq_array("assetSpritePacked", sprite_packed, "uint[64]"),
+        silq_array("assetSpriteOpaqueOffset", sprite_opaque_offsets, "int[32]"),
+        silq_array("assetSpriteOpaquePacked", sprite_opaque_packed, "uint[64]"),
         silq_array("assetPalette0", list(palette[:768]), "uint[8]"),
         silq_array("assetGrayscale0", list(grayscale_palette(palette[:768])), "uint[8]"),
         silq_array("assetColormap", list(colormap), "uint[8]"),
@@ -669,7 +989,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 7,
+        "format": 8,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -683,6 +1003,16 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "masked_portals": sum(portal[10] for portal in portals),
         "sectors": len(sectors_raw),
         "things": len(things),
+        "rendered_things": len(render_things),
+        "thing_selection": "medium-skill single-player non-rotating initial spawn sprites",
+        "sprites": len(sprites),
+        "sprite_names": [sprite.name for sprite in sprites],
+        "sprite_pixels": len(sprite_pixels),
+        "sprite_packed_words": len(sprite_packed),
+        "sprite_opacity_bytes": sprite_opacity_bytes,
+        "sprite_opacity_packed_words": len(sprite_opaque_packed),
+        "sprite_packing": "8 little-endian palette bytes and 64 independent opacity bits per uint[64]",
+        "sprite_traversal": "four nearest projected Things per column; transparent posts continue; nearer opaque Things and scene depth occlude",
         "textures": len(textures),
         "texture_names": [texture.name for texture in textures],
         "texture_animations": [
@@ -727,7 +1057,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, tic-driven wall/flat animation, floor/ceiling flats, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, tic-driven wall/flat animation, floor/ceiling flats, non-rotating static Thing sprites, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 
