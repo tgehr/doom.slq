@@ -27,6 +27,35 @@ MAP_LUMPS = (
     "SSECTORS", "NODES", "SECTORS", "REJECT", "BLOCKMAP",
 )
 MAP_MARKER = re.compile(r"E[0-9]M[0-9]")
+ANIMATION_SPEED = 8
+# Start and end names follow Doom's p_spec.c animdefs order. Each sequence
+# includes every original directory/WAD entry between its endpoints.
+TEXTURE_ANIMATIONS = (
+    ("BLODGR1", "BLODGR4"),
+    ("SLADRIP1", "SLADRIP3"),
+    ("BLODRIP1", "BLODRIP4"),
+    ("FIREWALA", "FIREWALL"),
+    ("GSTFONT1", "GSTFONT3"),
+    ("FIRELAV3", "FIRELAVA"),
+    ("FIREMAG1", "FIREMAG3"),
+    ("FIREBLU1", "FIREBLU2"),
+    ("ROCKRED1", "ROCKRED3"),
+    ("BFALL1", "BFALL4"),
+    ("SFALL1", "SFALL4"),
+    ("WFALL1", "WFALL4"),
+    ("DBRAIN1", "DBRAIN4"),
+)
+FLAT_ANIMATIONS = (
+    ("NUKAGE1", "NUKAGE3"),
+    ("FWATER1", "FWATER4"),
+    ("SWATER1", "SWATER4"),
+    ("LAVA1", "LAVA4"),
+    ("BLOOD1", "BLOOD3"),
+    ("RROCK05", "RROCK08"),
+    ("SLIME01", "SLIME04"),
+    ("SLIME05", "SLIME08"),
+    ("SLIME09", "SLIME12"),
+)
 
 
 class WadError(ValueError):
@@ -53,6 +82,13 @@ class Texture:
 class Flat:
     name: str
     pixels: bytes
+
+
+@dataclass(frozen=True)
+class AnimationGroup:
+    basepic: int
+    names: tuple[str, ...]
+    speed: int = ANIMATION_SPEED
 
 
 class Wad:
@@ -167,6 +203,28 @@ def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int,
     return width, height, columns
 
 
+def read_texture_order(wad: Wad) -> list[str]:
+    """Return original absolute indices in TEXTURE1-then-TEXTURE2 order."""
+    texture_lumps = [wad.first("TEXTURE1")]
+    try:
+        texture_lumps.append(wad.first("TEXTURE2"))
+    except WadError:
+        pass
+    ordered = []
+    for lump in texture_lumps:
+        data = wad.bytes(lump)
+        checked_slice(data, 0, 4, f"{lump.name} header")
+        count = struct.unpack_from("<i", data)[0]
+        if count < 0:
+            raise WadError(f"{lump.name} has a negative texture count")
+        checked_slice(data, 4, count * 4, f"{lump.name} directory")
+        offsets = struct.unpack_from(f"<{count}I", data, 4) if count else ()
+        for offset in offsets:
+            header = checked_slice(data, offset, 22, f"{lump.name} texture header")
+            ordered.append(name_bytes(header[:8]))
+    return ordered
+
+
 def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
     """Compose original TEXTURE1/2 patch posts into flat palette-index images."""
     pnames = read_pnames(wad)
@@ -234,6 +292,74 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
             raise WadError(f"flat {name} has {len(pixels)} bytes, expected 4096")
         flats.append(Flat(name, pixels))
     return flats
+
+
+def read_flat_order(wad: Wad) -> list[str]:
+    """Return original flat indices between F_START and F_END, excluding markers."""
+    start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_START"), None)
+    end = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_END"), None)
+    if start is None and end is None:
+        # Early synthetic fixtures predate flat animation and have no namespace
+        # markers. They contain no animated names, so no ordering is needed.
+        return []
+    if start is None or end is None or end < start:
+        raise WadError("flat namespace requires ordered F_START/F_END markers")
+    return [lump.name for lump in wad.lumps[start + 1 : end]]
+
+
+def select_animation_groups(
+    required_names: set[str],
+    ordered_names: Sequence[str],
+    definitions: Sequence[tuple[str, str]],
+    label: str,
+) -> list[AnimationGroup]:
+    """Mirror P_InitPicAnims, retaining only groups referenced by this map."""
+    original_indices = {}
+    for index, name in enumerate(ordered_names):
+        original_indices.setdefault(name, index)
+    selected = []
+    for start_name, end_name in definitions:
+        if start_name not in original_indices:
+            continue
+        if end_name not in original_indices:
+            raise WadError(f"{label} animation {start_name} has no end frame {end_name}")
+        basepic = original_indices[start_name]
+        picnum = original_indices[end_name]
+        count = picnum - basepic + 1
+        if count < 2:
+            raise WadError(f"{label} animation {start_name}..{end_name} has fewer than two frames")
+        names = tuple(ordered_names[basepic : picnum + 1])
+        if required_names.isdisjoint(names):
+            continue
+        selected.append(AnimationGroup(basepic, names))
+    return selected
+
+
+def animation_tables(
+    asset_names: Sequence[str],
+    ordered_names: Sequence[str],
+    generated_indices: dict[str, int],
+    groups: Sequence[AnimationGroup],
+) -> tuple[list[int], list[int], list[int], list[int], list[int]]:
+    """Build per-asset phase metadata and flattened generated frame indices."""
+    original_indices = {}
+    for index, name in enumerate(ordered_names):
+        original_indices.setdefault(name, index)
+    offsets = [0] * len(asset_names)
+    originals = [original_indices.get(name, 0) for name in asset_names]
+    counts = [0] * len(asset_names)
+    speeds = [0] * len(asset_names)
+    frames = []
+    for group in groups:
+        offset = len(frames)
+        frames.extend(generated_indices[name] for name in group.names)
+        for relative, name in enumerate(group.names):
+            index = generated_indices[name]
+            offsets[index] = offset
+            originals[index] = group.basepic + relative
+            counts[index] = len(group.names)
+            speeds[index] = group.speed
+    return offsets, originals, counts, speeds, frames
 
 
 def pack_texture_pixels(pixels: bytes) -> list[int]:
@@ -373,6 +499,12 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         episode = int(marker[1]) if MAP_MARKER.fullmatch(marker) else 1
         sky_texture_name = f"SKY{episode}"
         required_textures.add(sky_texture_name)
+    texture_order = read_texture_order(wad)
+    texture_animations = select_animation_groups(
+        required_textures, texture_order, TEXTURE_ANIMATIONS, "texture"
+    )
+    for group in texture_animations:
+        required_textures.update(group.names)
     textures = compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
     walls = [
@@ -394,7 +526,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
 
     floor_names = [name_bytes(sector[2]) for sector in sectors_raw]
     ceiling_names = [name_bytes(sector[3]) for sector in sectors_raw]
-    flats = compile_flats(wad, {*floor_names, *ceiling_names})
+    required_flats = {*floor_names, *ceiling_names}
+    flat_order = read_flat_order(wad)
+    flat_animations = select_animation_groups(
+        required_flats, flat_order, FLAT_ANIMATIONS, "flat"
+    )
+    for group in flat_animations:
+        required_flats.update(group.names)
+    flats = compile_flats(wad, required_flats)
     flat_indices = {flat.name: index for index, flat in enumerate(flats)}
     floors = [flat_indices[name] for name in floor_names]
     ceilings = [flat_indices[name] for name in ceiling_names]
@@ -426,6 +565,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         scalar("assetFixedOne", FIXED_ONE),
         scalar("assetHasSky", int(bool(sky_sectors))),
         scalar("assetSkyTexture", texture_indices.get(sky_texture_name, 0), "!uint[16]"),
+        scalar("assetHasTextureAnimation", int(bool(texture_animations))),
+        scalar("assetHasFlatAnimation", int(bool(flat_animations))),
     ]
     for name, index, silq_type in (
         ("X1", 0, "int[32]"), ("Y1", 1, "int[32]"),
@@ -480,10 +621,18 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         flat_offsets.append(len(flat_packed))
         flat_pixels.extend(flat.pixels)
         flat_packed.extend(pack_flat(flat.pixels))
+    flat_animation = animation_tables(
+        [flat.name for flat in flats], flat_order, flat_indices, flat_animations
+    )
     parts.extend((
         silq_array("assetFlatPackedOffset", flat_offsets, "int[32]"),
         silq_array("assetFlatPacked", flat_packed, "uint[64]"),
         silq_array("assetFlatIsSky", [int(flat.name == "F_SKY1") for flat in flats], "uint[8]"),
+        silq_array("assetFlatAnimationOffset", flat_animation[0], "uint[32]"),
+        silq_array("assetFlatAnimationIndex", flat_animation[1], "uint[32]"),
+        silq_array("assetFlatAnimationCount", flat_animation[2], "uint[32]"),
+        silq_array("assetFlatAnimationSpeed", flat_animation[3], "uint[32]"),
+        silq_array("assetFlatAnimationFrames", flat_animation[4], "uint[16]"),
     ))
     texture_packed_offsets = []
     texture_packed = []
@@ -498,6 +647,9 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         texture_opaque_offsets.append(len(texture_opaque_packed))
         texture_opaque_packed.extend(pack_texture_opacity(texture.opaque))
         texture_opacity_bytes += len(texture.opaque)
+    texture_animation = animation_tables(
+        [texture.name for texture in textures], texture_order, texture_indices, texture_animations
+    )
     parts.extend((
         silq_array("assetTextureWidth", [texture.width for texture in textures], "int[32]"),
         silq_array("assetTextureHeight", [texture.height for texture in textures], "int[32]"),
@@ -505,6 +657,11 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         silq_array("assetTexturePacked", texture_packed, "uint[64]"),
         silq_array("assetTextureOpaqueOffset", texture_opaque_offsets, "int[32]"),
         silq_array("assetTextureOpaquePacked", texture_opaque_packed, "uint[64]"),
+        silq_array("assetTextureAnimationOffset", texture_animation[0], "uint[32]"),
+        silq_array("assetTextureAnimationIndex", texture_animation[1], "uint[32]"),
+        silq_array("assetTextureAnimationCount", texture_animation[2], "uint[32]"),
+        silq_array("assetTextureAnimationSpeed", texture_animation[3], "uint[32]"),
+        silq_array("assetTextureAnimationFrames", texture_animation[4], "uint[16]"),
         silq_array("assetPalette0", list(palette[:768]), "uint[8]"),
         silq_array("assetGrayscale0", list(grayscale_palette(palette[:768])), "uint[8]"),
         silq_array("assetColormap", list(colormap), "uint[8]"),
@@ -512,7 +669,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
     ))
     metadata = {
-        "format": 6,
+        "format": 7,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -528,6 +685,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "things": len(things),
         "textures": len(textures),
         "texture_names": [texture.name for texture in textures],
+        "texture_animations": [
+            {
+                "start": group.names[0], "end": group.names[-1],
+                "basepic": group.basepic, "numpics": len(group.names),
+                "speed": group.speed, "frames": list(group.names),
+            }
+            for group in texture_animations
+        ],
         "texture_pixels": len(texture_pixels),
         "texture_packed_words": len(texture_packed),
         "texture_packing": "8 little-endian palette bytes per uint[64]",
@@ -536,6 +701,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "texture_opacity_packing": "64 little-endian opacity bits per uint[64]",
         "flats": len(flats),
         "flat_names": [flat.name for flat in flats],
+        "flat_animations": [
+            {
+                "start": group.names[0], "end": group.names[-1],
+                "basepic": group.basepic, "numpics": len(group.names),
+                "speed": group.speed, "frames": list(group.names),
+            }
+            for group in flat_animations
+        ],
         "flat_pixels": len(flat_pixels),
         "flat_packed_words": len(flat_packed),
         "flat_packing": "8 little-endian palette bytes per uint[64]",
@@ -547,13 +720,14 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
             if sky_texture_name is not None else 0
         ),
         "sky_mapping": "1024 angular columns per revolution; texture midpoint 100; fullbright",
+        "animation_mapping": "basepic + ((tic/speed + absolute original index) % numpics); eight-tic groups",
         "palette_bytes": 768,
         "palette_modes": ["color", "grayscale"],
         "pixel_format": "color: uint[8][] RGB triples; grayscale: uint[8][] luminance",
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, floor/ceiling flats, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, tic-driven wall/flat animation, floor/ceiling flats, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 

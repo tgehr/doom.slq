@@ -37,6 +37,30 @@ def widenUint10(const x:uint[10])lifted:int[64]{
 def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin[angle]; }
 def doomCos(const angle:uint[10])lifted:int[32]{ return assetCos[angle]; }
 
+// P_UpdateSpecials uses the absolute original WAD index, not a group-relative
+// offset. Generated classical zero-animation paths keep nonanimated maps cheap.
+def animatedTexture(const texture:uint[16],const tic:uint[32])lifted:uint[16]{
+	if assetHasTextureAnimation()=0{ return texture; }
+	count:=assetTextureAnimationCount[texture];
+	if count=0{ return texture; }
+	phase:=dup(tic);
+	phase div= assetTextureAnimationSpeed[texture];
+	phase+=assetTextureAnimationIndex[texture];
+	phase%=count;
+	return assetTextureAnimationFrames[assetTextureAnimationOffset[texture]+phase];
+}
+
+def animatedFlat(const flat:uint[16],const tic:uint[32])lifted:uint[16]{
+	if assetHasFlatAnimation()=0{ return flat; }
+	count:=assetFlatAnimationCount[flat];
+	if count=0{ return flat; }
+	phase:=dup(tic);
+	phase div= assetFlatAnimationSpeed[flat];
+	phase+=assetFlatAnimationIndex[flat];
+	phase%=count;
+	return assetFlatAnimationFrames[assetFlatAnimationOffset[flat]+phase];
+}
+
 // Eight adjacent source bytes share one little-endian uint64 table entry.
 // This preserves every composed texel while reducing quantum-indexed entries.
 def samplePackedTexture(const texture:uint[16],const pixelIndex:int[64])lifted:uint[8]{
@@ -126,14 +150,14 @@ def samplePlaneOrSky(
 	const flat:uint[16],const px:int[32],const py:int[32],
 	const rx:int[32],const ry:int[32],const correction:int[64],
 	const planeDistance:int[64],const rayAngle:uint[10],const row:int[64],
-	const center:int[64],const viewWidth:int[64]
+	const center:int[64],const viewWidth:int[64],const tic:uint[32]
 )lifted:uint[8]×𝔹{
 	if assetHasSky()≠0{
 		if assetFlatIsSky[flat]≠0{
 			return (sampleSky(rayAngle,row,center,viewWidth),true:𝔹);
 		}
 	}
-	return (samplePlane(flat,px,py,rx,ry,correction,planeDistance),false:𝔹);
+	return (samplePlane(animatedFlat(flat,tic),px,py,rx,ry,correction,planeDistance),false:𝔹);
 }
 
 // Segment/segment intersection for the current one-sided collision set.
@@ -278,7 +302,7 @@ def resolveSceneHit[shading:!𝔹](
 	const startDistance:int[64],const px:int[32],const py:int[32],
 	const rx:int[32],const ry:int[32],const rayAngle:uint[10],const correction:int[64],
 	const projection:int[64],const center:int[64],const row64:int[64],
-	const viewWidth:int[64],const eyeHeight:int[64]
+	const viewWidth:int[64],const eyeHeight:int[64],const tic:uint[32]
 )lifted:uint[8]×𝔹×int[64]{
 	result:=pixel;
 	done:=resolved;
@@ -310,7 +334,7 @@ def resolveSceneHit[shading:!𝔹](
 				if rowDistance<1{ rowDistance=1:int[64]; }
 				planeDistance:=(ceilingHeight*projection) div rowDistance;
 				if planeDistance<startDistance{ planeDistance=startDistance; }
-				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 				result=shadePlane[shading](color,sky,planeDistance,light);
 				done=true:𝔹;
 			}else{
@@ -320,14 +344,14 @@ def resolveSceneHit[shading:!𝔹](
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(floorDistance*projection) div rowDistance;
 					if planeDistance<startDistance{ planeDistance=startDistance; }
-					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 					result=shadePlane[shading](color,sky,planeDistance,light);
 					done=true:𝔹;
 				}else{
 					textureHeight:=0:int[64];
 					textureY:=0:int[64];
 					if backTop>top&&row64<backTop{
-						texture:=assetPortalUpperTexture[index];
+						texture:=animatedTexture(assetPortalUpperTexture[index],tic);
 						textureHeight=widenInt32(assetTextureHeight[texture]);
 						if (assetPortalFlags[index]&8)≠0{
 							textureY=((row64-top)*perpendicular) div projection;
@@ -341,7 +365,7 @@ def resolveSceneHit[shading:!𝔹](
 						done=true:𝔹;
 					}else{
 						if backBottom<bottom&&row64>=backBottom{
-							texture:=assetPortalLowerTexture[index];
+							texture:=animatedTexture(assetPortalLowerTexture[index],tic);
 							if (assetPortalFlags[index]&4)≠0{
 								textureY=((row64-bottom)*perpendicular) div projection;
 								textureY+=widenInt32(assetTextureHeight[texture]);
@@ -356,7 +380,7 @@ def resolveSceneHit[shading:!𝔹](
 							// Masked middle textures occupy the open band. Opaque posts
 							// occlude farther hits; transparent posts continue traversal.
 							if assetPortalHasMiddle[index]≠0{
-								texture:=assetPortalMiddleTexture[index];
+								texture:=animatedTexture(assetPortalMiddleTexture[index],tic);
 								textureHeight=widenInt32(assetTextureHeight[texture]);
 								middleTop:=top;
 								if (assetPortalFlags[index]&4)≠0{
@@ -381,7 +405,7 @@ def resolveSceneHit[shading:!𝔹](
 				}
 			}
 		}else{
-			texture:=assetWallTexture[index];
+			texture:=animatedTexture(assetWallTexture[index],tic);
 			textureHeight:=widenInt32(assetTextureHeight[texture]);
 			floorFlat:=assetWallFloorFlat[index];
 			ceilingFlat:=assetWallCeilingFlat[index];
@@ -398,7 +422,7 @@ def resolveSceneHit[shading:!𝔹](
 				if rowDistance<1{ rowDistance=1:int[64]; }
 				planeDistance:=(ceilingHeight*projection) div rowDistance;
 				if planeDistance<startDistance{ planeDistance=startDistance; }
-				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+				(color,sky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 				result=shadePlane[shading](color,sky,planeDistance,light);
 				done=true:𝔹;
 			}else{
@@ -408,7 +432,7 @@ def resolveSceneHit[shading:!𝔹](
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(floorDistance*projection) div rowDistance;
 					if planeDistance<startDistance{ planeDistance=startDistance; }
-					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth);
+					(color,sky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,viewWidth,tic);
 					result=shadePlane[shading](color,sky,planeDistance,light);
 					done=true:𝔹;
 				}else{
@@ -429,7 +453,7 @@ def resolveSceneHit[shading:!𝔹](
 
 // Color returns three bytes (R/G/B) per pixel; grayscale returns one luminance
 // byte per pixel. Palette selection is inside Silq, with no redundant channels.
-def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10],const tic:uint[32])lifted:uint[8][]{
 	assert(width>0&&height>0);
 	frame:=array(width*height*(if colorEnabled then 3 else 1),0:uint[8]);
 	for column in 0..width{
@@ -452,7 +476,7 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 		if projection<1{ projection=1:int[64]; }
 		center:=height64 div 2;
 
-		texture:=assetWallTexture[wall];
+		texture:=animatedTexture(assetWallTexture[wall],tic);
 		textureHeight:=widenInt32(assetTextureHeight[texture]);
 		floorFlat:=assetWallFloorFlat[wall];
 		ceilingFlat:=assetWallCeilingFlat[wall];
@@ -474,14 +498,14 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 					rowDistance:=center-row64;
 					if rowDistance<1{ rowDistance=1:int[64]; }
 					planeDistance:=(planeHeight*projection) div rowDistance;
-					(ceilingColor,ceilingSky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64);
+					(ceilingColor,ceilingSky):=samplePlaneOrSky(ceilingFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64,tic);
 					pixel=shadePlane[shading](ceilingColor,ceilingSky,planeDistance,light);
 				}else{
 					if row64>=bottom{
 						rowDistance:=row64-center;
 						if rowDistance<1{ rowDistance=1:int[64]; }
 						planeDistance:=(41*projection) div rowDistance;
-						(floorColor,floorSky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64);
+						(floorColor,floorSky):=samplePlaneOrSky(floorFlat,px,py,rx,ry,correction,planeDistance,rayAngle,row64,center,width64,tic);
 						pixel=shadePlane[shading](floorColor,floorSky,planeDistance,light);
 					}else{
 						// Default: peg the texture top to the ceiling. With Doom's
@@ -512,7 +536,7 @@ def renderSolidFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](co
 
 // Portal-aware renderer for maps containing two-sided linedefs. Intersections
 // are computed once from the original camera and insertion-sorted by ray distance.
-def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10],const tic:uint[32])lifted:uint[8][]{
 	assert(width>0&&height>0);
 	frame:=array(width*height*(if colorEnabled then 3 else 1),0:uint[8]);
 	for column in 0..width{
@@ -602,10 +626,10 @@ def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](c
 			resolved:=false:𝔹;
 			startDistance:=0:int[64];
 			row64:=row as int[64];
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
-			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit0,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit1,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit2,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
+			(pixel,resolved,startDistance)=resolveSceneHit[shading](pixel,resolved,hit3,startDistance,px,py,rx,ry,rayAngle,correction,projection,center,row64,width64,eyeHeight,tic);
 			if colorEnabled{
 				offset:=3*(row*width+column);
 				frame[offset]=assetPalette0[3*widenUint8(pixel)];
@@ -621,11 +645,16 @@ def renderPortalFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](c
 
 // Keep the original path efficient for maps with no portals. This condition is
 // a generated classical constant, so the selected path is fixed at compile time.
-def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+def renderFrameAtTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10],const tic:uint[32])lifted:uint[8][]{
 	if assetPortalCount()=0{
-		return renderSolidFrame[width,height,shading,colorEnabled](px,py,angle);
+		return renderSolidFrame[width,height,shading,colorEnabled](px,py,angle,tic);
 	}
-	return renderPortalFrame[width,height,shading,colorEnabled](px,py,angle);
+	return renderPortalFrame[width,height,shading,colorEnabled](px,py,angle,tic);
+}
+
+// Compatibility entry point: existing callers render the initial animation phase.
+def renderFrame[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const px:int[32],const py:int[32],const angle:uint[10])lifted:uint[8][]{
+	return renderFrameAtTic[width,height,shading,colorEnabled](px,py,angle,0:uint[32]);
 }
 
 
@@ -689,8 +718,10 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnable
 	}
 	if audioEnabled&&(input&INPUT_USE)≠0{ audioEvents[2]=3:uint[8]; }
 
+	// P_UpdateSpecials runs before leveltime++. Render this transition with the
+	// previous state's level time, then expose the incremented tic to the caller.
+	frame:=renderFrameAtTic[width,height,shading,colorEnabled](x,y,angle,tic);
 	tic+=1;
-	frame:=renderFrame[width,height,shading,colorEnabled](x,y,angle);
 	nextState:=(x,y,angle,health,tic,shots):DoomState;
 	return (nextState,frame,audioEvents,blocked);
 }

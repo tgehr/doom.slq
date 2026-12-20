@@ -18,7 +18,10 @@ from tools.embed_wad import (
     pack_flat,
     pack_texture_opacity,
 )
-from tests.wad_fixtures import make_flats, make_masked_portal_wad, make_portal_wad, make_sky_wad, make_wad
+from tests.wad_fixtures import (
+    make_animated_portal_wad, make_flats, make_masked_portal_wad,
+    make_portal_wad, make_sky_wad, make_wad,
+)
 
 
 class EmbedWadTests(unittest.TestCase):
@@ -28,7 +31,7 @@ class EmbedWadTests(unittest.TestCase):
 
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
-        self.assertEqual(metadata["format"], 6)
+        self.assertEqual(metadata["format"], 7)
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
@@ -55,7 +58,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 6)
+        self.assertEqual(metadata["format"], 7)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
@@ -130,7 +133,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sky_wad()
         sky_wad = Wad(data, "sky-fixture.wad")
         source, metadata = emit_assets(sky_wad, "E1M1")
-        self.assertEqual(metadata["format"], 6)
+        self.assertEqual(metadata["format"], 7)
         self.assertEqual(metadata["sky_sectors"], 1)
         self.assertEqual(metadata["sky_texture"], "SKY1")
         self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
@@ -160,6 +163,58 @@ class EmbedWadTests(unittest.TestCase):
         )
         _, episode_two = emit_assets(Wad(episode_two_data, "episode-two.wad"), "E2M1")
         self.assertEqual(episode_two["sky_texture"], "SKY2")
+
+    def test_expands_used_animation_groups_with_original_wad_indices(self):
+        animated_wad = Wad(make_animated_portal_wad(), "animated-fixture.wad")
+        source, metadata = emit_assets(animated_wad, "E1M1")
+        self.assertEqual(metadata["format"], 7)
+        self.assertEqual(metadata["one_sided_walls"], 8)
+        self.assertEqual(metadata["directed_portals"], 2)
+        self.assertEqual(
+            [(group["start"], group["basepic"], group["numpics"], group["speed"])
+             for group in metadata["texture_animations"]],
+            [("SLADRIP1", 0, 3, 8), ("BLODRIP1", 3, 4, 8),
+             ("FIREBLU1", 7, 2, 8), ("WFALL1", 9, 4, 8)],
+        )
+        self.assertEqual(
+            [(group["start"], group["basepic"], group["numpics"], group["speed"])
+             for group in metadata["flat_animations"]],
+            [("NUKAGE1", 0, 3, 8), ("FWATER1", 3, 4, 8)],
+        )
+        self.assertNotIn("TESTWALL", metadata["texture_names"])
+        self.assertEqual(len(metadata["texture_names"]), 13)
+        self.assertEqual(len(metadata["flat_names"]), 7)
+
+        def values(name, silq_type):
+            match = re.search(
+                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
+                source,
+                re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return [int(value) for value in re.findall(r"\d+", match.group(1))]
+
+        # Generated assets are name-sorted, while these are the original absolute
+        # TEXTURE1+TEXTURE2 and F_START..F_END indices used by P_UpdateSpecials.
+        self.assertEqual(
+            values("assetTextureAnimationIndex", "uint[32]"),
+            [3, 4, 5, 6, 7, 8, 0, 1, 2, 9, 10, 11, 12],
+        )
+        self.assertEqual(
+            values("assetTextureAnimationFrames", "uint[16]"),
+            [6, 7, 8, 0, 1, 2, 3, 4, 5, 9, 10, 11, 12],
+        )
+        self.assertEqual(
+            values("assetFlatAnimationIndex", "uint[32]"),
+            [3, 4, 5, 6, 0, 1, 2],
+        )
+        self.assertEqual(
+            values("assetFlatAnimationFrames", "uint[16]"),
+            [4, 5, 6, 0, 1, 2, 3],
+        )
+        self.assertIn("def assetHasTextureAnimation():!ℕ ⇒ 1;", source)
+        self.assertIn("def assetHasFlatAnimation():!ℕ ⇒ 1;", source)
+        self.assertEqual(emit_assets(animated_wad, "E1M1"), (source, metadata))
 
     def test_composes_synthetic_patch_pixels(self):
         textures = compile_textures(self.wad, {"TESTWALL"})
@@ -288,9 +343,15 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["sky_sectors"], 7)
         self.assertEqual(metadata["sky_texture"], "SKY1")
         self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
-        self.assertEqual(metadata["flats"], 22)
-        self.assertEqual(metadata["flat_pixels"], 22 * 4096)
-        self.assertEqual(metadata["flat_packed_words"], 22 * 512)
+        self.assertEqual(metadata["flats"], 24)
+        self.assertEqual(metadata["flat_pixels"], 24 * 4096)
+        self.assertEqual(metadata["flat_packed_words"], 24 * 512)
+        self.assertEqual(metadata["texture_animations"], [])
+        self.assertEqual(
+            metadata["flat_animations"],
+            [{"start": "NUKAGE1", "end": "NUKAGE3", "basepic": 51,
+              "numpics": 3, "speed": 8, "frames": ["NUKAGE1", "NUKAGE2", "NUKAGE3"]}],
+        )
 
 
 if __name__ == "__main__":

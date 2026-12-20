@@ -241,6 +241,120 @@ def make_sky_portal_wad() -> bytes:
     return make_portal_wad(sky=True)
 
 
+def make_animation_masked_patch(base: int) -> bytes:
+    """A 4x4 artificial masked patch with two transparent quadrants."""
+    columns = []
+    for x in range(4):
+        top = 0 if x < 2 else 2
+        pixels = bytes(base + x + 4 * y for y in range(top, top + 2))
+        columns.append(bytes((top, 2, 0)) + pixels + bytes((0, 0xFF)))
+    offsets = []
+    position = 8 + 4 * 4
+    for column in columns:
+        offsets.append(position)
+        position += len(column)
+    return (
+        struct.pack("<hhhh", 4, 4, 0, 0)
+        + struct.pack("<4I", *offsets)
+        + b"".join(columns)
+    )
+
+
+def make_animated_wad(portal: bool = False) -> bytes:
+    """Artificial solid/portal maps exercising original-index Doom animations."""
+    texture_specs = (
+        ("SLADRIP1", 16, False), ("SLADRIP2", 32, False),
+        ("SLADRIP3", 48, False),
+        ("BLODRIP1", 64, False), ("BLODRIP2", 80, False),
+        ("BLODRIP3", 96, False), ("BLODRIP4", 112, False),
+        ("FIREBLU1", 128, False), ("FIREBLU2", 144, False),
+        ("WFALL1", 16, True), ("WFALL2", 32, True),
+        ("WFALL3", 48, True), ("WFALL4", 64, True),
+    )
+    patch_names = [f"P{index:02d}" for index in range(len(texture_specs))]
+    patches = [
+        make_animation_masked_patch(base) if masked else make_patch(base)
+        for _, base, masked in texture_specs
+    ]
+
+    def texture_lump(specs, patch_offset):
+        entries = []
+        for index, (texture_name, _, _) in enumerate(specs):
+            entries.append(
+                struct.pack("<8sihhih", name(texture_name), 0, 4, 4, 0, 1)
+                + struct.pack("<hhhhh", 0, 0, patch_offset + index, 1, 0)
+            )
+        offsets = []
+        position = 4 + 4 * len(entries)
+        for entry in entries:
+            offsets.append(position)
+            position += len(entry)
+        return struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)
+
+    # SLADRIP1/2 are in TEXTURE1 and SLADRIP3 starts TEXTURE2. Their absolute
+    # indices remain 0/1/2, exactly as in Doom's combined texture directory.
+    texture1 = texture_lump(texture_specs[:2], 0)
+    texture2 = texture_lump(texture_specs[2:], 2)
+    pnames = struct.pack("<i", len(patch_names)) + b"".join(name(value) for value in patch_names)
+
+    if portal:
+        vertices = ((-128, -128), (64, -128), (64, -64), (64, 64), (64, 128), (96, 128), (96, -128), (-128, 128))
+        sidedefs = b"".join((
+            struct.pack("<hh8s8s8sH", 0, 0, name("SLADRIP3"), name("-"), name("SLADRIP3"), 0),
+            struct.pack("<hh8s8s8sH", 0, 0, name("BLODRIP2"), name("FIREBLU2"), name("WFALL3"), 0),
+            struct.pack("<hh8s8s8sH", 0, 0, name("SLADRIP3"), name("-"), name("SLADRIP3"), 1),
+            struct.pack("<hh8s8s8sH", 0, 0, name("BLODRIP2"), name("FIREBLU2"), name("WFALL3"), 1),
+        ))
+        lines = (
+            (0, 1, 1, 0, 0, 0, 0xFFFF), (1, 2, 1, 0, 0, 0, 0xFFFF),
+            (3, 2, 0, 0, 0, 1, 3), (3, 4, 1, 0, 0, 0, 0xFFFF),
+            (4, 7, 1, 0, 0, 0, 0xFFFF), (7, 0, 1, 0, 0, 0, 0xFFFF),
+            (4, 5, 1, 0, 0, 2, 0xFFFF), (5, 6, 1, 0, 0, 2, 0xFFFF),
+            (6, 1, 1, 0, 0, 2, 0xFFFF),
+        )
+        sectors = b"".join((
+            struct.pack("<hh8s8sHHH", 0, 128, name("NUKAGE3"), name("FWATER2"), 160, 0, 0),
+            struct.pack("<hh8s8sHHH", 16, 96, name("NUKAGE3"), name("FWATER2"), 200, 0, 0),
+        ))
+    else:
+        vertices = ((-128, -128), (128, -128), (128, 128), (-128, 128))
+        sidedefs = struct.pack("<hh8s8s8sH", 0, 0, name("SLADRIP3"), name("-"), name("SLADRIP3"), 0)
+        lines = tuple((index, (index + 1) % 4, 1, 0, 0, 0, 0xFFFF) for index in range(4))
+        sectors = struct.pack("<hh8s8sHHH", 0, 128, name("NUKAGE3"), name("FWATER2"), 160, 0, 0)
+
+    flat_specs = (
+        ("NUKAGE1", 16), ("NUKAGE2", 32), ("NUKAGE3", 48),
+        ("FWATER1", 64), ("FWATER2", 80), ("FWATER3", 96), ("FWATER4", 112),
+    )
+    flat_lumps = [("F_START", b"")]
+    flat_lumps.extend(
+        (flat_name, bytes(base + (x + 2 * y) % 16 for y in range(64) for x in range(64)))
+        for flat_name, base in flat_specs
+    )
+    flat_lumps.append(("F_END", b""))
+    lumps = [
+        ("E1M1", b""),
+        ("THINGS", struct.pack("<hhHHH", 0, 0, 0, 1, 7)),
+        ("VERTEXES", b"".join(struct.pack("<hh", *point) for point in vertices)),
+        ("SIDEDEFS", sidedefs),
+        ("LINEDEFS", b"".join(struct.pack("<HHHHHHH", *line) for line in lines)),
+        ("SECTORS", sectors),
+        *zip(patch_names, patches),
+        *flat_lumps,
+        ("PNAMES", pnames),
+        ("TEXTURE1", texture1),
+        ("TEXTURE2", texture2),
+        ("PLAYPAL", make_palette()),
+        ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
+    ]
+    return build_wad(lumps)
+
+
+def make_animated_portal_wad() -> bytes:
+    """Two-room variant with animated upper, lower, and masked-middle textures."""
+    return make_animated_wad(portal=True)
+
+
 def write_fixture(path: Path) -> Path:
     path.write_bytes(make_wad())
     return path

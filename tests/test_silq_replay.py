@@ -21,7 +21,8 @@ from tools.embed_wad import (
     read_pnames,
 )
 from tests.wad_fixtures import (
-    make_masked_portal_wad, make_portal_wad, make_sky_portal_wad, make_sky_wad, make_wad,
+    make_animated_portal_wad, make_animated_wad, make_masked_portal_wad,
+    make_portal_wad, make_sky_portal_wad, make_sky_wad, make_wad,
 )
 
 
@@ -98,6 +99,32 @@ PORTAL_TEST_SECTORS = (
     (0, 128, "FLOOR0_1", "CEIL1_1"),
     (16, 96, "FLOOR0_1", "CEIL1_1"),
 )
+# Independent animation oracle: canonical fixture role, referenced original name,
+# original basepic, and all source frames in original absolute-index order.
+ANIMATION_TEXTURE_REFERENCES = {
+    "TESTWALL": ("SLADRIP3", 0, ("SLADRIP1", "SLADRIP2", "SLADRIP3")),
+    "TESTBACK": ("SLADRIP3", 0, ("SLADRIP1", "SLADRIP2", "SLADRIP3")),
+    "TESTUP": ("BLODRIP2", 3, ("BLODRIP1", "BLODRIP2", "BLODRIP3", "BLODRIP4")),
+    "TESTLOW": ("FIREBLU2", 7, ("FIREBLU1", "FIREBLU2")),
+    "TESTMID": ("WFALL3", 9, ("WFALL1", "WFALL2", "WFALL3", "WFALL4")),
+}
+ANIMATION_FLAT_REFERENCES = {
+    "FLOOR0_1": ("NUKAGE3", 0, ("NUKAGE1", "NUKAGE2", "NUKAGE3")),
+    "CEIL1_1": ("FWATER2", 3, ("FWATER1", "FWATER2", "FWATER3", "FWATER4")),
+}
+
+
+def animated_name(reference, tic):
+    original_name, basepic, frames = reference
+    original_index = basepic + frames.index(original_name)
+    return frames[(tic // 8 + original_index) % len(frames)]
+
+
+def animation_aliases(tic):
+    return (
+        {role: animated_name(reference, tic) for role, reference in ANIMATION_TEXTURE_REFERENCES.items()},
+        {role: animated_name(reference, tic) for role, reference in ANIMATION_FLAT_REFERENCES.items()},
+    )
 
 
 def portal_intersection(record, px, py, rx, ry, directed=False):
@@ -130,7 +157,7 @@ def portal_intersection(record, px, py, rx, ry, directed=False):
 
 def expected_portal_indices(
     width, height, px, py, angle, textures, flats, masked=False, lower_unpegged=False,
-    sky=None,
+    sky=None, texture_aliases=None, flat_aliases=None,
 ):
     """Reproduce fixture source bytes with independent ray/portal arithmetic."""
     projection = max(1, silq_div(width, 2))
@@ -138,14 +165,16 @@ def expected_portal_indices(
     sectors = list(PORTAL_TEST_SECTORS)
     if sky is not None:
         sectors[0] = (0, 128, "FLOOR0_1", "F_SKY1")
+    texture_aliases = texture_aliases or {}
+    flat_aliases = flat_aliases or {}
     columns = []
 
     def sample_texture(name, x, y):
-        texture = textures[name]
+        texture = textures[texture_aliases.get(name, name)]
         return texture.pixels[(y % texture.height) * texture.width + (x % texture.width)]
 
     def sample_masked_texture(name, x, y):
-        texture = textures[name]
+        texture = textures[texture_aliases.get(name, name)]
         if not 0 <= y < texture.height:
             return None
         offset = y * texture.width + (x % texture.width)
@@ -154,7 +183,7 @@ def expected_portal_indices(
         return texture.pixels[offset]
 
     def sample_flat(name, x, y):
-        return flats[name][(y % 64) * 64 + (x % 64)]
+        return flats[flat_aliases.get(name, name)][(y % 64) * 64 + (x % 64)]
 
     def sample_plane(name, rx, ry, correction, distance):
         if name == "F_SKY1":
@@ -236,7 +265,7 @@ def expected_portal_indices(
                     elif back_top > top and row < back_top:
                         # The fixture's upper texture is pegged to back_top.
                         texture_y = silq_div((row - back_top) * perpendicular, projection)
-                        texture_y += textures["TESTUP"].height
+                        texture_y += textures[texture_aliases.get("TESTUP", "TESTUP")].height
                         pixel = sample_texture("TESTUP", texture_x, texture_y)
                         resolved = True
                     elif back_bottom < bottom and row >= back_bottom:
@@ -249,7 +278,7 @@ def expected_portal_indices(
                         if lower_unpegged:
                             middle_top = min(bottom, back_bottom)
                             middle_top -= silq_div(
-                                textures["TESTMID"].height * projection, perpendicular
+                                textures[texture_aliases.get("TESTMID", "TESTMID")].height * projection, perpendicular
                             )
                         else:
                             middle_top = max(top, back_top)
@@ -289,6 +318,52 @@ def expected_portal_indices(
             column_indices.append(pixel)
         columns.append(column_indices)
 
+    return [columns[column][row] for row in range(height) for column in range(width)]
+
+
+def expected_animated_room_indices(width, height, angle, wall, ceiling, floor):
+    """Independent solid-room oracle using already selected animation frames."""
+    projection = max(1, silq_div(width, 2))
+    center = silq_div(height, 2)
+    walls = (
+        (-128, -128, 128, -128), (128, -128, 128, 128),
+        (128, 128, -128, 128), (-128, 128, -128, -128),
+    )
+    columns = []
+    for column in range(width):
+        ray_offset = (896 + silq_div(column * 256, width)) % 1024
+        ray_angle = (angle + ray_offset) % 1024
+        rx = round(math.cos(2 * math.pi * ray_angle / 1024) * 65536)
+        ry = round(math.sin(2 * math.pi * ray_angle / 1024) * 65536)
+        correction = round(math.cos(2 * math.pi * ray_offset / 1024) * 65536)
+        hits = []
+        for segment in walls:
+            intersection = portal_intersection(segment, 0, 0, rx, ry)
+            if intersection is not None:
+                hits.append(intersection)
+        distance, texture_x = min(hits, key=lambda hit: hit[0])
+        perpendicular = max(1, silq_div(distance * correction, 65536))
+        top = center - silq_div(87 * projection, perpendicular)
+        bottom = center + silq_div(41 * projection, perpendicular)
+        column_indices = []
+        for row in range(height):
+            if row < top:
+                plane_distance = silq_div(87 * projection, max(1, center - row))
+                world_x = silq_div(rx * plane_distance, correction)
+                world_y = silq_div(ry * plane_distance, correction)
+                pixel = ceiling[(world_y % 64) * 64 + (world_x % 64)]
+            elif row >= bottom:
+                plane_distance = silq_div(41 * projection, max(1, row - center))
+                world_x = silq_div(rx * plane_distance, correction)
+                world_y = silq_div(ry * plane_distance, correction)
+                pixel = floor[(world_y % 64) * 64 + (world_x % 64)]
+            else:
+                texture_y = silq_div((row - top) * perpendicular, projection)
+                pixel = wall.pixels[
+                    (texture_y % wall.height) * wall.width + texture_x % wall.width
+                ]
+            column_indices.append(pixel)
+        columns.append(column_indices)
     return [columns[column][row] for row in range(height) for column in range(width)]
 
 
@@ -427,6 +502,25 @@ class SilqReplayTests(unittest.TestCase):
             for flat in compile_flats(masked_wad, {"FLOOR0_1", "CEIL1_1"})
         }
 
+        animated_wad = Wad(make_animated_wad(), "synthetic-animated-test.wad")
+        cls.animated_source, cls.animated_metadata = emit_assets(animated_wad, "E1M1")
+        animated_portal_wad = Wad(make_animated_portal_wad(), "synthetic-animated-portal-test.wad")
+        cls.animated_portal_source, cls.animated_portal_metadata = emit_assets(
+            animated_portal_wad, "E1M1"
+        )
+        cls.animated_textures = {
+            texture.name: texture
+            for texture in compile_textures(
+                animated_portal_wad, set(cls.animated_portal_metadata["texture_names"])
+            )
+        }
+        cls.animated_flats = {
+            flat.name: flat.pixels
+            for flat in compile_flats(
+                animated_portal_wad, set(cls.animated_portal_metadata["flat_names"])
+            )
+        }
+
     @classmethod
     def tearDownClass(cls):
         if hasattr(cls, "temporary_directory"):
@@ -560,6 +654,128 @@ class SilqReplayTests(unittest.TestCase):
             timeout=360,
         )
         self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+
+    def test_animation_selectors_match_original_indices_and_eight_tic_phase(self):
+        texture_indices = {
+            name: index for index, name in enumerate(self.animated_portal_metadata["texture_names"])
+        }
+        flat_indices = {
+            name: index for index, name in enumerate(self.animated_portal_metadata["flat_names"])
+        }
+        expressions = []
+        expected = []
+        for tic in (0, 1, 7, 8, 16):
+            for role in ("TESTWALL", "TESTUP", "TESTLOW", "TESTMID"):
+                original_name = ANIMATION_TEXTURE_REFERENCES[role][0]
+                selected_name = animated_name(ANIMATION_TEXTURE_REFERENCES[role], tic)
+                expressions.append(
+                    f"animatedTexture({texture_indices[original_name]}:uint[16],{tic}:uint[32])"
+                )
+                expected.append(texture_indices[selected_name])
+            for role in ("FLOOR0_1", "CEIL1_1"):
+                original_name = ANIMATION_FLAT_REFERENCES[role][0]
+                selected_name = animated_name(ANIMATION_FLAT_REFERENCES[role], tic)
+                expressions.append(
+                    f"animatedFlat({flat_indices[original_name]}:uint[16],{tic}:uint[32])"
+                )
+                expected.append(flat_indices[selected_name])
+        actual = self.run_with_assets(
+            self.animated_portal_source,
+            f"measure(({','.join(expressions)}))",
+            timeout=120,
+        )
+        self.assertEqual(actual, expected)
+
+    def test_animated_solid_rendering_matches_source_bytes(self):
+        width = height = 4
+        frames = {}
+        for tic in (0, 8, 16):
+            texture_aliases, flat_aliases = animation_aliases(tic)
+            indices = expected_animated_room_indices(
+                width, height, 0,
+                self.animated_textures[texture_aliases["TESTWALL"]],
+                self.animated_flats[flat_aliases["CEIL1_1"]],
+                self.animated_flats[flat_aliases["FLOOR0_1"]],
+            )
+            entry = "renderFrame" if tic == 0 else "renderFrameAtTic"
+            arguments = "[4,4,false,false](0:int[32],0:int[32],0:uint[10]"
+            if tic:
+                arguments += f",{tic}:uint[32]"
+            arguments += ")"
+            gray = self.run_with_assets(
+                self.animated_source, f"measure({entry}{arguments})", timeout=180
+            )
+            self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+            frames[tic] = gray
+            if tic == 16:
+                write_png(
+                    PREVIEW_DIRECTORY / "synthetic-animated-room-tic16-grayscale.png",
+                    width, height, gray, "grayscale",
+                )
+        self.assertEqual(len({tuple(frame) for frame in frames.values()}), 3)
+
+        texture_aliases, flat_aliases = animation_aliases(8)
+        indices = expected_animated_room_indices(
+            width, height, 0,
+            self.animated_textures[texture_aliases["TESTWALL"]],
+            self.animated_flats[flat_aliases["CEIL1_1"]],
+            self.animated_flats[flat_aliases["FLOOR0_1"]],
+        )
+        color = self.run_with_assets(
+            self.animated_source,
+            "measure(renderFrameAtTic[4,4,false,true](0:int[32],0:int[32],0:uint[10],8:uint[32]))",
+            timeout=180,
+        )
+        expected_color = [channel for index in indices for channel in self.color_palette[index]]
+        self.assertEqual(color, expected_color)
+        write_png(
+            PREVIEW_DIRECTORY / "synthetic-animated-room-tic8-color.png",
+            width, height, color, "color",
+        )
+
+    def test_animated_portal_rendering_matches_source_bytes(self):
+        width, height = 4, 8
+        frames = {}
+        for tic in (0, 8, 16):
+            texture_aliases, flat_aliases = animation_aliases(tic)
+            indices = expected_portal_indices(
+                width, height, 0, 0, 0,
+                self.animated_textures, self.animated_flats, masked=True,
+                texture_aliases=texture_aliases, flat_aliases=flat_aliases,
+            )
+            gray = self.run_with_assets(
+                self.animated_portal_source,
+                f"measure(renderFrameAtTic[4,8,false,false](0:int[32],0:int[32],0:uint[10],{tic}:uint[32]))",
+                timeout=240,
+            )
+            self.assertEqual(gray, [self.grayscale_palette[index] for index in indices])
+            frames[tic] = gray
+            if tic == 8:
+                write_png(
+                    PREVIEW_DIRECTORY / "synthetic-animated-portal-tic8-grayscale.png",
+                    width, height, gray, "grayscale",
+                )
+        self.assertEqual(len({tuple(frame) for frame in frames.values()}), 3)
+
+    def test_game_step_renders_with_previous_tic_before_increment(self):
+        tic = 7
+        texture_aliases, flat_aliases = animation_aliases(tic)
+        indices = expected_animated_room_indices(
+            1, 1, 0,
+            self.animated_textures[texture_aliases["TESTWALL"]],
+            self.animated_flats[flat_aliases["CEIL1_1"]],
+            self.animated_flats[flat_aliases["FLOOR0_1"]],
+        )
+        result = self.run_with_assets(
+            self.animated_source,
+            "measure(gameStep[1,1,false,false,false]("
+            "(0:int[32],0:int[32],0:uint[10],100:int[32],7:uint[32],0:uint[32]):DoomState,"
+            "0:uint[16]))",
+            timeout=180,
+        )
+        self.assertEqual(result[0], (0, 0, 0, 100, 8, 0))
+        self.assertEqual(result[1], [self.grayscale_palette[index] for index in indices])
+        self.assertEqual(result[3], 0)
 
     def test_texture_sampling_matches_fixture_bytes_and_wraps(self):
         coordinates = ((0, 0), (-1, -1), (4, 5), (7, 6))
