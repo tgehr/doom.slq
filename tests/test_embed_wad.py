@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import struct
@@ -16,15 +17,19 @@ from tools.embed_wad import (
     emit_assets,
     emit_raw,
     grayscale_palette,
+    doom_spawn_angle,
     main,
     pack_flat,
     pack_texture_opacity,
+    read_sprite_order,
+    resolve_sprite_frame,
+    tangent_angle_table,
     thing_sector,
 )
 from tests.wad_fixtures import (
     build_wad, make_animated_portal_wad, make_ceiling_sprite_wad, make_flats,
-    make_masked_portal_wad, make_portal_wad, make_sky_wad, make_sprite_patch, make_sprite_portal_wad,
-    make_sprite_wad, make_wad,
+    make_masked_portal_wad, make_portal_wad, make_rotating_sprite_wad, make_sky_wad,
+    make_sprite_patch, make_sprite_portal_wad, make_sprite_wad, make_wad,
 )
 
 
@@ -35,7 +40,7 @@ class EmbedWadTests(unittest.TestCase):
 
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
-        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["format"], 9)
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
@@ -62,7 +67,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["format"], 9)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
@@ -137,7 +142,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sky_wad()
         sky_wad = Wad(data, "sky-fixture.wad")
         source, metadata = emit_assets(sky_wad, "E1M1")
-        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["format"], 9)
         self.assertEqual(metadata["sky_sectors"], 1)
         self.assertEqual(metadata["sky_texture"], "SKY1")
         self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
@@ -171,7 +176,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_expands_used_animation_groups_with_original_wad_indices(self):
         animated_wad = Wad(make_animated_portal_wad(), "animated-fixture.wad")
         source, metadata = emit_assets(animated_wad, "E1M1")
-        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["format"], 9)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["directed_portals"], 2)
         self.assertEqual(
@@ -224,7 +229,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sprite_wad()
         sprite_wad = Wad(data, "sprite-fixture.wad")
         source, metadata = emit_assets(sprite_wad, "E1M1")
-        self.assertEqual(metadata["format"], 8)
+        self.assertEqual(metadata["format"], 9)
         self.assertEqual(metadata["things"], 7)
         self.assertEqual(metadata["rendered_things"], 3)
         self.assertEqual(metadata["sprites"], 2)
@@ -263,9 +268,12 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(values("assetThingX", "int[32]"), [64, 80, 160])
         self.assertEqual(values("assetThingY", "int[32]"), [17, 18, 17])
         self.assertEqual(values("assetThingZ", "int[32]"), [0, 0, 0])
-        self.assertEqual(values("assetThingSprite", "uint[16]"), [1, 0, 1])
         self.assertEqual(values("assetThingLight", "uint[16]"), [160, 160, 160])
         self.assertEqual(values("assetThingFullbright", "uint[8]"), [0, 1, 0])
+        self.assertEqual(values("assetThingAngle", "uint[32]"), [0, 0, 0])
+        self.assertEqual(values("assetThingRotating", "uint[8]"), [0, 0, 0])
+        self.assertEqual(values("assetThingRotationSprite", "uint[16]"), [1] * 8 + [0] * 8 + [1] * 8)
+        self.assertEqual(values("assetThingRotationFlip", "uint[8]"), [0] * 24)
         self.assertEqual(values("assetSpriteLeftOffset", "int[32]"), [1, 2])
         self.assertEqual(values("assetSpriteTopOffset", "int[32]"), [41, 43])
         self.assertEqual(emit_assets(sprite_wad, "E1M1"), (source, metadata))
@@ -278,6 +286,89 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(zero.pixels[0], 0)
         self.assertEqual(zero.opaque[0], 1)
         self.assertEqual(zero.opaque[2], 0)
+
+    def test_resolves_eight_way_sprite_rotations_and_mirrored_aliases(self):
+        rotating_wad = Wad(make_rotating_sprite_wad(), "rotating-sprite-fixture.wad")
+        sprite_order = read_sprite_order(rotating_wad)
+        frame = resolve_sprite_frame(sprite_order, "POSS", "A")
+        expected_names = (
+            "POSSA1", "POSSA2A8", "POSSA3A7", "POSSA4A6",
+            "POSSA5", "POSSA4A6", "POSSA3A7", "POSSA2A8",
+        )
+        self.assertEqual(frame.names, expected_names)
+        self.assertEqual(frame.flips, (False, False, False, False, False, True, True, True))
+        self.assertTrue(frame.rotating)
+
+        source, metadata = emit_assets(rotating_wad, "E1M1")
+        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["things"], 3)
+        self.assertEqual(metadata["rendered_things"], 2)
+        self.assertEqual(metadata["rotating_things"], 2)
+        self.assertEqual(metadata["mirrored_thing_rotations"], 6)
+        self.assertEqual(metadata["sprites"], 5)
+        self.assertEqual(metadata["sprite_pixels"], 80)
+        self.assertEqual(metadata["sprite_packed_words"], 10)
+        self.assertEqual(metadata["sprite_opacity_packed_words"], 5)
+
+        def values(name, silq_type):
+            match = re.search(
+                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);", source, re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+
+        self.assertEqual(values("assetThingX", "int[32]"), [64, -64])
+        self.assertEqual(values("assetThingY", "int[32]"), [14, -14])
+        self.assertEqual(values("assetThingAngle", "uint[32]"), [0, 0x60000000])
+        self.assertEqual(values("assetThingRotating", "uint[8]"), [1, 1])
+        self.assertEqual(
+            values("assetThingRotationSprite", "uint[16]"),
+            [0, 1, 2, 3, 4, 3, 2, 1] * 2,
+        )
+        self.assertEqual(
+            values("assetThingRotationFlip", "uint[8]"),
+            [0, 0, 0, 0, 0, 1, 1, 1] * 2,
+        )
+        self.assertEqual(emit_assets(rotating_wad, "E1M1"), (source, metadata))
+
+        nonrotating = resolve_sprite_frame(["STIMA0"], "STIM", "A")
+        self.assertEqual(nonrotating.names, ("STIMA0",) * 8)
+        self.assertEqual(nonrotating.flips, (False,) * 8)
+        self.assertFalse(nonrotating.rotating)
+        self.assertIsNone(resolve_sprite_frame(["SOULA0"], "STIM", "A"))
+
+    def test_rejects_invalid_sprite_rotation_frames(self):
+        invalid_frames = (
+            ["POSSA0", "POSSA1"],
+            ["POSSA1", "POSSA2A8", "POSSA0"],
+            ["POSSA1", "POSSA1"],
+            ["POSSA1", "POSSA2A8"],
+            ["POSSA0A1"],
+            ["POSSA9"],
+            ["POSSA1B"],
+        )
+        for sprite_order in invalid_frames:
+            with self.subTest(sprite_order=sprite_order):
+                with self.assertRaises(WadError):
+                    resolve_sprite_frame(sprite_order, "POSS", "A")
+
+    def test_exact_tangent_angles_and_spawn_quantization(self):
+        table = tangent_angle_table()
+        self.assertEqual(len(table), 2049)
+        self.assertEqual(
+            hashlib.sha256(struct.pack("<2049I", *table)).hexdigest(),
+            "ba4346ce3ac3dcb24c460bcf0ed98d3f8351203ca3bcc1dec1cb822f9dee7e11",
+        )
+        self.assertEqual(
+            [table[index] for index in (0, 1, 512, 1024, 1536, 2048)],
+            [0, 0x517CC, 0x09FB3860, 0x12E40520, 0x1A37F5C0, 0x20000000],
+        )
+        raw_angles = (0, 44, 45, 89, 90, 134, 135, 179, 180, 359, 360)
+        self.assertEqual(
+            [doom_spawn_angle(angle) for angle in raw_angles],
+            [0, 0, 0x20000000, 0x20000000, 0x40000000, 0x40000000,
+             0x60000000, 0x60000000, 0x80000000, 0xE0000000, 0],
+        )
 
     def test_places_static_things_in_front_and_back_portal_sectors(self):
         portal_wad = Wad(make_sprite_portal_wad(), "sprite-portal-fixture.wad")
@@ -470,13 +561,19 @@ class EmbedWadTests(unittest.TestCase):
         self.assertEqual(metadata["flats"], 24)
         self.assertEqual(metadata["flat_pixels"], 24 * 4096)
         self.assertEqual(metadata["flat_packed_words"], 24 * 512)
-        self.assertEqual(metadata["rendered_things"], 85)
-        self.assertEqual(metadata["sprites"], 18)
-        self.assertEqual(metadata["sprite_pixels"], 15071)
+        self.assertEqual(metadata["rendered_things"], 91)
+        self.assertEqual(metadata["rotating_things"], 6)
+        self.assertEqual(metadata["mirrored_thing_rotations"], 18)
+        self.assertEqual(metadata["sprites"], 28)
+        self.assertEqual(metadata["sprite_pixels"], 35061)
+        self.assertEqual(metadata["sprite_packed_words"], 4393)
+        self.assertEqual(metadata["sprite_opacity_packed_words"], 561)
         self.assertEqual(metadata["sprite_names"], [
             "AMMOA0", "ARM1A0", "ARM2A0", "BAR1A0", "BON1A0", "BON2A0",
             "CBRAA0", "CLIPA0", "COLUA0", "ELECA0", "MEDIA0", "PLAYN0",
-            "PLAYW0", "POL5A0", "SBOXA0", "SHELA0", "SHOTA0", "STIMA0",
+            "PLAYW0", "POL5A0", "POSSA1", "POSSA2A8", "POSSA3A7", "POSSA4A6",
+            "POSSA5", "SBOXA0", "SHELA0", "SHOTA0", "STIMA0", "TROOA1",
+            "TROOA2A8", "TROOA3A7", "TROOA4A6", "TROOA5",
         ])
         self.assertEqual(metadata["texture_animations"], [])
         self.assertEqual(

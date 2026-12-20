@@ -9,8 +9,8 @@ DoomHit:=𝔹×int[64]×uint[16]×int[64];
 SceneHit:=𝔹×𝔹×int[64]×uint[16]×int[64];
 // Four nearest ordered intersections form the bounded sector traversal window.
 SceneHits:=SceneHit×SceneHit×SceneHit×SceneHit;
-// found, camera-forward depth, Thing index, source X, inverse projection scale.
-ThingHit:=𝔹×int[64]×uint[16]×int[64]×int[64];
+// found, camera-forward depth, Thing index, selected sprite, source X, inverse scale.
+ThingHit:=𝔹×int[64]×uint[16]×uint[16]×int[64]×int[64];
 ThingHits:=ThingHit×ThingHit×ThingHit×ThingHit;
 
 INPUT_FORWARD:=1;
@@ -35,6 +35,10 @@ def widenUint8(const x:uint[8])lifted:uint[16]{
 
 def widenUint10(const x:uint[10])lifted:int[64]{
 	return ((x as 𝔹^10)~vector(54,0:𝔹)) as int[64];
+}
+
+def widenUint32(const x:uint[32])lifted:int[64]{
+	return ((x as 𝔹^32)~vector(32,0:𝔹)) as int[64];
 }
 
 def doomSin(const angle:uint[10])lifted:int[32]{ return assetSin[angle]; }
@@ -282,7 +286,7 @@ def insertSceneHit(hits:SceneHits,candidate:SceneHit)lifted:SceneHits{
 }
 
 def emptyThingHit():ThingHit{
-	return (false:𝔹,0:int[64],0:uint[16],0:int[64],0:int[64]);
+	return (false:𝔹,0:int[64],0:uint[16],0:uint[16],0:int[64],0:int[64]);
 }
 
 def emptyThingHits():ThingHits{
@@ -290,10 +294,10 @@ def emptyThingHits():ThingHits{
 }
 
 def orderThingHit(first:ThingHit,second:ThingHit)lifted:ThingHit×ThingHit{
-	(firstFound,firstDepth,firstThing,firstX,firstScale):=first;
-	(secondFound,secondDepth,secondThing,secondX,secondScale):=second;
-	firstHit:=(firstFound,firstDepth,firstThing,firstX,firstScale):ThingHit;
-	secondHit:=(secondFound,secondDepth,secondThing,secondX,secondScale):ThingHit;
+	(firstFound,firstDepth,firstThing,firstSprite,firstX,firstScale):=first;
+	(secondFound,secondDepth,secondThing,secondSprite,secondX,secondScale):=second;
+	firstHit:=(firstFound,firstDepth,firstThing,firstSprite,firstX,firstScale):ThingHit;
+	secondHit:=(secondFound,secondDepth,secondThing,secondSprite,secondX,secondScale):ThingHit;
 	if secondFound{
 		if !firstFound||secondDepth<firstDepth{ return (secondHit,firstHit); }
 	}
@@ -310,9 +314,76 @@ def insertThingHit(hits:ThingHits,candidate:ThingHit)lifted:ThingHits{
 	return (hit0,hit1,hit2,hit3);
 }
 
-// Project non-rotating initial Things into one screen column. Lateral signs use
-// this renderer's existing left-edge -45-degree convention. Four nearest visible
-// projections are retained; source X includes clipping at the viewport edge.
+// For integer map-unit coordinates, Doom's fixed-point SlopeDiv simplifies to
+// floor(num*2048/den). The denominator is nonzero in every caller's octant.
+def doomSlope(const num:int[64],const den:int[64])lifted:int[64]{
+	slope:=(num*2048) div den;
+	if slope>2048{ return 2048:int[64]; }
+	return slope;
+}
+
+// R_PointToAngle's octants and exact generated tantoangle lookup, returned as
+// an unsigned 32-bit angle represented in a nonnegative 64-bit integer.
+def doomPointAngle(const dx:int[64],const dy:int[64])lifted:int[64]{
+	if dx=0&&dy=0{ return 0:int[64]; }
+	angle:=0:int[64];
+	if dx>=0{
+		if dy>=0{
+			if dx>dy{
+				angle=widenUint32(assetTanToAngle[doomSlope(dy,dx)]);
+			}else{
+				angle=1073741824:int[64];
+				angle-=1;
+				angle-=widenUint32(assetTanToAngle[doomSlope(dx,dy)]);
+			}
+		}else{
+			ay:=-dy;
+			if dx>ay{
+				angle-=widenUint32(assetTanToAngle[doomSlope(ay,dx)]);
+				angle=angle&4294967295;
+			}else{
+				angle=3221225472:int[64];
+				angle+=widenUint32(assetTanToAngle[doomSlope(dx,ay)]);
+			}
+		}
+	}else{
+		ax:=-dx;
+		if dy>=0{
+			if ax>dy{
+				angle=2147483648:int[64];
+				angle-=1;
+				angle-=widenUint32(assetTanToAngle[doomSlope(dy,ax)]);
+			}else{
+				angle=1073741824:int[64];
+				angle+=widenUint32(assetTanToAngle[doomSlope(ax,dy)]);
+			}
+		}else{
+			ay:=-dy;
+			if ax>ay{
+				angle=2147483648:int[64];
+				angle+=widenUint32(assetTanToAngle[doomSlope(ay,ax)]);
+			}else{
+				angle=3221225472:int[64];
+				angle-=1;
+				angle-=widenUint32(assetTanToAngle[doomSlope(ax,ay)]);
+			}
+		}
+	}
+	return angle;
+}
+
+// R_ProjectSprite: rot=(ang-thing->angle+9*(ANG45/2))>>29.
+def doomRotation(const dx:int[64],const dy:int[64],const thingAngle:uint[32])lifted:int[64]{
+	relative:=doomPointAngle(dx,dy);
+	relative-=widenUint32(thingAngle);
+	relative+=2415919104;
+	relative=relative&4294967295;
+	return relative div 536870912;
+}
+
+// Project initial Things into one screen column. Lateral signs use this
+// renderer's existing left-edge -45-degree convention. Four nearest visible
+// projections are retained; source X includes clipping and horizontal flips.
 def projectThings(const px:int[32],const py:int[32],const angle:uint[10],const column:int[64],const viewWidth:int[64],const projection:int[64])lifted:ThingHits{
 	hits:=emptyThingHits();
 	if assetThingCount()=0{ return hits; }
@@ -325,7 +396,13 @@ def projectThings(const px:int[32],const py:int[32],const angle:uint[10],const c
 		depth:=(dx*viewCos+dy*viewSin) div 65536;
 		if depth>=4{
 			lateral:=(dy*viewCos-dx*viewSin) div 65536;
-			sprite:=assetThingSprite[thing];
+			rotation:=0:int[64];
+			if assetThingRotating[thing]≠0{
+				rotation=doomRotation(dx,dy,assetThingAngle[thing]);
+			}
+			rotationOffset:=(thing as int[64])*8+rotation;
+			sprite:=assetThingRotationSprite[rotationOffset];
+			flip:=assetThingRotationFlip[rotationOffset];
 			left:=widenInt32(assetSpriteLeftOffset[sprite]);
 			width:=widenInt32(assetSpriteWidth[sprite]);
 			xscale:=(projection*65536) div depth;
@@ -334,7 +411,11 @@ def projectThings(const px:int[32],const py:int[32],const angle:uint[10],const c
 			if x1<=column&&column<=x2{
 				iscale:=(65536*65536) div xscale;
 				textureX:=((column-x1)*iscale) div 65536;
-				candidate:=(true:𝔹,depth,thing as uint[16],textureX,iscale):ThingHit;
+				if flip≠0{
+					// Doom starts at spritewidth-1 and adds a negative xiscale.
+					textureX=(width*65536-1-(column-x1)*iscale) div 65536;
+				}
+				candidate:=(true:𝔹,depth,thing as uint[16],sprite,textureX,iscale):ThingHit;
 				hits=insertThingHit(hits,candidate);
 			}
 		}
@@ -384,9 +465,8 @@ def resolveThingHit[shading:!𝔹](pixel:uint[8],resolved:𝔹,hit:ThingHit,cons
 	result:=pixel;
 	done:=resolved;
 	if assetThingCount()≠0{
-		(found,depth,thing,textureX,iscale):=hit;
+		(found,depth,thing,sprite,textureX,iscale):=hit;
 		if !done&&found&&depth<sceneDepth{
-			sprite:=assetThingSprite[thing];
 			textureMid:=widenInt32(assetThingZ[thing]);
 			textureMid+=widenInt32(assetSpriteTopOffset[sprite]);
 			textureMid-=eyeHeight;

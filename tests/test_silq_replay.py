@@ -23,8 +23,8 @@ from tools.embed_wad import (
 )
 from tests.wad_fixtures import (
     make_animated_portal_wad, make_animated_wad, make_masked_portal_wad,
-    make_portal_wad, make_sky_portal_wad, make_sky_wad, make_sprite_portal_wad,
-    make_sprite_wad, make_wad,
+    make_portal_wad, make_rotating_sprite_wad, make_sky_portal_wad, make_sky_wad,
+    make_sprite_portal_wad, make_sprite_wad, make_wad,
 )
 
 
@@ -126,6 +126,18 @@ SPRITE_PORTAL_THINGS = (
     (80, 18, 16, "SOULA0", 200, True),
     (112, 26, 16, "STIMA0", 200, False),
 )
+# Independent eight-slot frame description: physical synthetic patch and flip.
+ROTATION_SLOTS = (
+    ("POSSA1", False), ("POSSA2A8", False),
+    ("POSSA3A7", False), ("POSSA4A6", False),
+    ("POSSA5", False), ("POSSA4A6", True),
+    ("POSSA3A7", True), ("POSSA2A8", True),
+)
+# Rotating records add the already quantized 32-bit spawn angle as field six.
+ROTATING_THINGS = (
+    (64, 14, 0, ROTATION_SLOTS, 160, False, 0),
+    (-64, -14, 0, ROTATION_SLOTS, 160, False, 0x60000000),
+)
 PORTAL_TEST_LIGHTS = (160, 200)
 
 
@@ -142,17 +154,51 @@ def animation_aliases(tic):
     )
 
 
+def expected_point_angle(dx, dy):
+    """Independent integer-map-unit transcription of Doom's R_PointToAngle."""
+    if dx == 0 and dy == 0:
+        return 0
+
+    def angle(num, den):
+        slope = min(2048, silq_div(num * 2048, den))
+        ratio = math.atan(slope / 2048) / (3.141592657 * 2)
+        ratio = struct.unpack("<f", struct.pack("<f", ratio))[0]
+        return int(0x100000000 * ratio)
+
+    if dx >= 0:
+        if dy >= 0:
+            return angle(dy, dx) if dx > dy else 0x40000000 - 1 - angle(dx, dy)
+        ay = -dy
+        return (-angle(ay, dx)) & 0xFFFFFFFF if dx > ay else 0xC0000000 + angle(dx, ay)
+    ax = -dx
+    if dy >= 0:
+        return 0x80000000 - 1 - angle(dy, ax) if ax > dy else 0x40000000 + angle(ax, dy)
+    ay = -dy
+    return 0x80000000 + angle(ay, ax) if ax > ay else 0xC0000000 - 1 - angle(ax, ay)
+
+
+def expected_rotation(dx, dy, thing_angle):
+    return (expected_point_angle(dx, dy) - thing_angle + 0x90000000 & 0xFFFFFFFF) >> 29
+
+
+def selected_expected_sprite(thing, dx, dy):
+    if isinstance(thing[3], str):
+        return thing[3], False
+    return thing[3][expected_rotation(dx, dy, thing[6])]
+
+
 def expected_thing_hits(width, px, py, angle, column, things, sprites):
-    """Independently project map Things and retain four stable depth slots."""
+    """Independently select, project, flip, and retain four stable Thing hits."""
     projection = max(1, silq_div(width, 2))
     center = silq_div(width, 2)
     view_cos = round(math.cos(2 * math.pi * angle / 1024) * 65536)
     view_sin = round(math.sin(2 * math.pi * angle / 1024) * 65536)
     hits = []
     for thing_index, thing in enumerate(things):
-        thing_x, thing_y, _, sprite_name, _, _ = thing
-        sprite = sprites[sprite_name]
+        thing_x, thing_y = thing[:2]
         dx, dy = thing_x - px, thing_y - py
+        sprite_name, flip = selected_expected_sprite(thing, dx, dy)
+        sprite = sprites[sprite_name]
         depth = silq_div(dx * view_cos + dy * view_sin, 65536)
         if depth < 4:
             continue
@@ -165,7 +211,11 @@ def expected_thing_hits(width, px, py, angle, column, things, sprites):
         if x1 <= column <= x2:
             iscale = silq_div(65536 * 65536, xscale)
             texture_x = silq_div((column - x1) * iscale, 65536)
-            hits.append((depth, thing_index, texture_x, iscale))
+            if flip:
+                texture_x = silq_div(
+                    sprite.width * 65536 - 1 - (column - x1) * iscale, 65536
+                )
+            hits.append((depth, thing_index, sprite_name, texture_x, iscale))
     hits.sort(key=lambda hit: hit[0])
     return hits[:4]
 
@@ -186,13 +236,13 @@ def composite_expected_things(
 ):
     """Resolve near-to-far sprite posts against one independently traced scene pixel."""
     resolved = False
-    for depth, thing_index, texture_x, iscale in hits:
+    for depth, thing_index, sprite_name, texture_x, iscale in hits:
         if resolved:
             continue
         if depth >= scene_depth:
             continue
         thing = things[thing_index]
-        sprite = sprites[thing[3]]
+        sprite = sprites[sprite_name]
         texture_mid = thing[2] + sprite.top_offset - eye_height
         texture_y = texture_mid + silq_div((row - center) * iscale, 65536)
         if not (0 <= texture_x < sprite.width and 0 <= texture_y < sprite.height):
@@ -437,7 +487,7 @@ def expected_portal_indices(
 
 def expected_animated_room_indices(
     width, height, angle, wall, ceiling, floor, things=(), sprites=None,
-    shading=False, colormap=None,
+    shading=False, colormap=None, px=0, py=0,
 ):
     """Independent solid-room oracle using already selected animation frames."""
     projection = max(1, silq_div(width, 2))
@@ -455,7 +505,7 @@ def expected_animated_room_indices(
         correction = round(math.cos(2 * math.pi * ray_offset / 1024) * 65536)
         hits = []
         for segment in walls:
-            intersection = portal_intersection(segment, 0, 0, rx, ry)
+            intersection = portal_intersection(segment, px, py, rx, ry)
             if intersection is not None:
                 hits.append(intersection)
         distance, texture_x = min(hits, key=lambda hit: hit[0])
@@ -463,7 +513,7 @@ def expected_animated_room_indices(
         top = center - silq_div(87 * projection, perpendicular)
         bottom = center + silq_div(41 * projection, perpendicular)
         thing_hits = (
-            expected_thing_hits(width, 0, 0, angle, column, things, sprites)
+            expected_thing_hits(width, px, py, angle, column, things, sprites)
             if sprites is not None else []
         )
         column_indices = []
@@ -471,14 +521,14 @@ def expected_animated_room_indices(
             scene_depth = 2147483647
             if row < top:
                 plane_distance = silq_div(87 * projection, max(1, center - row))
-                world_x = silq_div(rx * plane_distance, correction)
-                world_y = silq_div(ry * plane_distance, correction)
+                world_x = px + silq_div(rx * plane_distance, correction)
+                world_y = py + silq_div(ry * plane_distance, correction)
                 pixel = ceiling[(world_y % 64) * 64 + (world_x % 64)]
                 scene_depth = plane_distance
             elif row >= bottom:
                 plane_distance = silq_div(41 * projection, max(1, row - center))
-                world_x = silq_div(rx * plane_distance, correction)
-                world_y = silq_div(ry * plane_distance, correction)
+                world_x = px + silq_div(rx * plane_distance, correction)
+                world_y = py + silq_div(ry * plane_distance, correction)
                 pixel = floor[(world_y % 64) * 64 + (world_x % 64)]
                 scene_depth = plane_distance
             else:
@@ -498,7 +548,7 @@ def expected_animated_room_indices(
     return [columns[column][row] for row in range(height) for column in range(width)]
 
 
-def expected_sky_room_frame(width, height, angle, wall, sky, floor):
+def expected_sky_room_frame(width, height, angle, wall, sky, floor, px=0, py=0):
     """Independent solid-room oracle with Doom's angular/fullbright sky mapping."""
     projection = max(1, silq_div(width, 2))
     center = silq_div(height, 2)
@@ -518,7 +568,7 @@ def expected_sky_room_frame(width, height, angle, wall, sky, floor):
         correction = round(math.cos(2 * math.pi * ray_offset / 1024) * 65536)
         hits = []
         for segment in walls:
-            intersection = portal_intersection(segment, 0, 0, rx, ry)
+            intersection = portal_intersection(segment, px, py, rx, ry)
             if intersection is not None:
                 hits.append(intersection)
         distance, texture_x = min(hits, key=lambda hit: hit[0])
@@ -536,8 +586,8 @@ def expected_sky_room_frame(width, height, angle, wall, sky, floor):
                 ]
             elif row >= bottom:
                 plane_distance = silq_div(41 * projection, max(1, row - center))
-                world_x = silq_div(rx * plane_distance, correction)
-                world_y = silq_div(ry * plane_distance, correction)
+                world_x = px + silq_div(rx * plane_distance, correction)
+                world_y = py + silq_div(ry * plane_distance, correction)
                 pixel = floor[(world_y % 64) * 64 + (world_x % 64)]
             else:
                 texture_y = silq_div((row - top) * perpendicular, projection)
@@ -639,6 +689,14 @@ class SilqReplayTests(unittest.TestCase):
         cls.sprites = {
             sprite.name: sprite
             for sprite in compile_sprites(sprite_wad, {"STIMA0", "SOULA0"})
+        }
+        rotating_wad = Wad(make_rotating_sprite_wad(), "synthetic-rotating-sprite-test.wad")
+        cls.rotating_source, cls.rotating_metadata = emit_assets(rotating_wad, "E1M1")
+        cls.rotating_sprites = {
+            sprite.name: sprite
+            for sprite in compile_sprites(
+                rotating_wad, set(cls.rotating_metadata["sprite_names"])
+            )
         }
         sprite_portal_wad = Wad(make_sprite_portal_wad(), "synthetic-sprite-portal-test.wad")
         cls.sprite_portal_source, cls.sprite_portal_metadata = emit_assets(
@@ -935,8 +993,8 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(result[3], 0)
 
     def test_sprite_sampling_projection_and_scene_depth_resolution(self):
-        near = "(true:𝔹,64:int[64],0:uint[16],0:int[64],65536:int[64]):ThingHit"
-        far = "(true:𝔹,80:int[64],1:uint[16],0:int[64],65536:int[64]):ThingHit"
+        near = "(true:𝔹,64:int[64],0:uint[16],1:uint[16],0:int[64],65536:int[64]):ThingHit"
+        far = "(true:𝔹,80:int[64],1:uint[16],0:uint[16],0:int[64],65536:int[64]):ThingHit"
         expressions = [
             "sampleSprite(1:uint[16],0:int[64],0:int[64])",
             "sampleSprite(1:uint[16],0:int[64],2:int[64])",
@@ -966,13 +1024,14 @@ class SilqReplayTests(unittest.TestCase):
         self.assertEqual(actual[6], (37, 0))
         self.assertEqual(actual[7], (37, 0))
         self.assertEqual(actual[8], (192, 1))
+        sprite_ids = {"SOULA0": 0, "STIMA0": 1}
         projected = [
-            (1, depth, thing, texture_x, iscale)
-            for depth, thing, texture_x, iscale in expected_thing_hits(
+            (1, depth, thing, sprite_ids[sprite_name], texture_x, iscale)
+            for depth, thing, sprite_name, texture_x, iscale in expected_thing_hits(
                 8, 0, 0, 0, 4, SPRITE_ROOM_THINGS, self.sprites
             )
         ]
-        projected.extend([(0, 0, 0, 0, 0)] * (4 - len(projected)))
+        projected.extend([(0, 0, 0, 0, 0, 0)] * (4 - len(projected)))
         self.assertEqual(actual[9], projected)
 
     def test_static_sprite_room_matches_source_in_color_and_grayscale(self):
@@ -1044,6 +1103,135 @@ class SilqReplayTests(unittest.TestCase):
         second = self.run_with_assets(self.sprite_source, expression, timeout=180)
         self.assertEqual(first, second)
         self.assertEqual(first[0], (0, 0, 0, 100, 10, 2))
+        self.assertEqual(first[2], [0, 0, 0, 0])
+        self.assertEqual(first[3], 0)
+        self.assertEqual(len(first[1]), 1)
+
+    def test_exact_point_angles_all_rotations_and_spawn_angle_changes(self):
+        vectors = [
+            (0, 0), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0),
+            (-1, -1), (0, -1), (1, -1),
+        ]
+        # Exercise both sides of the 22.5-degree lookup boundary and every
+        # reflected octant. Values are independent integer map coordinates.
+        for num in (847, 848, 849):
+            vectors.extend((
+                (2048, num), (num, 2048), (-num, 2048), (-2048, num),
+                (-2048, -num), (-num, -2048), (num, -2048), (2048, -num),
+            ))
+        point_expressions = [
+            f"doomPointAngle({dx}:int[64],{dy}:int[64])" for dx, dy in vectors
+        ]
+        directions = (
+            (-64, 0), (-64, -64), (0, -64), (64, -64),
+            (64, 0), (64, 64), (0, 64), (-64, 64),
+        )
+        rotation_expressions = [
+            f"doomRotation({dx}:int[64],{dy}:int[64],0:uint[32])"
+            for dx, dy in directions
+        ]
+        spawn_angles = (0, 0x20000000, 0x20000000, 0x40000000)
+        rotation_expressions.extend(
+            f"doomRotation(64:int[64],0:int[64],{angle}:uint[32])"
+            for angle in spawn_angles
+        )
+        actual = self.run_with_assets(
+            self.rotating_source,
+            f"measure(({','.join(point_expressions + rotation_expressions)}))",
+            timeout=240,
+        )
+        split = len(vectors)
+        self.assertEqual(actual[:split], [expected_point_angle(*vector) for vector in vectors])
+        self.assertEqual(actual[split:split + 8], list(range(8)))
+        self.assertEqual(actual[split + 8:], [4, 3, 3, 2])
+
+    def test_rotating_projection_selects_sprite_and_mirrors_fixed_point_x(self):
+        expressions = (
+            "projectThings(0:int[32],0:int[32],0:uint[10],4:int[64],8:int[64],4:int[64])",
+            "projectThings(0:int[32],0:int[32],512:uint[10],4:int[64],8:int[64],4:int[64])",
+            "resolveThingHit[false](37:uint[8],false:𝔹,"
+            "(true:𝔹,64:int[64],1:uint[16],3:uint[16],3:int[64],1048576:int[64]):ThingHit,"
+            "8:int[64],8:int[64],128:int[64],41:int[64])",
+        )
+        actual = self.run_with_assets(
+            self.rotating_source, f"measure(({','.join(expressions)}))", timeout=240,
+        )
+        sprite_ids = {
+            name: index for index, name in enumerate(sorted(self.rotating_sprites))
+        }
+        for view_index, view_angle in enumerate((0, 512)):
+            expected = [
+                (1, depth, thing, sprite_ids[sprite_name], texture_x, iscale)
+                for depth, thing, sprite_name, texture_x, iscale in expected_thing_hits(
+                    8, 0, 0, view_angle, 4, ROTATING_THINGS, self.rotating_sprites,
+                )
+            ]
+            expected.extend([(0, 0, 0, 0, 0, 0)] * (4 - len(expected)))
+            self.assertEqual(actual[view_index], expected)
+        self.assertEqual(actual[0][0][3], sprite_ids["POSSA5"])
+        self.assertEqual(actual[1][0][3], sprite_ids["POSSA4A6"])
+        self.assertEqual((actual[0][0][4], actual[1][0][4]), (0, 3))
+        self.assertEqual(actual[2], (211, 1))
+
+    def test_rotating_sprite_frames_match_independent_color_grayscale_and_shading(self):
+        width, height = 8, 16
+        views = (
+            # name, px, py, view angle, shading, color mode.
+            ("back-color", 0, 0, 0, False, True),
+            ("mirrored-grayscale", 0, 0, 512, False, False),
+            ("mirrored-shaded-grayscale", 0, 0, 512, True, False),
+            ("front-color", 96, 22, 512, False, True),
+        )
+        for name, px, py, angle, shading, color_enabled in views:
+            with self.subTest(view=name):
+                indices = expected_animated_room_indices(
+                    width, height, angle, self.source_texture,
+                    self.source_flats["CEIL1_1"], self.source_flats["FLOOR0_1"],
+                    things=ROTATING_THINGS, sprites=self.rotating_sprites,
+                    shading=shading, colormap=self.colormap, px=px, py=py,
+                )
+                expected = (
+                    [channel for index in indices for channel in self.color_palette[index]]
+                    if color_enabled else [self.grayscale_palette[index] for index in indices]
+                )
+                actual = self.run_with_assets(
+                    self.rotating_source,
+                    f"measure(renderFrame[8,16,{str(shading).lower()},{str(color_enabled).lower()}]"
+                    f"({px}:int[32],{py}:int[32],{angle}:uint[10]))",
+                    timeout=300,
+                )
+                self.assertEqual(actual, expected)
+                self.assertEqual(len(actual), width * height * (3 if color_enabled else 1))
+                if not shading:
+                    write_png(
+                        PREVIEW_DIRECTORY / f"synthetic-rotating-sprite-{name}.png",
+                        width, height, actual, "color" if color_enabled else "grayscale",
+                    )
+        # Distinct physical rotations and a mirror must alter actual frames.
+        back = expected_animated_room_indices(
+            width, height, 0, self.source_texture,
+            self.source_flats["CEIL1_1"], self.source_flats["FLOOR0_1"],
+            things=ROTATING_THINGS, sprites=self.rotating_sprites,
+        )
+        mirrored = expected_animated_room_indices(
+            width, height, 512, self.source_texture,
+            self.source_flats["CEIL1_1"], self.source_flats["FLOOR0_1"],
+            things=ROTATING_THINGS, sprites=self.rotating_sprites,
+        )
+        self.assertNotEqual(back, mirrored)
+        self.assertEqual(back[8 * width + 4], 224)
+        self.assertEqual(mirrored[8 * width + 4], 211)
+
+    def test_rotating_sprite_game_step_is_deterministic(self):
+        expression = (
+            "measure(gameStep[1,1,false,false,false]("
+            "(0:int[32],0:int[32],512:uint[10],100:int[32],9:uint[32],2:uint[32]):DoomState,"
+            "0:uint[16]))"
+        )
+        first = self.run_with_assets(self.rotating_source, expression, timeout=180)
+        second = self.run_with_assets(self.rotating_source, expression, timeout=180)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], (0, 0, 512, 100, 10, 2))
         self.assertEqual(first[2], [0, 0, 0, 0])
         self.assertEqual(first[3], 0)
         self.assertEqual(len(first[1]), 1)

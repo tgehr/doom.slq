@@ -126,7 +126,10 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
     return header + body + directory
 
 
-def make_wad(sky: bool = False, sprites: bool = False, hanging: bool = False) -> bytes:
+def make_wad(
+    sky: bool = False, sprites: bool = False, hanging: bool = False,
+    rotating: bool = False,
+) -> bytes:
     patch_names = ["WALL0"]
     patches = [make_patch()]
     texture_names = ["TESTWALL"]
@@ -163,6 +166,11 @@ def make_wad(sky: bool = False, sprites: bool = False, hanging: bool = False) ->
         ))
         if hanging:
             things.append((160, -32, 0, 49, 7))  # GOR1: ceiling minus 68-unit height
+    if rotating:
+        things.extend((
+            (64, 14, 44, 3004, 7),     # quantized to 0 degrees; back view from origin
+            (-64, -14, 179, 3004, 7),  # quantized to 135 degrees; mirrored west view
+        ))
     lumps: list[tuple[str, bytes]] = [
         ("E1M1", b""),
         ("THINGS", b"".join(struct.pack("<hhHHH", *thing) for thing in things)),
@@ -177,14 +185,23 @@ def make_wad(sky: bool = False, sprites: bool = False, hanging: bool = False) ->
     if sky:
         # Doom still requires a 64x64 marker flat; the renderer uses SKY1 instead.
         lumps.append(("F_SKY1", ceiling))
-    if sprites:
-        lumps.extend((
-            ("S_START", b""),
-            ("STIMA0", make_sprite_patch(160, 2, 43)),
-            ("SOULA0", make_sprite_patch(192, 1, 41)),
-        ))
-        if hanging:
-            lumps.append(("GOR1A0", make_sprite_patch(208, 1, 20)))
+    if sprites or rotating:
+        lumps.append(("S_START", b""))
+        if sprites:
+            lumps.extend((
+                ("STIMA0", make_sprite_patch(160, 2, 43)),
+                ("SOULA0", make_sprite_patch(192, 1, 41)),
+            ))
+            if hanging:
+                lumps.append(("GOR1A0", make_sprite_patch(208, 1, 20)))
+        if rotating:
+            lumps.extend((
+                ("POSSA1", make_sprite_patch(160, 2, 41)),
+                ("POSSA2A8", make_sprite_patch(176, 2, 41)),
+                ("POSSA3A7", make_sprite_patch(192, 2, 41)),
+                ("POSSA4A6", make_sprite_patch(208, 2, 41)),
+                ("POSSA5", make_sprite_patch(224, 2, 41)),
+            ))
         lumps.append(("S_END", b""))
     lumps.extend((
         ("PNAMES", pnames),
@@ -208,6 +225,11 @@ def make_sprite_wad() -> bytes:
 def make_ceiling_sprite_wad() -> bytes:
     """Sprite fixture with an additional synthetic ceiling-spawned hanging Thing."""
     return make_wad(sprites=True, hanging=True)
+
+
+def make_rotating_sprite_wad() -> bytes:
+    """Two eight-way actors using five artificial patches and mirrored aliases."""
+    return make_wad(rotating=True)
 
 
 def make_portal_wad(masked: bool = False, lower_unpegged: bool = False, sky: bool = False, sprites: bool = False) -> bytes:

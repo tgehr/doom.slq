@@ -57,8 +57,8 @@ FLAT_ANIMATIONS = (
     ("SLIME09", "SLIME12"),
 )
 # doomednum, spawn sprite prefix/frame, fullbright, mobj height, spawn-ceiling.
-# Derived from Doom's states[] and mobjinfo[]; only non-rotating lumps currently
-# selected by the renderer are embedded, but the complete spawn mapping is kept.
+# Derived from Doom's states[] and mobjinfo[]. The complete initial spawn mapping
+# is kept; both rotation-zero and eight-way spawn frames are embedded.
 _THING_SPRITE_DATA = """
 3004 POSS A 0 56 0
 9 SPOS A 0 56 0
@@ -221,6 +221,14 @@ class Sprite:
     top_offset: int
     pixels: bytes
     opaque: bytes
+
+
+@dataclass(frozen=True)
+class SpriteFrame:
+    """Eight Doom rotation slots, each naming a physical lump and flip bit."""
+    names: tuple[str, ...]
+    flips: tuple[bool, ...]
+    rotating: bool
 
 
 @dataclass(frozen=True)
@@ -444,6 +452,71 @@ def read_sprite_order(wad: Wad) -> list[str]:
     return [lump.name for lump in wad.lumps[start + 1 : end]]
 
 
+def resolve_sprite_frame(
+    sprite_order: Sequence[str], prefix: str, frame: str,
+) -> SpriteFrame | None:
+    """Mirror R_InstallSpriteLump for one requested prefix/frame.
+
+    A zero rotation fills all eight slots. Rotated frames must fill every slot
+    exactly once; an A2A8-style suffix installs the same physical lump into the
+    second rotation with horizontal mirroring. Missing frames return None so
+    maps can omit unrelated actor artwork without making the WAD unusable.
+    """
+    if len(prefix) != 4 or len(frame) != 1 or not "A" <= frame <= "Z":
+        raise ValueError("sprite prefix must have four characters and frame one letter")
+    names: list[str | None] = [None] * 8
+    flips = [False] * 8
+    rotating: bool | None = None
+
+    def install(lump_name: str, lump_frame: str, rotation: str, flipped: bool) -> None:
+        nonlocal rotating
+        if not "A" <= lump_frame <= "Z" or rotation not in "012345678":
+            raise WadError(f"invalid sprite frame/rotation in {lump_name}")
+        if lump_frame != frame:
+            return
+        if rotation == "0":
+            if rotating is not None:
+                raise WadError(f"sprite {prefix}{frame} mixes or repeats rotation zero")
+            rotating = False
+            for index in range(8):
+                names[index] = lump_name
+                flips[index] = flipped
+            return
+        if rotating is False:
+            raise WadError(f"sprite {prefix}{frame} mixes rotation zero and rotations")
+        rotating = True
+        index = int(rotation) - 1
+        if names[index] is not None:
+            raise WadError(f"sprite {prefix}{frame} has duplicate rotation {rotation}")
+        names[index] = lump_name
+        flips[index] = flipped
+
+    for lump_name in sprite_order:
+        if not lump_name.startswith(prefix):
+            continue
+        if len(lump_name) < 6 or len(lump_name) == 7 or len(lump_name) > 8:
+            raise WadError(f"invalid sprite lump name {lump_name!r}")
+        install(lump_name, lump_name[4], lump_name[5], False)
+        if len(lump_name) == 8:
+            install(lump_name, lump_name[6], lump_name[7], True)
+
+    if rotating is None:
+        return None
+    if rotating and any(name is None for name in names):
+        missing = ", ".join(str(index + 1) for index, name in enumerate(names) if name is None)
+        raise WadError(f"sprite {prefix}{frame} is missing rotations: {missing}")
+    return SpriteFrame(tuple(names), tuple(flips), rotating)
+
+
+def doom_spawn_angle(raw_angle: int) -> int:
+    """Reproduce ANG45 * (mthing->angle / 45), including C truncation."""
+    angle = raw_angle - 0x10000 if raw_angle & 0x8000 else raw_angle
+    octants = abs(angle) // 45
+    if angle < 0:
+        octants = -octants
+    return (0x20000000 * octants) & 0xFFFFFFFF
+
+
 def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
     """Compose required original sprite posts with independent transparency."""
     available = set(read_sprite_order(wad))
@@ -597,6 +670,20 @@ def scalar(name: str, value: int, silq_type: str = "!ℕ") -> str:
 def trig_table(name: str, function) -> str:
     values = [round(function(2 * math.pi * index / ANGLE_COUNT) * FIXED_ONE) for index in range(ANGLE_COUNT)]
     return silq_array(name, values, "int[32]")
+
+
+def tangent_angle_table() -> list[int]:
+    """Reproduce Doom's 2,049-entry tantoangle table without copying data.
+
+    The original table was generated with a single-precision intermediate for
+    atan(slope)/(2*pi), followed by multiplication by 2^32 and truncation.
+    """
+    values = []
+    for index in range(2049):
+        ratio = math.atan(index / 2048) / (3.141592657 * 2)
+        ratio = struct.unpack("<f", struct.pack("<f", ratio))[0]
+        values.append(int(0x100000000 * ratio))
+    return values
 
 
 def thing_sector(
@@ -797,12 +884,11 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
     ceiling_heights = [sector[1] for sector in sectors_raw]
     lights = [sector[4] for sector in sectors_raw]
 
-    # Medium skill, single-player initial spawn set. Actor rotations and state
-    # animation are deferred; non-rotating spawn sprites retain original posts.
+    # Medium-skill, single-player initial spawn set. Spawn-state animation and
+    # actor AI remain deferred; all eight spawn-frame rotations are retained.
     sprite_order = read_sprite_order(wad)
-    available_sprites = set(sprite_order)
     sprite_thing_records = []
-    for thing_x, thing_y, _, doomednum, thing_flags in things:
+    for thing_x, thing_y, thing_angle, doomednum, thing_flags in things:
         if doomednum <= 4 or doomednum == 11:
             continue
         if (thing_flags & 16) or not (thing_flags & 2):
@@ -811,8 +897,8 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         if spawn is None:
             continue
         prefix, frame, fullbright, mobj_height, spawn_ceiling = spawn
-        sprite_name = f"{prefix}{frame}0"
-        if sprite_name not in available_sprites:
+        sprite_frame = resolve_sprite_frame(sprite_order, prefix, frame)
+        if sprite_frame is None:
             continue
         sector = thing_sector(
             wad, lumps, thing_x, thing_y,
@@ -823,13 +909,23 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
             if spawn_ceiling else floor_heights[sector]
         )
         sprite_thing_records.append((
-            thing_x, thing_y, thing_z, sprite_name, lights[sector], fullbright,
+            thing_x, thing_y, thing_z, lights[sector], fullbright,
+            doom_spawn_angle(thing_angle), sprite_frame,
         ))
-    sprites = compile_sprites(wad, {record[3] for record in sprite_thing_records})
+    required_sprites = {
+        name
+        for *_, sprite_frame in sprite_thing_records
+        for name in sprite_frame.names
+    }
+    sprites = compile_sprites(wad, required_sprites)
     sprite_indices = {sprite.name: index for index, sprite in enumerate(sprites)}
     render_things = [
-        (x, y, z, sprite_indices[sprite_name], light, fullbright)
-        for x, y, z, sprite_name, light, fullbright in sprite_thing_records
+        (
+            x, y, z, light, fullbright, spawn_angle, int(sprite_frame.rotating),
+            tuple(sprite_indices[name] for name in sprite_frame.names),
+            tuple(int(flip) for flip in sprite_frame.flips),
+        )
+        for x, y, z, light, fullbright, spawn_angle, sprite_frame in sprite_thing_records
     ]
 
     angle = (player_angle * ANGLE_COUNT) // 360
@@ -909,10 +1005,20 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         parts.append(silq_array(f"assetWall{name}", [values[wall[5]] for wall in walls], silq_type))
     for name, index, silq_type in (
         ("X", 0, "int[32]"), ("Y", 1, "int[32]"), ("Z", 2, "int[32]"),
-        ("Sprite", 3, "uint[16]"), ("Light", 4, "uint[16]"),
-        ("Fullbright", 5, "uint[8]"),
+        ("Light", 3, "uint[16]"), ("Fullbright", 4, "uint[8]"),
+        ("Angle", 5, "uint[32]"), ("Rotating", 6, "uint[8]"),
     ):
         parts.append(silq_array(f"assetThing{name}", [thing[index] for thing in render_things], silq_type))
+    parts.extend((
+        silq_array(
+            "assetThingRotationSprite",
+            [sprite for thing in render_things for sprite in thing[7]], "uint[16]",
+        ),
+        silq_array(
+            "assetThingRotationFlip",
+            [flip for thing in render_things for flip in thing[8]], "uint[8]",
+        ),
+    ))
     flat_offsets = []
     flat_pixels = []
     flat_packed = []
@@ -987,9 +1093,10 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         silq_array("assetColormap", list(colormap), "uint[8]"),
         trig_table("assetSin", math.sin),
         trig_table("assetCos", math.cos),
+        silq_array("assetTanToAngle", tangent_angle_table(), "uint[32]"),
     ))
     metadata = {
-        "format": 8,
+        "format": 9,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -1004,7 +1111,11 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "sectors": len(sectors_raw),
         "things": len(things),
         "rendered_things": len(render_things),
-        "thing_selection": "medium-skill single-player non-rotating initial spawn sprites",
+        "rotating_things": sum(thing[6] for thing in render_things),
+        "mirrored_thing_rotations": sum(sum(thing[8]) for thing in render_things),
+        "thing_selection": "medium-skill single-player initial spawn sprites with eight-way rotation and mirrored aliases",
+        "spawn_angle_mapping": "ANG45 * truncTowardZero(mapAngle / 45), modulo 2^32",
+        "rotation_mapping": "(R_PointToAngle(dx,dy) - spawnAngle + 9*ANG45/2) >> 29 using the exact 2049-entry tantoangle table",
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
         "sprite_pixels": len(sprite_pixels),
@@ -1057,7 +1168,7 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         "colormaps": len(colormap) // 256,
         "angle_bits": ANGLE_BITS,
         "fixed_one": FIXED_ONE,
-        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, tic-driven wall/flat animation, floor/ceiling flats, non-rotating static Thing sprites, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
+        "scope": "Original map geometry, one-sided walls, two-sided upper/lower and masked middle portal textures, tic-driven wall/flat animation, floor/ceiling flats, static Thing spawn sprites with eight-way rotations and mirrored aliases, and fullbright episode skies; gameplay/rendering remain a partial vertical slice.",
     }
     return "\n\n".join(parts) + "\n", metadata
 
