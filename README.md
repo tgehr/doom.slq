@@ -287,3 +287,13 @@ Current limitations are explicit:
 - Fire repeats while held, and there is no weapon state machine.
 
 Recommended milestones are deeper portal visibility and closer BSP/visplane parity, player-radius collision and sliding with portal height checks, sprite-state animation, switch/scrolling textures, explicit Thing/pickup/enemy simulation, weapon and interaction state, then the remaining game simulation. Each stage should preserve the explicit pure transition boundary and add deterministic replay comparisons.
+
+## License
+
+Copyright (C) the doom.slq contributors.
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License, version 2 or later, as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+Parts of the game logic are ported from the Doom source code as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), which is Copyright (C) 1993-1996 id Software, Inc. and Copyright (C) 2005-2014 Simon Howard and others, and is licensed under the GNU General Public License, version 2 or later. Source files say which parts they follow.
+
+The repository contains no game data. Maps, textures, sprites, palettes and sounds are read from a WAD that you supply at build time, and the generated Silq modules that embed them are not checked in. The `slq2d` submodule is a separate project with its own terms.
