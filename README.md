@@ -96,7 +96,7 @@ The host owns timing, keyboard collection, file I/O, presentation, and sound pla
 
 ## Build and run
 
-Install a current Silq compiler/interpreter and either place it on `PATH` or set `SILQ` to its executable. The test suite passes with Silq commit `a62ddc1925565c7c5efc1d37f4562674a43f43b9`. With commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208` (release build, LDC 1.42.0) the simulator fails an assertion at `qsim.d(871)` on `castRay`, and 20 of the tests fail.
+The `slq2d` submodule pins a Silq commit as a submodule of its own, and `make silq-interpreter` builds that checkout's interpreter at `slq2d/silq/silq`, which the Makefile then uses. Any other Silq works too: place it on `PATH` or set `SILQ` to its executable. The test suite passes with the pinned commit, `78ebea1645204c6d94f351ad69825145ba934e86`, and with `a62ddc1925565c7c5efc1d37f4562674a43f43b9`. With commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208` (release build, LDC 1.42.0) the simulator fails an assertion at `qsim.d(871)` on `castRay`, and 20 of the tests fail.
 
 From the project root, run the self-contained suite:
 
@@ -186,19 +186,22 @@ The Silq interpreter is the semantic reference, but it is far too slow to run th
 
 ```sh
 git submodule update --init
-make slq2d SILQ_SRC=/path/to/silq      # a Silq source checkout with its LDC
-slq2d/build/slq2d /path/to/silq/library FILE.slq ENTRY... > out.d && ldmd2 -O out.d -of=out && ./out
+make slq2d                             # checks out the pinned Silq frontend and fetches its D compiler
+slq2d/build/slq2d --run='EXPRESSION' FILE.slq
 ```
+
+slq2d is called like `silq`: it translates, compiles with the D compiler of the Silq checkout it was built with, runs the result, and prints what `silq --run` prints. `make slq2d SILQ_SRC=/path/to/silq` builds it with another Silq source checkout instead.
 
 `tests/test_slq2d.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted D and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 16 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness.
 
 The whole regression suite can also run through slq2d instead of the interpreter:
 
 ```sh
-make test EXECUTOR=slq2d SILQ=/path/to/silq/silq SILQ_SRC=/path/to/silq
+make silq-interpreter                  # once: the interpreter of the pinned Silq, for the comparisons
+make test EXECUTOR=slq2d
 ```
 
-The tests' expected frames, states and digests are computed independently of either tool, so this checks slq2d against them directly, `gameStep` and the replay driver included. It takes about one minute instead of seven. The interpreter remains the reference: run without `EXECUTOR` before relying on a change.
+The tests' expected frames, states and digests are computed independently of either tool, so this checks slq2d against them directly, `gameStep` and the replay driver included. On the two-CPU machine this was last measured on it takes under three minutes instead of more than eight. The interpreter remains the reference: run without `EXECUTOR` before relying on a change.
 
 ## Tests
 
