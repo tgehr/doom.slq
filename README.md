@@ -9,6 +9,7 @@ The implementation uses ideas and scope references from [Doom](https://github.co
 - `src/doom.slq` — pure game transition, collision, ray casting, and rendering.
 - `src/replay.slq` — repeated-call driver and measured-output replay digests.
 - `tools/embed_wad.py` — deterministic WAD-to-Silq compiler; Python standard library only.
+- `tools/map_mesh.py` — triangulates the map into sector-labelled triangles for ray walking and point location; used by `embed_wad.py`.
 - `generated/` — generated typed assets, manifest, and optional raw-WAD module. These files are intentionally not distributed.
 - `tests/` — synthetic-WAD unit tests and Silq interpreter regression tests.
 
@@ -261,6 +262,9 @@ DOOM1_WAD=/path/to/doom1.wad make test SILQ=/path/to/silq
 ```
 
 Python-only tests still run if Silq is absent, while interpreter tests are skipped. `make verify` requires Silq. `make check`, `make smoke`, `make verify-real`, and `make preview-real` also require a real WAD supplied through `WAD`.
+
+`tests/test_map_mesh.py` checks the triangulation on its own and on three synthetic maps described as sector outlines (`tests/map_fixtures.py`): triangles are counter-clockwise and tile each sector to its exact area, neighbour links are symmetric, point location agrees with an even-odd test against the outlines, including on lines and vertices, and rays cross the same sidedefs in the same order as a search over all lines.
+
 
 ## OpenQASM compiler integration boundary
 

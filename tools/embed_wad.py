@@ -19,6 +19,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+try:
+    from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
+except ModuleNotFoundError:  # run as a script: tools/ itself is on the path
+    from map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
+
 ANGLE_BITS = 10
 ANGLE_COUNT = 1 << ANGLE_BITS
 FIXED_ONE = 1 << 16
@@ -867,6 +872,37 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         for x1, y1, x2, y2, length, front_sector, back_sector, upper, lower, middle, xoff, yoff, flags, from_right in portal_records
     ]
 
+    # The triangle mesh carries the same geometry for the ray-walking renderer
+    # and for movement.  Its side table has one entry per sidedef in use.
+    mesh_lines = [
+        (
+            v1, v2,
+            sidedefs[right][5] if right < len(sidedefs) else None,
+            sidedefs[left][5] if left < len(sidedefs) else None,
+        )
+        for v1, v2, _, _, _, right, left in linedefs
+    ]
+    try:
+        mesh = build_map_mesh(vertexes, mesh_lines)
+    except MeshError as error:
+        raise WadError(f"{marker}: {error}") from error
+    side_records = []
+    for line, which in mesh.sides:
+        v1, v2, flags, _, _, right, left = linedefs[line]
+        xoff, yoff, upper, lower, middle, _ = sidedefs[left if which else right]
+        # Doom darkens walls that run east-west and brightens north-south ones.
+        contrast = 0 if vertexes[v1][1] == vertexes[v2][1] else 2 if vertexes[v1][0] == vertexes[v2][0] else 1
+        side_records.append((
+            texture_indices.get(upper, MESH_NONE), texture_indices.get(lower, MESH_NONE),
+            texture_indices.get(middle, MESH_NONE), xoff, yoff, flags, line,
+            int(mesh_lines[line][3 - which] is None), contrast,
+        ))
+    # Loop bounds for one ray: sampled from every triangle, then doubled.  A ray
+    # that needs more simply stops early and leaves the far rows undrawn.
+    walk_steps, walk_sides = longest_walk(mesh, [side[7] for side in side_records])
+    ray_steps = min(mesh.count, 2 * walk_steps + 16)
+    ray_sides = min(len(side_records), 2 * walk_sides + 8)
+
     floor_names = [name_bytes(sector[2]) for sector in sectors_raw]
     ceiling_names = [name_bytes(sector[3]) for sector in sectors_raw]
     required_flats = {*floor_names, *ceiling_names}
@@ -1095,8 +1131,39 @@ def emit_assets(wad: Wad, marker: str) -> tuple[str, dict]:
         trig_table("assetCos", math.cos),
         silq_array("assetTanToAngle", tangent_angle_table(), "uint[32]"),
     ))
+    parts.extend((
+        scalar("assetTriangleCount", mesh.count),
+        scalar("assetSideCount", len(side_records)),
+        scalar("assetRaySteps", ray_steps),
+        scalar("assetRaySides", ray_sides),
+        silq_array("assetTriX", mesh.x, "int[32]"),
+        silq_array("assetTriY", mesh.y, "int[32]"),
+        silq_array("assetTriLink", mesh.link, "uint[32]"),
+        silq_array("assetTriEdgeSide", mesh.edge_side, "uint[16]"),
+        silq_array("assetTriEdgeOffset", mesh.edge_offset, "int[32]"),
+        silq_array("assetTriEdgeLength", mesh.edge_length, "int[32]"),
+        silq_array("assetTriSector", mesh.sector, "uint[16]"),
+    ))
+    for index, (name, silq_type) in enumerate((
+        ("Upper", "uint[16]"), ("Lower", "uint[16]"), ("Middle", "uint[16]"),
+        ("XOffset", "int[32]"), ("YOffset", "int[32]"), ("Flags", "uint[16]"),
+        ("Line", "uint[16]"), ("Solid", "uint[8]"), ("Contrast", "uint[8]"),
+    )):
+        parts.append(silq_array(f"assetSide{name}", [side[index] for side in side_records], silq_type))
+    parts.extend((
+        # finesine: one more quarter turn than a full circle, so cosine is the
+        # same table read 2048 entries further on.
+        silq_array(
+            "assetFineSine",
+            [round(math.sin((i + 0.5) * math.pi / 4096) * FIXED_ONE) for i in range(10240)],
+            "int[32]",
+        ),
+        # zlight: how many colormap steps a flat brightens by distance / 16.
+        silq_array("assetPlaneLight", [80 // (step + 1) for step in range(128)], "uint[8]"),
+    ))
     metadata = {
-        "format": 9,
+        "format": 10,
+        "mesh": {**mesh.stats, "ray_steps": ray_steps, "ray_sides": ray_sides},
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),

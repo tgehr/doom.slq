@@ -40,7 +40,7 @@ class EmbedWadTests(unittest.TestCase):
 
     def test_extracts_original_map_records(self):
         source, metadata = emit_assets(self.wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["one_sided_walls"], 4)
         self.assertEqual(metadata["two_sided_linedefs"], 0)
         self.assertEqual(metadata["directed_portals"], 0)
@@ -67,7 +67,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_extracts_both_directions_of_two_sided_linedefs(self):
         portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
         source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["two_sided_linedefs"], 1)
         self.assertEqual(metadata["directed_portals"], 2)
@@ -142,7 +142,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sky_wad()
         sky_wad = Wad(data, "sky-fixture.wad")
         source, metadata = emit_assets(sky_wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["sky_sectors"], 1)
         self.assertEqual(metadata["sky_texture"], "SKY1")
         self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
@@ -176,7 +176,7 @@ class EmbedWadTests(unittest.TestCase):
     def test_expands_used_animation_groups_with_original_wad_indices(self):
         animated_wad = Wad(make_animated_portal_wad(), "animated-fixture.wad")
         source, metadata = emit_assets(animated_wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["one_sided_walls"], 8)
         self.assertEqual(metadata["directed_portals"], 2)
         self.assertEqual(
@@ -229,7 +229,7 @@ class EmbedWadTests(unittest.TestCase):
         data = make_sprite_wad()
         sprite_wad = Wad(data, "sprite-fixture.wad")
         source, metadata = emit_assets(sprite_wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["things"], 7)
         self.assertEqual(metadata["rendered_things"], 3)
         self.assertEqual(metadata["sprites"], 2)
@@ -300,7 +300,7 @@ class EmbedWadTests(unittest.TestCase):
         self.assertTrue(frame.rotating)
 
         source, metadata = emit_assets(rotating_wad, "E1M1")
-        self.assertEqual(metadata["format"], 9)
+        self.assertEqual(metadata["format"], 10)
         self.assertEqual(metadata["things"], 3)
         self.assertEqual(metadata["rendered_things"], 2)
         self.assertEqual(metadata["rotating_things"], 2)
