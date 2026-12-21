@@ -9,6 +9,9 @@ SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 # D compiler for the emitted code; by default the tests find the Silq checkout's LDC.
 DC ?=
+# What runs the Silq expressions in the tests: silq (the interpreter, the
+# reference) or slq2d (compiled D, several times faster).
+EXECUTOR ?= silq
 
 .PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real preview-real clean slq2d
 
@@ -40,8 +43,9 @@ slq2d:
 	$(MAKE) -C slq2d SILQ_SRC="$(abspath $(SILQ_SRC))"
 
 # The kernel-versus-D comparison skips itself unless $(SLQ2D) has been built.
+# `make test EXECUTOR=slq2d` runs every test expression as compiled D.
 test:
-	SILQ="$(SILQ)" SLQ2D="$(SLQ2D)" SILQ_SRC="$(SILQ_SRC)" DC="$(DC)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
+	SILQ_DOOM_EXECUTOR="$(EXECUTOR)" SILQ="$(SILQ)" SLQ2D="$(SLQ2D)" SILQ_SRC="$(SILQ_SRC)" DC="$(DC)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
 
 # Self-contained: uses only the synthetic WAD created by the tests.
 verify: require-silq test

@@ -175,7 +175,15 @@ make slq2d SILQ_SRC=/path/to/silq      # a Silq source checkout with its LDC
 slq2d/build/slq2d /path/to/silq/library FILE.slq ENTRY... > out.d && ldmd2 -O out.d -of=out && ./out
 ```
 
-`tests/test_slq2d.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted D and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 16 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness. `gameStep` and the rest of the suite have not been run through this path.
+`tests/test_slq2d.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted D and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 16 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness.
+
+The whole regression suite can also run through slq2d instead of the interpreter:
+
+```sh
+make test EXECUTOR=slq2d SILQ=/path/to/silq/silq SILQ_SRC=/path/to/silq
+```
+
+The tests' expected frames, states and digests are computed independently of either tool, so this checks slq2d against them directly, `gameStep` and the replay driver included. It takes about one minute instead of seven. The interpreter remains the reference: run without `EXECUTOR` before relying on a change.
 
 ## Tests
 

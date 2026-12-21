@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import math
 import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -614,6 +616,22 @@ class SilqReplayTests(unittest.TestCase):
 
         cls.temporary_directory = tempfile.TemporaryDirectory(prefix="silq-doom-tests-")
         cls.project = Path(cls.temporary_directory.name)
+        # SILQ_DOOM_EXECUTOR=slq2d runs every expression as compiled D instead of
+        # in the interpreter. The expected values below do not depend on which.
+        cls.executor = os.environ.get("SILQ_DOOM_EXECUTOR") or "silq"
+        if cls.executor not in ("silq", "slq2d"):
+            raise ValueError("SILQ_DOOM_EXECUTOR must be silq or slq2d")
+        if cls.executor == "slq2d":
+            harness = ROOT / "slq2d" / "tests" / "differential.py"
+            if not harness.is_file():
+                raise unittest.SkipTest("slq2d submodule not checked out; run `git submodule update --init`")
+            spec = importlib.util.spec_from_file_location("slq2d_differential", harness)
+            cls.differential = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = cls.differential
+            spec.loader.exec_module(cls.differential)
+            cls.tools = cls.differential.find_tools()
+            cls.build_directory = Path(tempfile.mkdtemp(prefix="build-", dir=cls.project))
+            cls.build_count = 0
         (cls.project / "src").mkdir()
         (cls.project / "generated").mkdir()
         for name in ("doom.slq", "replay.slq"):
@@ -742,6 +760,18 @@ class SilqReplayTests(unittest.TestCase):
             cls.temporary_directory.cleanup()
 
     def run_silq(self, expression: str, source: str = "src/replay.slq", timeout: int = 120):
+        if self.executor == "slq2d":
+            type(self).build_count += 1
+            binary = self.differential.build_expression(
+                self.tools, self.build_directory, self.project, [source], expression, f"e{self.build_count}"
+            )
+            ran = self.differential.run_binary(binary, timeout)
+            if ran.returncode:
+                self.fail(f"slq2d program failed with exit status {ran.returncode}\nstderr:\n{ran.stderr}")
+            try:
+                return ast.literal_eval(ran.stdout.strip())
+            except (SyntaxError, ValueError) as error:
+                self.fail(f"unexpected slq2d output {ran.stdout!r}: {error}")
         result = subprocess.run(
             [self.silq, f"--run={expression}", source],
             cwd=self.project,
