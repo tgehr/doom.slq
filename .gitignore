@@ -1,6 +1,7 @@
 doom1.wad
-generated/*.slq
-generated/*.json
+/generated/*.slq
+/generated/*.json
 __pycache__/
 *.py[cod]
 test-output/
+/build/
