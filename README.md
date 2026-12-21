@@ -7,9 +7,10 @@ The implementation uses ideas and scope references from [Doom](https://github.co
 ## Layout
 
 - `src/doom.slq` — pure game transition, collision, ray casting, and rendering.
+- `src/render.slq` — the ray-walking renderer that is replacing the one in `src/doom.slq` (see [Ray-walking renderer](#ray-walking-renderer)).
 - `src/replay.slq` — repeated-call driver and measured-output replay digests.
 - `tools/embed_wad.py` — deterministic WAD-to-Silq compiler; Python standard library only.
-- `tools/map_mesh.py` — triangulates the map into sector-labelled triangles for ray walking and point location; used by `embed_wad.py`.
+- `tools/map_mesh.py` — triangulates the map for the renderer; used by `embed_wad.py`.
 - `generated/` — generated typed assets, manifest, and optional raw-WAD module. These files are intentionally not distributed.
 - `tests/` — synthetic-WAD unit tests and Silq interpreter regression tests.
 
@@ -166,6 +167,19 @@ This emits `generated/doom1_raw.slq` with `rawWadSize()`, `rawWadChunkCount()`, 
 
 Raw mode is an embedding/provenance option, not a Silq WAD parser. The current kernel consumes the typed asset module, not `rawWadByte`.
 
+## Ray-walking renderer
+
+`src/render.slq` draws walls, floors, ceilings and sky for any number of sectors in view, with Doom's projection, texture pegging and light diminishing. It does not draw Things or masked middle textures yet, and nothing in `gameStep` calls it yet: the renderer in `src/doom.slq` stays in place, with its tests, until the new one covers everything the old one does.
+
+Doom finds what is visible by walking a BSP tree and keeping per-column clip ranges. A lifted Silq function cannot recurse or follow lists of unknown length cheaply, so this renderer walks a triangle mesh instead. `tools/map_mesh.py` builds a constrained Delaunay triangulation of the linedef end points in which every linedef appears as a chain of edges, labels each triangle with its sector, and drops the triangles outside every sector. Inside a triangle a ray leaves through exactly one edge, and one cross product with the corner opposite the entry edge says which. All corners are map vertices, so these tests are exact in 64-bit integers.
+
+- **One ray per column.** Each mesh edge that lies on a linedef gives one record: projection scale, texture column, and the screen rows where the front and back sectors' floors and ceilings project. A row is then decided by the first record that covers it, which is what clips far surfaces behind near ones.
+- **Ties.** An eye on a line, or a ray through a vertex, is treated as if the eye were moved by an infinitesimal (e, e²). Point location and ray walking use the same rule, so every ray crosses a well-defined sequence of edges and no pixel is left undrawn.
+- **Loop bounds.** The generator casts sample rays from every triangle and emits twice the largest number of triangles and of sidedefs any of them crossed (`assetRaySteps`, `assetRaySides`; 140 and 48 for E1M1). A ray that needs more stops early and leaves its far rows undrawn. These bounds are estimates, not proofs.
+- **Entry points.** `renderScene[width,height,shading](x, y, z, angle, tic, floors, ceilings, lights)` returns one palette index per pixel; positions and heights are 16.16 fixed point, the angle is a 32-bit binary angle, and the three arrays are indexed by sector so that doors and lifts can move. `renderStill` supplies the map's initial heights, and `presentFrame[colorEnabled]` turns palette indices into RGB or grayscale bytes.
+
+Wall texture columns use sidedef offsets and edge lengths rounded to whole map units, as Doom's segs do, so a column can be one texel off along a wall whose length is not a whole number.
+
 ## Reference executor (`slq2d` submodule)
 
 The Silq interpreter is the semantic reference, but it is far too slow to run this kernel at useful sizes: one 2×2 frame of E1M1 takes about 12 seconds. The `slq2d` submodule is a second way to run the *same* Silq source: it links Silq's own frontend and emits D from the type-checked, lowered tree. See `slq2d/README.md` for what it supports and its limits.
@@ -265,6 +279,7 @@ Python-only tests still run if Silq is absent, while interpreter tests are skipp
 
 `tests/test_map_mesh.py` checks the triangulation on its own and on three synthetic maps described as sector outlines (`tests/map_fixtures.py`): triangles are counter-clockwise and tile each sector to its exact area, neighbour links are symmetric, point location agrees with an even-odd test against the outlines, including on lines and vertices, and rays cross the same sidedefs in the same order as a search over all lines.
 
+`tests/test_render.py` compares frames from `src/render.slq` with `tests/reference_view.py`, which works from the scene description alone with exact rationals: no mesh, no generated tables, no fixed point. The kernel rounds where the reference does not, so a pixel is compared only if its centre and four points a quarter of a pixel away give the same answer; every such pixel must match exactly, and at least half the pixels of a frame must be of that kind. Through slq2d this runs 29 views up to 128×80, with and without lighting, plus eleven views from eyes placed exactly on a line, on a vertex, or with a ray through a vertex, which must match the reference for an eye nudged by a tiny amount and leave no pixel undrawn. Through the interpreter, which needs seconds per pixel row, it runs two flat-coloured 12×8 views, the only kind the reference is sure about at that size. Either way the two executors must agree exactly on two more 10×6 frames, one lit and one with texture grids.
 
 ## OpenQASM compiler integration boundary
 
