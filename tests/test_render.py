@@ -134,6 +134,8 @@ class RenderTests(unittest.TestCase):
 
     def evaluate(self, name: str, expression: str, compiled: bool):
         """The value of a Silq expression in a scene's project, as nested lists."""
+        # Unmeasured, a value of quantum type is printed as a state, not as a value.
+        expression = f"measure({expression})"
         if compiled:
             harness = load_harness()
             type(self).builds += 1
@@ -147,7 +149,7 @@ class RenderTests(unittest.TestCase):
             if silq is None:
                 raise unittest.SkipTest("Silq executable not found; set SILQ")
             result = subprocess.run(
-                [str(Path(silq).absolute()), f"--run=measure({expression})", "src/render.slq"],
+                [str(Path(silq).absolute()), f"--run={expression}", "src/render.slq"],
                 cwd=self.work / name, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 timeout=900, check=False,
             )
