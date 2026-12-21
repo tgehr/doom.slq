@@ -94,7 +94,7 @@ The host owns timing, keyboard collection, file I/O, presentation, and sound pla
 
 ## Build and run
 
-Install a current Silq compiler/interpreter and either place it on `PATH` or set `SILQ` to its executable. This source was validated against Silq commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208`.
+Install a current Silq compiler/interpreter and either place it on `PATH` or set `SILQ` to its executable. The test suite passes with Silq commit `a62ddc1925565c7c5efc1d37f4562674a43f43b9`. With commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208` (release build, LDC 1.42.0) the simulator fails an assertion at `qsim.d(871)` on `castRay`, and 20 of the tests fail.
 
 From the project root, run the self-contained suite:
 
@@ -164,6 +164,18 @@ make generate-raw WAD=/path/to/doom1.wad RAW_CHUNK_SIZE=4096
 This emits `generated/doom1_raw.slq` with `rawWadSize()`, `rawWadChunkCount()`, numbered chunk functions, `rawWadChunk(index)`, and `rawWadByte(index)`. Concatenating all chunks reconstructs the original file exactly. Chunk size must be a power of two from 16 through 4096. A full WAD produces a large Silq module; chunking avoids one multi-million-element literal.
 
 Raw mode is an embedding/provenance option, not a Silq WAD parser. The current kernel consumes the typed asset module, not `rawWadByte`.
+
+## Reference executor (`slq2c` submodule)
+
+The Silq interpreter is the semantic reference, but it is far too slow to run this kernel at useful sizes: one 2×2 frame of E1M1 takes about 12 seconds. The `slq2c` submodule is a second way to run the *same* Silq source: it links Silq's own frontend and emits C from the type-checked, lowered tree. See `slq2c/README.md` for what it supports and its limits.
+
+```sh
+git submodule update --init
+make slq2c SILQ_SRC=/path/to/silq      # a Silq source checkout with its LDC
+slq2c/build/slq2c /path/to/silq/library FILE.slq ENTRY... > out.c && cc -O2 out.c -o out && ./out
+```
+
+`tests/test_slq2c.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted C and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 18 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness. `gameStep` and the rest of the suite have not been run through this path.
 
 ## Tests
 

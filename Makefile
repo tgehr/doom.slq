@@ -4,8 +4,12 @@ WAD ?= doom1.wad
 MAP ?= E1M1
 RAW_CHUNK_SIZE ?= 4096
 PREVIEW_PALETTE ?= both
+# Reference executor: the slq2c submodule, built against a Silq source checkout.
+SILQ_SRC ?=
+SLQ2C ?= slq2c/build/slq2c
+CC ?= cc
 
-.PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real preview-real clean
+.PHONY: generate generate-raw require-silq check check-raw smoke test verify verify-real preview-real clean slq2c
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -28,8 +32,15 @@ check-raw: require-silq generate-raw
 smoke: check
 	$(SILQ) --run src/replay.slq
 
+# Build the Silq-to-C reference executor (see slq2c/README.md).
+slq2c:
+	@test -f slq2c/Makefile || { printf 'The slq2c submodule is not checked out; run: git submodule update --init\n'; exit 2; }
+	@test -n "$(SILQ_SRC)" || { printf 'Set SILQ_SRC=/path/to/silq (a Silq source checkout).\n'; exit 2; }
+	$(MAKE) -C slq2c SILQ_SRC="$(abspath $(SILQ_SRC))"
+
+# The kernel-versus-C comparison skips itself unless $(SLQ2C) has been built.
 test:
-	SILQ="$(SILQ)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
+	SILQ="$(SILQ)" SLQ2C="$(SLQ2C)" SILQ_SRC="$(SILQ_SRC)" CC="$(CC)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
 
 # Self-contained: uses only the synthetic WAD created by the tests.
 verify: require-silq test

@@ -1,0 +1,3 @@
+[submodule "slq2c"]
+	path = slq2c
+	url = ../../tgehr/slq2c.git
