@@ -1,8 +1,8 @@
-"""Compare the existing kernel between the Silq interpreter and C emitted by
-the slq2c submodule, on the synthetic WAD (no doom1.wad needed).
+"""Compare the existing kernel between the Silq interpreter and D emitted by
+the slq2d submodule, on the synthetic WAD (no doom1.wad needed).
 
-Skipped unless the submodule is checked out and built (`make slq2c`), and the
-Silq interpreter and a C compiler are available.
+Skipped unless the submodule is checked out and built (`make slq2d`), and the
+Silq interpreter and a D compiler are available.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from tools.embed_wad import Wad, emit_assets
 from tests.wad_fixtures import make_wad
 
 ROOT = Path(__file__).resolve().parents[1]
-HARNESS = ROOT / "slq2c" / "tests" / "differential.py"
+HARNESS = ROOT / "slq2d" / "tests" / "differential.py"
 
 KERNEL_ENTRIES = ["k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "m1", "m2", "m3"]
 KERNEL_PROBE = """import src.doom;
@@ -36,8 +36,8 @@ def m3()lifted{ return renderFrameAtTic[5,5,true,true](0:int[32],0:int[32],512:u
 
 def load_harness():
     if not HARNESS.is_file():
-        raise unittest.SkipTest("slq2c submodule not checked out; run `git submodule update --init`")
-    spec = importlib.util.spec_from_file_location("slq2c_differential", HARNESS)
+        raise unittest.SkipTest("slq2d submodule not checked out; run `git submodule update --init`")
+    spec = importlib.util.spec_from_file_location("slq2d_differential", HARNESS)
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolves annotations through sys.modules.
     import sys
@@ -46,12 +46,12 @@ def load_harness():
     return module
 
 
-class KernelAgainstCTests(unittest.TestCase):
+class KernelAgainstDTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.differential = load_harness()
         cls.tools = cls.differential.find_tools()
-        cls.temporary_directory = tempfile.TemporaryDirectory(prefix="slq2c-kernel-")
+        cls.temporary_directory = tempfile.TemporaryDirectory(prefix="slq2d-kernel-")
         cls.work = Path(cls.temporary_directory.name)
         cls.project = cls.work / "project"
         (cls.project / "src").mkdir(parents=True)

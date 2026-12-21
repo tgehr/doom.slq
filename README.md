@@ -165,17 +165,17 @@ This emits `generated/doom1_raw.slq` with `rawWadSize()`, `rawWadChunkCount()`, 
 
 Raw mode is an embedding/provenance option, not a Silq WAD parser. The current kernel consumes the typed asset module, not `rawWadByte`.
 
-## Reference executor (`slq2c` submodule)
+## Reference executor (`slq2d` submodule)
 
-The Silq interpreter is the semantic reference, but it is far too slow to run this kernel at useful sizes: one 2×2 frame of E1M1 takes about 12 seconds. The `slq2c` submodule is a second way to run the *same* Silq source: it links Silq's own frontend and emits C from the type-checked, lowered tree. See `slq2c/README.md` for what it supports and its limits.
+The Silq interpreter is the semantic reference, but it is far too slow to run this kernel at useful sizes: one 2×2 frame of E1M1 takes about 12 seconds. The `slq2d` submodule is a second way to run the *same* Silq source: it links Silq's own frontend and emits D from the type-checked, lowered tree. See `slq2d/README.md` for what it supports and its limits.
 
 ```sh
 git submodule update --init
-make slq2c SILQ_SRC=/path/to/silq      # a Silq source checkout with its LDC
-slq2c/build/slq2c /path/to/silq/library FILE.slq ENTRY... > out.c && cc -O2 out.c -o out && ./out
+make slq2d SILQ_SRC=/path/to/silq      # a Silq source checkout with its LDC
+slq2d/build/slq2d /path/to/silq/library FILE.slq ENTRY... > out.d && ldmd2 -O out.d -of=out && ./out
 ```
 
-`tests/test_slq2c.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted C and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 18 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness. `gameStep` and the rest of the suite have not been run through this path.
+`tests/test_slq2d.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted D and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 16 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness. `gameStep` and the rest of the suite have not been run through this path.
 
 ## Tests
 
