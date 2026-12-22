@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Reading texels out of the generated tables.
+//
+// The generator packs eight adjacent palette bytes, or 64 opacity bits, into
+// one little-endian uint[64], so that a table has fewer entries to select
+// from.  Every texel and every transparent position of the source survives.
+
+import generated.doom1_assets;
+import src.fixed;
+
+def packedByte(const word:uint[64],const position:int[64])lifted:uint[8]{
+	pixel:=0:uint[8];
+	for bit in 0..8{ pixel[bit]=word[position*8+bit]; }
+	return pixel;
+}
+
+// P_UpdateSpecials: basepic + ((tic / speed + index) % numpics), where index is
+// the absolute original position of the picture in the WAD.  Maps without
+// animation skip the tables altogether.
+def animatedTexture(const texture:uint[16],const tic:int[32])lifted:uint[16]{
+	if assetHasTextureAnimation()=0{ return texture; }
+	count:=assetTextureAnimationCount[texture];
+	if count=0{ return texture; }
+	phase:=(unsigned(tic) div assetTextureAnimationSpeed[texture]+assetTextureAnimationIndex[texture])%count;
+	return assetTextureAnimationFrames[assetTextureAnimationOffset[texture]+phase];
+}
+def animatedFlat(const flat:uint[16],const tic:int[32])lifted:uint[16]{
+	if assetHasFlatAnimation()=0{ return flat; }
+	count:=assetFlatAnimationCount[flat];
+	if count=0{ return flat; }
+	phase:=(unsigned(tic) div assetFlatAnimationSpeed[flat]+assetFlatAnimationIndex[flat])%count;
+	return assetFlatAnimationFrames[assetFlatAnimationOffset[flat]+phase];
+}
+
+// A texel of a wall texture, which repeats in both directions.
+def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
+	width:=wide(assetTextureWidth[texture]);
+	texel:=(y%wide(assetTextureHeight[texture]))*width+x%width;
+	return packedByte(assetTexturePacked[wide(assetTexturePackedOffset[texture])+texel div 8],texel&7);
+}
+
+// A masked middle texture repeats sideways only, and has transparent texels.
+def sampleMasked(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
+	if y<0||y>=wide(assetTextureHeight[texture]){ return (0:uint[8],false:𝔹); }
+	width:=wide(assetTextureWidth[texture]);
+	texel:=y*width+x%width;
+	opaque:=assetTextureOpaquePacked[wide(assetTextureOpaqueOffset[texture])+texel div 64];
+	return (packedByte(assetTexturePacked[wide(assetTexturePackedOffset[texture])+texel div 8],texel&7),opaque[texel&63]);
+}
+
+// Sprites do not repeat at all; x has to lie inside.
+def sampleSprite(const sprite:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
+	if y<0||y>=wide(assetSpriteHeight[sprite]){ return (0:uint[8],false:𝔹); }
+	texel:=y*wide(assetSpriteWidth[sprite])+x;
+	opaque:=assetSpriteOpaquePacked[wide(assetSpriteOpaqueOffset[sprite])+texel div 64];
+	return (packedByte(assetSpritePacked[wide(assetSpritePackedOffset[sprite])+texel div 8],texel&7),opaque[texel&63]);
+}
+
+// Flats are 64 by 64 and repeat over world coordinates.
+def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
+	tx:=x&63;
+	return packedByte(assetFlatPacked[wide16(flat)*512+(y&63)*8+tx div 8],tx&7);
+}

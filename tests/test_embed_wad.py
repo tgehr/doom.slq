@@ -1,586 +1,436 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The asset generator: its tables against the synthetic maps they come from."""
+
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 import struct
 import tempfile
 import unittest
-from pathlib import Path
 
+from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, gallery, moving_pictures
+from tests.wad_fixtures import build_wad, make_palette, name, read_tables
+from tools import doom_info
 from tools.embed_wad import (
-    Wad,
-    WadError,
-    compile_flats,
-    compile_sprites,
-    compile_textures,
-    emit_assets,
-    emit_raw,
-    grayscale_palette,
-    doom_spawn_angle,
-    main,
-    pack_flat,
-    pack_texture_opacity,
-    read_sprite_order,
-    resolve_sprite_frame,
-    tangent_angle_table,
-    thing_sector,
+    Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
+    pack_flat, pack_texture_opacity, resolve_sprite_frame, tangent_angle_table,
 )
-from tests.wad_fixtures import (
-    build_wad, make_animated_portal_wad, make_ceiling_sprite_wad, make_flats,
-    make_masked_portal_wad, make_portal_wad, make_rotating_sprite_wad, make_sky_wad,
-    make_sprite_patch, make_sprite_portal_wad, make_sprite_wad, make_wad,
-)
+from tools.level import fine_sine, spawn_angle
+
+NONE = 0xFFFF
+FIXED = 65536
 
 
-class EmbedWadTests(unittest.TestCase):
-    def setUp(self):
-        self.data = make_wad()
-        self.wad = Wad(self.data, "fixture.wad")
+def join(*scenes: Scene) -> Wad:
+    """A WAD with the scenes as E1M1, E1M2, ...; the artwork is that of the first."""
+    lumps = []
+    for number, scene in enumerate(scenes):
+        wad = Wad(scene.wad(), "part")
+        for index, lump in enumerate(wad.lumps):
+            if index == 0:
+                lumps.append((f"E1M{number + 1}", b""))
+            elif index <= 10 or number == 0:
+                lumps.append((lump.name, wad.bytes(lump)))
+    order = [lump for lump in lumps if re.fullmatch("E1M.", lump[0])]
+    # Maps first, artwork last, as in the original.
+    maps, artwork = [], []
+    start = -20
+    for index, lump in enumerate(lumps):
+        if lump in order:
+            start = index
+        (maps if index - start <= 10 else artwork).append(lump)
+    return Wad(build_wad(maps + artwork), "joined.wad")
 
-    def test_extracts_original_map_records(self):
-        source, metadata = emit_assets(self.wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["one_sided_walls"], 4)
-        self.assertEqual(metadata["two_sided_linedefs"], 0)
-        self.assertEqual(metadata["directed_portals"], 0)
-        self.assertEqual(metadata["masked_portals"], 0)
-        self.assertEqual(metadata["sky_sectors"], 0)
-        self.assertIsNone(metadata["sky_texture"])
-        self.assertEqual(metadata["sectors"], 1)
-        self.assertEqual(metadata["player_start"], {"x": 0, "y": 0, "doom_angle": 0, "angle_units": 0})
-        self.assertIn("def assetWallCount():!ℕ ⇒ 4;", source)
-        self.assertIn("def assetPortalCount():!ℕ ⇒ 0;", source)
-        self.assertIn("assetPalette0:=(", source)
-        self.assertIn("assetGrayscale0:=(", source)
-        self.assertIn("assetColormap:=(", source)
-        self.assertIn("def assetTextureCount():!ℕ ⇒ 1;", source)
-        self.assertIn("assetTexturePacked:=(", source)
-        self.assertIn("assetTextureOpaquePacked:=(", source)
-        self.assertIn("def assetFlatCount():!ℕ ⇒ 2;", source)
-        self.assertIn("assetFlatPacked:=(", source)
-        self.assertEqual(metadata["flat_names"], ["CEIL1_1", "FLOOR0_1"])
-        self.assertEqual(metadata["flat_pixels"], 8192)
-        self.assertEqual(metadata["flat_packed_words"], 1024)
-        self.assertEqual(emit_assets(self.wad, "E1M1"), (source, metadata))
 
-    def test_extracts_both_directions_of_two_sided_linedefs(self):
-        portal_wad = Wad(make_portal_wad(), "portal-fixture.wad")
-        source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["one_sided_walls"], 8)
-        self.assertEqual(metadata["two_sided_linedefs"], 1)
-        self.assertEqual(metadata["directed_portals"], 2)
-        self.assertEqual(metadata["masked_portals"], 0)
-        self.assertEqual(metadata["sectors"], 2)
-        self.assertEqual(
-            metadata["texture_names"],
-            ["TESTBACK", "TESTLOW", "TESTUP", "TESTWALL"],
-        )
-        self.assertIn("def assetWallCount():!ℕ ⇒ 8;", source)
-        self.assertIn("def assetPortalCount():!ℕ ⇒ 2;", source)
+def replaced(wad: Wad, **changes: bytes) -> Wad:
+    return Wad(build_wad([(lump.name, changes.get(lump.name, wad.bytes(lump))) for lump in wad.lumps]), "changed.wad")
 
-        def values(name, silq_type):
-            match = re.search(
-                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
-                source,
-                re.S,
+
+def patch(columns: list[list[tuple[int, bytes]]], height: int, left: int = 0, top: int = 0) -> bytes:
+    """A Doom patch from its columns, each a list of (first row, pixels)."""
+    bodies = [
+        b"".join(bytes((row, len(pixels), 0)) + pixels + b"\0" for row, pixels in column) + b"\xff" for column in columns
+    ]
+    position = 8 + 4 * len(columns)
+    offsets = []
+    for body in bodies:
+        offsets.append(position)
+        position += len(body)
+    return struct.pack(f"<hhhh{len(columns)}I", len(columns), height, left, top, *offsets) + b"".join(bodies)
+
+
+class MapTableTests(unittest.TestCase):
+    def test_lines_sides_and_sectors(self):
+        scene = gallery()
+        source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
+        tables = read_tables(source)
+        self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
+        self.assertEqual(metadata["format"], 11)
+        self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
+        textures, flats = metadata["texture_names"], metadata["flat_names"]
+        self.assertEqual(textures, sorted(scene.textures))
+        self.assertEqual(flats, sorted(scene.flats))
+        self.assertEqual(tables["assetMapLines"], [len(scene.lines)])
+        self.assertEqual(tables["assetMapSectors"], [len(scene.sectors)])
+        for number, line in enumerate(scene.lines):
+            (ax, ay), (bx, by) = scene.vertices[line.v1], scene.vertices[line.v2]
+            self.assertEqual(
+                [tables[f"assetLine{part}"][number] for part in ("X", "Y", "DX", "DY", "Flags", "Special", "Tag")],
+                [ax * FIXED, ay * FIXED, (bx - ax) * FIXED, (by - ay) * FIXED, line.flags, line.special, line.tag],
             )
-            self.assertIsNotNone(match, name)
-            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
-
-        self.assertEqual(values("assetPortalFromRight", "uint[8]"), [1, 0])
-        self.assertEqual(values("assetPortalFrontFloorHeight", "int[32]"), [0, 16])
-        self.assertEqual(values("assetPortalBackFloorHeight", "int[32]"), [16, 0])
-        self.assertEqual(values("assetPortalFrontCeilingHeight", "int[32]"), [128, 96])
-        self.assertEqual(values("assetPortalBackCeilingHeight", "int[32]"), [96, 128])
-        self.assertEqual(values("assetPortalUpperTexture", "uint[16]"), [2, 2])
-        self.assertEqual(values("assetPortalLowerTexture", "uint[16]"), [1, 1])
-        self.assertEqual(values("assetPortalHasMiddle", "uint[8]"), [0, 0])
-        self.assertEqual(emit_assets(portal_wad, "E1M1"), (source, metadata))
-
-    def test_preserves_masked_middle_texture_opacity(self):
-        masked_wad = Wad(make_masked_portal_wad(), "masked-portal-fixture.wad")
-        source, metadata = emit_assets(masked_wad, "E1M1")
-        self.assertEqual(metadata["masked_portals"], 2)
-        self.assertEqual(
-            metadata["texture_names"],
-            ["TESTBACK", "TESTLOW", "TESTMID", "TESTUP", "TESTWALL"],
-        )
-        self.assertEqual(metadata["texture_pixels"], 4 * 16 + 64 * 64)
-        self.assertEqual(metadata["texture_packed_words"], 4 * 2 + 64 * 8)
-        self.assertEqual(metadata["texture_opacity_bytes"], metadata["texture_pixels"])
-        self.assertEqual(metadata["texture_opacity_packed_words"], 4 + 64)
-        self.assertIn("assetTextureOpaquePacked:=(", source)
-        match = re.search(r"assetPortalHasMiddle:=\(\[(.*?)\]:!uint\[8\]\[\]\);", source, re.S)
-        self.assertIsNotNone(match)
-        self.assertEqual(re.findall(r"\d+", match.group(1)), ["1", "1"])
-
-        texture = compile_textures(masked_wad, {"TESTMID"})[0]
-        expected_pixels = bytes(
-            160 + (x + 3 * y) % 64
-            for y in range(64)
-            for x in range(64)
-        )
-        expected_opaque = bytes(
-            int((x // 16 + y // 16) % 2 == 0)
-            for y in range(64)
-            for x in range(64)
-        )
-        # Opaque checker blocks contain every source byte; transparent holes are
-        # zero in the color table but distinguished by the independent mask.
-        for y in range(64):
-            for x in range(64):
-                if expected_opaque[y * 64 + x]:
-                    self.assertEqual(texture.pixels[y * 64 + x], expected_pixels[y * 64 + x])
+            for which, side in enumerate((line.right, line.left)):
+                place = 2 * number + which
+                got = [tables[f"assetSide{part}"][place] for part in ("Sector", "Upper", "Lower", "Middle", "XOffset", "YOffset")]
+                if side is None:
+                    self.assertEqual(got, [NONE, NONE, NONE, NONE, 0, 0])
                 else:
-                    self.assertEqual(texture.pixels[y * 64 + x], 0)
-        self.assertEqual(texture.opaque, expected_opaque)
-        self.assertEqual(emit_assets(masked_wad, "E1M1"), (source, metadata))
-
-    def test_extracts_episode_sky_texture_and_marker(self):
-        data = make_sky_wad()
-        sky_wad = Wad(data, "sky-fixture.wad")
-        source, metadata = emit_assets(sky_wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["sky_sectors"], 1)
-        self.assertEqual(metadata["sky_texture"], "SKY1")
-        self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
-        self.assertEqual(metadata["texture_names"], ["SKY1", "TESTWALL"])
-        self.assertEqual(metadata["flat_names"], ["FLOOR0_1", "F_SKY1"])
-        self.assertEqual(metadata["texture_pixels"], 256 * 128 + 16)
-        self.assertEqual(metadata["texture_packed_words"], 256 * 128 // 8 + 2)
-        self.assertEqual(metadata["texture_opacity_packed_words"], 256 * 128 // 64 + 1)
-        self.assertIn("def assetHasSky():!ℕ ⇒ 1;", source)
-        self.assertIn("def assetSkyTexture():!uint[16] ⇒ (0:!uint[16]);", source)
-        match = re.search(r"assetFlatIsSky:=\(\[(.*?)\]:!uint\[8\]\[\]\);", source, re.S)
-        self.assertIsNotNone(match)
-        self.assertEqual(re.findall(r"\d+", match.group(1)), ["0", "1"])
-
-        texture = compile_textures(sky_wad, {"SKY1"})[0]
-        expected = bytes(
-            80 + (x + 3 * y) % 128
-            for y in range(128)
-            for x in range(256)
-        )
-        self.assertEqual(texture.pixels, expected)
-        self.assertEqual(texture.opaque, bytes([1]) * (256 * 128))
-        self.assertEqual(emit_assets(sky_wad, "E1M1"), (source, metadata))
-
-        episode_two_data = data.replace(b"E1M1", b"E2M1").replace(
-            b"SKY1".ljust(8, b"\0"), b"SKY2".ljust(8, b"\0")
-        )
-        _, episode_two = emit_assets(Wad(episode_two_data, "episode-two.wad"), "E2M1")
-        self.assertEqual(episode_two["sky_texture"], "SKY2")
-
-    def test_expands_used_animation_groups_with_original_wad_indices(self):
-        animated_wad = Wad(make_animated_portal_wad(), "animated-fixture.wad")
-        source, metadata = emit_assets(animated_wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["one_sided_walls"], 8)
-        self.assertEqual(metadata["directed_portals"], 2)
-        self.assertEqual(
-            [(group["start"], group["basepic"], group["numpics"], group["speed"])
-             for group in metadata["texture_animations"]],
-            [("SLADRIP1", 0, 3, 8), ("BLODRIP1", 3, 4, 8),
-             ("FIREBLU1", 7, 2, 8), ("WFALL1", 9, 4, 8)],
-        )
-        self.assertEqual(
-            [(group["start"], group["basepic"], group["numpics"], group["speed"])
-             for group in metadata["flat_animations"]],
-            [("NUKAGE1", 0, 3, 8), ("FWATER1", 3, 4, 8)],
-        )
-        self.assertNotIn("TESTWALL", metadata["texture_names"])
-        self.assertEqual(len(metadata["texture_names"]), 13)
-        self.assertEqual(len(metadata["flat_names"]), 7)
-
-        def values(name, silq_type):
-            match = re.search(
-                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
-                source,
-                re.S,
+                    self.assertEqual(got, [
+                        side.sector, *(NONE if each == "-" else textures.index(each) for each in (side.upper, side.lower, side.middle)),
+                        side.x_offset, side.y_offset,
+                    ])
+        for number, sector in enumerate(scene.sectors):
+            self.assertEqual(
+                [tables[f"assetSector{part}"][number] for part in ("Floor", "Ceiling", "FloorFlat", "CeilingFlat", "Light", "Special", "Tag")],
+                [
+                    sector.floor * FIXED, sector.ceiling * FIXED, flats.index(sector.floor_flat),
+                    flats.index(sector.ceiling_flat), sector.light, sector.special, sector.tag,
+                ],
             )
-            self.assertIsNotNone(match, name)
-            return [int(value) for value in re.findall(r"\d+", match.group(1))]
+            first, count = tables["assetSectorLineFirst"][number], tables["assetSectorLineCount"][number]
+            around = [
+                index for index, line in enumerate(scene.lines)
+                if number in (line.right.sector, None if line.left is None else line.left.sector)
+            ]
+            self.assertEqual(tables["assetSectorLines"][first:first + count], around)
+            points = [scene.vertices[v] for index in around for v in (scene.lines[index].v1, scene.lines[index].v2)]
+            for axis, table in enumerate(("assetSectorCentreX", "assetSectorCentreY")):
+                values = [point[axis] for point in points]
+                self.assertEqual(tables[table][number], (min(values) + max(values)) * FIXED // 2)
 
-        # Generated assets are name-sorted, while these are the original absolute
-        # TEXTURE1+TEXTURE2 and F_START..F_END indices used by P_UpdateSpecials.
-        self.assertEqual(
-            values("assetTextureAnimationIndex", "uint[32]"),
-            [3, 4, 5, 6, 7, 8, 0, 1, 2, 9, 10, 11, 12],
+    def test_wall_contrast_follows_the_axes(self):
+        # Doom brightens walls that run north-south and darkens those that run east-west.
+        scene = Scene(
+            [(0, 0), (128, 0), (192, 64), (0, 64)], [Sector([[0, 1, 2, 3]], 0, 64, "FLOOR", "FLOOR")],
+            {"WALL": Pattern(16)}, {"FLOOR": Pattern(32)}, start=(32, 32, 0),
         )
-        self.assertEqual(
-            values("assetTextureAnimationFrames", "uint[16]"),
-            [6, 7, 8, 0, 1, 2, 3, 4, 5, 9, 10, 11, 12],
-        )
-        self.assertEqual(
-            values("assetFlatAnimationIndex", "uint[32]"),
-            [3, 4, 5, 6, 0, 1, 2],
-        )
-        self.assertEqual(
-            values("assetFlatAnimationFrames", "uint[16]"),
-            [4, 5, 6, 0, 1, 2, 3],
-        )
-        self.assertIn("def assetHasTextureAnimation():!ℕ ⇒ 1;", source)
-        self.assertIn("def assetHasFlatAnimation():!ℕ ⇒ 1;", source)
-        self.assertEqual(emit_assets(animated_wad, "E1M1"), (source, metadata))
+        tables = read_tables(emit_assets(Wad(scene.wad(), "axes.wad"), "E1M1")[0])
+        directions = {
+            (tables["assetLineDX"][line] != 0, tables["assetLineDY"][line] != 0): tables["assetLineContrast"][line]
+            for line in range(4)
+        }
+        self.assertEqual(directions, {(True, False): 0, (True, True): 1, (False, True): 2})
 
-    def test_composes_and_selects_static_thing_sprites(self):
-        data = make_sprite_wad()
-        sprite_wad = Wad(data, "sprite-fixture.wad")
-        source, metadata = emit_assets(sprite_wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["things"], 7)
-        self.assertEqual(metadata["rendered_things"], 3)
-        self.assertEqual(metadata["sprites"], 2)
-        self.assertEqual(metadata["sprite_names"], ["SOULA0", "STIMA0"])
-        self.assertEqual(metadata["sprite_pixels"], 32)
-        self.assertEqual(metadata["sprite_packed_words"], 4)
-        self.assertEqual(metadata["sprite_opacity_bytes"], 32)
-        self.assertEqual(metadata["sprite_opacity_packed_words"], 2)
-        self.assertIn("def assetThingCount():!ℕ ⇒ 3;", source)
-        self.assertIn("def assetSpriteCount():!ℕ ⇒ 2;", source)
+    def test_points_are_found_through_the_nodes(self):
+        scene = courtyard()
+        tables = read_tables(emit_assets(Wad(scene.wad(), "courtyard.wad"), "E1M1")[0])
+        found = set()
+        for x in range(-340, 730, 37):
+            for y in range(-230, 300, 31):
+                wanted = scene.sector_at(x, y)
+                if wanted is None:
+                    continue
+                node = tables["assetMapRoot"][0]
+                while node < 0x8000:
+                    dx = x * FIXED - tables["assetNodeX"][node]
+                    dy = y * FIXED - tables["assetNodeY"][node]
+                    behind = dy * tables["assetNodeDX"][node] >= dx * tables["assetNodeDY"][node]
+                    node = tables["assetNodeChild"][2 * node + behind]
+                sector = tables["assetSubsectorSector"][node - 0x8000]
+                self.assertEqual(sector, wanted, (x, y))
+                found.add(sector)
+        self.assertEqual(found, {0, 1, 2, 3})
 
-        sprites = compile_sprites(sprite_wad, {"STIMA0", "SOULA0"})
-        self.assertEqual([sprite.name for sprite in sprites], ["SOULA0", "STIMA0"])
-        for sprite, base, left, top_offset in zip(sprites, (192, 160), (1, 2), (41, 43)):
-            expected_pixels = bytearray(16)
-            expected_opaque = bytearray(16)
-            for x in range(4):
-                top, length = ((0, 2) if x == 0 else (1, 2) if x == 2 else (0, 4))
-                for y in range(top, top + length):
-                    expected_pixels[y * 4 + x] = base + x + 4 * y
-                    expected_opaque[y * 4 + x] = 1
-            self.assertEqual((sprite.width, sprite.height), (4, 4))
-            self.assertEqual((sprite.left_offset, sprite.top_offset), (left, top_offset))
-            self.assertEqual(sprite.pixels, bytes(expected_pixels))
-            self.assertEqual(sprite.opaque, bytes(expected_opaque))
+    def test_blocks_and_blind_sectors(self):
+        scene = courtyard()
+        scene.blind = {(0, 3), (3, 0), (2, 1)}
+        tables = read_tables(emit_assets(Wad(scene.wad(), "courtyard.wad"), "E1M1")[0])
+        wad = Wad(scene.wad(), "courtyard.wad")
+        words = struct.unpack(f"<{wad.map('E1M1')['BLOCKMAP'].size // 2}H", wad.bytes(wad.map("E1M1")["BLOCKMAP"]))
+        self.assertEqual((tables["assetMapBlockWidth"][0], tables["assetMapBlockHeight"][0]), words[2:4])
+        for block in range(words[2] * words[3]):
+            start = words[4 + block]
+            first, count = tables["assetBlockFirst"][block], tables["assetBlockCount"][block]
+            self.assertEqual((*tables["assetBlockLines"][first:first + count], NONE), words[start:start + count + 1])
+            self.assertEqual(words[start], 0)  # every list starts with line 0, as in the original
+        stride = tables["assetSectorStride"]
+        blind = {
+            (looker, target) for looker in range(4) for target in range(4)
+            if tables["assetReject"][looker * (stride // 64)] >> target & 1
+        }
+        self.assertEqual(blind, scene.blind)
 
-        def values(name, silq_type):
-            match = re.search(
-                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
-                source,
-                re.S,
+    def test_several_maps_share_one_numbering(self):
+        first, second = courtyard(), courtyard(peopled=True)
+        # One line more than a power of two in the first map must not disturb the second.
+        wad = join(first, second)
+        source, metadata = emit_assets(wad, ["E1M1", "E1M2"])
+        both = read_tables(source)
+        alone = read_tables(emit_assets(wad, "E1M2")[0])
+        self.assertEqual([each["name"] for each in metadata["maps"]], ["E1M1", "E1M2"])
+        self.assertEqual(both["assetMapNumber"], [1, 2])
+        lines, sectors = both["assetLineStride"], both["assetSectorStride"]
+        self.assertGreaterEqual(lines, both["assetLineLimit"])
+        self.assertEqual(lines & (lines - 1), 0)
+        for number in range(len(second.lines)):
+            self.assertEqual(both["assetLineX"][lines + number], alone["assetLineX"][number])
+            self.assertEqual(both["assetLineFlags"][lines + number], alone["assetLineFlags"][number])
+            for which in (0, 1):
+                sector = alone["assetSideSector"][2 * number + which]
+                self.assertEqual(
+                    both["assetSideSector"][2 * (lines + number) + which], NONE if sector == NONE else sectors + sector
+                )
+        for number in range(len(second.sectors)):
+            place = both["assetSectorLineFirst"][sectors + number]
+            here = alone["assetSectorLineFirst"][number]
+            count = alone["assetSectorLineCount"][number]
+            self.assertEqual(
+                both["assetSectorLines"][place:place + count],
+                [lines + line for line in alone["assetSectorLines"][here:here + count]],
             )
-            self.assertIsNotNone(match, name)
-            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+        self.assertEqual(both["assetMapSpawnFirst"], [0, 1])
+        self.assertEqual(both["assetMapSpawns"], [1, len(second.things) + 1])
+        self.assertEqual(both["assetSpawnX"][1:], alone["assetSpawnX"])
+        self.assertEqual(both["assetMapTriangleFirst"], [0, both["assetMapTriangles"][0]])
 
-        self.assertEqual(values("assetThingX", "int[32]"), [64, 80, 160])
-        self.assertEqual(values("assetThingY", "int[32]"), [17, 18, 17])
-        self.assertEqual(values("assetThingZ", "int[32]"), [0, 0, 0])
-        self.assertEqual(values("assetThingLight", "uint[16]"), [160, 160, 160])
-        self.assertEqual(values("assetThingFullbright", "uint[8]"), [0, 1, 0])
-        self.assertEqual(values("assetThingAngle", "uint[32]"), [0, 0, 0])
-        self.assertEqual(values("assetThingRotating", "uint[8]"), [0, 0, 0])
-        self.assertEqual(values("assetThingRotationSprite", "uint[16]"), [1] * 8 + [0] * 8 + [1] * 8)
-        self.assertEqual(values("assetThingRotationFlip", "uint[8]"), [0] * 24)
-        self.assertEqual(values("assetSpriteLeftOffset", "int[32]"), [1, 2])
-        self.assertEqual(values("assetSpriteTopOffset", "int[32]"), [41, 43])
-        self.assertEqual(emit_assets(sprite_wad, "E1M1"), (source, metadata))
+    def test_switches_bring_their_other_face(self):
+        scene = gallery()
+        scene.textures["SW1STRTN"], scene.textures["SW2STRTN"] = Pattern(7), Pattern(8)
+        scene.textures["SW1BRCOM"], scene.textures["SW2BRCOM"] = Pattern(9), Pattern(10)
+        scene.lines[0].right.middle, scene.lines[1].right.middle = "SW1STRTN", "SW2BRCOM"
+        source, metadata = emit_assets(Wad(scene.wad(), "switch.wad"), "E1M1")
+        tables, names = read_tables(source), metadata["texture_names"]
+        for off, on in (("SW1STRTN", "SW2STRTN"), ("SW1BRCOM", "SW2BRCOM")):
+            self.assertEqual(tables["assetSwitchOther"][names.index(off)], names.index(on))
+            self.assertEqual(tables["assetSwitchOther"][names.index(on)], names.index(off))
+        order = tables["assetSwitchOrder"]
+        self.assertEqual(order[names.index("WALL")], NONE)
+        self.assertLess(order[names.index("SW1BRCOM")], order[names.index("SW2BRCOM")])
+        self.assertLess(order[names.index("SW2BRCOM")], order[names.index("SW1STRTN")])
 
-        # Palette entry zero is an opaque color when its independent post bit is set.
-        zero_wad = Wad(build_wad([
-            ("S_START", b""), ("ZEROA0", make_sprite_patch(0, 0, 0)), ("S_END", b""),
-        ]), "zero-sprite.wad")
-        zero = compile_sprites(zero_wad, {"ZEROA0"})[0]
-        self.assertEqual(zero.pixels[0], 0)
-        self.assertEqual(zero.opaque[0], 1)
-        self.assertEqual(zero.opaque[2], 0)
 
-    def test_resolves_eight_way_sprite_rotations_and_mirrored_aliases(self):
-        rotating_wad = Wad(make_rotating_sprite_wad(), "rotating-sprite-fixture.wad")
-        sprite_order = read_sprite_order(rotating_wad)
-        frame = resolve_sprite_frame(sprite_order, "POSS", "A")
-        expected_names = (
-            "POSSA1", "POSSA2A8", "POSSA3A7", "POSSA4A6",
-            "POSSA5", "POSSA4A6", "POSSA3A7", "POSSA2A8",
-        )
-        self.assertEqual(frame.names, expected_names)
-        self.assertEqual(frame.flips, (False, False, False, False, False, True, True, True))
-        self.assertTrue(frame.rotating)
+class ThingTableTests(unittest.TestCase):
+    def spawns(self, things: list[Thing]) -> tuple[list[tuple], dict]:
+        scene = courtyard()
+        scene.things = things
+        source, metadata = emit_assets(Wad(scene.wad(), "things.wad"), "E1M1")
+        tables = read_tables(source)
+        parts = [tables[f"assetSpawn{part}"] for part in ("X", "Y", "Angle", "Type", "Options")]
+        return [(x // FIXED, y // FIXED, angle, doom_info.TYPES[kind].name, options) for x, y, angle, kind, options in zip(*parts)], metadata
 
-        source, metadata = emit_assets(rotating_wad, "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["things"], 3)
-        self.assertEqual(metadata["rendered_things"], 2)
-        self.assertEqual(metadata["rotating_things"], 2)
-        self.assertEqual(metadata["mirrored_thing_rotations"], 6)
-        self.assertEqual(metadata["sprites"], 5)
-        self.assertEqual(metadata["sprite_pixels"], 80)
-        self.assertEqual(metadata["sprite_packed_words"], 10)
-        self.assertEqual(metadata["sprite_opacity_packed_words"], 5)
+    def test_only_what_single_player_games_have(self):
+        found, metadata = self.spawns([
+            Thing(10, 20, 90, 3001, 7), Thing(11, 21, 225, 2035, 4), Thing(12, 22, 0, 3004, 1 | 8),
+            Thing(13, 23, 0, 3004, 7 | 16),  # multiplayer only
+            Thing(14, 24, 0, 2), Thing(15, 25, 0, 11),  # other players' starts
+            Thing(16, 26, 0, 3004, 8),  # on no skill level
+        ])
+        self.assertEqual(found, [
+            (-100, -50, 0, "PLAYER", 7), (10, 20, 0x40000000, "TROOP", 7),
+            (11, 21, 0xA0000000 - (1 << 32), "BARREL", 4), (12, 22, 0, "POSSESSED", 9),
+        ])
+        types = metadata["maps"][0]["object_types"]
+        self.assertIn("TROOPSHOT", types)  # what an imp throws
+        self.assertIn("CLIP", types)  # what a zombie drops
+        self.assertNotIn("SHOTGUY", types)
+        self.assertNotIn("TFOG", types)  # no teleporter in this map
 
-        def values(name, silq_type):
-            match = re.search(
-                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);", source, re.S,
-            )
-            self.assertIsNotNone(match, name)
-            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
+    def test_unknown_things_and_missing_starts_are_errors(self):
+        with self.assertRaisesRegex(WadError, r"unknown type 4711 at \(1, 2\)"):
+            self.spawns([Thing(1, 2, 0, 4711)])
+        wad = Wad(courtyard().wad(), "start.wad")
+        with self.assertRaisesRegex(WadError, "no player-one start"):
+            emit_assets(replaced(wad, THINGS=struct.pack("<hhHHH", 0, 0, 0, 3004, 7)), "E1M1")
 
-        self.assertEqual(values("assetThingX", "int[32]"), [64, -64])
-        self.assertEqual(values("assetThingY", "int[32]"), [14, -14])
-        self.assertEqual(values("assetThingAngle", "uint[32]"), [0, 0x60000000])
-        self.assertEqual(values("assetThingRotating", "uint[8]"), [1, 1])
+    def test_spawn_angles_round_like_the_original(self):
         self.assertEqual(
-            values("assetThingRotationSprite", "uint[16]"),
-            [0, 1, 2, 3, 4, 3, 2, 1] * 2,
+            [spawn_angle(angle) for angle in (0, 44, 45, 89, 90, 134, 135, 179, 180, 359, 360)],
+            [0, 0, 0x20000000, 0x20000000, 0x40000000, 0x40000000, 0x60000000, 0x60000000, 0x80000000, 0xE0000000, 0],
         )
-        self.assertEqual(
-            values("assetThingRotationFlip", "uint[8]"),
-            [0, 0, 0, 0, 0, 1, 1, 1] * 2,
-        )
-        self.assertEqual(emit_assets(rotating_wad, "E1M1"), (source, metadata))
 
-        nonrotating = resolve_sprite_frame(["STIMA0"], "STIM", "A")
-        self.assertEqual(nonrotating.names, ("STIMA0",) * 8)
-        self.assertEqual(nonrotating.flips, (False,) * 8)
-        self.assertFalse(nonrotating.rotating)
-        self.assertIsNone(resolve_sprite_frame(["SOULA0"], "STIM", "A"))
+    def test_states_know_their_pictures(self):
+        scene = courtyard()
+        scene.things = [Thing(10, 20, 0, 3004)]
+        source, metadata = emit_assets(Wad(scene.wad(), "zombie.wad"), "E1M1")
+        tables, names = read_tables(source), metadata["sprite_names"]
+        self.assertEqual(tables["assetStateNext"][tables["S_POSS_STND"]], tables["S_POSS_STND2"])
+        self.assertEqual(tables["assetStateAction"][tables["S_POSS_STND"]], tables["A_LOOK"])
+        frame = tables["assetStateFrame"][tables["S_POSS_STND"]]
+        self.assertEqual(tables["assetFrameRotates"][frame], 1)
+        self.assertEqual(
+            [names[sprite] for sprite in tables["assetFrameSprite"][8 * frame:8 * frame + 8]],
+            ["POSSA1", "POSSA2A8", "POSSA3A7", "POSSA4A6", "POSSA5", "POSSA4A6", "POSSA3A7", "POSSA2A8"],
+        )
+        self.assertEqual(tables["assetFrameFlip"][8 * frame:8 * frame + 8], [0, 0, 0, 0, 0, 1, 1, 1])
+        dead = tables["assetStateFrame"][tables["S_POSS_DIE5"]]
+        self.assertEqual(tables["assetFrameRotates"][dead], 0)
+        # Nothing here can turn into an imp, so its pictures stay out.
+        self.assertEqual(tables["assetStateFrame"][tables["S_TROO_STND"]], NONE)
+
+
+class ImageTests(unittest.TestCase):
+    def test_sky_and_animations_keep_the_order_of_the_wad(self):
+        scene = moving_pictures()
+        source, metadata = emit_assets(Wad(scene.wad(), "pictures.wad"), "E1M1")
+        tables = read_tables(source)
+        self.assertEqual(metadata["skies"], [SKY_TEXTURE])
+        self.assertEqual(tables["assetMapSky"], [metadata["texture_names"].index(SKY_TEXTURE)])
+        self.assertEqual(
+            [(group["start"], group["basepic"], group["numpics"], group["speed"]) for group in metadata["texture_animations"]],
+            [("SLADRIP1", 5, 3, 8), ("BLODRIP1", 0, 4, 8)],
+        )
+        self.assertEqual([group["start"] for group in metadata["flat_animations"]], ["NUKAGE1"])
+        # An animation that the map does not use stays out, and so does an unused frame's group.
+        self.assertEqual(tables["assetTextureAnimationCount"][metadata["texture_names"].index("WALL")], 0)
+        flat = metadata["flat_names"].index("NUKAGE2")
+        offset, count = tables["assetFlatAnimationOffset"][flat], tables["assetFlatAnimationCount"][flat]
+        self.assertEqual(
+            [metadata["flat_names"][each] for each in tables["assetFlatAnimationFrames"][offset:offset + count]],
+            ["NUKAGE1", "NUKAGE2", "NUKAGE3"],
+        )
+
+    def test_each_episode_has_its_sky(self):
+        scene = courtyard()
+        data = scene.wad().replace(b"E1M1", b"E2M1").replace(name("SKY1"), name("SKY2"))
+        self.assertEqual(emit_assets(Wad(data, "two.wad"), "E2M1")[1]["skies"], ["SKY2"])
+
+    def test_composes_textures_from_patches(self):
+        # Two overlapping patches: the later one wins, what sticks out is cut
+        # off, and a column that no patch covers stays transparent.
+        first = patch([[(0, bytes((1, 2, 3)))], [(1, bytes((4, 5)))]], 3)
+        second = patch([[(0, bytes((6, 7)))], [], [(1, bytes((8,)))]], 2)
+        entry = struct.pack("<8sihhih", name("MIXED"), 0, 4, 3, 0, 2) + struct.pack("<hhhhh", 0, 0, 0, 1, 0) + struct.pack("<hhhhh", 1, 2, 1, 1, 0)
+        wad = Wad(build_wad([
+            ("ONE", first), ("TWO", second), ("PNAMES", struct.pack("<i", 2) + name("ONE") + name("TWO")),
+            ("TEXTURE1", struct.pack("<iI", 1, 8) + entry),
+        ]), "patches.wad")
+        texture = compile_textures(wad, {"MIXED"})[0]
+        self.assertEqual((texture.width, texture.height), (4, 3))
+        self.assertEqual(list(texture.pixels), [1, 0, 0, 0, 2, 4, 0, 0, 3, 6, 0, 0])
+        self.assertEqual(list(texture.opaque), [1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0])
+        with self.assertRaisesRegex(WadError, "is missing: OTHER"):
+            compile_textures(wad, {"OTHER"})
+
+    def test_sprites_keep_colour_zero_apart_from_transparency(self):
+        art = patch([[(0, bytes((0, 9)))], [(1, bytes((0,)))]], 2, left=3, top=-4)
+        sprite = compile_sprites(Wad(build_wad([("S_START", b""), ("ZEROA0", art), ("S_END", b"")]), "s.wad"), {"ZEROA0"})[0]
+        self.assertEqual((sprite.width, sprite.height, sprite.left_offset, sprite.top_offset), (2, 2, 3, -4))
+        self.assertEqual((sprite.pixels, sprite.opaque), (bytes((0, 0, 9, 0)), bytes((1, 0, 1, 1))))
 
     def test_rejects_invalid_sprite_rotation_frames(self):
-        invalid_frames = (
-            ["POSSA0", "POSSA1"],
-            ["POSSA1", "POSSA2A8", "POSSA0"],
-            ["POSSA1", "POSSA1"],
-            ["POSSA1", "POSSA2A8"],
-            ["POSSA0A1"],
-            ["POSSA9"],
-            ["POSSA1B"],
-        )
-        for sprite_order in invalid_frames:
-            with self.subTest(sprite_order=sprite_order):
-                with self.assertRaises(WadError):
-                    resolve_sprite_frame(sprite_order, "POSS", "A")
+        for order in (
+            ["POSSA0", "POSSA1"], ["POSSA1", "POSSA2A8", "POSSA0"], ["POSSA1", "POSSA1"], ["POSSA1", "POSSA2A8"],
+            ["POSSA0A1"], ["POSSA9"], ["POSSA1B"],
+        ):
+            with self.subTest(order=order), self.assertRaises(WadError):
+                resolve_sprite_frame(order, "POSS", "A")
+        plain = resolve_sprite_frame(["STIMA0"], "STIM", "A")
+        self.assertEqual((plain.names, plain.flips, plain.rotating), (("STIMA0",) * 8, (False,) * 8, False))
+        self.assertIsNone(resolve_sprite_frame(["SOULA0"], "STIM", "A"))
 
-    def test_exact_tangent_angles_and_spawn_quantization(self):
-        table = tangent_angle_table()
-        self.assertEqual(len(table), 2049)
-        self.assertEqual(
-            hashlib.sha256(struct.pack("<2049I", *table)).hexdigest(),
-            "ba4346ce3ac3dcb24c460bcf0ed98d3f8351203ca3bcc1dec1cb822f9dee7e11",
-        )
-        self.assertEqual(
-            [table[index] for index in (0, 1, 512, 1024, 1536, 2048)],
-            [0, 0x517CC, 0x09FB3860, 0x12E40520, 0x1A37F5C0, 0x20000000],
-        )
-        raw_angles = (0, 44, 45, 89, 90, 134, 135, 179, 180, 359, 360)
-        self.assertEqual(
-            [doom_spawn_angle(angle) for angle in raw_angles],
-            [0, 0, 0x20000000, 0x20000000, 0x40000000, 0x40000000,
-             0x60000000, 0x60000000, 0x80000000, 0xE0000000, 0],
-        )
-
-    def test_places_static_things_in_front_and_back_portal_sectors(self):
-        portal_wad = Wad(make_sprite_portal_wad(), "sprite-portal-fixture.wad")
-        source, metadata = emit_assets(portal_wad, "E1M1")
-        self.assertEqual(metadata["rendered_things"], 3)
-        self.assertEqual(metadata["sprite_names"], ["SOULA0", "STIMA0"])
-
-        def values(name, silq_type):
-            match = re.search(
-                rf"{name}:=\(\[(.*?)\]:!{re.escape(silq_type)}\[\]\);",
-                source,
-                re.S,
-            )
-            self.assertIsNotNone(match, name)
-            return [int(value) for value in re.findall(r"-?\d+", match.group(1))]
-
-        self.assertEqual(values("assetThingX", "int[32]"), [32, 80, 112])
-        self.assertEqual(values("assetThingY", "int[32]"), [9, 18, 26])
-        self.assertEqual(values("assetThingZ", "int[32]"), [0, 16, 16])
-        self.assertEqual(values("assetThingLight", "uint[16]"), [160, 200, 200])
-        self.assertEqual(values("assetThingFullbright", "uint[8]"), [0, 1, 0])
-        self.assertEqual(values("assetSpriteTopOffset", "int[32]"), [25, 43])
-        self.assertEqual(emit_assets(portal_wad, "E1M1"), (source, metadata))
-
-    def test_locates_thing_sectors_through_synthetic_bsp(self):
-        bsp_wad = Wad(build_wad([
-            ("SEGS", b"".join((
-                struct.pack("<HHHHHH", 0, 1, 0, 0, 0, 0),
-                struct.pack("<HHHHHH", 1, 0, 0, 1, 0, 0),
-            ))),
-            ("SSECTORS", struct.pack("<HHHH", 1, 0, 1, 1)),
-            ("NODES", struct.pack(
-                "<hhhhhhhhhhhhHH", 64, 0, 0, 64,
-                0, 0, 0, 0, 0, 0, 0, 0, 0x8001, 0x8000,
-            )),
-        ]), "synthetic-bsp.wad")
-        lumps = {lump.name: lump for lump in bsp_wad.lumps}
-        linedefs = (
-            (0, 1, 0, 0, 0, 0, 0xFFFF),
-            (1, 0, 0, 0, 0, 1, 0xFFFF),
-        )
-        sidedefs = (
-            (0, 0, "-", "-", "-", 0),
-            (0, 0, "-", "-", "-", 1),
-        )
-        for point, expected in (((32, 9), 0), ((80, 18), 1), ((112, 26), 1)):
-            with self.subTest(point=point):
-                self.assertEqual(thing_sector(
-                    bsp_wad, lumps, *point, linedefs, sidedefs, ((0, 0), (1, 0)), 2,
-                ), expected)
-
-    def test_places_spawn_ceiling_thing_from_mobj_height(self):
-        ceiling_wad = Wad(make_ceiling_sprite_wad(), "ceiling-sprite-fixture.wad")
-        source, metadata = emit_assets(ceiling_wad, "E1M1")
-        self.assertEqual(metadata["rendered_things"], 4)
-        self.assertEqual(metadata["sprite_names"], ["GOR1A0", "SOULA0", "STIMA0"])
-        match = re.search(r"assetThingZ:=\(\[(.*?)\]:!int\[32\]\[\]\);", source, re.S)
-        self.assertIsNotNone(match)
-        self.assertEqual([int(value) for value in re.findall(r"-?\d+", match.group(1))], [0, 0, 0, 60])
-        self.assertIn("def assetSpriteCount():!ℕ ⇒ 3;", source)
-        self.assertEqual(emit_assets(ceiling_wad, "E1M1"), (source, metadata))
-
-    def test_composes_synthetic_patch_pixels(self):
-        textures = compile_textures(self.wad, {"TESTWALL"})
-        self.assertEqual(len(textures), 1)
-        self.assertEqual((textures[0].width, textures[0].height), (4, 4))
-        self.assertEqual(textures[0].pixels, bytes(range(96, 112)))
-        self.assertEqual(textures[0].opaque, bytes([1]) * 16)
-
-    def test_reads_synthetic_flat_pixels(self):
-        floor, ceiling = make_flats()
-        flats = compile_flats(self.wad, {"FLOOR0_1", "CEIL1_1"})
-        self.assertEqual([flat.name for flat in flats], ["CEIL1_1", "FLOOR0_1"])
-        self.assertEqual([flat.pixels for flat in flats], [ceiling, floor])
-
-    def test_packs_flat_pixels_losslessly(self):
-        floor, _ = make_flats()
-        packed = pack_flat(floor)
+    def test_packing_is_lossless(self):
+        flat = bytes((x * 7 + y * 13) % 256 for y in range(64) for x in range(64))
+        packed = pack_flat(flat)
         self.assertEqual(len(packed), 512)
-        unpacked = bytes(
-            (word >> (8 * byte)) & 0xFF
-            for word in packed
-            for byte in range(8)
-        )
-        self.assertEqual(unpacked, floor)
-
-    def test_packs_texture_opacity_losslessly(self):
+        self.assertEqual(bytes(word >> 8 * byte & 255 for word in packed for byte in range(8)), flat)
         opaque = bytes((index * 7) % 2 for index in range(130))
-        packed = pack_texture_opacity(opaque)
-        self.assertEqual(len(packed), 3)
-        unpacked = bytes(
-            (word >> bit) & 1
-            for word in packed
-            for bit in range(64)
-        )
-        self.assertEqual(unpacked[:len(opaque)], opaque)
-        self.assertEqual(unpacked[len(opaque):], bytes(64 - len(opaque) % 64))
+        bits = bytes(word >> bit & 1 for word in pack_texture_opacity(opaque) for bit in range(64))
+        self.assertEqual((bits[:130], bits[130:]), (opaque, bytes(62)))
         with self.assertRaises(ValueError):
             pack_texture_opacity(b"\x02")
 
-    def test_rejects_partial_flat_data(self):
-        class TruncatedFlatWad(Wad):
-            def bytes(self, lump):
-                data = super().bytes(lump)
-                return data[:-1] if lump.name == "FLOOR0_1" else data
+    def test_flats_are_complete(self):
+        wad = replaced(Wad(gallery().wad(), "gallery.wad"), FLOOR=bytes(4095))
+        with self.assertRaisesRegex(WadError, "flat FLOOR.*expected 4096"):
+            compile_flats(wad, {"FLOOR"})
 
-        with self.assertRaisesRegex(WadError, "flat FLOOR0_1.*expected 4096"):
-            compile_flats(TruncatedFlatWad(self.data, "short-flat.wad"), {"FLOOR0_1"})
-
-    def test_color_palette_has_a_deterministic_grayscale_alternative(self):
-        source, metadata = emit_assets(self.wad, "E1M1")
-        color = self.wad.bytes(self.wad.first("PLAYPAL"))[:768]
-        gray = grayscale_palette(color)
-        self.assertNotEqual(color, gray)
-        self.assertEqual(metadata["palette_modes"], ["color", "grayscale"])
-        self.assertEqual(
-            metadata["pixel_format"],
-            "color: uint[8][] RGB triples; grayscale: uint[8][] luminance",
-        )
-        self.assertEqual(len(gray), 256)
-        self.assertIsNotNone(re.search(
-            r"assetGrayscale0:=\(\[.*?\]:!uint\[8\]\[\]\);",
-            source,
-            re.S,
-        ))
-        self.assertEqual(
-            grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))),
-            bytes((76, 150, 29)),
-        )
+    def test_grayscale_palette(self):
+        tables = read_tables(emit_assets(Wad(gallery().wad(), "gallery.wad"), "E1M1")[0])
+        self.assertEqual(bytes(tables["assetPalette0"]), make_palette())
+        self.assertEqual(bytes(tables["assetGrayscale0"]), grayscale_palette(make_palette()))
+        self.assertEqual(grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))), bytes((76, 150, 29)))
         with self.assertRaises(WadError):
             grayscale_palette(b"\x00\x00")
 
-    def test_raw_embedding_is_an_exact_round_trip(self):
-        source = emit_raw(self.wad, 256)
-        chunks = {}
-        pattern = re.compile(r"def rawWadChunk(\d+)\(\):!uint\[8\]\[\] \{\s*return \(\[\s*(.*?)\]:!uint\[8\]\[\]\);\s*\}", re.S)
-        for match in pattern.finditer(source):
-            values = [int(value) for value in re.findall(r"\d+", match.group(2))]
-            chunks[int(match.group(1))] = values
-        restored = bytes(value for index in range(len(chunks)) for value in chunks[index])
-        self.assertEqual(restored, self.data)
-        self.assertIn(f"def rawWadSize():!ℕ ⇒ {len(self.data)};", source)
 
-    def test_cli_writes_manifest_and_raw_source(self):
+SINE_DIGEST = "a2a1181edd988c7f3f8220c8ffa82801d7c3bbf7ca9564551e90d877728a2ebb"
+
+
+class TableTests(unittest.TestCase):
+    """Tables of the original that are computed here instead of copied."""
+
+    def digest(self, values: list[int], kind: str) -> str:
+        return hashlib.sha256(struct.pack(f"<{len(values)}{kind}", *values)).hexdigest()
+
+    def test_tangent_angles(self):
+        table = tangent_angle_table()
+        self.assertEqual(self.digest(table, "I"), "ba4346ce3ac3dcb24c460bcf0ed98d3f8351203ca3bcc1dec1cb822f9dee7e11")
+        self.assertEqual([table[index] for index in (0, 512, 1024, 2048)], [0, 0x09FB3860, 0x12E40520, 0x20000000])
+
+    def test_sines(self):
+        table = fine_sine()
+        self.assertEqual(self.digest(table, "i"), SINE_DIGEST)
+        self.assertEqual([table[index] for index in (0, 1, 2047, 2048, 4096, 8191)], [25, 75, 65535, 65535, -25, -25])
+
+
+class FileTests(unittest.TestCase):
+    def test_raw_embedding_is_an_exact_round_trip(self):
+        data = gallery().wad()
+        source = emit_raw(Wad(data, "gallery.wad"), 256)
+        chunks = re.findall(r"def rawWadChunk\d+\(\):!uint\[8\]\[\] \{\s*return \(\[(.*?)\]", source, re.S)
+        self.assertEqual(bytes(int(value) for chunk in chunks for value in re.findall(r"\d+", chunk)), data)
+        self.assertIn(f"def rawWadSize():!ℕ ⇒ {len(data)};", source)
+
+    def test_command_line(self):
+        wad = join(courtyard(), courtyard(peopled=True))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            wad_path = root / "doom1.wad"
-            output = root / "assets.slq"
-            raw = root / "raw.slq"
-            wad_path.write_bytes(self.data)
-            result = main([str(wad_path), "--output", str(output), "--raw-output", str(raw)])
-            self.assertEqual(result, 0)
+            (root / "doom1.wad").write_bytes(wad.data)
+            output, raw = root / "assets.slq", root / "raw.slq"
+            self.assertEqual(main([str(root / "doom1.wad"), "--output", str(output), "--raw-output", str(raw)]), 0)
             manifest = json.loads(output.with_suffix(".json").read_text())
-            self.assertEqual(manifest["sha256"], self.wad.sha256)
-            self.assertEqual(manifest["wad_size"], len(self.data))
+            self.assertEqual((manifest["sha256"], manifest["wad_size"]), (wad.sha256, len(wad.data)))
+            self.assertEqual([each["name"] for each in manifest["maps"]], ["E1M1"])
             self.assertTrue(raw.is_file())
+            self.assertEqual(main([str(root / "doom1.wad"), "--output", str(output), "--episode", "1"]), 0)
+            manifest = json.loads(output.with_suffix(".json").read_text())
+            self.assertEqual([each["name"] for each in manifest["maps"]], ["E1M1", "E1M2"])
+            self.assertEqual(main([str(root / "doom1.wad"), "--output", str(output), "--map", "E1M7"]), 2)
 
-    def test_rejects_malformed_inputs(self):
-        bad_inputs = (
-            b"",
-            b"NOPE" + bytes(20),
-            self.data[:8] + b"\xff\xff\xff\xff" + self.data[12:],
-        )
-        for data in bad_inputs:
-            with self.subTest(size=len(data)):
-                with self.assertRaises(WadError):
-                    Wad(data, "bad.wad")
+    def test_malformed_inputs(self):
+        data = gallery().wad()
+        for bad in (b"", b"NOPE" + bytes(20), data[:8] + b"\xff\xff\xff\xff" + data[12:]):
+            with self.subTest(size=len(bad)), self.assertRaises(WadError):
+                Wad(bad, "bad.wad")
+        wad = Wad(data, "gallery.wad")
+        for change, message in (
+            ({"NODES": b""}, None), ({"SEGS": b""}, "node builder"), ({"BLOCKMAP": b""}, "no usable BLOCKMAP"),
+            ({"SIDEDEFS": bytes(29)}, "not a multiple of 30"), ({"SECTORS": b""}, "invalid sector"),
+            ({"COLORMAP": bytes(256)}, "fewer than 32"), ({"PLAYPAL": bytes(767)}, "complete first palette"),
+        ):
+            if message is not None:
+                with self.subTest(change=list(change)), self.assertRaisesRegex(WadError, message):
+                    emit_assets(replaced(wad, **change), "E1M1")
 
     def test_optional_real_wad(self):
-        import os
         path = os.environ.get("DOOM1_WAD")
         if not path:
             self.skipTest("set DOOM1_WAD to validate a real shareware WAD")
-        data = Path(path).read_bytes()
-        _, metadata = emit_assets(Wad(data, path), "E1M1")
-        self.assertEqual(metadata["one_sided_walls"], 302)
-        self.assertEqual(metadata["two_sided_linedefs"], 173)
-        self.assertEqual(metadata["directed_portals"], 346)
-        self.assertEqual(metadata["masked_portals"], 13)
-        self.assertEqual(metadata["map"], "E1M1")
-        self.assertEqual(metadata["colormaps"], 34)
-        self.assertEqual(metadata["textures"], 33)
-        self.assertEqual(metadata["texture_pixels"], 377600)
-        self.assertEqual(metadata["texture_packed_words"], 47200)
-        self.assertEqual(metadata["texture_opacity_bytes"], 377600)
-        self.assertEqual(metadata["texture_opacity_packed_words"], 5900)
-        self.assertEqual(metadata["sky_sectors"], 7)
-        self.assertEqual(metadata["sky_texture"], "SKY1")
-        self.assertEqual(metadata["sky_texture_pixels"], 256 * 128)
-        self.assertEqual(metadata["flats"], 24)
-        self.assertEqual(metadata["flat_pixels"], 24 * 4096)
-        self.assertEqual(metadata["flat_packed_words"], 24 * 512)
-        self.assertEqual(metadata["rendered_things"], 91)
-        self.assertEqual(metadata["rotating_things"], 6)
-        self.assertEqual(metadata["mirrored_thing_rotations"], 18)
-        self.assertEqual(metadata["sprites"], 28)
-        self.assertEqual(metadata["sprite_pixels"], 35061)
-        self.assertEqual(metadata["sprite_packed_words"], 4393)
-        self.assertEqual(metadata["sprite_opacity_packed_words"], 561)
-        self.assertEqual(metadata["sprite_names"], [
-            "AMMOA0", "ARM1A0", "ARM2A0", "BAR1A0", "BON1A0", "BON2A0",
-            "CBRAA0", "CLIPA0", "COLUA0", "ELECA0", "MEDIA0", "PLAYN0",
-            "PLAYW0", "POL5A0", "POSSA1", "POSSA2A8", "POSSA3A7", "POSSA4A6",
-            "POSSA5", "SBOXA0", "SHELA0", "SHOTA0", "STIMA0", "TROOA1",
-            "TROOA2A8", "TROOA3A7", "TROOA4A6", "TROOA5",
-        ])
-        self.assertEqual(metadata["texture_animations"], [])
+        wad = Wad(Path(path).read_bytes(), path)
+        markers = [f"E1M{number}" for number in range(1, 10)]
+        source, metadata = emit_assets(wad, markers)
+        self.assertEqual(metadata["game"], "shareware")
+        self.assertEqual([each["linedefs"] for each in metadata["maps"]], [475, 1033, 1026, 830, 825, 1352, 958, 333, 653])
+        self.assertEqual([each["sectors"] for each in metadata["maps"]], [85, 200, 177, 139, 143, 250, 170, 74, 147])
         self.assertEqual(
-            metadata["flat_animations"],
-            [{"start": "NUKAGE1", "end": "NUKAGE3", "basepic": 51,
-              "numpics": 3, "speed": 8, "frames": ["NUKAGE1", "NUKAGE2", "NUKAGE3"]}],
+            [metadata[kind] for kind in ("textures", "flats", "sprites", "frames", "colormaps")], [117, 53, 401, 215, 34]
         )
+        # S_LIGHTDONE lasts no time and names a frame that does not exist.
+        self.assertEqual(metadata["missing_frames"], ["SHTGE"])
+        self.assertEqual(metadata["skies"], ["SKY1"])
 
 
 if __name__ == "__main__":

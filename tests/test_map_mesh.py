@@ -8,6 +8,7 @@ import random
 import unittest
 
 from tests.map_fixtures import cell, courtyard, gallery
+from tests.wad_fixtures import read_tables
 from tools.embed_wad import Wad, emit_assets
 from tools.map_mesh import NONE, MeshError, Triangulation, build_map_mesh, orient
 
@@ -186,19 +187,20 @@ class MapMeshTests(unittest.TestCase):
         scene = courtyard()
         mesh = mesh_of(scene)
         source, metadata = emit_assets(Wad(scene.wad(), "courtyard.wad"), "E1M1")
-        self.assertEqual(metadata["format"], 10)
-        self.assertEqual(metadata["mesh"]["triangles"], mesh.count)
-        self.assertEqual(metadata["mesh"]["sides"], len(mesh.sides))
-        self.assertEqual(metadata["mesh"]["sector_conflicts"], 0)
-        self.assertLessEqual(metadata["mesh"]["ray_steps"], mesh.count)
-        self.assertIn(f"def assetTriangleCount():!ℕ ⇒ {mesh.count};", source)
-        for table in (
-            "assetTriX", "assetTriY", "assetTriLink", "assetTriEdgeSide", "assetTriEdgeOffset",
-            "assetTriEdgeLength", "assetTriSector", "assetSideUpper", "assetSideLower", "assetSideMiddle",
-            "assetSideXOffset", "assetSideYOffset", "assetSideFlags", "assetSideLine", "assetSideSolid",
-            "assetSideContrast", "assetFineSine", "assetPlaneLight",
-        ):
-            self.assertIn(f"\n{table}:=([", source)
+        statistics = metadata["maps"][0]["mesh"]
+        self.assertEqual((statistics["triangles"], statistics["sides"]), (mesh.count, len(mesh.sides)))
+        self.assertEqual(statistics["sector_conflicts"], 0)
+        self.assertLessEqual(statistics["ray_steps"], mesh.count)
+        tables = read_tables(source)
+        self.assertEqual((tables["assetMapTriangleFirst"], tables["assetMapTriangles"]), ([0], [mesh.count]))
+        self.assertEqual((tables["assetTriX"], tables["assetTriY"]), (mesh.x, mesh.y))
+        self.assertEqual(tables["assetTriSector"], mesh.sector)
+        for place, link in enumerate(tables["assetTriLink"]):
+            self.assertEqual(link // 4, mesh.neighbor[place])
+            if mesh.neighbor[place] != NONE:
+                self.assertEqual(link % 4, mesh.neighbor_edge[place])
+            line, which = (None, 0) if mesh.edge_side[place] == NONE else mesh.sides[mesh.edge_side[place]]
+            self.assertEqual(tables["assetTriEdgeSide"][place], NONE if line is None else 2 * line + which)
 
 
 if __name__ == "__main__":

@@ -1,39 +1,73 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Repeated game steps with measured outputs, for regression comparisons.
+
+import src.fixed;
+import src.world;
 import src.doom;
 
-// Stable host-side digest of a measured output. This is for replay comparisons,
-// not for cryptographic use and not part of the quantum game state.
-def outputDigest(const bytes:!uint[8][]):!ℕ{
+// Stable digests of measured values: for comparing replays, not cryptographic,
+// and no part of the game state.
+def digestBytes(const bytes:!uint[8][]):!ℕ{
 	digest:=2166136261:!ℕ;
 	for index in 0..bytes.length{
 		digest=(digest*257+(bytes[index] as !ℕ)+1)%4294967296;
 	}
 	return digest;
 }
-
-def defaultInput(tic:!ℕ):!uint[16]{
-	if tic<3{ return 1:!uint[16]; } // forward
-	if tic=3{ return 64:!uint[16]; } // fire
-	if tic=4{ return 32:!uint[16]; } // turn right
-	return 0:!uint[16];
+def digestTable(start:!ℕ,const table:!int[32][]):!ℕ{
+	digest:=start;
+	for index in 0..table.length{
+		digest=(digest*257+(table[index] as !ℤ)+1)%4294967296;
+	}
+	return digest;
 }
 
-// Run exactly one gameStep call per supplied input. Every quantum output is
-// consumed: frames/audio become digests, collision flags become a replay trace.
+// What a player would call the state, then a digest of all of it: x, y, z,
+// angle, health, tic, digest.
+def summary(const state:!World){
+	(pl,th,se,li,od,bl):=dup(state);
+	t:=THING*pl[PL_THING];
+	digest:=2166136261:!ℕ;
+	for table in 0..6{
+		digest=digestTable(digest,if table=0 then pl:!int[32][] else if table=1 then th:!int[32][]
+			else if table=2 then se:!int[32][] else if table=3 then li:!int[32][]
+			else if table=4 then od:!int[32][] else bl:!int[32][]);
+	}
+	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],pl[PL_HEALTH],pl[PL_TIC],digest);
+}
+
+// Run exactly one gameStep per input.  Frames and audio become digests, the
+// collision flags a trace; each state is measured once its successor exists.
 def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
 	state:=initialDoomState();
-	frameHashes:=[]:!ℕ[];
-	audioHashes:=[]:!ℕ[];
+	frames:=[]:!ℕ[];
+	sounds:=[]:!ℕ[];
 	collisions:=[]:!𝔹[];
 	for index in 0..script.length{
-		(nextState,frame,audio,collision):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
-		measuredFrame:=measure(frame);
-		measuredAudio:=measure(audio);
-		frameHashes~=[outputDigest(measuredFrame)];
-		audioHashes~=[outputDigest(measuredAudio)];
+		(next,frame,audio,collision):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
+		frames~=[digestBytes(measure(frame))];
+		sounds~=[digestBytes(measure(audio))];
 		collisions~=[measure(collision)];
-		state=nextState;
+		old:=measure(state);
+		state=next;
 	}
-	return (measure(state),frameHashes,audioHashes,collisions);
+	return (summary(measure(state)),frames,sounds,collisions);
+}
+
+// The frames after every so many steps, to look at (tools/preview.py).
+def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
+	state:=initialDoomState();
+	frames:=[]:!uint[8][][];
+	for index in 0..script.length{
+		(next,frame,audio,collision):=gameStep[width,height,false,shading,colorEnabled](state,script[index]);
+		seen:=measure(frame);
+		if (index+1)%every=0{ frames~=[seen]; }
+		old:=measure(state,audio,collision);
+		state=next;
+	}
+	last:=measure(state);
+	return frames;
 }
 
 def main(){

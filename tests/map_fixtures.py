@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Synthetic multi-sector maps for the mesh and ray-walking renderer tests.
+"""Synthetic levels for the tests.
 
-A scene is described the way one would draw it: every sector is a list of
-loops, counter-clockwise around its inside (so holes run clockwise), and the
-linedefs follow from which loops share an edge.  Textures and flats are
-generated patterns whose colour says which one was hit and roughly where, so a
-frame can be checked against geometry without any real artwork.
+A ``Scene`` is a level described the way one would draw it: every sector is a
+list of loops, counter-clockwise around its inside (so holes run clockwise),
+and the linedefs follow from which loops share an edge.  A ``TileScene`` is
+drawn as text instead, one character per square, which suits levels with many
+rooms.  Either can place things and give lines and sectors special effects.
+
+Textures, flats and sprites are generated patterns whose colour says which one
+was hit and roughly where, so that a frame can be checked against geometry
+without any real artwork.
 """
 
 from __future__ import annotations
@@ -14,8 +18,11 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 import struct
 
+from tests.map_build import build_blockmap, build_reject, build_tree
 from tests.wad_fixtures import build_wad, make_palette, name
+from tools import doom_info
 
+BLOCKING = 1
 TWO_SIDED = 4
 UPPER_UNPEGGED = 8
 LOWER_UNPEGGED = 16
@@ -25,17 +32,33 @@ SKY_TEXTURE = "SKY1"
 
 @dataclass(frozen=True)
 class Pattern:
-    """A texture or flat: ``base`` plus a 4x4 grid of ``block``-sized squares."""
+    """A texture, flat or sprite: ``base`` plus a 4x4 grid of ``block``-sized squares.
+
+    With ``holes`` every other square of the grid is transparent.
+    """
 
     base: int
     width: int = 64
     height: int = 64
     block: int = 0  # 0 paints the whole surface in ``base``
+    holes: bool = False
 
     def at(self, u: int, v: int) -> int:
         if not self.block:
             return self.base
         return self.base + (u % self.width) // self.block % 4 + 4 * ((v % self.height) // self.block % 4)
+
+    def opaque(self, u: int, v: int) -> bool:
+        return not self.holes or (u // self.block + v // self.block) % 2 == 0
+
+
+@dataclass(frozen=True)
+class SpriteArt:
+    """What one sprite lump looks like, and where its origin is."""
+
+    pattern: Pattern
+    left: int
+    top: int
 
 
 @dataclass
@@ -49,6 +72,8 @@ class Sector:
     wall: str = "WALL"
     upper: str = "UPPER"
     lower: str = "LOWER"
+    special: int = 0
+    tag: int = 0
 
 
 @dataclass
@@ -68,6 +93,17 @@ class Line:
     flags: int
     right: Side
     left: Side | None
+    special: int = 0
+    tag: int = 0
+
+
+@dataclass(frozen=True)
+class Thing:
+    x: int
+    y: int
+    angle: int  # degrees, as in a map
+    kind: int  # map thing number
+    options: int = 7
 
 
 @dataclass
@@ -79,8 +115,14 @@ class Scene:
     start: tuple[int, int, int] = (0, 0, 90)
     # (a, b) -> changes for the line that has the directed loop edge a -> b:
     # "flags" is or-ed in; "x_offset", "y_offset", "upper", "lower" and "middle"
-    # apply to the side facing the sector whose loop contains a -> b.
+    # apply to the side facing the sector whose loop contains a -> b, and a
+    # "special" (with its "tag") makes that side the front of the line.
     overrides: dict[tuple[int, int], dict] = field(default_factory=dict)
+    things: list[Thing] = field(default_factory=list)
+    # Sprite lump name -> artwork; None draws every sprite the things can need.
+    sprites: dict[str, SpriteArt] | None = None
+    # (looker, target) sectors that REJECT declares blind.
+    blind: set[tuple[int, int]] = field(default_factory=set)
     lines: list[Line] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -93,44 +135,51 @@ class Scene:
                     owner[(a, b)] = index
         self.lines = []
         for (a, b), inside in owner.items():
-            other = owner.get((b, a))
-            if other is not None and (b, a) < (a, b):
-                continue  # emitted from the other direction
-            here = self.sectors[inside]
             tweak = self.overrides.get((a, b), {})
             back_tweak = self.overrides.get((b, a), {})
-            flags = 1 | tweak.get("flags", 0) | back_tweak.get("flags", 0)
-            # The sector lies to the left of a -> b, so it owns the right side of b -> a.
-            right = Side(inside, x_offset=tweak.get("x_offset", 0), y_offset=tweak.get("y_offset", 0))
-            left = None
-            if other is None:
-                right.middle = here.wall
-            else:
-                there = self.sectors[other]
-                flags = (flags & ~1) | TWO_SIDED
-                right.upper, right.lower = here.upper, here.lower
-                left = Side(
-                    other, upper=there.upper, lower=there.lower,
-                    x_offset=back_tweak.get("x_offset", 0), y_offset=back_tweak.get("y_offset", 0),
-                )
-            for side, changes in ((right, tweak), (left, back_tweak)):
-                for key in ("upper", "lower", "middle"):
-                    if side is not None and key in changes:
-                        setattr(side, key, changes[key])
-            self.lines.append(Line(b, a, flags, right, left))
+            if (b, a) in owner:
+                if "special" in back_tweak or ("special" not in tweak and (b, a) < (a, b)):
+                    continue  # emitted from the other direction
+            self.add_line(a, b, inside, owner.get((b, a)), tweak, back_tweak)
+
+    def add_line(self, a: int, b: int, inside: int, other: int | None, tweak: dict, back_tweak: dict) -> None:
+        """The line along a -> b, which has the sector ``inside`` on its left."""
+        here = self.sectors[inside]
+        flags = BLOCKING | tweak.get("flags", 0) | back_tweak.get("flags", 0)
+        # The sector lies to the left of a -> b, so it owns the right side of b -> a.
+        right = Side(inside, x_offset=tweak.get("x_offset", 0), y_offset=tweak.get("y_offset", 0))
+        left = None
+        if other is None:
+            right.middle = here.wall
+        else:
+            there = self.sectors[other]
+            blocking = (tweak.get("flags", 0) | back_tweak.get("flags", 0)) & BLOCKING
+            flags = (flags & ~BLOCKING) | TWO_SIDED | blocking
+            right.upper, right.lower = here.upper, here.lower
+            left = Side(
+                other, upper=there.upper, lower=there.lower,
+                x_offset=back_tweak.get("x_offset", 0), y_offset=back_tweak.get("y_offset", 0),
+            )
+        for side, changes in ((right, tweak), (left, back_tweak)):
+            for key in ("upper", "lower", "middle"):
+                if side is not None and key in changes:
+                    setattr(side, key, changes[key])
+        self.lines.append(Line(b, a, flags, right, left, tweak.get("special", 0), tweak.get("tag", 0)))
 
     def sector_at(self, x, y) -> int | None:
         """Sector containing a point that is on no line (even-odd rule per sector)."""
-        for index, sector in enumerate(self.sectors):
-            inside = False
-            for loop in sector.loops:
-                for a, b in zip(loop, loop[1:] + loop[:1]):
-                    (ax, ay), (bx, by) = self.vertices[a], self.vertices[b]
-                    if (ay > y) != (by > y) and (x - ax) * (by - ay) * (1 if by > ay else -1) < (bx - ax) * (y - ay) * (1 if by > ay else -1):
-                        inside = not inside
-            if inside:
-                return index
-        return None
+        crossed: dict[int, int] = {}
+        for line in self.lines:
+            (ax, ay), (bx, by) = self.vertices[line.v1], self.vertices[line.v2]
+            if (ay > y) == (by > y):
+                continue
+            sign = 1 if by > ay else -1
+            if (x - ax) * (by - ay) * sign < (bx - ax) * (y - ay) * sign:
+                for side in (line.right, line.left):
+                    if side is not None:
+                        crossed[side.sector] = crossed.get(side.sector, 0) + 1
+        inside = [sector for sector, count in crossed.items() if count % 2]
+        return min(inside) if inside else None
 
     def crossings(self, px, py, dx, dy) -> list[tuple]:
         """Every line a ray from (px, py) along (dx, dy) crosses, nearest first.
@@ -173,8 +222,36 @@ class Scene:
             current = None if other is None else other.sector
         return found
 
+    def sprite_art(self) -> dict[str, SpriteArt]:
+        """The sprite lumps of this level by name."""
+        if self.sprites is not None:
+            return self.sprites
+        kinds = {
+            doom_info.TYPES[doom_info.TYPE_OF_THING[thing.kind]].name
+            for thing in self.things if thing.kind in doom_info.TYPE_OF_THING
+        }
+        frames = set()
+        for kind in doom_info.companions(kinds | {"PUFF", "BLOOD"}, set()):
+            for state in doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[kind]]):
+                entry = doom_info.STATES[doom_info.STATE_NUMBER[state]]
+                frames.add((entry.sprite, entry.frame))
+        art = {}
+        for number, (sprite, frame) in enumerate(sorted(frames)):
+            # Walking and attacking frames of what can be shot are drawn from
+            # eight sides, five of them real and three mirrored, as in the game.
+            sides = ["0"]
+            if sprite in ("POSS", "SPOS", "TROO", "SARG", "PLAY") and frame <= "F":
+                sides = ["1", "28", "37", "46", "5"]
+            for turn, side in enumerate(sides):
+                suffix = "".join(frame + digit for digit in side)
+                pattern = Pattern((40 + 24 * number + 7 * turn) % 224, 32, 48, 8, True)
+                art[f"{sprite}{suffix}"] = SpriteArt(pattern, 16 + turn, 44)
+                if sprite.startswith("GOR"):  # what hangs from the ceiling reaches up to it
+                    art[f"{sprite}{suffix}"] = SpriteArt(Pattern(pattern.base, 32, 80, 8, True), 16, 68)
+        return art
+
     def wad(self) -> bytes:
-        """A complete one-map WAD: geometry, generated patches and flats, palette."""
+        """A complete one-map WAD: geometry, nodes, generated artwork, palette."""
         sides: list[Side] = []
         linedefs = []
         for line in self.lines:
@@ -185,7 +262,7 @@ class Scene:
                 else:
                     numbers.append(len(sides))
                     sides.append(side)
-            linedefs.append(struct.pack("<HHHHHHH", line.v1, line.v2, line.flags, 0, 0, *numbers))
+            linedefs.append(struct.pack("<HHHHHHH", line.v1, line.v2, line.flags, line.special, line.tag, *numbers))
         texture_names = sorted(self.textures)
         entries = []
         for patch, texture in enumerate(texture_names):
@@ -200,10 +277,18 @@ class Scene:
             offsets.append(position)
             position += len(entry)
         x, y, angle = self.start
+        outline = [
+            (line.v1, line.v2, line.right.sector, None if line.left is None else line.left.sector)
+            for line in self.lines
+        ]
+        segs, subsectors, nodes, vertices = build_tree(self.vertices, outline)
         lumps = [
             ("E1M1", b""),
-            ("THINGS", struct.pack("<hhHHH", x, y, angle, 1, 7)),
-            ("VERTEXES", b"".join(struct.pack("<hh", *vertex) for vertex in self.vertices)),
+            ("THINGS", struct.pack("<hhHHH", x, y, angle, 1, 7) + b"".join(
+                struct.pack("<hhHHH", thing.x, thing.y, thing.angle, thing.kind, thing.options)
+                for thing in self.things
+            )),
+            ("LINEDEFS", b"".join(linedefs)),
             ("SIDEDEFS", b"".join(
                 struct.pack(
                     "<hh8s8s8sH", side.x_offset, side.y_offset,
@@ -211,21 +296,33 @@ class Scene:
                 )
                 for side in sides
             )),
-            ("LINEDEFS", b"".join(linedefs)),
+            ("VERTEXES", b"".join(struct.pack("<hh", *vertex) for vertex in vertices)),
+            ("SEGS", segs),
+            ("SSECTORS", subsectors),
+            ("NODES", nodes),
             ("SECTORS", b"".join(
                 struct.pack(
                     "<hh8s8sHHH", sector.floor, sector.ceiling,
-                    name(sector.floor_flat), name(sector.ceiling_flat), sector.light, 0, 0,
+                    name(sector.floor_flat), name(sector.ceiling_flat), sector.light, sector.special, sector.tag,
                 )
                 for sector in self.sectors
             )),
+            ("REJECT", build_reject(len(self.sectors), self.blind)),
+            ("BLOCKMAP", build_blockmap(self.vertices, outline)),
         ]
         lumps += [(f"P{index}", _patch(self.textures[texture])) for index, texture in enumerate(texture_names)]
+        lumps.append(("F_START", b""))
         lumps += [
             (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
             for flat, pattern in sorted(self.flats.items())
         ]
+        lumps += [("F_END", b""), ("S_START", b"")]
         lumps += [
+            (lump, _patch(art.pattern, art.left, art.top))
+            for lump, art in sorted(self.sprite_art().items())
+        ]
+        lumps += [
+            ("S_END", b""),
             ("PNAMES", struct.pack("<i", len(texture_names)) + b"".join(name(f"P{i}") for i in range(len(texture_names)))),
             ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
             ("PLAYPAL", make_palette()),
@@ -234,30 +331,132 @@ class Scene:
         return build_wad(lumps)
 
 
-def _patch(pattern: Pattern) -> bytes:
+def _patch(pattern: Pattern, left: int = 0, top: int = 0) -> bytes:
     columns = []
     for u in range(pattern.width):
-        pixels = bytes(pattern.at(u, v) for v in range(pattern.height))
-        columns.append(bytes((0, pattern.height, 0)) + pixels + bytes((0, 0xFF)))
+        column = b""
+        v = 0
+        while v < pattern.height:
+            end = v
+            while end < pattern.height and end - v < 128 and pattern.opaque(u, end):
+                end += 1
+            if end > v:
+                column += bytes((v, end - v, 0)) + bytes(pattern.at(u, w) for w in range(v, end)) + b"\0"
+            v = max(end, v + 1)
+        columns.append(column + b"\xff")
     position = 8 + 4 * pattern.width
     offsets = []
     for column in columns:
         offsets.append(position)
         position += len(column)
     return (
-        struct.pack("<hhhh", pattern.width, pattern.height, 0, 0)
+        struct.pack("<hhhh", pattern.width, pattern.height, left, top)
         + struct.pack(f"<{pattern.width}I", *offsets) + b"".join(columns)
     )
 
 
-def courtyard(blocks: bool = False) -> Scene:
+@dataclass
+class TileScene(Scene):
+    """A level drawn as text.
+
+    ``rows`` go from north to south, one character per square of ``cell``
+    units; a space is solid.  Every character is one sector, described by
+    ``sectors`` in the order of ``keys``.  ``borders`` maps (front, back)
+    characters to changes for the lines between them, with the keys of
+    ``Scene.overrides``; the back is a space for an outer wall.
+
+    With ``turned`` the plan is rotated by the angle of a 4-1 slope and
+    scaled by its length, which keeps every corner on the integer grid and
+    leaves no wall parallel to an axis.
+    """
+
+    rows: list[str] = field(default_factory=list)
+    keys: str = ""
+    borders: dict[tuple[str, str], dict] = field(default_factory=dict)
+    cell: int = 64
+    turned: bool = False
+
+    def place(self, column, row) -> tuple[int, int]:
+        """Map coordinates of a point given in squares from the south-west corner."""
+        x, y = column * self.cell, row * self.cell
+        if self.turned:
+            x, y = Fraction(4 * x + y, 4), Fraction(4 * y - x, 4)
+        return round(x), round(y)
+
+    def at(self, column: int, row: int) -> str:
+        line = len(self.rows) - 1 - row
+        if 0 <= line < len(self.rows) and 0 <= column < len(self.rows[line]):
+            return self.rows[line][column]
+        return " "
+
+    def __post_init__(self) -> None:
+        self.lines = []
+        self.vertices = []
+        number: dict[tuple[int, int], int] = {}
+
+        def vertex(corner: tuple[int, int]) -> int:
+            if corner not in number:
+                number[corner] = len(self.vertices)
+                self.vertices.append(self.place(*corner))
+            return number[corner]
+
+        width = max(len(row) for row in self.rows)
+        height = len(self.rows)
+        # Runs of equal borders become one line; a corner that anything else
+        # touches ends the run, so that every vertex is one of all its lines.
+        edges = {}
+        for row in range(height + 1):
+            for column in range(width + 1):
+                here = self.at(column, row)
+                if here != self.at(column, row - 1):
+                    edges[((column, row), (column + 1, row))] = (here, self.at(column, row - 1))
+                if here != self.at(column - 1, row):
+                    edges[((column, row + 1), (column, row))] = (here, self.at(column - 1, row))
+        touching: dict[tuple[int, int], list] = {}
+        for edge in edges:
+            for corner in edge:
+                touching.setdefault(corner, []).append(edge)
+
+        def runs_on(edge, corner, step):
+            """The edge that continues this one beyond a corner, if nothing else meets there."""
+            if len(touching[corner]) != 2:
+                return None
+            other = next(each for each in touching[corner] if each != edge)
+            straight = (other[1][0] - other[0][0], other[1][1] - other[0][1]) == step
+            return other if straight and edges[other] == edges[edge] else None
+
+        done = set()
+        for edge, (left, right) in edges.items():
+            if edge in done:
+                continue
+            step = (edge[1][0] - edge[0][0], edge[1][1] - edge[0][1])
+            first = last = edge
+            done.add(edge)
+            while (other := runs_on(first, first[0], step)) is not None:
+                first = other
+                done.add(first)
+            while (other := runs_on(last, last[1], step)) is not None:
+                last = other
+                done.add(last)
+            a, b, inside, outside = first[0], last[1], left, right
+            if inside == " " or "special" in self.borders.get((outside, inside), {}):
+                a, b, inside, outside = b, a, outside, inside
+            self.add_line(
+                vertex(a), vertex(b), self.keys.index(inside),
+                None if outside == " " else self.keys.index(outside),
+                self.borders.get((inside, outside), {}), self.borders.get((outside, inside), {}),
+            )
+
+
+def courtyard(blocks: bool = False, peopled: bool = False) -> Scene:
     """Five-sided hall with a raised platform, a pillar, and a window onto two
     open-air rooms.  No three vertices are collinear except along the window
     wall, and no wall is axis-aligned.
 
     With ``blocks`` the floors and ceilings carry coordinate grids instead of
     flat colours.  The walls never do: their lengths are not whole numbers, so
-    texture columns along them cannot be stated exactly.
+    texture columns along them cannot be stated exactly.  ``peopled`` puts
+    things in every sector.
     """
     vertices = [
         (-311, -207), (289, -233), (331, 193), (-37, 301), (-353, 151),  # 0-4 hall
@@ -283,14 +482,27 @@ def courtyard(blocks: bool = False) -> Scene:
         Sector([[5, 14, 15, 6]], 16, 96, "DECK", SKY_FLAT, 144, wall="STONE"),
         Sector([[14, 16, 17, 15]], 0, 160, "GRASS", SKY_FLAT, 255),
     ]
-    return Scene(vertices, sectors, textures, flats, start=(-100, -50, 0))
+    things = [
+        Thing(-50, -80, 45, 3004), Thing(110, -55, 200, 2035), Thing(150, -70, 0, 2028),
+        Thing(420, -30, 180, 9), Thing(640, 20, 270, 3001), Thing(-180, 130, 0, 2012),
+        Thing(20, 60, 0, 54), Thing(-20, 120, 0, 2014), Thing(620, -90, 0, 2013), Thing(230, 0, 0, 63),
+    ] if peopled else []
+    return Scene(vertices, sectors, textures, flats, start=(-100, -50, 0), things=things)
 
 
-def gallery() -> Scene:
+def haunted() -> Scene:
+    """A demon on easy and a spectre in its place on hard; nobody on medium."""
+    scene = courtyard(blocks=True)
+    scene.things = [Thing(40, 20, 200, 3002, options=1), Thing(40, 20, 200, 58, options=4)]
+    return scene
+
+
+def gallery(furnished: bool = False) -> Scene:
     """Walls of whole-number length and awkward pegging, for texture alignment.
 
     A 3-4-5 room with a closed door recess, a step whose riser is unpegged, and
-    offsets on some sides.
+    offsets on some sides.  Furnished, it has gratings on both edges of the
+    step, one hanging and one standing, and things on and around it.
     """
     vertices = [
         (0, 0), (320, 240), (140, 480), (-180, 240),       # 0-3 room: sides 400, 300, 400, 300
@@ -315,7 +527,47 @@ def gallery() -> Scene:
         (1, 2): {"flags": LOWER_UNPEGGED, "x_offset": 9},
         (2, 3): {"y_offset": -6},
     }
-    return Scene(vertices, sectors, textures, flats, start=(60, 260, 270), overrides=overrides)
+    things = []
+    if furnished:
+        textures["GRATE"] = Pattern(80, width=32, height=64, block=8, holes=True)
+        for edge, change in (
+            ((9, 10), {"middle": "GRATE", "x_offset": 3}), ((10, 9), {"middle": "GRATE"}),
+            ((10, 11), {"middle": "GRATE", "y_offset": 5}), ((11, 10), {"middle": "GRATE"}),
+        ):
+            overrides[edge] = {**overrides.get(edge, {}), **change}
+        things = [
+            Thing(20, 200, 200, 3004), Thing(-40, 130, 45, 2035), Thing(110, 260, 0, 2012),
+            Thing(-60, 200, 90, 9), Thing(24, 152, 300, 3001), Thing(180, 200, 10, 2028),
+        ]
+    return Scene(vertices, sectors, textures, flats, start=(60, 260, 270), overrides=overrides, things=things)
+
+
+def moving_pictures() -> Scene:
+    """A room open to a patterned sky, whose textures and flats are animated.
+
+    Every vertex is on a 3-4-5 slope, and one wall of each kind takes part:
+    solid, upper, lower and masked middle.  One of the frames used is not the
+    first of its group, which matters to how Doom counts.
+    """
+    vertices = [
+        (0, 0), (240, 180), (60, 420), (-180, 240),       # room: sides 300, 300, 300, 300
+        (320, 240), (140, 480),                            # annex beyond 1-2: 100 deep
+    ]
+    textures = {
+        "WALL": Pattern(16, block=8), SKY_TEXTURE: Pattern(224, 256, 128, 16),
+        **{f"BLODRIP{n + 1}": Pattern(32 + 16 * n, block=8) for n in range(4)},
+        **{f"SLADRIP{n + 1}": Pattern(96 + 8 * n, 32, 32, 8, holes=True) for n in range(3)},
+    }
+    flats = {
+        **{f"NUKAGE{n + 1}": Pattern(136 + 16 * n, block=16) for n in range(3)},
+        "GRASS": Pattern(184, block=16), SKY_FLAT: Pattern(250),
+    }
+    sectors = [
+        Sector([[0, 1, 2, 3]], 0, 128, "NUKAGE2", SKY_FLAT, 192, wall="WALL", upper="BLODRIP1", lower="BLODRIP3"),
+        Sector([[1, 4, 5, 2]], 24, 96, "GRASS", "NUKAGE1", 192, wall="BLODRIP2", upper="BLODRIP4", lower="BLODRIP4"),
+    ]
+    overrides = {(1, 2): {"middle": "SLADRIP2"}, (2, 1): {"middle": "SLADRIP1"}}
+    return Scene(vertices, sectors, textures, flats, start=(30, 200, 0), overrides=overrides)
 
 
 def cell() -> Scene:

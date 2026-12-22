@@ -1,8 +1,13 @@
 PYTHON ?= python3
 WAD ?= doom1.wad
 MAP ?= E1M1
+# Set EPISODE=1 to embed all maps of an episode instead of one.
+EPISODE ?=
+MAPS = $(if $(EPISODE),--episode $(EPISODE),--map $(MAP))
 RAW_CHUNK_SIZE ?= 4096
-PREVIEW_PALETTE ?= both
+# Input words of the preview, each with a repeat count, and the frame size.
+KEYS ?= 1*20,17*4,1*60,33*10,1*20
+SIZE ?= 320x200
 # What type-checks and runs the Silq code: the slq2d submodule. It pins the
 # Silq frontend it is built with (slq2d/silq) and uses that checkout's D
 # compiler, also for the code it emits; SILQ_SRC names another Silq source
@@ -14,11 +19,11 @@ SLQ2D ?= slq2d/build/slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" --map "$(MAP)" --output generated/doom1_assets.slq
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(MAPS) --output generated/doom1_assets.slq
 
 generate-raw:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" --map "$(MAP)" --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(MAPS) --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
 
 require-slq2d:
 	@command -v "$(SLQ2D)" >/dev/null 2>&1 || { printf 'slq2d not found: %s\nRun `make slq2d` or set SLQ2D=/path/to/slq2d.\n' "$(SLQ2D)"; exit 2; }
@@ -41,18 +46,19 @@ slq2d:
 	$(MAKE) -C slq2d $(if $(SILQ_SRC),SILQ_SRC="$(abspath $(SILQ_SRC))")
 
 test: require-slq2d
-	SLQ2D="$(SLQ2D)" SILQ_DOOM_PREVIEW_PALETTE="$(PREVIEW_PALETTE)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
+	SLQ2D="$(SLQ2D)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
 
 # Self-contained: uses only the synthetic WADs created by the tests.
 verify: test
 
-# Additionally generate, type-check, and run the user's real WAD.
+# Additionally generate, type-check, and run the user's real WAD, and let the
+# tests that need one look at it.
+verify-real: export DOOM1_WAD = $(abspath $(WAD))
 verify-real: test check smoke
 
-# Render the synthetic room with Doom's original STARTAN3 and PLAYPAL.
-preview-real: require-slq2d
-	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	SLQ2D="$(SLQ2D)" DOOM1_WAD="$(WAD)" SILQ_DOOM_REAL_PREVIEW=1 $(PYTHON) -m unittest tests.test_silq_replay.SilqReplayTests.test_optional_real_texture_preview -v
+# Play KEYS on the user's real WAD and write frames to test-output/.
+preview-real: require-slq2d generate
+	$(PYTHON) tools/preview.py --slq2d "$(SLQ2D)" --keys "$(KEYS)" --size "$(SIZE)" --every 38 --output test-output/$(or $(EPISODE:%=E%),$(MAP)).png
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq

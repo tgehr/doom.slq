@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Integer and 16.16 fixed-point arithmetic with the results that C gives.
+//
+// Everything the simulation keeps is an int[32], as in Doom; products and
+// quotients go through 64 bits.  Angles are 32-bit binary angles held in an
+// int[32], so that they add and subtract as they are.  FixedMul and FixedDiv
+// follow m_fixed.c, P_AproxDistance p_maputl.c and R_PointToAngle2 r_main.c of
+// the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id
+// Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+
+UNIT:=65536:!int[32];
+ANG45:=536870912:!int[32];
+ANG90:=1073741824:!int[32];
+ANG180:=(-2147483648):!int[32];
+ANG270:=(-1073741824):!int[32];
+HIGHEST:=2147483647:!int[32];
+LOWEST:=(-2147483648):!int[32];
+
+// The same value in 64 bits.  Bit vectors are least-significant bit first.
+def wide(const x:int[32])lifted:int[64]{
+	return ((x as 𝔹^32)~vector(32,x[31])) as int[64];
+}
+def wide8(const x:uint[8])lifted:int[64]{
+	return ((x as 𝔹^8)~vector(56,0:𝔹)) as int[64];
+}
+def wide16(const x:uint[16])lifted:int[64]{
+	return ((x as 𝔹^16)~vector(48,0:𝔹)) as int[64];
+}
+// The low 32 bits, as C keeps them when a result does not fit.
+def narrow(const x:int[64])lifted:int[32]{
+	return ((x as 𝔹^64)[0..32]) as int[32];
+}
+def int8(const x:uint[8])lifted:int[32]{
+	return ((x as 𝔹^8)~vector(24,0:𝔹)) as int[32];
+}
+def int16(const x:uint[16])lifted:int[32]{
+	return ((x as 𝔹^16)~vector(16,0:𝔹)) as int[32];
+}
+// The same bits read as an unsigned number.
+def unsigned(const x:int[32])lifted:uint[32]{ return (x as 𝔹^32) as uint[32]; }
+def wideUnsigned(const x:int[32])lifted:int[64]{
+	return ((x as 𝔹^32)~vector(32,0:𝔹)) as int[64];
+}
+
+def absolute(const x:int[32])lifted:int[32]{
+	if x<0{ return -x; }
+	return x;
+}
+def smaller(const a:int[32],const b:int[32])lifted:int[32]{
+	if a<b{ return a; }
+	return b;
+}
+def larger(const a:int[32],const b:int[32])lifted:int[32]{
+	if a>b{ return a; }
+	return b;
+}
+
+// C's `/`, which rounds towards zero where Silq's `div` rounds down.
+def quotient(const a:int[32],const b:int[32])lifted:int[32]{
+	q:=(if a<0 then -wide(a) else wide(a)) div (if b<0 then -wide(b) else wide(b));
+	if (a<0)≠(b<0){ return narrow(-q); }
+	return narrow(q);
+}
+
+def fixedMul(const a:int[32],const b:int[32])lifted:int[32]{
+	return narrow((wide(a)*wide(b)) div 65536);
+}
+
+def fixedDiv(const a:int[32],const b:int[32])lifted:int[32]{
+	size:=if a<0 then -wide(a) else wide(a);
+	by:=if b<0 then -wide(b) else wide(b);
+	negative:=(a<0)≠(b<0);
+	if size div 16384>=by{
+		if negative{ return LOWEST; }
+		return HIGHEST;
+	}
+	q:=(size*65536) div by;
+	if negative{ return narrow(-q); }
+	return narrow(q);
+}
+
+def distanceEstimate(const x:int[32],const y:int[32])lifted:int[32]{
+	dx:=absolute(x);
+	dy:=absolute(y);
+	if dx<dy{ return dx+dy-dx div 2; }
+	return dx+dy-dy div 2;
+}
+
+// Position of an angle in the 8192 steps of finesine.
+def fineStep(const angle:int[32])lifted:int[32]{
+	return ((angle as 𝔹^32)[19..32]~vector(19,0:𝔹)) as int[32];
+}
+def sine(const angle:int[32])lifted:int[32]{ return assetFineSine[fineStep(angle)]; }
+def cosine(const angle:int[32])lifted:int[32]{ return assetFineSine[fineStep(angle)+2048]; }
+
+// tantoangle[SlopeDiv(num, den)] for num and den that are not negative.
+def slopeAngle(const num:int[32],const den:int[32])lifted:int[32]{
+	if den<512{ return assetSlopeAngle[2048]; }
+	slope:=(unsigned(num)*8) div (unsigned(den) div 256);
+	if slope>2048{ return assetSlopeAngle[2048]; }
+	return assetSlopeAngle[slope];
+}
+
+// The direction from the origin to (x, y), by octants.
+def angleOf(const x:int[32],const y:int[32])lifted:int[32]{
+	if x=0&&y=0{ return 0:int[32]; }
+	ax:=absolute(x);
+	ay:=absolute(y);
+	if x>=0{
+		if y>=0{
+			if ax>ay{ return slopeAngle(ay,ax); }
+			return ANG90-1-slopeAngle(ax,ay);
+		}
+		if ax>ay{ return -slopeAngle(ay,ax); }
+		return ANG270+slopeAngle(ax,ay);
+	}
+	if y>=0{
+		if ax>ay{ return ANG180-1-slopeAngle(ay,ax); }
+		return ANG90+slopeAngle(ax,ay);
+	}
+	if ax>ay{ return ANG180+slopeAngle(ay,ax); }
+	return ANG270-1-slopeAngle(ax,ay);
+}

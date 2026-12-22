@@ -53,13 +53,13 @@ class Project:
         """Make ``assets`` the generated module that the sources import."""
         (self.path / "generated" / "doom1_assets.slq").write_text(assets, encoding="utf-8")
 
-    def build(self, expressions: list[str], source: str, timeout: int = 900) -> Path:
+    def build(self, expressions: list[str], sources: str | list[str], timeout: int = 900) -> Path:
         """Compile a program that prints each expression on a line of its own."""
         self._count += 1
         binary = self.path / f"program{self._count}"
         runs = [f"--run={expressions[0]}", *(f"--and-run={each}" for each in expressions[1:])]
         built = subprocess.run(
-            [self.slq2d, f"--exe={binary}", *runs, source],
+            [self.slq2d, f"--exe={binary}", *runs, *([sources] if isinstance(sources, str) else sources)],
             cwd=self.path, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=timeout, check=False,
         )
@@ -67,13 +67,13 @@ class Project:
             raise AssertionError(f"slq2d exited with status {built.returncode}:\n{built.stdout[-4000:]}")
         return binary
 
-    def evaluate(self, expressions: list[str], source: str, timeout: int = 300) -> list:
-        """The values of the expressions, evaluated where ``source`` is imported.
+    def evaluate(self, expressions: list[str], sources: str | list[str], timeout: int = 300) -> list:
+        """The values of the expressions, evaluated where the source files are imported.
 
         A result of quantum type has to be measured by the expression: an
         unmeasured one is printed as a state, not as a value.
         """
-        binary = self.build(expressions, source)
+        binary = self.build(expressions, sources)
         try:
             ran = subprocess.run(
                 [str(binary)], cwd=self.path, text=True, stdout=subprocess.PIPE,

@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The state of a level, and how a level starts.
+//
+// A World is a product of flat int[32] tables.  Things (map objects, and the
+// movers and lights that also run every tic) are records of THING entries in
+// one table; a record's place in it is its slot.  The numbering of states,
+// types, sounds, actions and flags (S_, MT_, SFX_, A_, MF_) is the original's
+// and comes from the generated module.
+//
+// Spawning follows P_SpawnMobj, P_SpawnMapThing, P_SpawnPlayer (p_mobj.c),
+// P_SetThingPosition (p_maputl.c), R_PointInSubsector (r_main.c) and
+// G_PlayerReborn (g_game.c) of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard), including the order in which random numbers are drawn.
+
+import generated.doom1_assets;
+import src.fixed;
+
+NONE:=65535:!int[32]; // no sector, texture or frame
+
+// --- The player, and what there is once per level.
+PL_SIZE:=64;
+PL_TIC:=0;         // leveltime: tics completed
+PL_RANDOM:=1;      // prndindex: position in the table of random numbers
+PL_THING:=2;       // slot of the player's body
+PL_HEALTH:=3;
+PL_MAP:=4;         // number of the map among those embedded
+PL_SKILL:=5;       // 1 to 5
+
+// --- Things.
+THING:=32;         // entries per record
+TH_KIND:=0;        // 0: slot not in use
+TH_STAMP:=1;       // counts the uses of the slot, so that old references show
+MO_X:=2;
+MO_Y:=3;
+MO_Z:=4;
+MO_ANGLE:=5;
+MO_MOMX:=6;
+MO_MOMY:=7;
+MO_MOMZ:=8;
+MO_FLOORZ:=9;
+MO_CEILINGZ:=10;
+MO_RADIUS:=11;
+MO_HEIGHT:=12;
+MO_TYPE:=13;
+MO_STATE:=14;
+MO_TICS:=15;
+MO_FLAGS:=16;
+MO_HEALTH:=17;
+MO_MOVEDIR:=18;
+MO_MOVECOUNT:=19;
+MO_TARGET:=20;     // a reference
+MO_REACTION:=21;
+MO_THRESHOLD:=22;
+MO_LASTLOOK:=23;
+MO_SECTOR:=24;
+MO_BNEXT:=25;      // chain of the things in a block: slot+1, or 0
+MO_BPREV:=26;
+
+KIND_OBJECT:=1:!int[32];
+
+// --- Sectors.
+SECTOR:=8;
+SE_FLOOR:=0;
+SE_CEILING:=1;
+SE_LIGHT:=2;
+SE_FLOORFLAT:=3;
+SE_SPECIAL:=4;
+
+// --- Lines.
+LINE:=2;
+LI_SPECIAL:=0;
+LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face
+
+// --- Order: the slots of the things in the order in which they run (the
+// original's thinker list), then a queue of the slots that are not in use.
+OD_COUNT:=0;       // things in the list
+OD_NEXTFREE:=1;    // head of the queue
+OD_FREE:=2;        // its length
+OD_LIST:=8;
+def queueStart():!ℕ ⇒ OD_LIST+2*assetThingLimit();
+
+// --- Blocks: the first thing of the chain in each block, as slot+1, or 0.
+
+// Table sizes.  The 32 spare entries are for tiny maps: slq2d keeps a vector of
+// up to 16 entries in a form that cannot be written at a computed index.
+def thingEntries():!ℕ ⇒ THING*(assetThingLimit()+1);
+def sectorEntries():!ℕ ⇒ SECTOR*assetSectorLimit()+32;
+def lineEntries():!ℕ ⇒ LINE*assetLineLimit()+32;
+def orderEntries():!ℕ ⇒ OD_LIST+3*assetThingLimit();
+def blockEntries():!ℕ ⇒ assetBlockStride();
+
+// player, things, sectors, lines, order, blocks
+World:=int[32]^PL_SIZE×int[32]^thingEntries()×int[32]^sectorEntries()×
+	int[32]^lineEntries()×int[32]^orderEntries()×int[32]^blockEntries();
+
+// The record of a sector or a line, whose numbers run through all embedded
+// maps, in the state of the level that is being played.
+def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorStride()-1)); }
+def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLineStride()-1)); }
+
+// Height arguments of spawn that stand for the floor and the ceiling there.
+ONFLOOR:=(-2147483648):!int[32];
+ONCEILING:=2147483647:!int[32];
+
+// R_PointOnSide: 0 in front of the partition, 1 behind it.
+def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{
+	ndx:=assetNodeDX[node];
+	ndy:=assetNodeDY[node];
+	if ndx=0{
+		if x<=assetNodeX[node]{ return (ndy>0) as int[32]; }
+		return (ndy<0) as int[32];
+	}
+	if ndy=0{
+		if y<=assetNodeY[node]{ return (ndx<0) as int[32]; }
+		return (ndx>0) as int[32];
+	}
+	dx:=x-assetNodeX[node];
+	dy:=y-assetNodeY[node];
+	// The original first compares sign bits, which matters where products round to 0.
+	if ((ndy<0)≠(ndx<0))≠((dx<0)≠(dy<0)){ return ((ndy<0)≠(dx<0)) as int[32]; }
+	left:=fixedMul(ndy div 65536,dx);
+	right:=fixedMul(dy,ndx div 65536);
+	return (right>=left) as int[32];
+}
+
+// R_PointInSubsector: the subsector that holds a point.
+def subsectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
+	node:=assetMapRoot[map]:int[32];
+	for depth in 0..assetNodeDepth(){
+		if node<32768{ node=assetNodeChild[2*node+nodeSide(x,y,node)]; }
+	}
+	return node-32768;
+}
+def sectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
+	return assetSubsectorSector[subsectorAt(map,x,y)];
+}
+
+// The place in the table of blocks of the block that holds a point, or -1
+// outside the map's grid.
+def blockAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
+	column:=(x-assetMapBlockX[map]) div 8388608;
+	row:=(y-assetMapBlockY[map]) div 8388608;
+	if column<0||column>=assetMapBlockWidth[map]||row<0||row>=assetMapBlockHeight[map]{ return -(1:int[32]); }
+	return row*assetMapBlockWidth[map]+column;
+}
+
+// P_Random: the next number, and the position it was read from.
+def random(const position:int[32])lifted:int[32]×int[32]{
+	next:=(position+1)&255;
+	value:=assetRandom[next];
+	return (next,value);
+}
+
+// A reference to a thing that goes stale once its slot is used again.
+def referenceTo(const things:int[32][],const slot:int[32])lifted:int[32]{
+	return things[THING*slot+TH_STAMP]*65536+slot+1;
+}
+// The slot of a reference, or -1 for none.  A thing that has been removed can
+// still be looked at until its slot is needed.
+def slotOf(const things:int[32][],const reference:int[32])lifted:int[32]{
+	if reference=0{ return -(1:int[32]); }
+	slot:=(reference&65535)-1;
+	if things[THING*slot+TH_STAMP]≠reference div 65536{ return -(1:int[32]); }
+	return slot;
+}
+
+// P_SpawnMobj: a new object at the end of the running order, and its slot.
+//
+// The original allocates without limit.  Here, when every slot is in use, the
+// object goes to a spare record at the end of the table, which nothing reads.
+def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32])lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	slot:=assetThingLimit() as int[32];
+	if od[OD_FREE]>0{
+		slot=od[queueStart()+od[OD_NEXTFREE]];
+		od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit();
+		od[OD_FREE]-=1;
+		last:=OD_LIST+od[OD_COUNT];
+		od[last]=slot;
+		od[OD_COUNT]+=1;
+	}
+	t:=THING*slot;
+	stamp:=(th[t+TH_STAMP]+1)&32767;
+	for k in 0..THING{ th[t+k]=0:int[32]; }
+	th[t+TH_KIND]=KIND_OBJECT;
+	th[t+TH_STAMP]=stamp;
+	flags:=assetTypeFlags[kind];
+	if slot=assetThingLimit(){ th[t+TH_KIND]=0:int[32]; flags=flags|MF_NOBLOCKMAP|MF_NOSECTOR; }
+	th[t+MO_TYPE]=kind;
+	th[t+MO_X]=x;
+	th[t+MO_Y]=y;
+	th[t+MO_RADIUS]=assetTypeRadius[kind];
+	th[t+MO_HEIGHT]=assetTypeHeight[kind];
+	th[t+MO_FLAGS]=flags;
+	th[t+MO_HEALTH]=assetTypeHealth[kind];
+	if pl[PL_SKILL]≠5{ th[t+MO_REACTION]=assetTypeReaction[kind]; }
+	(position,look):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	th[t+MO_LASTLOOK]=look&3;
+	// Not through the state change of a running object: no action yet.
+	state:=assetTypeSpawnState[kind];
+	th[t+MO_STATE]=state;
+	th[t+MO_TICS]=assetStateTics[state];
+
+	sector:=sectorAt(pl[PL_MAP],x,y);
+	floor:=se[sectorRecord(sector)+SE_FLOOR];
+	ceiling:=se[sectorRecord(sector)+SE_CEILING];
+	th[t+MO_SECTOR]=sector;
+	th[t+MO_FLOORZ]=floor;
+	th[t+MO_CEILINGZ]=ceiling;
+	th[t+MO_Z]=if z=ONFLOOR then floor else if z=ONCEILING then ceiling-assetTypeHeight[kind] else z;
+	if (flags&MF_NOBLOCKMAP)=0{
+		block:=blockAt(pl[PL_MAP],x,y);
+		if block>=0{
+			first:=bl[block];
+			th[t+MO_BNEXT]=first;
+			if first≠0{ th[THING*(first-1)+MO_BPREV]=slot+1; }
+			bl[block]=slot+1;
+		}
+	}
+	return ((pl,th,se,li,od,bl):World,slot);
+}
+
+// P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which
+// leaves out what no single-player game has.
+def spawnFromMap(const w:World,const index:int[32])lifted:World{
+	kind:=assetSpawnType[index];
+	(n,slot):=spawn(w,assetSpawnX[index],assetSpawnY[index],
+		if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
+	(pl,th,se,li,od,bl):=n;
+	t:=THING*slot;
+	th[t+MO_ANGLE]=assetSpawnAngle[index];
+	if kind=MT_PLAYER{
+		pl[PL_THING]=slot;
+		th[t+MO_HEALTH]=pl[PL_HEALTH];
+	}else{
+		if th[t+MO_TICS]>0{
+			(position,delay):=random(pl[PL_RANDOM]);
+			pl[PL_RANDOM]=position;
+			th[t+MO_TICS]=1+delay%th[t+MO_TICS];
+		}
+		if (assetSpawnOptions[index]&8)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_AMBUSH; }
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// A map as it is before anything has been put into it.
+def emptyLevel(const map:int[32],const skill:int[32])lifted:World{
+	pl:=vector(PL_SIZE,0:int[32]);
+	pl[PL_HEALTH]=100:int[32];
+	pl[PL_MAP]=map;
+	pl[PL_SKILL]=skill;
+	th:=vector(thingEntries(),0:int[32]);
+	se:=vector(sectorEntries(),0:int[32]);
+	for i in 0..assetSectorLimit(){
+		if i<assetMapSectors[map]{
+			s:=map*assetSectorStride()+i;
+			se[SECTOR*i+SE_FLOOR]=assetSectorFloor[s];
+			se[SECTOR*i+SE_CEILING]=assetSectorCeiling[s];
+			se[SECTOR*i+SE_LIGHT]=assetSectorLight[s];
+			se[SECTOR*i+SE_FLOORFLAT]=int16(assetSectorFloorFlat[s]);
+			se[SECTOR*i+SE_SPECIAL]=assetSectorSpecial[s];
+		}
+	}
+	li:=vector(lineEntries(),0:int[32]);
+	for i in 0..assetLineLimit(){
+		if i<assetMapLines[map]{ li[LINE*i+LI_SPECIAL]=assetLineSpecial[map*assetLineStride()+i]; }
+	}
+	od:=vector(orderEntries(),0:int[32]);
+	od[OD_FREE]=assetThingLimit() as int[32];
+	for slot in 0..assetThingLimit(){ od[queueStart()+slot]=slot as int[32]; }
+	bl:=vector(blockEntries(),0:int[32]);
+	return (pl,th,se,li,od,bl);
+}
+
+// A level at tic 0 of a new game.
+def startLevel(const map:int[32],const skill:int[32])lifted:World{
+	w:=emptyLevel(map,skill);
+	// Easy, medium and hard games have different things.
+	present:=if skill<=2 then 1:int[32] else if skill=3 then 2:int[32] else 4:int[32];
+	for i in 0..assetSpawnLimit(){
+		if i<assetMapSpawns[map]{
+			index:=assetMapSpawnFirst[map]+i;
+			if (assetSpawnOptions[index]&present)≠0{ w=spawnFromMap(w,index); }
+		}
+	}
+	return w;
+}
