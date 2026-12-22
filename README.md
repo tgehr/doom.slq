@@ -2,28 +2,33 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state and a frame. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It is **not a full port yet**. Levels start as in the original, with all their things in place, and the renderer draws them completely; the game in them does not run yet. See [What is missing](#what-is-missing).
+It is **not a full port yet**. Levels start as in the original, the player walks through them by the original's rules, exactly, and the renderer draws them completely; the rest of the game does not run yet. See [What is missing](#what-is-missing).
 
 No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 ## Layout
 
-- `src/doom.slq` — `gameStep`, the pure transition: input, movement, one frame.
+- `src/doom.slq` — `gameStep`, the pure transition: one tic and one frame.
+- `src/tic.slq` — one tic of a level: the player, then everything that runs, in order.
+- `src/player.slq` — input, walking, the height of the view, power-ups.
+- `src/things.slq` — things on the move: attempts, sliding along walls, momentum, gravity.
+- `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
 - `src/world.slq` — the state of a level, and how a level starts.
 - `src/render.slq` — the renderer.
 - `src/images.slq` — texels of textures, flats and sprites; animated pictures.
 - `src/fixed.slq` — integer and 16.16 fixed-point arithmetic with C's results; angles.
 - `src/replay.slq` — runs a script of inputs and measures the results.
+- `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer) and `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files.
-- `tests/` — tests on synthetic WADs that they build themselves.
+- `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, a harness around the original game.
 
 ## The transition
 
 ```silq
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](
     const state:DoomState,const input:uint[16]
-)lifted:DoomState×uint[8][]×uint[8][]×𝔹   // next state, frame, sound events, blocked
+)lifted:DoomState×uint[8][]×uint[8][]   // next state, frame, sounds
 ```
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
@@ -36,12 +41,14 @@ One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle 
 | 2 | back | 64 | fire |
 | 4 | strafe left | 128 | use |
 | 8 | strafe right | 256 | run |
-| 16 | turn left | | |
+| 16 | turn left | 512 × n | weapon key n, 1 to 7 |
+
+`commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playTic(world,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
 
 The compile-time parameters:
 
 - `width`, `height` — size of the frame.
-- `audioEnabled` — return sound events. Four `uint[8]` slots: 1 in the first for firing, 2 in the second for bumping into a wall, 3 in the third for using.
+- `audioEnabled` — return the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros.
 - `shading` — apply Doom's light diminishing through COLORMAP.
 - `colorEnabled` — the frame is three bytes per pixel (RGB from PLAYPAL) or one (Rec. 601 luminance). The palette lookup happens in Silq.
 
@@ -105,13 +112,14 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make check`, `make check-raw` | generate, then type-check and translate without running |
 | `make smoke` | also run the small default replay |
 | `make test`, `make verify` | the test suite |
+| `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make clean` | remove everything generated |
 
 Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
-A step with a 320×200 frame of E1M1 takes about 10 ms, digests included (slq2d, one core of a 2.1 GHz Xeon virtual machine, average over 350 steps of walking and turning).
+A step with a 320×200 frame of E1M1 takes about 13.5 ms, digests included, of which the tic itself is 0.3 ms (slq2d, one core of a 2.1 GHz Xeon virtual machine, average over 350 steps of walking and turning).
 
 ## Tests
 
@@ -121,13 +129,26 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_embed_wad.py` compares the generated tables with the scenes, and covers composition, packing, animation order, sprite rotations and malformed input.
 - `test_map_mesh.py` checks the triangulation.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
-- `test_game_step.py` checks the state in which levels start, thing by thing, and movement, purity and replays.
+- `test_game_step.py` checks the state in which levels start, thing by thing, and input, purity and replays.
+- `test_original.py` compares the port with the original game, tic by tic; see below.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
+
+### Against the original
+
+`tests/reference/reference.c` links the original game logic, as distributed with doomgeneric, without screen, sound or clock. It runs a list of commands and describes the state after every tic as a list of integers; `src/trace.slq` makes the same list from the state of the port. `tests/scenarios.py` has levels and commands, and `tests/golden/` has digests of what the original does with them, one per tic, so `make test` needs neither the original nor a C compiler.
+
+With a checkout of doomgeneric, the tests also run the original again and name the fields that differ, and the digests can be recorded anew:
+
+```sh
+git clone https://github.com/ozkl/doomgeneric     # e257a095 was used
+DOOMGENERIC=doomgeneric make test
+DOOMGENERIC=doomgeneric make golden
+```
 
 ## What is missing
 
-- The game: things stand still, there are no doors, lifts, switches, monsters, pickups, weapons or damage. Movement is a placeholder that only one-sided walls stop.
-- The status bar, the level's end, menus, and sound beyond the placeholder events.
+- Things stand still, and there are no doors, lifts, switches, lights, monsters, pickups, weapons or damage.
+- The status bar, the level's end, menus, and sound beyond the numbers of the sounds.
 
 ## Licence
 

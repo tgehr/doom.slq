@@ -263,10 +263,13 @@ class Scene:
                     numbers.append(len(sides))
                     sides.append(side)
             linedefs.append(struct.pack("<HHHHHHH", line.v1, line.v2, line.flags, line.special, line.tag, *numbers))
-        texture_names = sorted(self.textures)
+        # The original does not start without a sky, whether or not a map shows it.
+        textures = {SKY_TEXTURE: Pattern(240, 256, 128), **self.textures}
+        flats = {SKY_FLAT: Pattern(250), **self.flats}
+        texture_names = sorted(textures)
         entries = []
         for patch, texture in enumerate(texture_names):
-            pattern = self.textures[texture]
+            pattern = textures[texture]
             entries.append(
                 struct.pack("<8sihhih", name(texture), 0, pattern.width, pattern.height, 0, 1)
                 + struct.pack("<hhhhh", 0, 0, patch, 1, 0)
@@ -310,11 +313,11 @@ class Scene:
             ("REJECT", build_reject(len(self.sectors), self.blind)),
             ("BLOCKMAP", build_blockmap(self.vertices, outline)),
         ]
-        lumps += [(f"P{index}", _patch(self.textures[texture])) for index, texture in enumerate(texture_names)]
+        lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
         lumps.append(("F_START", b""))
         lumps += [
             (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
-            for flat, pattern in sorted(self.flats.items())
+            for flat, pattern in sorted(flats.items())
         ]
         lumps += [("F_END", b""), ("S_START", b"")]
         lumps += [
@@ -380,7 +383,7 @@ class TileScene(Scene):
         """Map coordinates of a point given in squares from the south-west corner."""
         x, y = column * self.cell, row * self.cell
         if self.turned:
-            x, y = Fraction(4 * x + y, 4), Fraction(4 * y - x, 4)
+            x, y = Fraction(4 * x + y) / 4, Fraction(4 * y - x) / 4
         return round(x), round(y)
 
     def at(self, column: int, row: int) -> str:
@@ -584,3 +587,45 @@ def cell() -> Scene:
         Sector([[4, 5, 6, 7]], 16, 80, "DECK", "CEIL", 224),
     ]
     return Scene(vertices, sectors, textures, flats, start=(48, 96, 0))
+
+
+def obstacle_course(turned: bool = False, start: tuple[float, float, int] = (5.5, 0.5, 90)) -> TileScene:
+    """Everything that can stop or drop a walking player, in one room.
+
+    Steps of 16 and exactly 24 units, one of 25 that is too high, a pit, a
+    passage of exactly the player's height and one a unit lower, gaps one and
+    two squares wide (the player is 32 wide), and solid things to walk into.
+    The start is given in squares.
+    """
+    rows = [
+        "aaaaaaaaaaaaaaaaaaaa",
+        "aa  aaabbbbccccdddda",
+        "aa  aaabbbbccccdddda",
+        "aaaaaaabbbbccccaaaaa",
+        "aaa aaaaaaaaaaaaaaaa",
+        "a  aaaaaaeeeaafffaaa",
+        "aaaaaaaaaeeeaafffaaa",
+        "aggggaaaaeeeaafff aa",
+        "aggggaaaa   aa    aa",
+        "aggggahhaaaaaaaaaaaa",
+        "aggggahhaaaaaa aaaaa",
+        "aaaaaaaaaaaaaa  aaaa",
+    ]
+    textures = {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112)}
+
+    def sector(floor: int, ceiling: int) -> Sector:
+        return Sector([], floor, ceiling, "FLOOR", "CEIL")
+
+    sectors = [
+        sector(0, 128), sector(16, 128), sector(40, 128), sector(65, 160),  # a: ground, b and c: steps, d: too high
+        sector(0, 56), sector(0, 55), sector(-120, 128), sector(24, 100),  # e: fits, f: does not, g: pit, h: block
+    ]
+    scene = TileScene([], sectors, textures, flats, rows=rows, keys="abcdefgh", cell=36, turned=turned)
+    scene.start = (*scene.place(*start[:2]), start[2])
+    scene.things = [
+        Thing(*scene.place(*place), 0, kind) for place, kind in (
+            ((4, 8.5), 2028), ((8.5, 5), 2035), ((13, 4.5), 48), ((9.5, 1), 48), ((16, 6.5), 2035),
+        )
+    ]
+    return scene

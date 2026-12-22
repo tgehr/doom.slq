@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Things on the move: attempts to move, sliding along walls, momentum,
+// friction, gravity.
+//
+// These follow the moving half of p_map.c, and P_XYMovement and P_ZMovement of
+// p_mobj.c, of the Doom source as distributed with doomgeneric (Copyright (C)
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+
+VIEWHEIGHT:=2686976:!int[32];    // 41 units
+MAXMOVE:=1966080:!int[32];       // 30 units
+STOPSPEED:=4096:!int[32];
+FRICTION:=59392:!int[32];
+FLOATSPEED:=262144:!int[32];
+
+// P_UnsetThingPosition and P_SetThingPosition around a change of place: the
+// table of things and the first things of the blocks afterwards.
+def relocated(
+	const map:int[32],const th:int[32]^thingEntries(),const bl:int[32]^blockEntries(),
+	const slot:int[32],const x:int[32],const y:int[32]
+)lifted:int[32]^thingEntries()×int[32]^blockEntries(){
+	n:=dup(th);
+	b:=dup(bl);
+	t:=THING*slot;
+	linked:=(n[t+MO_FLAGS]&MF_NOBLOCKMAP)=0;
+	if linked{
+		next:=n[t+MO_BNEXT];
+		before:=n[t+MO_BPREV];
+		if next≠0{ n[THING*(next-1)+MO_BPREV]=before; }
+		if before≠0{
+			n[THING*(before-1)+MO_BNEXT]=next;
+		}else{
+			old:=blockAt(map,n[t+MO_X],n[t+MO_Y]);
+			if old>=0{ b[old]=next; }
+		}
+	}
+	n[t+MO_X]=x;
+	n[t+MO_Y]=y;
+	n[t+MO_SECTOR]=sectorAt(map,x,y);
+	if linked{
+		block:=blockAt(map,x,y);
+		n[t+MO_BPREV]=0:int[32];
+		n[t+MO_BNEXT]=0:int[32];
+		if block>=0{
+			first:=b[block];
+			n[t+MO_BNEXT]=first;
+			if first≠0{ n[THING*(first-1)+MO_BPREV]=slot+1; }
+			b[block]=slot+1;
+		}
+	}
+	return (n,b);
+}
+
+// P_RemoveMobj: a thing is gone at once, but its slot stays in the running
+// order until the end of the tic, and what refers to it can still look at it.
+def removed(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0{
+		next:=th[t+MO_BNEXT];
+		before:=th[t+MO_BPREV];
+		if next≠0{ th[THING*(next-1)+MO_BPREV]=before; }
+		if before≠0{
+			th[THING*(before-1)+MO_BNEXT]=next;
+		}else{
+			block:=blockAt(pl[PL_MAP],th[t+MO_X],th[t+MO_Y]);
+			if block>=0{ bl[block]=next; }
+		}
+	}
+	th[t+TH_KIND]=0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+
+// What P_TryMove reports: whether the thing has went, whether it would only
+// have to change its height for that (floatok), and tmfloorz, the line that
+// lowered the ceiling and what a missile has hit, as in checkPosition.
+Attempt:=𝔹×𝔹×int[32]×int[32]×int[32];
+
+// P_TryMove: go to (x, y) unless something is in the way.
+def tryMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×Attempt{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	map:=pl[PL_MAP];
+	(free,found):=checkPosition(map,th,se,li,bl,slot,x,y);
+	floor:=found[FO_FLOOR];
+	ceilingLine:=found[FO_CEILINGLINE];
+	hit:=found[FO_HIT];
+	if !free{ return ((pl,th,se,li,od,bl):World,(false,false,floor,ceilingLine,hit):Attempt); }
+	flags:=th[t+MO_FLAGS];
+	floats:=false:𝔹;
+	if (flags&MF_NOCLIP)=0{
+		if found[FO_CEILING]-floor<th[t+MO_HEIGHT]{ return ((pl,th,se,li,od,bl):World,(false,false,floor,ceilingLine,hit):Attempt); }
+		floats=true:𝔹;
+		if (flags&MF_TELEPORT)=0&&(found[FO_CEILING]-th[t+MO_Z]<th[t+MO_HEIGHT]||floor-th[t+MO_Z]>STEP){
+			return ((pl,th,se,li,od,bl):World,(false,true,floor,ceilingLine,hit):Attempt);
+		}
+		if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP{
+			return ((pl,th,se,li,od,bl):World,(false,true,floor,ceilingLine,hit):Attempt);
+		}
+	}
+	(th,bl)=relocated(map,th,bl,slot,x,y);
+	th[t+MO_FLOORZ]=floor;
+	th[t+MO_CEILINGZ]=found[FO_CEILING];
+	return ((pl,th,se,li,od,bl):World,(true,floats,floor,ceilingLine,hit):Attempt);
+}
+
+// --- Sliding along walls.
+
+// PTR_SlideTraverse along one path: the nearest line that blocks it, unless
+// (fraction, line) is nearer.
+def slidePath(
+	const w:World,const slot:int[32],const x:int[32],const y:int[32],const fraction:int[32],const line:int[32]
+)lifted:int[32]×int[32]{
+	(map,th,se):=(w[0][PL_MAP],w[1],w[2]);
+	t:=THING*slot;
+	((count,fractions,what),start):=pathThrough[false](map,th,w[5],x,y,x+th[t+MO_MOMX],y+th[t+MO_MOMY]);
+	for k in 0..PATHLIMIT{
+		if k>=count{ return (fraction,line); }
+		each:=what[k];
+		blocks:=true:𝔹;
+		if (assetLineFlags[each]&TWOSIDED)=0{
+			blocks=lineSide(th[t+MO_X],th[t+MO_Y],each)=0; // its back does not stop anyone
+		}else if backSector(each)≠NONE{
+			(top,bottom,low):=lineOpening(se,each);
+			blocks=top-bottom<th[t+MO_HEIGHT]||top-th[t+MO_Z]<th[t+MO_HEIGHT]||bottom-th[t+MO_Z]>STEP;
+		}
+		if blocks{
+			if fractions[k]<fraction{ return (fractions[k],each); }
+			return (fraction,line);
+		}
+	}
+	return (fraction,line);
+}
+
+// P_HitSlideLine: the part of a move that runs along a wall.
+def alongLine(const x:int[32],const y:int[32],const line:int[32],const dx:int[32],const dy:int[32])lifted:int[32]×int[32]{
+	if assetLineDY[line]=0{ return (dx,0:int[32]); }
+	if assetLineDX[line]=0{ return (0:int[32],dy); }
+	direction:=angleOf(assetLineDX[line],assetLineDY[line]);
+	if lineSide(x,y,line)=1{ direction+=ANG180; }
+	difference:=angleOf(dx,dy)-direction;
+	if unsigned(difference)>2147483648{ difference+=ANG180; }
+	length:=fixedMul(distanceEstimate(dx,dy),cosine(difference));
+	return (fixedMul(length,cosine(direction)),fixedMul(length,sine(direction)));
+}
+
+// The last resort of P_SlideMove: only north or south, or else only east or west.
+def stairStep(const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	th:=w[1];
+	(n,attempt):=tryMove(w,slot,th[t+MO_X],th[t+MO_Y]+th[t+MO_MOMY]);
+	if attempt[0]{ return n; }
+	return tryMove(n,slot,n[1][t+MO_X]+n[1][t+MO_MOMX],n[1][t+MO_Y])[0];
+}
+
+// P_SlideMove: go on along a wall that is in the way.
+def slideMove(const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	for attempt in 0..2{
+		(x,y,dx,dy,r):=(n[1][t+MO_X],n[1][t+MO_Y],n[1][t+MO_MOMX],n[1][t+MO_MOMY],n[1][t+MO_RADIUS]);
+		// The three corners of the thing's box that lead the way.
+		leadX:=if dx>0 then x+r else x-r;
+		trailX:=if dx>0 then x-r else x+r;
+		leadY:=if dy>0 then y+r else y-r;
+		trailY:=if dy>0 then y-r else y+r;
+		best:=65537:int[32];
+		wall:=0:int[32];
+		(best,wall)=slidePath(n,slot,leadX,leadY,best,wall);
+		(best,wall)=slidePath(n,slot,trailX,leadY,best,wall);
+		(best,wall)=slidePath(n,slot,leadX,trailY,best,wall);
+		if best=65537{ return stairStep(n,slot); }
+		// Up to the wall, but not quite.
+		best-=2048;
+		if best>0{
+			(m,(went,floats,floor,ceilingLine,hit)):=tryMove(n,slot,x+fixedMul(dx,best),y+fixedMul(dy,best));
+			n=m;
+			if !went{ return stairStep(n,slot); }
+		}
+		// Then along it.
+		rest:=smaller(65536-(best+2048),65536:int[32]);
+		if rest<=0{ return n; }
+		(pl,th,se,li,od,bl):=n;
+		(mx,my):=alongLine(th[t+MO_X],th[t+MO_Y],wall,fixedMul(dx,rest),fixedMul(dy,rest));
+		th[t+MO_MOMX]=mx;
+		th[t+MO_MOMY]=my;
+		n=(pl,th,se,li,od,bl):World;
+		(m,(went,floats,floor,ceilingLine,hit)):=tryMove(n,slot,n[1][t+MO_X]+mx,n[1][t+MO_Y]+my);
+		n=m;
+		if went{ return n; }
+	}
+	return stairStep(n,slot);
+}
+
+// --- Momentum.
+
+def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
+	if x>limit{ return limit; }
+	if x<-limit{ return -limit; }
+	return x;
+}
+
+// P_XYMovement.
+def moveSideways(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
+	th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
+	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
+	xmove:=th[t+MO_MOMX];
+	ymove:=th[t+MO_MOMY];
+	n:=(pl,th,se,li,od,bl):World;
+	for half in 0..2{
+		if half=0||xmove≠0||ymove≠0{
+			x:=n[1][t+MO_X]+xmove;
+			y:=n[1][t+MO_Y]+ymove;
+			if xmove>MAXMOVE div 2||ymove>MAXMOVE div 2{
+				x=n[1][t+MO_X]+quotient(xmove,2:int[32]);
+				y=n[1][t+MO_Y]+quotient(ymove,2:int[32]);
+				xmove=xmove div 2;
+				ymove=ymove div 2;
+			}else{
+				xmove=0:int[32];
+				ymove=0:int[32];
+			}
+			(m,(went,floats,floor,ceilingLine,hit)):=tryMove(n,slot,x,y);
+			n=m;
+			if !went{
+				if isPlayer{
+					n=slideMove(n,slot);
+				}else{
+					(pl,th,se,li,od,bl)=n;
+					th[t+MO_MOMX]=0:int[32];
+					th[t+MO_MOMY]=0:int[32];
+					n=(pl,th,se,li,od,bl):World;
+				}
+			}
+		}
+	}
+	return slowDown(n,slot,isPlayer);
+}
+
+// The end of P_XYMovement: friction.
+def slowDown(const w:World,const slot:int[32],const isPlayer:𝔹)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	flags:=th[t+MO_FLAGS];
+	if (flags&(MF_MISSILE|MF_SKULLFLY))≠0||th[t+MO_Z]>th[t+MO_FLOORZ]{ return (pl,th,se,li,od,bl); }
+	dx:=th[t+MO_MOMX];
+	dy:=th[t+MO_MOMY];
+	if (flags&MF_CORPSE)≠0&&(absolute(dx)>16384||absolute(dy)>16384){
+		// A body that hangs over a step keeps sliding.
+		if th[t+MO_FLOORZ]≠se[sectorRecord(th[t+MO_SECTOR])+SE_FLOOR]{ return (pl,th,se,li,od,bl); }
+	}
+	if absolute(dx)<STOPSPEED&&absolute(dy)<STOPSPEED&&(!isPlayer||(pl[PL_FORWARD]=0&&pl[PL_SIDE]=0)){
+		if isPlayer{
+			// Whoever stops walking stands.
+			body:=THING*pl[PL_THING];
+			if S_PLAY_RUN1<=th[body+MO_STATE]&&th[body+MO_STATE]<=S_PLAY_RUN4{
+				th[body+MO_STATE]=S_PLAY;
+				th[body+MO_TICS]=assetStateTics[S_PLAY];
+			}
+		}
+		th[t+MO_MOMX]=0:int[32];
+		th[t+MO_MOMY]=0:int[32];
+	}else{
+		th[t+MO_MOMX]=fixedMul(dx,FRICTION);
+		th[t+MO_MOMY]=fixedMul(dy,FRICTION);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_ZMovement.
+def moveUpDown(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
+	flags:=th[t+MO_FLAGS];
+	if isPlayer&&th[t+MO_Z]<th[t+MO_FLOORZ]{
+		// The view rises smoothly up a step.
+		pl[PL_VIEWHEIGHT]-=th[t+MO_FLOORZ]-th[t+MO_Z];
+		pl[PL_DELTAVIEW]=(VIEWHEIGHT-pl[PL_VIEWHEIGHT]) div 8;
+	}
+	th[t+MO_Z]=th[t+MO_Z]+th[t+MO_MOMZ];
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if (flags&MF_FLOAT)≠0&&target>=0&&(flags&(MF_SKULLFLY|MF_INFLOAT))=0{
+		// Floating monsters go to the height of their target when it is near.
+		o:=THING*target;
+		distance:=distanceEstimate(th[t+MO_X]-th[o+MO_X],th[t+MO_Y]-th[o+MO_Y]);
+		delta:=th[o+MO_Z]+th[t+MO_HEIGHT] div 2-th[t+MO_Z];
+		if delta<0&&distance<-(delta*3){
+			th[t+MO_Z]=th[t+MO_Z]-FLOATSPEED;
+		}else if delta>0&&distance<delta*3{
+			th[t+MO_Z]=th[t+MO_Z]+FLOATSPEED;
+		}
+	}
+	bounce:=(flags&MF_SKULLFLY)≠0;
+	if th[t+MO_Z]<=th[t+MO_FLOORZ]{
+		// Only later versions of the game make lost souls bounce off the floor.
+		if bounce&&assetRetail()≠0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if th[t+MO_MOMZ]<0{
+			if isPlayer&&th[t+MO_MOMZ]<-(8*65536){
+				pl[PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
+				pl=heardFrom(pl,SFX_OOF,th,slot);
+			}
+			th[t+MO_MOMZ]=0:int[32];
+		}
+		th[t+MO_Z]=th[t+MO_FLOORZ];
+		if bounce&&assetRetail()=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+	}else if (flags&MF_NOGRAVITY)=0{
+		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;
+	}
+	if th[t+MO_Z]+th[t+MO_HEIGHT]>th[t+MO_CEILINGZ]{
+		if th[t+MO_MOMZ]>0{ th[t+MO_MOMZ]=0:int[32]; }
+		th[t+MO_Z]=th[t+MO_CEILINGZ]-th[t+MO_HEIGHT];
+		if bounce{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+	}
+	return (pl,th,se,li,od,bl);
+}

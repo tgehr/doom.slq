@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The state of a level as a plain list of integers, in terms of the original.
+//
+// tests/reference/reference.c makes the same list from the state of the
+// original game, so that both can be compared tic by tic.  Things are named by
+// their position in the running order, counted from 1; 0 is none, and -1
+// something that has been removed.  Classical: the state has to be measured.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.player;
+import src.tic;
+
+def TRACELIMIT():!ℕ ⇒ 128+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+64+3*EVENTLIMIT;
+
+def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
+
+// The places of all slots in the running order.
+def placesOf(const w:!World):!int[32][]{
+	(th,od):=(w[1],w[4]);
+	places:=array(assetThingLimit()+1,(-1):!int[32]);
+	for i in 0..assetThingLimit(){
+		if i<(od[OD_COUNT] as !ℤ){ places[od[OD_LIST+i]]=(i+1) as !int[32]; }
+	}
+	return places;
+}
+def placeOf(const w:!World,const places:!int[32][],reference:!int[32]):!int[32]{
+	if reference=0{ return 0:!int[32]; }
+	slot:=slotOf(w[1],reference);
+	if slot<0{ return (-1):!int[32]; }
+	if w[1][THING*slot+TH_KIND]=0{ return (-1):!int[32]; }
+	return places[slot];
+}
+
+def describePlayer(const w:!World,const places:!int[32][]):!int[32][]{
+	pl:=w[0];
+	list:=[pl[PL_LIFE],pl[PL_VIEWZ],pl[PL_VIEWHEIGHT],pl[PL_DELTAVIEW],pl[PL_BOB],pl[PL_HEALTH],pl[PL_ARMOR],pl[PL_ARMORTYPE]]:!int[32][];
+	for k in 0..6{ list~=[pl[PL_POWERS+k]]; }
+	for k in 0..6{ list~=[pl[PL_CARDS+k]]; }
+	list~=[pl[PL_BACKPACK],pl[PL_READY],pl[PL_PENDING]];
+	for k in 0..9{ list~=[pl[PL_OWNED+k]]; }
+	for k in 0..4{ list~=[pl[PL_AMMO+k],pl[PL_MAXAMMO+k]]; }
+	list~=[pl[PL_ATTACKDOWN],pl[PL_USEDOWN],pl[PL_REFIRE],pl[PL_KILLS],pl[PL_ITEMS],pl[PL_SECRETS],pl[PL_DAMAGE],pl[PL_BONUS]];
+	list~=[placeOf(w,places,pl[PL_ATTACKER]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]];
+	for k in 0..8{ list~=[pl[PL_GUN+k]]; }
+	list~=[pl[PL_DIDSECRET]];
+	return list;
+}
+
+// Everything about one thing that runs, headed by the length of the rest.
+def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
+	th:=w[1];
+	t:=THING*slot;
+	kind:=th[t+TH_KIND];
+	list:=[kind]:!int[32][];
+	if kind=KIND_OBJECT{
+		next:=th[t+MO_BNEXT];
+		list=[
+			kind,th[t+MO_TYPE],th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],th[t+MO_MOMX],th[t+MO_MOMY],th[t+MO_MOMZ],
+			th[t+MO_FLOORZ],th[t+MO_CEILINGZ],th[t+MO_RADIUS],th[t+MO_HEIGHT],th[t+MO_STATE],th[t+MO_TICS],th[t+MO_FLAGS],
+			th[t+MO_HEALTH],th[t+MO_MOVEDIR],th[t+MO_MOVECOUNT],placeOf(w,places,th[t+MO_TARGET]),th[t+MO_REACTION],
+			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
+		]:!int[32][];
+	}
+	return [list.length as !int[32]]~list;
+}
+
+// The number of a sector within its map.
+def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride(); }
+
+// The whole state.  The first numbers are gamestate, gameaction, episode, map,
+// skill, leveltime and prndindex.
+def describe(const w:!World):!int[32][]{
+	(pl,th,se,li,od,bl):=w;
+	places:=placesOf(w);
+	things:=natural(od[OD_COUNT]);
+	list:=array(TRACELIMIT(),0:!int[32]);
+	n:=0:!ℕ;
+	for part in 0..things+2{
+		more:=if part=0 then [
+				0:!int[32],0:!int[32],assetEpisode() as !int[32],assetMapNumber[pl[PL_MAP]],pl[PL_SKILL]-1,pl[PL_TIC],pl[PL_RANDOM]
+			]:!int[32][] else if part=1 then describePlayer(w,places)~[things as !int[32]]
+			else describeThing(w,places,natural(od[OD_LIST+part-2]));
+		for k in 0..more.length{ list[n+k]=more[k]; }
+		n+=more.length;
+	}
+	sectors:=natural(assetMapSectors[pl[PL_MAP]]);
+	list[n]=sectors as !int[32];
+	n+=1;
+	for i in 0..sectors{
+		s:=SECTOR*i;
+		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],0:!int[32],0:!int[32]]:!int[32][];
+		for k in 0..7{ list[n+k]=more[k]; }
+		n+=7;
+	}
+	lines:=natural(assetMapLines[pl[PL_MAP]]);
+	list[n]=lines as !int[32];
+	n+=1;
+	for i in 0..lines{
+		list[n]=li[LINE*i+LI_SPECIAL];
+		list[n+1]=li[LINE*i+LI_SWITCHED];
+		n+=2;
+	}
+	list[n]=0:!int[32];
+	list[n+1]=pl[PL_EVENTS];
+	n+=2;
+	for i in 0..natural(pl[PL_EVENTS]){
+		for k in 0..3{ list[n+k]=pl[PL_EVENTLIST+4*i+k]; }
+		n+=3;
+	}
+	return list[0..n];
+}
+
+// The digest that the reference prints.
+def digestList(const list:!int[32][]):!uint[32]{
+	digest:=2166136261:!ℕ;
+	for index in 0..list.length{ digest=(digest*257+(list[index] as !ℤ)+1)%4294967296; }
+	return digest as !uint[32];
+}
+
+// Play a list of commands from the start of a level.  For every tic, with the
+// start as tic 0: the digest of the state, and the state itself for the tics
+// from first up to last, at most so many numbers of it.
+def traceLevel(map:!int[32],skill:!int[32],const commands:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
+	state:=measure(startLevel(map,skill)):!World;
+	digests:=[]:!uint[32][];
+	lists:=[]:!int[32][][];
+	for tic in 0..commands.length div 4+1{
+		list:=describe(state);
+		digests~=[digestList(list)];
+		if first<=tic&&tic<=last{ lists~=[list[0..(if list.length<most then list.length else most)]]; }
+		if tic<commands.length div 4{
+			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
+			state=measure(playTic(state,command)):!World;
+		}
+	}
+	return (digests,lists);
+}

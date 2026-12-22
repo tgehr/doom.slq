@@ -15,7 +15,7 @@ SIZE ?= 320x200
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real clean slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real clean slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -47,6 +47,11 @@ slq2d:
 
 test: require-slq2d
 	SLQ2D="$(SLQ2D)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
+
+# Record what the original game does in the scenarios of the tests. DOOMGENERIC
+# names a checkout of https://github.com/ozkl/doomgeneric.
+golden:
+	DOOMGENERIC="$(DOOMGENERIC)" $(PYTHON) -m tests.record
 
 # Self-contained: uses only the synthetic WADs created by the tests.
 verify: test

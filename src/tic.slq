@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// One tic of a level: the player, then everything that runs, in order.
+//
+// These follow p_tick.c, and P_MobjThinker and P_SetMobjState of p_mobj.c, of
+// the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id
+// Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.things;
+import src.player;
+
+// P_SetMobjState: a new state, and those after it that take no time.
+STATECHAIN:=8;
+def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	s:=dup(state);
+	for step in 0..STATECHAIN{
+		if s=S_NULL{ return removed((pl,th,se,li,od,bl):World,slot); }
+		th[t+MO_STATE]=s;
+		th[t+MO_TICS]=assetStateTics[s];
+		if th[t+MO_TICS]≠0{ return (pl,th,se,li,od,bl); }
+		s=assetStateNext[s];
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_MobjThinker.
+def runObject(const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	if n[1][t+MO_MOMX]≠0||n[1][t+MO_MOMY]≠0||(n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0{
+		n=moveSideways(n,slot);
+		if n[1][t+TH_KIND]=0{ return n; }
+	}
+	if n[1][t+MO_Z]≠n[1][t+MO_FLOORZ]||n[1][t+MO_MOMZ]≠0{
+		n=moveUpDown(n,slot);
+		if n[1][t+TH_KIND]=0{ return n; }
+	}
+	(pl,th,se,li,od,bl):=n;
+	if th[t+MO_TICS]≠-1{
+		th[t+MO_TICS]=th[t+MO_TICS]-1;
+		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_RunThinkers.  Things that are added while this runs have their turn at the
+// end; the slots of things that were removed are free from the next tic on.
+def runThings(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	for i in 0..assetThingLimit(){
+		if i<od[OD_COUNT]{
+			slot:=od[OD_LIST+i];
+			t:=THING*slot;
+			if th[t+TH_KIND]=KIND_OBJECT{
+				rests:=th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0&&th[t+MO_MOMZ]=0&&th[t+MO_Z]=th[t+MO_FLOORZ]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0;
+				if rests&&th[t+MO_TICS]>1{
+					th[t+MO_TICS]=th[t+MO_TICS]-1; // what most things do most of the time
+				}else if !rests||th[t+MO_TICS]≠-1{
+					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
+				}
+			}
+		}
+	}
+	kept:=0:int[32];
+	count:=od[OD_COUNT];
+	for i in 0..assetThingLimit(){
+		if i<count{
+			slot:=od[OD_LIST+i];
+			if th[THING*slot+TH_KIND]≠0{
+				od[OD_LIST+kept]=slot;
+				kept+=1;
+			}else{
+				end:=queueStart()+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit();
+				od[end]=slot;
+				od[OD_FREE]+=1;
+			}
+		}
+	}
+	od[OD_COUNT]=kept;
+	return (pl,th,se,li,od,bl);
+}
+
+// P_Ticker: one tic of the level with a player's command.
+def playTic(const w:World,const command:Command)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(pl[PL_FORWARD],pl[PL_SIDE],pl[PL_TURN],pl[PL_BUTTONS])=command;
+	pl[PL_EVENTS]=0:int[32];
+	n:=runThings(playerThink((pl,th,se,li,od,bl):World));
+	(pl,th,se,li,od,bl)=n;
+	pl[PL_TIC]+=1;
+	return (pl,th,se,li,od,bl);
+}

@@ -37,22 +37,20 @@ def summary(const state:!World){
 	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],pl[PL_HEALTH],pl[PL_TIC],digest);
 }
 
-// Run exactly one gameStep per input.  Frames and audio become digests, the
-// collision flags a trace; each state is measured once its successor exists.
+// Run exactly one gameStep per input.  Frames and sounds become digests; each
+// state is measured once its successor exists.
 def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
 	state:=initialDoomState();
 	frames:=[]:!ℕ[];
 	sounds:=[]:!ℕ[];
-	collisions:=[]:!𝔹[];
 	for index in 0..script.length{
-		(next,frame,audio,collision):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
+		(next,frame,audio):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
 		frames~=[digestBytes(measure(frame))];
 		sounds~=[digestBytes(measure(audio))];
-		collisions~=[measure(collision)];
 		old:=measure(state);
 		state=next;
 	}
-	return (summary(measure(state)),frames,sounds,collisions);
+	return (summary(measure(state)),frames,sounds);
 }
 
 // The frames after every so many steps, to look at (tools/preview.py).
@@ -60,10 +58,10 @@ def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const sc
 	state:=initialDoomState();
 	frames:=[]:!uint[8][][];
 	for index in 0..script.length{
-		(next,frame,audio,collision):=gameStep[width,height,false,shading,colorEnabled](state,script[index]);
+		(next,frame,audio):=gameStep[width,height,false,shading,colorEnabled](state,script[index]);
 		seen:=measure(frame);
 		if (index+1)%every=0{ frames~=[seen]; }
-		old:=measure(state,audio,collision);
+		old:=measure(state,audio);
 		state=next;
 	}
 	last:=measure(state);

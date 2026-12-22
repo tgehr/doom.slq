@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Questions about places on the map: sides of lines, openings between
+// sectors, what is in the way at a position, what a path crosses.
+//
+// These follow p_maputl.c and the checking half of p_map.c of the Doom source
+// as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).  Where the original calls a function
+// for everything in the blocks that something overlaps, there is one bounded
+// loop here that moves on to the next block at the end of each block's list.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+
+BLOCKING:=1:!int[32];       // line flags: ML_BLOCKING ...
+BLOCKMONSTERS:=2:!int[32];
+TWOSIDED:=4:!int[32];
+SECRETLINE:=32:!int[32];
+
+MAXRADIUS:=2097152:!int[32];   // no thing that others can bump into is wider
+STEP:=1572864:!int[32];        // 24 units: the highest step
+BLOCKSIZE:=8388608;            // 128 units
+
+// P_PointOnLineSide: 0 in front of the line, 1 behind it.
+def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{
+	ldx:=assetLineDX[line];
+	ldy:=assetLineDY[line];
+	if ldx=0{
+		if x<=assetLineX[line]{ return (ldy>0) as int[32]; }
+		return (ldy<0) as int[32];
+	}
+	if ldy=0{
+		if y<=assetLineY[line]{ return (ldx<0) as int[32]; }
+		return (ldx>0) as int[32];
+	}
+	left:=fixedMul(ldy div 65536,x-assetLineX[line]);
+	right:=fixedMul(y-assetLineY[line],ldx div 65536);
+	return (right>=left) as int[32];
+}
+
+// Whether a box touches a line: its bounding box, then P_BoxOnLineSide.
+def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:int[32])lifted:𝔹{
+	x:=assetLineX[line];
+	y:=assetLineY[line];
+	dx:=assetLineDX[line];
+	dy:=assetLineDY[line];
+	if right<=(if dx<0 then x+dx else x)||left>=(if dx<0 then x else x+dx){ return false; }
+	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
+	if dx=0{ return (right<x)≠(left<x); }
+	if dy=0{ return (top>y)≠(bottom>y); }
+	if (dx<0)=(dy<0){ return lineSide(left,top,line)≠lineSide(right,bottom,line); }
+	return lineSide(right,top,line)≠lineSide(left,bottom,line);
+}
+
+def frontSector(const line:int[32])lifted:int[32]{ return assetSideSector[2*line]; }
+def backSector(const line:int[32])lifted:int[32]{ return assetSideSector[2*line+1]; } // or NONE
+
+// P_LineOpening for a line between two sectors: the lower ceiling, the higher
+// floor, and the lower floor.
+def lineOpening(const se:int[32][],const line:int[32])lifted:int[32]^3{
+	f:=sectorRecord(frontSector(line));
+	b:=sectorRecord(backSector(line));
+	top:=smaller(se[f+SE_CEILING],se[b+SE_CEILING]);
+	if se[f+SE_FLOOR]>se[b+SE_FLOOR]{ return (top,se[f+SE_FLOOR],se[b+SE_FLOOR]); }
+	return (top,se[b+SE_FLOOR],se[f+SE_FLOOR]);
+}
+
+// Whether the space on the other side of a line is open to the sky.
+def skyBehind(const line:int[32])lifted:𝔹{
+	back:=backSector(line);
+	if back=NONE{ return false; }
+	return assetFlatIsSky[assetSectorCeilingFlat[back]]≠0;
+}
+
+// The first of the things in a block, as slot+1, or 0; blocks off the map are empty.
+def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:int[32])lifted:int[32]{
+	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return 0:int[32]; }
+	return bl[by*assetMapBlockWidth[map]+bx];
+}
+// Where the lines of a block are listed, and how many there are.
+def blockLines(const map:int[32],const bx:int[32],const by:int[32])lifted:int[32]×int[32]{
+	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return (0:int[32],0:int[32]); }
+	block:=map*assetBlockStride()+by*assetMapBlockWidth[map]+bx;
+	return (assetBlockFirst[block],assetBlockCount[block]);
+}
+
+// --- What P_CheckPosition finds out about a position.
+FOUND:=64;
+FO_FLOOR:=0;        // tmfloorz: highest floor touched
+FO_CEILING:=1;      // tmceilingz: lowest ceiling touched
+FO_DROPOFF:=2;      // tmdropoffz: lowest floor touched
+FO_CEILINGLINE:=3;  // the line that lowered the ceiling last, plus 1
+FO_HIT:=4;          // what a flying missile or skull hits, as slot+1
+FO_TOUCHED:=5;      // number of pickups touched
+FO_CROSSED:=6;      // number of special lines touched
+FO_TOUCHLIST:=8;    // their slots
+FO_CROSSLIST:=32;   // the lines
+LISTLIMIT:=24;
+
+// PIT_CheckThing for everything near (x, y): whether nothing is in the way.
+// The original damages what a missile or a skull hits, and collects pickups,
+// from in here.  This only reports them; both are the last or the only effect
+// of the check, so the caller can do it afterwards.
+def checkThings(
+	const map:int[32],const th:int[32][],const bl:int[32][],const slot:int[32],const x:int[32],const y:int[32],
+	const before:int[32]^FOUND
+)lifted:𝔹×int[32]^FOUND{
+	found:=dup(before);
+	t:=THING*slot;
+	flags:=th[t+MO_FLAGS];
+	radius:=th[t+MO_RADIUS];
+	height:=th[t+MO_HEIGHT];
+	z:=th[t+MO_Z];
+	shooter:=if (flags&MF_MISSILE)≠0 then slotOf(th,th[t+MO_TARGET]) else -(1:int[32]);
+	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
+	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
+	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
+	bx:=(x-radius-assetMapBlockX[map]-MAXRADIUS) div BLOCKSIZE;
+	by:=dup(first);
+	next:=blockFirst(map,bl,bx,by);
+	for step in 0..assetThingLimit()+36{
+		if next=0{
+			by+=1;
+			if by>last{ by=dup(first); bx+=1; }
+			if bx>right{ return (true,found); }
+			next=blockFirst(map,bl,bx,by);
+		}else{
+			other:=next-1;
+			o:=THING*other;
+			next=th[o+MO_BNEXT];
+			what:=th[o+MO_FLAGS];
+			reach:=th[o+MO_RADIUS]+radius;
+			if (what&(MF_SOLID|MF_SPECIAL|MF_SHOOTABLE))≠0&&absolute(th[o+MO_X]-x)<reach&&absolute(th[o+MO_Y]-y)<reach&&other≠slot{
+				if (flags&MF_SKULLFLY)≠0{
+					found[FO_HIT]=other+1;
+					return (false,found);
+				}else if (flags&MF_MISSILE)≠0{
+					// It can fly over and under things, and never hits its shooter.
+					if z<=th[o+MO_Z]+th[o+MO_HEIGHT]&&z+height>=th[o+MO_Z]&&other≠shooter{
+						kin:=false:𝔹;
+						if shooter>=0{ kin=sameKind(th[THING*shooter+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER; }
+						if kin{ return (false,found); } // explodes without harm
+						if (what&MF_SHOOTABLE)≠0{
+							found[FO_HIT]=other+1;
+							return (false,found);
+						}
+						if (what&MF_SOLID)≠0{ return (false,found); }
+					}
+				}else{
+					if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0&&found[FO_TOUCHED]<LISTLIMIT{
+						place:=FO_TOUCHLIST+found[FO_TOUCHED];
+						found[place]=other;
+						found[FO_TOUCHED]+=1;
+					}
+					if (what&MF_SOLID)≠0{ return (false,found); }
+				}
+			}
+		}
+	}
+	return (true,found);
+}
+
+// Monsters whose missiles do not hurt each other.
+def sameKind(const a:int[32],const b:int[32])lifted:𝔹{
+	return a=b||(a=MT_KNIGHT&&b=MT_BRUISER)||(a=MT_BRUISER&&b=MT_KNIGHT);
+}
+
+// PIT_CheckLine for every line that the box around (x, y) touches.
+def checkLines(
+	const map:int[32],const flags:int[32],const isPlayer:𝔹,const radius:int[32],const se:int[32][],const li:int[32][],
+	const x:int[32],const y:int[32],const before:int[32]^FOUND
+)lifted:𝔹×int[32]^FOUND{
+	found:=dup(before);
+	first:=(y-radius-assetMapBlockY[map]) div BLOCKSIZE;
+	last:=(y+radius-assetMapBlockY[map]) div BLOCKSIZE;
+	right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
+	bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
+	by:=dup(first);
+	(place,left):=blockLines(map,bx,by);
+	for step in 0..9*(assetBlockLinesMax()+1){
+		if left=0{
+			by+=1;
+			if by>last{ by=dup(first); bx+=1; }
+			if bx>right{ return (true,found); }
+			(place,left)=blockLines(map,bx,by);
+		}else{
+			line:=assetBlockLines[place];
+			place+=1;
+			left-=1;
+			if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
+				if backSector(line)=NONE{ return (false,found); }
+				if (flags&MF_MISSILE)=0{
+					if (assetLineFlags[line]&BLOCKING)≠0{ return (false,found); }
+					if !isPlayer&&(assetLineFlags[line]&BLOCKMONSTERS)≠0{ return (false,found); }
+				}
+				(top,bottom,low):=lineOpening(se,line);
+				if top<found[FO_CEILING]{
+					found[FO_CEILING]=top;
+					found[FO_CEILINGLINE]=line+1;
+				}
+				if bottom>found[FO_FLOOR]{ found[FO_FLOOR]=bottom; }
+				if low<found[FO_DROPOFF]{ found[FO_DROPOFF]=low; }
+				if li[lineRecord(line)+LI_SPECIAL]≠0&&found[FO_CROSSED]<LISTLIMIT{
+					// A line can be in several blocks, but counts once.
+					known:=false:𝔹;
+					for k in 0..LISTLIMIT{ if k<found[FO_CROSSED]&&found[FO_CROSSLIST+k]=line{ known=true:𝔹; } }
+					if !known{
+						end:=FO_CROSSLIST+found[FO_CROSSED];
+						found[end]=line;
+						found[FO_CROSSED]+=1;
+					}
+				}
+			}
+		}
+	}
+	return (true,found);
+}
+
+// P_CheckPosition: whether a thing could be at (x, y), with what it touches
+// there.  When something is in the way, the heights are those of what was
+// looked at until then, as in the original.
+def checkPosition(
+	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
+	const slot:int[32],const x:int[32],const y:int[32]
+)lifted:𝔹×int[32]^FOUND{
+	found:=vector(FOUND,0:int[32]);
+	s:=sectorRecord(sectorAt(map,x,y));
+	found[FO_FLOOR]=se[s+SE_FLOOR];
+	found[FO_DROPOFF]=se[s+SE_FLOOR];
+	found[FO_CEILING]=se[s+SE_CEILING];
+	flags:=th[THING*slot+MO_FLAGS];
+	if (flags&MF_NOCLIP)≠0{ return (true,found); }
+	(free,more):=checkThings(map,th,bl,slot,x,y,found);
+	if !free{ return (false,more); }
+	return checkLines(map,flags,th[THING*slot+MO_TYPE]=MT_PLAYER,th[THING*slot+MO_RADIUS],se,li,x,y,more);
+}
+
+// --- What a path crosses, nearest first.
+PATHLIMIT:=128;
+// Line numbers are kept as they are and slots as -(slot+1).
+Path:=int[32]×int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1); // number, fractions, what
+
+// P_PointOnDivlineSide: the side of the path from (px, py) that (x, y) is on.
+def pathSide(const x:int[32],const y:int[32],const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32])lifted:int[32]{
+	if pdx=0{
+		if x<=px{ return (pdy>0) as int[32]; }
+		return (pdy<0) as int[32];
+	}
+	if pdy=0{
+		if y<=py{ return (pdx<0) as int[32]; }
+		return (pdx>0) as int[32];
+	}
+	dx:=x-px;
+	dy:=y-py;
+	if ((pdy<0)≠(pdx<0))≠((dx<0)≠(dy<0)){ return ((pdy<0)≠(dx<0)) as int[32]; }
+	left:=fixedMul(pdy div 256,dx div 256);
+	right:=fixedMul(dy div 256,pdx div 256);
+	return (right>=left) as int[32];
+}
+
+// P_InterceptVector: how far along the path it meets the line from (x, y).
+def pathFraction(
+	const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],
+	const x:int[32],const y:int[32],const dx:int[32],const dy:int[32]
+)lifted:int[32]{
+	den:=fixedMul(dy div 256,pdx)-fixedMul(dx div 256,pdy);
+	if den=0{ return 0:int[32]; }
+	return fixedDiv(fixedMul((x-px) div 256,dy)+fixedMul((py-y) div 256,dx),den);
+}
+
+// PIT_AddLineIntercepts: the fraction at which the path crosses a line, or -1.
+def lineCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const line:int[32])lifted:int[32]{
+	x:=assetLineX[line];
+	y:=assetLineY[line];
+	dx:=assetLineDX[line];
+	dy:=assetLineDY[line];
+	side:=0:int[32];
+	other:=0:int[32];
+	// The original avoids precision problems with two routines.
+	if absolute(pdx)>1048576||absolute(pdy)>1048576{
+		side=pathSide(x,y,px,py,pdx,pdy);
+		other=pathSide(x+dx,y+dy,px,py,pdx,pdy);
+	}else{
+		side=lineSide(px,py,line);
+		other=lineSide(px+pdx,py+pdy,line);
+	}
+	if side=other{ return -(1:int[32]); }
+	return pathFraction(px,py,pdx,pdy,x,y,dx,dy);
+}
+
+// PIT_AddThingIntercepts: the same for the diagonal of a thing's box.
+def thingCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const th:int[32][],const slot:int[32])lifted:int[32]{
+	o:=THING*slot;
+	r:=th[o+MO_RADIUS];
+	x:=th[o+MO_X]-r;
+	rising:=(pdx<0)=(pdy<0)&&pdx≠pdy; // (dx ^ dy) > 0
+	y:=if rising then th[o+MO_Y]+r else th[o+MO_Y]-r;
+	dy:=if rising then -2*r else 2*r;
+	if pathSide(x,y,px,py,pdx,pdy)=pathSide(x+2*r,y+dy,px,py,pdx,pdy){ return -(1:int[32]); }
+	return pathFraction(px,py,pdx,pdy,x,y,2*r,dy);
+}
+
+// P_PathTraverse without the visits: everything that the path from (x1, y1)
+// to (x2, y2) meets, sorted by distance and in the order of discovery where
+// that is equal.  The start of the path can be nudged off a block border.
+def pathThrough[things:!𝔹](
+	const map:int[32],const th:int[32][],const bl:int[32][],
+	const fromX:int[32],const fromY:int[32],const x2:int[32],const y2:int[32]
+)lifted:Path×int[32]^2{
+	count:=0:int[32];
+	fractions:=vector(PATHLIMIT+1,0:int[32]);
+	what:=vector(PATHLIMIT+1,0:int[32]);
+	seen:=vector(assetLineStride() div 64+17,0:uint[64]);
+	x1:=if ((fromX-assetMapBlockX[map])&(BLOCKSIZE-1))=0 then fromX+65536 else dup(fromX);
+	y1:=if ((fromY-assetMapBlockY[map])&(BLOCKSIZE-1))=0 then fromY+65536 else dup(fromY);
+	pdx:=x2-x1;
+	pdy:=y2-y1;
+	rx1:=x1-assetMapBlockX[map];
+	ry1:=y1-assetMapBlockY[map];
+	rx2:=x2-assetMapBlockX[map];
+	ry2:=y2-assetMapBlockY[map];
+	bx:=rx1 div BLOCKSIZE;
+	by:=ry1 div BLOCKSIZE;
+	endX:=rx2 div BLOCKSIZE;
+	endY:=ry2 div BLOCKSIZE;
+	stepX:=if endX>bx then 1:int[32] else if endX<bx then -(1:int[32]) else 0:int[32];
+	stepY:=if endY>by then 1:int[32] else if endY<by then -(1:int[32]) else 0:int[32];
+	partX:=(rx1 div 128)&65535;
+	partY:=(ry1 div 128)&65535;
+	if stepX>0{ partX=65536-partX; }else if stepX=0{ partX=65536:int[32]; }
+	if stepY>0{ partY=65536-partY; }else if stepY=0{ partY=65536:int[32]; }
+	rise:=if stepX=0 then 16777216:int[32] else fixedDiv(ry2-ry1,absolute(rx2-rx1));
+	run:=if stepY=0 then 16777216:int[32] else fixedDiv(rx2-rx1,absolute(ry2-ry1));
+	crossY:=ry1 div 128+fixedMul(partX,rise);
+	crossX:=rx1 div 128+fixedMul(partY,run);
+	visited:=0:int[32];
+	(place,left):=blockLines(map,bx,by);
+	next:=if things then blockFirst(map,bl,bx,by) else 0:int[32];
+	for step in 0..64*(assetBlockLinesMax()+1)+assetThingLimit(){
+		fraction:=-(1:int[32]);
+		found:=0:int[32];
+		if left≠0{
+			line:=assetBlockLines[place];
+			place+=1;
+			left-=1;
+			word:=(line&(assetLineStride()-1)) div 64;
+			bit:=line&63;
+			if !seen[word][bit]{
+				bits:=seen[word];
+				bits[bit]=true:𝔹;
+				seen[word]=bits;
+				fraction=lineCrossing(x1,y1,pdx,pdy,line);
+				found=line;
+			}
+		}else if next≠0{
+			fraction=thingCrossing(x1,y1,pdx,pdy,th,next-1);
+			found=-next;
+			next=th[THING*(next-1)+MO_BNEXT];
+		}else{
+			visited+=1;
+			if (bx=endX&&by=endY)||visited=64{ return ((count,fractions,what):Path,(x1,y1):int[32]^2); }
+			if crossY div 65536=by{
+				crossY+=rise;
+				bx+=stepX;
+			}else if crossX div 65536=bx{
+				crossX+=run;
+				by+=stepY;
+			}
+			(place,left)=blockLines(map,bx,by);
+			if things{ next=blockFirst(map,bl,bx,by); }
+		}
+		if fraction>=0&&fraction<=65536&&count<PATHLIMIT{
+			(fractions,what)=inserted(count,fractions,what,fraction,found);
+			count+=1;
+		}
+	}
+	return ((count,fractions,what):Path,(x1,y1):int[32]^2);
+}
+
+// A sorted list with one more entry, behind those that are as near.
+def inserted(
+	const count:int[32],const fractions:int[32]^(PATHLIMIT+1),const what:int[32]^(PATHLIMIT+1),
+	const fraction:int[32],const found:int[32]
+)lifted:int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1){
+	f:=dup(fractions);
+	a:=dup(what);
+	for k in 0..PATHLIMIT{
+		i:=count-k;
+		if i=0||fractions[larger(i-1,0:int[32])]<=fraction{
+			f[i]=fraction;
+			a[i]=found;
+			return (f,a);
+		}
+		f[i]=fractions[i-1];
+		a[i]=what[i-1];
+	}
+	return (f,a);
+}

@@ -11,84 +11,41 @@ import generated.doom1_assets;
 import src.fixed;
 import src.world;
 import src.render;
+import src.player;
+import src.tic;
 
 DoomState:=World;
-
-INPUT_FORWARD:=1;
-INPUT_BACK:=2;
-INPUT_STRAFE_LEFT:=4;
-INPUT_STRAFE_RIGHT:=8;
-INPUT_TURN_LEFT:=16;
-INPUT_TURN_RIGHT:=32;
-INPUT_FIRE:=64;
-INPUT_USE:=128;
-INPUT_RUN:=256;
-
-// Whether the segment from (px, py) to (nx, ny) meets a one-sided line.
-def segmentBlocked(const map:int[32],const px:int[32],const py:int[32],const nx:int[32],const ny:int[32])lifted:𝔹{
-	dx:=wide(nx) div 65536-wide(px) div 65536;
-	dy:=wide(ny) div 65536-wide(py) div 65536;
-	for i in 0..assetLineLimit(){
-		if i>=assetMapLines[map]{ return false; }
-		line:=map*assetLineStride()+i;
-		if assetSideSector[2*line+1]=NONE{
-			qx:=wide(assetLineX[line]) div 65536-wide(px) div 65536;
-			qy:=wide(assetLineY[line]) div 65536-wide(py) div 65536;
-			sx:=wide(assetLineDX[line]) div 65536;
-			sy:=wide(assetLineDY[line]) div 65536;
-			den:=dx*sy-dy*sx;
-			t:=qx*sy-qy*sx;
-			u:=qx*dy-qy*dx;
-			if den>0&&0<=t&&t<=den&&0<=u&&u<=den{ return true; }
-			if den<0&&den<=t&&t<=0&&den<=u&&u<=0{ return true; }
-		}
-	}
-	return false;
-}
 
 // The first embedded map as a new game on the middle skill level starts it.
 def initialDoomState()lifted:DoomState{ return startLevel(0:int[32],3:int[32]); }
 
-// One 35-Hz tic plus one frame.
+// What the player sees after a tic (R_SetupFrame).  P_UpdateSpecials sets the
+// animated pictures up before the tic is counted.
+def eyeOf(const w:World)lifted:Eye{
+	(pl,th):=(w[0],w[1]);
+	t:=THING*pl[PL_THING];
+	return (th[t+MO_X],th[t+MO_Y],pl[PL_VIEWZ],th[t+MO_ANGLE],larger(pl[PL_TIC]-1,0:int[32]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]);
+}
+
+// The numbers (SFX_) of the sounds that a tic starts, then zeros.
+SOUNDSLOTS:=16;
+def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8][]{
+	events:=array(SOUNDSLOTS,0:uint[8]);
+	for i in 0..SOUNDSLOTS{
+		if i<pl[PL_EVENTS]{ events[i]=((pl[PL_EVENTLIST+4*i] as 𝔹^32)[0..8]) as uint[8]; }
+	}
+	return events;
+}
+
+// One 35-Hz tic plus one frame: the next state, the frame, the sounds.
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
-def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]×𝔹{
-	(pl,th,se,li,od,bl):=dup(state);
-	audioEvents:=array(4,0:uint[8]);
-	t:=THING*pl[PL_THING];
-
-	turn:=if (input&INPUT_RUN)≠0 then 83886080:int[32] else 41943040:int[32];
-	if (input&INPUT_TURN_LEFT)≠0{ th[t+MO_ANGLE]+=turn; }
-	if (input&INPUT_TURN_RIGHT)≠0{ th[t+MO_ANGLE]-=turn; }
-	speed:=if (input&INPUT_RUN)≠0 then 8:int[32] else 4:int[32];
-	forward:=0:int[32];
-	sideways:=0:int[32];
-	if (input&INPUT_FORWARD)≠0{ forward+=speed; }
-	if (input&INPUT_BACK)≠0{ forward-=speed; }
-	if (input&INPUT_STRAFE_LEFT)≠0{ sideways-=speed; }
-	if (input&INPUT_STRAFE_RIGHT)≠0{ sideways+=speed; }
-	sine0:=sine(th[t+MO_ANGLE]);
-	cosine0:=cosine(th[t+MO_ANGLE]);
-	x:=th[t+MO_X]+forward*cosine0+sideways*sine0;
-	y:=th[t+MO_Y]+forward*sine0-sideways*cosine0;
-	blocked:=segmentBlocked(pl[PL_MAP],th[t+MO_X],th[t+MO_Y],x,y);
-	if blocked{
-		if audioEnabled{ audioEvents[1]=2:uint[8]; }
-	}else{
-		th[t+MO_X]=x;
-		th[t+MO_Y]=y;
-		sector:=sectorAt(pl[PL_MAP],x,y);
-		th[t+MO_Z]=se[sectorRecord(sector)+SE_FLOOR];
-		th[t+MO_SECTOR]=sector;
-	}
-	if audioEnabled&&(input&INPUT_FIRE)≠0{ audioEvents[0]=1:uint[8]; }
-	if audioEnabled&&(input&INPUT_USE)≠0{ audioEvents[2]=3:uint[8]; }
-
-	// P_UpdateSpecials sets the animations up before leveltime++.
-	eye:=(th[t+MO_X],th[t+MO_Y],th[t+MO_Z]+41*65536,th[t+MO_ANGLE],pl[PL_TIC],0:int[32],0:int[32]):Eye;
-	pl[PL_TIC]+=1;
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
+	(command,held):=commandOf(input,state[0][PL_TURNHELD]);
+	(pl,th,se,li,od,bl):=playTic(state,command);
+	pl[PL_TURNHELD]=held;
 	next:=(pl,th,se,li,od,bl):World;
-	frame:=presentFrame[colorEnabled](renderView[width,height,shading](next,eye));
-	return (next,frame,audioEvents,blocked);
+	frame:=presentFrame[colorEnabled](renderView[width,height,shading](next,eyeOf(next)));
+	return (next,frame,if audioEnabled then soundEvents(pl) else array(SOUNDSLOTS,0:uint[8]));
 }

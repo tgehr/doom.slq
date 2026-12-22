@@ -14,7 +14,7 @@ from tools.level import Level
 
 THING = 32
 FIXED = 65536
-PLAYER = """TIC RANDOM THING HEALTH MAP SKILL""".split()
+PLAYER = """TIC RANDOM THING HEALTH MAP SKILL LIFE VIEWZ VIEWHEIGHT""".split()
 FIELDS = """KIND STAMP X Y Z ANGLE MOMX MOMY MOMZ FLOORZ CEILINGZ RADIUS HEIGHT TYPE STATE TICS FLAGS HEALTH MOVEDIR
 MOVECOUNT TARGET REACTION THRESHOLD LASTLOOK SECTOR BNEXT BPREV""".split()
 
@@ -32,7 +32,7 @@ class GameStepTests(unittest.TestCase):
         cls.project.close()
 
     def evaluate(self, expressions: list[str]) -> list:
-        return self.project.evaluate(expressions, ["src/world.slq", "src/doom.slq", "src/render.slq", "src/replay.slq"])
+        return self.project.evaluate(expressions, ["src/world.slq", "src/player.slq", "src/doom.slq", "src/render.slq", "src/replay.slq"])
 
     def expected_things(self, skill: int) -> tuple[list[dict], int]:
         """P_SpawnMapThing for every thing of a skill level: records and prndindex."""
@@ -73,7 +73,10 @@ class GameStepTests(unittest.TestCase):
         for skill, (player, things, sectors, lines, order, blocks) in zip(skills, worlds):
             expected, position = self.expected_things(skill)
             state = dict(zip(PLAYER, player))
-            self.assertEqual(state, {"TIC": 0, "RANDOM": position, "THING": 0, "HEALTH": 100, "MAP": 0, "SKILL": skill})
+            self.assertEqual(state, {
+                "TIC": 0, "RANDOM": position, "THING": 0, "HEALTH": 100, "MAP": 0, "SKILL": skill,
+                "LIFE": 0, "VIEWZ": 0, "VIEWHEIGHT": 41 * FIXED,
+            })
             self.assertEqual(order[0], len(expected))
             self.assertEqual(order[8:8 + len(expected)], list(range(len(expected))))
             chained = {}
@@ -105,32 +108,46 @@ class GameStepTests(unittest.TestCase):
         step = "gameStep[24,15,true,true,{color}]({state},{key}:uint[16])"
         start = "initialDoomState()"
         once = step.format(color="true", state=start, key=1)
-        first, again, gray, still = self.evaluate([
+        first, again, gray, silent, still = self.evaluate([
             f"measure({once})", f"measure({once})", f"measure({step.format(color='false', state=start, key=1)})",
-            f"measure({start})",
+            f"measure({once.replace('true,true,true', 'false,true,true')})", f"measure({start})",
         ])
         self.assertEqual(first, again)
-        state, frame, events, blocked = first
-        self.assertEqual((state[0][0], blocked, events), (1, False, [0, 0, 0, 0]))
+        state, frame, sounds = first
+        self.assertEqual((state[0][0], sounds, silent[2]), (1, [0] * 16, [0] * 16))
         self.assertEqual((still[0][0], len(frame)), (0, 24 * 15 * 3))
-        self.assertEqual(gray[0], state)
-        # The same picture once in colour and once in shades of grey.
+        # Neither colour nor sound changes the game or the picture.
+        self.assertEqual((gray[0], silent[0], silent[1]), (state, state, frame))
         palette = make_palette()
         shade = dict(zip((palette[3 * index:3 * index + 3] for index in range(256)), grayscale_palette(palette)))
         self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(24 * 15)])
 
-    def test_moving_turning_and_walls(self):
+    def test_input_words_become_commands(self):
+        def command(key: int, held: int) -> tuple:
+            """G_BuildTiccmd for the arrow, strafe, fire, use, speed and weapon keys."""
+            forward, back, left, right, turn_left, turn_right, fire, use, run = (key >> bit & 1 for bit in range(9))
+            turning = turn_left or turn_right
+            held = held + 1 if turning else 0
+            turn = 320 if held < 6 else (640, 1280)[run]
+            buttons = fire | use << 1 | (4 | (key >> 9 & 7) - 1 << 3 if key >> 9 & 7 else 0)
+            return ((25, 50)[run] * (forward - back), (24, 40)[run] * (right - left), turn * (turn_left - turn_right), buttons), held
+
+        cases = [(key, held) for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095) for held in (0, 4, 5, 30)]
+        got = self.evaluate([f"measure(commandOf({key}:uint[16],{held}:int[32]))" for key, held in cases])
+        for (key, held), value in zip(cases, got):
+            self.assertEqual((tuple(value[0]), value[1]), command(key, held), (key, held))
+
+    def test_walking_and_looking(self):
         def after(keys: list[int]) -> str:
             return f"runReplay[2,2,true,false,false]([{','.join(map(str, keys))}]:!uint[16][])"
 
-        ahead, turned, wall, used = self.evaluate([after([1] * 5), after([16] * 3 + [32]), after([2 | 256] * 40), after([64, 128, 0])])
-        (x, y, z, angle, health, tic, _), frames, sounds, blocked = ahead
-        self.assertEqual((angle, health, tic, blocked), (0, 100, 5, [False] * 5))
+        ahead, turned, wall = self.evaluate([after([1] * 5), after([16] * 7 + [32]), after([2 | 256] * 60)])
+        (x, y, z, angle, health, tic, _), frames, sounds = ahead
+        self.assertEqual((angle, health, tic, len(frames), len(sounds)), (0, 100, 5, 5, 5))
         self.assertGreater(x, -100 * FIXED)
-        self.assertEqual(turned[0][3], 2 * 640 * FIXED)  # left is towards larger angles
-        self.assertTrue(wall[3][-1])
-        self.assertGreater(wall[0][0], -353 * FIXED)
-        self.assertEqual(len(set(used[2])), 3)  # firing, using and silence sound different
+        # Left is towards larger angles; the first five tics of a turn are slow, until all turn keys are released.
+        self.assertEqual(turned[0][3], (5 * 320 + 2 * 640 - 640) * FIXED)
+        self.assertGreater(wall[0][0], (-353 + 15) * FIXED)
 
     def test_replays_repeat(self):
         run = "runReplay[16,10,true,true,true]([1,17,33,5,65,129,0,257]:!uint[16][])"

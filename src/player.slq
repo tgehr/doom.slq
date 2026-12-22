@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The player: commands, walking, the height of the view, power-ups.
+//
+// These follow p_user.c and G_BuildTiccmd of g_game.c of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.things;
+
+// What a player does in one tic (ticcmd_t): forward, side, turn and buttons.
+Command:=int[32]^4;
+BT_ATTACK:=1:!int[32];
+BT_USE:=2:!int[32];
+BT_CHANGE:=4:!int[32];
+BT_SPECIAL:=128:!int[32];
+
+// Bits of an input word.
+INPUT_FORWARD:=1;
+INPUT_BACK:=2;
+INPUT_STRAFE_LEFT:=4;
+INPUT_STRAFE_RIGHT:=8;
+INPUT_TURN_LEFT:=16;
+INPUT_TURN_RIGHT:=32;
+INPUT_FIRE:=64;
+INPUT_USE:=128;
+INPUT_RUN:=256;
+INPUT_WEAPON:=512; // times the number of a weapon key, 1 to 7
+
+// G_BuildTiccmd for the keyboard: the command, and for how long a turn key
+// has been held.
+def commandOf(const input:uint[16],const held:int[32])lifted:Command×int[32]{
+	run:=(input&INPUT_RUN)≠0;
+	turning:=(input&(INPUT_TURN_LEFT+INPUT_TURN_RIGHT))≠0;
+	long:=if turning then smaller(held+1,1000:int[32]) else 0:int[32];
+	// The first tics of a turn are slow, for aiming.
+	turn:=if long<6 then 320:int[32] else if run then 1280:int[32] else 640:int[32];
+	ahead:=if run then 50:int[32] else 25:int[32];
+	aside:=if run then 40:int[32] else 24:int[32];
+	forward:=0:int[32];
+	side:=0:int[32];
+	angle:=0:int[32];
+	buttons:=0:int[32];
+	if (input&INPUT_TURN_RIGHT)≠0{ angle-=turn; }
+	if (input&INPUT_TURN_LEFT)≠0{ angle+=turn; }
+	if (input&INPUT_FORWARD)≠0{ forward+=ahead; }
+	if (input&INPUT_BACK)≠0{ forward-=ahead; }
+	if (input&INPUT_STRAFE_LEFT)≠0{ side-=aside; }
+	if (input&INPUT_STRAFE_RIGHT)≠0{ side+=aside; }
+	if (input&INPUT_FIRE)≠0{ buttons=buttons|BT_ATTACK; }
+	if (input&INPUT_USE)≠0{ buttons=buttons|BT_USE; }
+	weapon:=int16((input div INPUT_WEAPON)&7);
+	if weapon≠0{ buttons=buttons|BT_CHANGE|((weapon-1)*8); }
+	return ((forward,side,angle,buttons):Command,long);
+}
+
+// P_CalcHeight: the bobbing height of the eyes.
+def viewed(const pl:int[32]^PL_SIZE,const body:int[32][])lifted:int[32]^PL_SIZE{
+	p:=dup(pl);
+	z:=body[MO_Z];
+	top:=body[MO_CEILINGZ]-4*65536;
+	p[PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
+	if p[PL_ONGROUND]=0{
+		p[PL_VIEWZ]=z+p[PL_VIEWHEIGHT];
+		return p;
+	}
+	bob:=fixedMul(p[PL_BOB] div 2,assetFineSine[(409*p[PL_TIC])&8191]);
+	if p[PL_LIFE]=0{
+		p[PL_VIEWHEIGHT]=p[PL_VIEWHEIGHT]+p[PL_DELTAVIEW];
+		if p[PL_VIEWHEIGHT]>VIEWHEIGHT{
+			p[PL_VIEWHEIGHT]=VIEWHEIGHT:int[32];
+			p[PL_DELTAVIEW]=0:int[32];
+		}
+		if p[PL_VIEWHEIGHT]<VIEWHEIGHT div 2{
+			p[PL_VIEWHEIGHT]=(VIEWHEIGHT div 2) as int[32];
+			if p[PL_DELTAVIEW]<=0{ p[PL_DELTAVIEW]=1:int[32]; }
+		}
+		if p[PL_DELTAVIEW]≠0{
+			p[PL_DELTAVIEW]+=16384;
+			if p[PL_DELTAVIEW]=0{ p[PL_DELTAVIEW]=1:int[32]; }
+		}
+	}
+	p[PL_VIEWZ]=smaller(z+p[PL_VIEWHEIGHT]+bob,top);
+	return p;
+}
+
+def bodyOf(const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries())lifted:int[32]^THING{
+	body:=vector(THING,0:int[32]);
+	for k in 0..THING{ body[k]=th[THING*pl[PL_THING]+k]; }
+	return body;
+}
+
+// P_MovePlayer and the thrust that it gives.
+def walk(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*pl[PL_THING];
+	th[t+MO_ANGLE]=th[t+MO_ANGLE]+pl[PL_TURN]*65536;
+	grounded:=th[t+MO_Z]<=th[t+MO_FLOORZ];
+	pl[PL_ONGROUND]=grounded as int[32];
+	angle:=th[t+MO_ANGLE];
+	if grounded{
+		forward:=pl[PL_FORWARD]*2048;
+		side:=pl[PL_SIDE]*2048;
+		th[t+MO_MOMX]=th[t+MO_MOMX]+fixedMul(forward,cosine(angle))+fixedMul(side,cosine(angle-ANG90));
+		th[t+MO_MOMY]=th[t+MO_MOMY]+fixedMul(forward,sine(angle))+fixedMul(side,sine(angle-ANG90));
+	}
+	if (pl[PL_FORWARD]≠0||pl[PL_SIDE]≠0)&&th[t+MO_STATE]=S_PLAY{
+		th[t+MO_STATE]=S_PLAY_RUN1;
+		th[t+MO_TICS]=assetStateTics[S_PLAY_RUN1];
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// The counters at the end of P_PlayerThink, and what they do to the colours.
+def counted(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
+	p:=dup(pl);
+	if p[PL_POWERS+1]≠0{ p[PL_POWERS+1]+=1; } // strength counts up
+	if p[PL_POWERS]≠0{ p[PL_POWERS]-=1; }
+	if p[PL_POWERS+2]≠0{ p[PL_POWERS+2]-=1; }
+	if p[PL_POWERS+5]≠0{ p[PL_POWERS+5]-=1; }
+	if p[PL_POWERS+3]≠0{ p[PL_POWERS+3]-=1; }
+	if p[PL_DAMAGE]≠0{ p[PL_DAMAGE]-=1; }
+	if p[PL_BONUS]≠0{ p[PL_BONUS]-=1; }
+	// Both effects blink before they end.
+	safe:=p[PL_POWERS];
+	seeing:=p[PL_POWERS+5];
+	p[PL_COLORMAP]=0:int[32];
+	if safe≠0{
+		if safe>128||(safe&8)≠0{ p[PL_COLORMAP]=32:int[32]; }
+	}else if seeing≠0{
+		if seeing>128||(seeing&8)≠0{ p[PL_COLORMAP]=1:int[32]; }
+	}
+	return p;
+}
+
+// P_PlayerThink.
+def playerThink(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*pl[PL_THING];
+	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_NOCLIP);
+	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
+		// The chain saw pulls.
+		pl[PL_TURN]=0:int[32];
+		pl[PL_FORWARD]=100:int[32];
+		pl[PL_SIDE]=0:int[32];
+		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_JUSTATTACKED);
+	}
+	// After a teleport the player stands still for a moment.
+	if th[t+MO_REACTION]≠0{
+		th[t+MO_REACTION]=th[t+MO_REACTION]-1;
+	}else{
+		(pl,th,se,li,od,bl)=walk((pl,th,se,li,od,bl):World);
+	}
+	pl=viewed(pl,bodyOf(pl,th));
+	pl=counted(pl);
+	return (pl,th,se,li,od,bl);
+}
