@@ -154,11 +154,16 @@ def demoCommand(const place:int[32])lifted:Command{
 
 // --- Keys.
 
-// G_Responder, for a key that the menu has left alone.
-def keyChanged(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game{
+// G_Responder, and before that the menu's.  What is left for the player are the
+// keys that nothing else has used when they went down: bits is what they are in
+// an input word.
+def keyChanged(
+	const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
+)lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	used:=false:𝔹;
+	n[GA_KEYS]=without(n[GA_KEYS],bits);
 	if down{
 		(p,n,used)=menuPressed(p,n,key);
 		if used{ return (p,n); }
@@ -172,7 +177,9 @@ def keyChanged(const pl:Player,const th:int[32]^thingEntries(),const g:Game,cons
 		(p,n,used)=mapKey(p,th,n,key,down,special);
 		if used{ return (p,n); }
 	}
-	if down&&key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }
+	if down{
+		if key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }else{ n[GA_KEYS]=n[GA_KEYS]|bits; }
+	}
 	return (p,n);
 }
 
@@ -188,29 +195,22 @@ def responded(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const
 		if bit=9{
 			(old,new):=((before div INPUT_WEAPON)&7,(now div INPUT_WEAPON)&7);
 			if old≠new{
-				if old≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+old,false,special); }
-				if new≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+new,true,special); }
+				if old≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special); }
+				if new≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special); }
 			}
 		}
 		if bit<9||bit>=12{
-			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,th,n,bit as int[32],(now&2^bit)≠0,special); }
+			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special); }
 		}
 	}
 	n[GA_INPUT]=now;
 	return (p,n);
 }
 
-// G_BuildTiccmd.  Nothing that is meant for a menu or the automap reaches the
-// player.
-def commandFrom(const g:Game,const input:uint[16])lifted:Command×Game{
+// G_BuildTiccmd.
+def commandFrom(const g:Game)lifted:Command×Game{
 	n:=dup(g);
-	word:=int16(input);
-	if n[GA_MENU]≠0{ word=0:int[32]; }
-	if n[GA_STATE]=ON_LEVEL&&n[AM_ON]≠0{
-		if n[AM_FOLLOW]=0{ word=word&(-1-INPUT_FORWARD-INPUT_BACK-INPUT_TURN_LEFT-INPUT_TURN_RIGHT); }
-		if (word&INPUT_MAPKEYS)≠0{ word=word&(-1-7*INPUT_WEAPON); }
-	}
-	(command,held):=commandOf(word,n[GA_TURNHELD]);
+	(command,held):=commandOf(n[GA_KEYS],n[GA_TURNHELD]);
 	n[GA_TURNHELD]=held;
 	(forward,side,turn,buttons):=command;
 	if n[GA_SENDPAUSE]≠0{
@@ -348,7 +348,7 @@ def playKeys(const state:DoomState,const input:uint[16])lifted:DoomState{
 	((pl,th,se,li,od,bl),g):=freshTic(state);
 	(pl,g)=responded(pl,th,g,input);
 	command:=(0,0,0,0):int[32]^4;
-	(command,g)=commandFrom(menuTicked(g),input);
+	(command,g)=commandFrom(menuTicked(g));
 	if g[GA_ADVANCE]≠0{ (pl,g)=titleAdvanced(pl,g); }
 	return ticOver(gameTicked(((pl,th,se,li,od,bl):World,g):DoomState,command));
 }

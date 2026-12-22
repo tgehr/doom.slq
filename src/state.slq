@@ -39,6 +39,7 @@ GA_SHOWN:=21;       // wipegamestate: which of them the screen has shown last, o
 GA_ACTION:=22;      // gameaction: what the next tic begins with
 GA_TIC:=23;         // gametic
 GA_INPUT:=24;       // the input word of the last tic
+GA_KEYS:=115;       // gamekeydown: what of it is for the player
 GA_TURNHELD:=25;    // tics for which a turn key has been held
 GA_PLAYING:=26;     // usergame: this is a game of the player's own
 GA_PAUSED:=27;

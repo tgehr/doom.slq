@@ -79,7 +79,7 @@ One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle 
 | 32 | turn right; more in a menu | 16384 | pause |
 | 64 | fire; choose or yes in a menu | 32768 | weapon keys work on the automap |
 
-Keys are the bits that change from one word to the next. With the last bit held, the weapon keys do on the automap: 1 follow the player or not, 2 grid, 3 mark a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level. If the map does not follow the player, the movement keys move it. `commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
+Keys are the bits that change from one word to the next. One that a menu or the automap has used does not reach the player, however long it is held, until it goes down again. With the last bit held, the weapon keys do on the automap: 1 follow the player or not, 2 grid, 3 mark a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level. If the map does not follow the player, the movement keys move it. `commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
 
 When the screen melts from one picture to another, time stands still for 34 to 43 frames. No picture is part of the state, so until the melting is over a step returns the old state with a count, and does the same tic again for every frame. The numbers of the sounds come with the first one; the samples go on.
 
@@ -218,7 +218,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 `tests/scenarios.py` has two kinds of scenarios:
 
 - Commands in a level, 52,634 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them.
-- Keys for the program from its title on, 16,121 tics, of which every frame is compared, also those of the melting screen: the title sequence with its demos, keys pressed at random in the menus and on the automap, and journeys through all levels of the second, the third and the fourth episode, with the secret ones and the endings.
+- Keys for the program from its title on, 16,458 tics, of which every frame is compared, also those of the melting screen: the title sequence with its demos, keys pressed at random in the menus and on the automap, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode, with the secret ones and the endings.
 
 `tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, with changes of song and volume and with pauses, 5,084 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same.
 
@@ -239,6 +239,7 @@ Known differences:
 - The original reads and writes outside its arrays in some situations: more than 8 special lines touched at once, more than 128 crossings on one path, stairs and "donuts" next to walls without a back. Here the lists are longer and what is over is dropped, and walls without a back are passed over. The harness sees a few fields that the original leaves uninitialized as 0, and rising stairs hurt what is stuck, as Chocolate Doom has found out.
 - There is a limit on things (`assetThingLimit`: what a map starts with, and room for 128 more plus two for each sector that can move or blink). Beyond it, new things do not appear.
 - In a view that is smaller or has low detail, the weapon is scaled by this port's own rule; the tests leave it out there, and wherever it is blurred.
+- Keys that are held when a level starts go on counting. The original forgets them, and then the keyboard repeats the one that was pressed last.
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
 - Cheats, the function keys, gamma correction, the text screen after quitting, and everything for more than one player are left out.

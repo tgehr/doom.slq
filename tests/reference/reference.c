@@ -574,7 +574,8 @@ static void keep_known_switches(void)
 }
 
 // --- Keys.
-static boolean following = true; // whether the automap follows the player
+extern boolean gamekeydown[]; // of g_game.c: the keys that count for the player
+static boolean held[256]; // those that count and have not gone up since
 
 // A key goes down or up.  The menu and the rest know it by different names if
 // it is a weapon key that works on the automap.
@@ -582,11 +583,19 @@ static void press(int key, int map_key, boolean down)
 {
     event_t event = {down ? ev_keydown : ev_keyup, key, key == KEY_PAUSE ? 0 : key};
     if (M_Responder(&event)) return;
-    boolean title = gameaction == ga_nothing && (demoplayback || gamestate == GS_DEMOSCREEN);
-    if (down && map_key == 'f' && automapactive && gamestate == GS_LEVEL && !title) following = !following;
     event.data1 = map_key;
     event.data2 = map_key == KEY_PAUSE ? 0 : map_key;
+    gamekeydown[map_key] = false;
     G_Responder(&event);
+    held[map_key] = gamekeydown[map_key];
+}
+
+// The original forgets all keys when a level starts; after that, the keyboard
+// repeats the one that has been pressed last.  Here all that are held go on.
+static void build_command(ticcmd_t *command)
+{
+    memcpy(gamekeydown, held, sizeof(held));
+    G_BuildTiccmd(command, 0);
 }
 
 // The original has the player type a name for a saved game.  The port names it
@@ -608,8 +617,9 @@ static void finish_saving(void)
 // Every key that has changed since the last word, in the order of the bits.
 static void press_keys(int before, int now)
 {
-    static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, ',', '.', KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
+    static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, KEY_STRAFE_L, KEY_STRAFE_R, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
                                  KEY_RSHIFT, 0, 0, 0, KEY_ESCAPE, KEY_TAB, KEY_PAUSE};
+    static int name; // of the weapon key that is down
     for (int bit = 0; bit < 15; bit++)
     {
         if (bit == 9 && (before >> 9 & 7) != (now >> 9 & 7))
@@ -617,9 +627,9 @@ static void press_keys(int before, int now)
             for (int down = 0; down < 2; down++)
             {
                 int number = (down ? now : before) >> 9 & 7;
-                // Zooming ends with the key, whatever else is held.
-                boolean map = automapactive && (now >> 15 & 1 || (!down && (number == 5 || number == 6)));
-                if (number) press('0' + number, map ? "fgmc=-0"[number - 1] : '0' + number, down);
+                if (!number) continue;
+                if (down) name = automapactive && now >> 15 & 1 ? "fgmc=-0"[number - 1] : '0' + number;
+                press('0' + number, name, down);
             }
         }
         if (bit >= 9 && bit < 12) continue;
@@ -630,32 +640,6 @@ static void press_keys(int before, int now)
         if (key == KEY_FIRE && menuactive) key = messageToPrint && messageNeedsInput ? 'y' : KEY_ENTER;
         if (key == KEY_USE && menuactive) key = messageToPrint && messageNeedsInput ? 'n' : KEY_BACKSPACE;
         press(key, keys[bit], down);
-    }
-}
-
-// The command that commandFrom of src/game.slq makes of an input word.
-static void command_from(int input, ticcmd_t *command)
-{
-    static int held;
-    memset(command, 0, sizeof(*command));
-    if (menuactive) input = 0;
-    if (gamestate == GS_LEVEL && automapactive)
-    {
-        if (!following) input &= ~(1 | 2 | 16 | 32);
-        if (input >> 15 & 1) input &= ~(7 << 9);
-    }
-    boolean run = input >> 8 & 1;
-    held = input & 48 ? held + 1 : 0;
-    int turn = held < 6 ? 320 : run ? 1280 : 640;
-    command->angleturn = turn * ((input >> 4 & 1) - (input >> 5 & 1));
-    command->forwardmove = (run ? 50 : 25) * ((input & 1) - (input >> 1 & 1));
-    command->sidemove = (run ? 40 : 24) * ((input >> 3 & 1) - (input >> 2 & 1));
-    command->buttons = (input >> 6 & 1) | (input >> 7 & 1) << 1;
-    if (input >> 9 & 7) command->buttons |= BT_CHANGE | ((input >> 9 & 7) - 1) << BT_WEAPONSHIFT;
-    if (sendpause)
-    {
-        sendpause = false;
-        command->buttons = BT_SPECIAL | BTS_PAUSE;
     }
 }
 
@@ -735,7 +719,7 @@ int main(int argc, char **argv)
             before_input = input;
             finish_saving();
             M_Ticker();
-            command_from(input, &commands[0]);
+            build_command(&commands[0]);
         }
         else
         {

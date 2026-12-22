@@ -117,6 +117,21 @@ def look_around(seed: int, tics: int) -> list[int]:
     return found[:tics]
 
 
+def hold_on() -> list[int]:
+    """Keys that a menu or the automap uses and that stay down after it; the player must not notice them."""
+    # One brings up the menu, another starts a game.
+    found = [0] * 5 + [UP] * 2 + [UP | FIRE, UP] * 2 + [UP | FIRE] * 90 + [0] * 3
+    # One that goes down before the menu comes counts again after it, a step to the side in the menu, too.
+    found += [UP] * 10 + [UP | ESCAPE] * 2 + [UP] * 5 + [UP | LEFT] * 2 + [UP | LEFT | ESCAPE] * 2 + [UP | LEFT] * 8 + [0] * 3
+    # Saving a game does not take a shot, and saying no to a question does not press a switch.
+    found += press(ESCAPE, DOWN, DOWN, DOWN, FIRE) + [FIRE] * 30 + [0] * 3 + [FIRE] * 3 + [0] * 20
+    found += press(ESCAPE, UP, UP, FIRE, FIRE) + [OPEN] * 12 + [0] * 3 + [OPEN] * 3 + [0] * 3
+    # What moves the map or does something on it goes on when the map has gone.
+    found += press(MAP, MAP_KEYS | WEAPON) + [TURN_LEFT] * 5 + [TURN_LEFT | MAP] * 2 + [TURN_LEFT] * 8 + [0] * 3
+    knife = MAP_KEYS | WEAPON
+    return found + press(MAP) + [knife] * 2 + [knife | MAP] * 2 + [WEAPON] * 30 + [0] * 3 + [WEAPON] * 3 + [0] * 40
+
+
 def travel(episode: int, route: str, seed: int, after: int) -> list[int]:
     """A new game of an episode of junctions, through the exits (n) and secret exits (s) of a route.
 
@@ -237,6 +252,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     for seed in (4, 19):
         found[f"hammer-{seed}"] = Program("shareware", hammer(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
+    found["hold-on"] = Program("shareware", hold_on())
     # Through all levels; then the text, and in the third episode what follows it.
     found["second-episode"] = Program("second", travel(2, "nnnnsnnnk", 1, 300))
     found["third-episode"] = Program("third", travel(3, "nnnnnsnnk", 2, 3 * len(doom_screens.ENDING_TEXTS[3]) + 250 + 1300))

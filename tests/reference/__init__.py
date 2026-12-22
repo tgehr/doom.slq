@@ -68,6 +68,8 @@ def build(source: Path, directory: Path) -> Path:
         target = directory / f"{unit}.o"
         if not target.exists() or target.stat().st_mtime < path.stat().st_mtime:
             subprocess.run(["gcc", *FLAGS, f"-I{code}", "-c", str(path), "-o", str(target)], check=True)
+            if unit == "g_game":  # which keeps to itself what keys are down
+                subprocess.run(["objcopy", "--globalize-symbol=gamekeydown", str(target)], check=True)
         objects.append(str(target))
     program = directory / "reference"
     subprocess.run(["gcc", "-o", str(program), *objects, *(f"-Wl,--wrap={name}" for name in WRAPPED), "-lm"], check=True)
