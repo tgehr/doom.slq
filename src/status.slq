@@ -157,7 +157,7 @@ def barDrawn(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
 	n:=dup(g);
 	owned:=ownedBits(pl);
 	n[GA_BARPATCHED]=if n[GA_BARFRESH]=1 then 0:int[32] else if n[GA_BARFRESH]≠0 then 511:int[32]
-		else n[GA_BARPATCHED]|(owned&(-1-n[GA_BAROWNED]));
+		else n[GA_BARPATCHED]|(owned&~n[GA_BAROWNED]);
 	n[GA_BAROWNED]=owned;
 	n[GA_BARFRESH]=0:int[32];
 	return n;

@@ -247,13 +247,13 @@ def chosen(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
 def playerThink(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*pl[PL_THING];
-	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_NOCLIP);
+	th[t+MO_FLAGS]&=~MF_NOCLIP;
 	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 		// The chain saw pulls.
 		pl[PL_TURN]=0:int[32];
 		pl[PL_FORWARD]=100:int[32];
 		pl[PL_SIDE]=0:int[32];
-		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_JUSTATTACKED);
+		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
 	}
 	if pl[PL_LIFE]=1{ return lieDead((pl,th,se,li,od,bl):World); }
 	// After a teleport the player stands still for a moment.
@@ -276,6 +276,6 @@ def playerThink(const w:World)lifted:World{
 	(pl,th,se,li,od,bl)=moveWeapon((pl,th,se,li,od,bl):World);
 	shadowed:=pl[PL_POWERS+2]≠0;
 	pl=counted(pl);
-	if shadowed&&pl[PL_POWERS+2]=0{ th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SHADOW); }
+	if shadowed&&pl[PL_POWERS+2]=0{ th[t+MO_FLAGS]&=~MF_SHADOW; }
 	return (pl,th,se,li,od,bl);
 }

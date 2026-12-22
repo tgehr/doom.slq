@@ -174,12 +174,12 @@ def killed(const w:World,const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*target;
 	kind:=th[t+MO_TYPE];
-	flags:=without(th[t+MO_FLAGS],MF_SHOOTABLE|MF_FLOAT|MF_SKULLFLY);
-	if kind≠MT_SKULL{ flags=without(flags,MF_NOGRAVITY); }
+	flags:=th[t+MO_FLAGS]&~(MF_SHOOTABLE|MF_FLOAT|MF_SKULLFLY);
+	if kind≠MT_SKULL{ flags&=~MF_NOGRAVITY; }
 	flags=flags|MF_CORPSE|MF_DROPOFF;
 	if (flags&MF_COUNTKILL)≠0{ pl[PL_KILLS]+=1; }
 	if kind=MT_PLAYER{
-		flags=without(flags,MF_SOLID);
+		flags&=~MF_SOLID;
 		pl[PL_LIFE]=1:int[32];
 		// P_DropWeapon and the first tic of its going down.
 		down:=assetWeaponDown[pl[PL_READY]];

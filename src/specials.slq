@@ -150,7 +150,7 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 		pl=sounded(pl,SFX_SWTCHN);
 	}
 	before:=li[l+LI_SWITCHED]&part;
-	li[l+LI_SWITCHED]=if before=0 then li[l+LI_SWITCHED]|part else without(li[l+LI_SWITCHED],part);
+	li[l+LI_SWITCHED]=if before=0 then li[l+LI_SWITCHED]|part else li[l+LI_SWITCHED]&~part;
 	if again{
 		free:=NOBODY:int[32];
 		busy:=false:𝔹;
@@ -181,7 +181,7 @@ def popButtons(const w:World)lifted:World{
 			li[e+BU_TIMER]=li[e+BU_TIMER]-1;
 			if li[e+BU_TIMER]=0{
 				l:=lineRecord(li[e+BU_LINE]);
-				li[l+LI_SWITCHED]=without(li[l+LI_SWITCHED],li[e+BU_PART])|li[e+BU_SAVED];
+				li[l+LI_SWITCHED]=(li[l+LI_SWITCHED]&~li[e+BU_PART])|li[e+BU_SAVED];
 				pl=heard(pl,SFX_SWTCHN,th,NOWHERE-(i as int[32]),0:int[32],0:int[32]);
 			}
 		}

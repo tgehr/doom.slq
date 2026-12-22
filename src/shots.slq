@@ -208,7 +208,7 @@ def burst(const w:World,const slot:int[32])lifted:World{
 	(position,early):=random(pl[PL_RANDOM]);
 	pl[PL_RANDOM]=position;
 	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
-	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_MISSILE);
+	th[t+MO_FLAGS]&=~MF_MISSILE;
 	pl=heardFrom(pl,assetTypeDeathSound[kind],th,slot);
 	return (pl,th,se,li,od,bl);
 }

@@ -49,7 +49,7 @@ def wantsToShoot(
 	b:=THING*target;
 	flags:=th[a+MO_FLAGS];
 	if !canSee(map,th,se,slot,target){ return (false,flags,position); }
-	if (flags&MF_JUSTHIT)≠0{ return (true,without(flags,MF_JUSTHIT),position); } // fight back
+	if (flags&MF_JUSTHIT)≠0{ return (true,flags&~MF_JUSTHIT,position); } // fight back
 	if th[a+MO_REACTION]≠0{ return (false,flags,position); }
 	kind:=th[a+MO_TYPE];
 	distance:=distanceEstimate(th[a+MO_X]-th[b+MO_X],th[a+MO_Y]-th[b+MO_Y])-64*65536;
@@ -94,7 +94,7 @@ def stepOn(const w:World,const slot:int[32],const direction:int[32],const outcom
 		(x,y):=ahead(w[1],slot,direction);
 		(pl,th,se,li,od,bl):=moveTo(w,slot,x,y,found);
 		th[t+MO_MOVEDIR]=direction;
-		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_INFLOAT);
+		th[t+MO_FLAGS]&=~MF_INFLOAT;
 		if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
 		return ((pl,th,se,li,od,bl):World,true);
 	}
@@ -287,7 +287,7 @@ def chase(const w:World,const slot:int[32])lifted:World×int[32]{
 		return (n,if found then SAME else assetTypeSpawnState[kind]);
 	}
 	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
-		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_JUSTATTACKED);
+		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
 		n:=(pl,th,se,li,od,bl):World;
 		return (if pl[PL_SKILL]≠5 then turn(n,slot) else n,SAME);
 	}
@@ -333,7 +333,7 @@ def faceTarget(const w:World,const slot:int[32])lifted:World{
 	target:=slotOf(th,th[t+MO_TARGET]);
 	if target<0{ return (pl,th,se,li,od,bl); }
 	o:=THING*target;
-	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_AMBUSH);
+	th[t+MO_FLAGS]&=~MF_AMBUSH;
 	th[t+MO_ANGLE]=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
 	if (th[o+MO_FLAGS]&MF_SHADOW)≠0{
 		(position,difference):=randomDifference(pl[PL_RANDOM]);
@@ -408,7 +408,7 @@ def quietAction(const w:World,const slot:int[32],const action:int[32])lifted:Wor
 		return chase((pl,th,se,li,od,bl):World,slot);
 	}
 	if action=A_FALL{
-		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SOLID);
+		th[t+MO_FLAGS]&=~MF_SOLID;
 	}else if action=A_PAIN{
 		pl=heardFrom(pl,assetTypePainSound[kind],th,slot);
 	}else if action=A_XSCREAM{

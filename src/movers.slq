@@ -42,7 +42,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 		// Bodies are crushed to a pool of blood.
 		th[t+MO_STATE]=S_GIBS;
 		th[t+MO_TICS]=assetStateTics[S_GIBS];
-		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SOLID);
+		th[t+MO_FLAGS]&=~MF_SOLID;
 		th[t+MO_HEIGHT]=0:int[32];
 		th[t+MO_RADIUS]=0:int[32];
 		return ((pl,th,se,li,od,bl):World,false);

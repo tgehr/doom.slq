@@ -163,7 +163,7 @@ def keyChanged(
 	p:=dup(pl);
 	n:=dup(g);
 	used:=false:𝔹;
-	n[GA_KEYS]=without(n[GA_KEYS],bits);
+	n[GA_KEYS]&=~bits;
 	if down{
 		(p,n,used)=menuPressed(p,n,key);
 		if used{ return (p,n); }

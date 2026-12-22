@@ -169,7 +169,7 @@ BU_LINE:=0;
 BU_PART:=1;        // 1, 2 or 4, as in LI_SWITCHED
 BU_SAVED:=2;       // the bit as it was
 BU_TIMER:=3;       // tics that are left; 0: not in use
-def buttonStart():!ℕ ⇒ LINE*assetLineLimit()+32;
+def buttonStart():!ℕ ⇒ LINE*assetLineLimit();
 
 // --- Order: the slots of the things in the order in which they run (the
 // original's thinker list), then a queue of the slots that are not in use.
@@ -181,10 +181,9 @@ def queueStart():!ℕ ⇒ OD_LIST+2*assetThingLimit();
 
 // --- Blocks: the first thing of the chain in each block, as slot+1, or 0.
 
-// Table sizes.  The 32 spare entries are for tiny maps: slq2d keeps a vector of
-// up to 16 entries in a form that cannot be written at a computed index.
+// Table sizes.
 def thingEntries():!ℕ ⇒ THING*(assetThingLimit()+1);
-def sectorEntries():!ℕ ⇒ SECTOR*assetSectorLimit()+32;
+def sectorEntries():!ℕ ⇒ SECTOR*assetSectorLimit();
 def lineEntries():!ℕ ⇒ buttonStart()+BUTTON*BUTTONS;
 def orderEntries():!ℕ ⇒ OD_LIST+3*assetThingLimit();
 def blockEntries():!ℕ ⇒ assetBlockStride();
@@ -286,8 +285,6 @@ def slotOf(const things:int[32][],const reference:int[32])lifted:int[32]{
 	return slot;
 }
 
-// The flags without one of them.
-def without(const flags:int[32],const flag:int[32])lifted:int[32]{ return flags&(-1-flag); }
 
 // S_StopSound: the sound that something makes ends; 0 stands for whatever comes
 // from nowhere.  Everything else about sounds is in src/sounds.slq.

@@ -56,7 +56,7 @@ def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World
 def recover(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
-	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SKULLFLY);
+	th[t+MO_FLAGS]&=~MF_SKULLFLY;
 	th[t+MO_MOMX]=0:int[32];
 	th[t+MO_MOMY]=0:int[32];
 	th[t+MO_MOMZ]=0:int[32];
