@@ -8,6 +8,8 @@ RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20
 SIZE ?= 320x200
+# Options for the program that `make play` starts; ARGS=--help lists them.
+ARGS ?=
 # What type-checks and runs the Silq code: the slq2d submodule. It pins the
 # Silq frontend it is built with (slq2d/silq) and uses that checkout's D
 # compiler, also for the code it emits; SILQ_SRC names another Silq source
@@ -15,7 +17,7 @@ SIZE ?= 320x200
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real clean slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play clean slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -66,6 +68,12 @@ verify-real: test check smoke
 preview-real: require-slq2d generate
 	$(PYTHON) tools/preview.py --slq2d "$(SLQ2D)" --keys "$(KEYS)" --size "$(SIZE)" --every 38 --output test-output/$(or $(EPISODE:%=E%),$(MAP)).png
 
+# Build the game as a program with a window (play/), as far as that has not been
+# done, and start it.  It has episode 1, unless EPISODE or MAP is given.
+play: require-slq2d
+	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
+	$(PYTHON) tools/play.py "$(WAD)" $(if $(EPISODE),--episode $(EPISODE),$(if $(filter file,$(origin MAP)),,--map $(MAP))) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
+
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq
-	rm -rf tests/__pycache__ tools/__pycache__ test-output
+	rm -rf tests/__pycache__ tools/__pycache__ test-output build/play

@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_keys(text: str) -> list[int]:
-    """``1*35,17*10,0``: input words, each optionally repeated."""
+    """``1*35,17*10,0``: input words, each optionally repeated; ``@FILE`` has them from a file."""
+    if text.startswith("@"):
+        text = Path(text[1:]).read_text()
     keys = []
     for part in filter(None, text.split(",")):
         match = re.fullmatch(r"(\d+)(?:\*(\d+))?", part.strip())
@@ -94,7 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, default=ROOT / "test-output" / "preview.png")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--scale", type=int, default=2, help="enlarge each pixel this many times")
-    parser.add_argument("--keys", type=parse_keys, default=[0], help="input words, such as 1*35,17*10")
+    parser.add_argument("--keys", type=parse_keys, default=[0], help="input words, such as 1*35,17*10, or @FILE")
     parser.add_argument("--every", type=int, default=0, help="keep the frame after every so many steps (default: the last)")
     parser.add_argument("--title", action="store_true", help="start with the title instead of the first level")
     parser.add_argument("--sound", type=Path, help="write what is heard to this WAV file instead of the frames")

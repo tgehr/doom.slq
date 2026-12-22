@@ -4,4 +4,5 @@ doom1.wad
 __pycache__/
 *.py[cod]
 test-output/
+/saves/
 /build/

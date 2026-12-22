@@ -37,6 +37,23 @@ def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:D
 	return (w,g);
 }
 
+// What keys are for in a state.  A keyboard has more of them than an input word has
+// bits, so a caller can have some that mean something only here or there.
+KEYS_PLAYER:=0:!uint[8];
+KEYS_MAP:=1:!uint[8];      // for the player, and the automap in front of the view
+KEYS_MENU:=2:!uint[8];
+KEYS_QUESTION:=3:!uint[8]; // yes (fire) or no (use)
+KEYS_ANY:=4:!uint[8];      // any key brings up the menu, or takes a notice away
+KEYS_NONE:=5:!uint[8];     // none counts, since the screen melts
+def keysFor(const state:DoomState)lifted:uint[8]{
+	g:=state[1];
+	if g[GA_MELT]≠0{ return KEYS_NONE; }
+	if g[GA_QUESTION]≠0{ return if g[GA_ANSWER]≠0 then KEYS_QUESTION else KEYS_ANY; }
+	if g[GA_MENU]≠0{ return KEYS_MENU; }
+	if g[GA_DEMO]≠0||g[GA_STATE]=ON_PAGE{ return KEYS_ANY; }
+	return if g[GA_STATE]=ON_LEVEL&&g[AM_ON]≠0 then KEYS_MAP else KEYS_PLAYER;
+}
+
 // The numbers (SFX_) of the sounds that a tic starts, then zeros.
 SOUNDSLOTS:=16;
 def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8]^SOUNDSLOTS{

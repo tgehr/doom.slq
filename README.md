@@ -6,6 +6,8 @@ It plays a whole episode of Doom, from the title and its demos through the menus
 
 No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
+To play it in a window, see [Playing](#playing).
+
 ## Layout
 
 - `src/doom.slq` — `gameStep`, `soundStep` and `musicStep`, the pure transition: one tic and one frame, and what is heard.
@@ -39,10 +41,12 @@ No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enou
 - `src/pictures.slq` — painting pictures and texts over a frame of any size.
 - `src/images.slq` — texels of textures, flats, sprites and pictures; animated pictures; palettes.
 - `src/fixed.slq` — integer and 16.16 fixed-point arithmetic with C's results; angles.
-- `src/replay.slq` — callers of `gameStep`: run a script of inputs and measure the results; keep saved games.
+- `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
+- `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples) and `tools/music.py` (songs and instruments). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
+- `play/` — a program in D with a window, sound and saved games around the game, and `tools/play.py`, which builds it.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
 
 ## The transition
@@ -89,7 +93,7 @@ Some choices in the menus are the caller's business; after each step `requestOf(
 - `REQUEST_SAVE+n` (16 to 21) — keep a copy of the state as saved game n. A state is a value, so nothing of what is going on gets lost, unlike in the original's files.
 - `REQUEST_LOAD+n` (32 to 37) — go on from `restored(copy,state)`, which is the saved game with the options of now.
 
-`offering(state,copy,n)` is a state whose menus know of a copy from an earlier run. `session` in `src/replay.slq` is a caller that does all this.
+`offering(state,copy,n)` is a state whose menus know of a copy from an earlier run. `keysFor(state)` says what keys are for at the moment, such as the player, the automap, a menu or a question, for a caller with a keyboard: that has keys which mean something only then. `session` in `src/replay.slq` is a caller that keeps saved games, and `play/main.d` one that does all of this.
 
 The compile-time parameters:
 
@@ -182,21 +186,56 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, and for the music `CHOCOLATE_DOOM` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
+| `make play` | build the game as a program with a window, and start it with `ARGS` |
 | `make clean` | remove everything generated |
 
-Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
-How fast it is through slq2d, on one core of a 2.1 GHz Xeon virtual machine, with frames of 320×200 and the digests included:
+## Playing
 
-| | ms per step |
+```sh
+make play WAD=/path/to/doom1.wad
+```
+
+builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. The first build takes a minute or two, and after that only what has changed is built again; `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+
+| Key | |
 |---|---|
-| the three demos of the shareware WAD (E1M5, E1M3, E1M7), 11,000 steps | 16 to 21 |
-| the same with sounds and music, 44,100 samples a second | 19 to 26 |
-| walking around in E1M1 from the start, or looking at its automap | 10 to 14 |
-| the title | 5 to 7 |
-| the melting screen, for which two frames are drawn | 16 to 24 |
+| arrows | walk and turn; move in a menu |
+| W, S | walk |
+| A, D or comma, period | step to the side |
+| Ctrl | fire |
+| Space, E | use |
+| Shift | run |
+| 1 to 7 | weapons; places for saved games |
+| Tab | automap, and on it: F follow the player or not, G grid, M mark a place, C clear the marks, + and − (or the two keys before Backspace) closer and farther, 0 all of the level |
+| Escape | menu; there Enter chooses, Backspace goes back, and Y and N answer questions |
+| P, Pause | pause |
+| Alt+Enter | fill the screen, or go back to a window |
 
-These are averages over a run, not the slowest steps; the ranges are those of three to nine runs. A tic lasts 28.6 ms. The rules of the game take little of it: about 1.5, 1.1 and 2.1 ms per tic in the three demos. Mixing eight sounds takes 0.03 ms per tic, and the music 1.4 to 2.1 ms.
+There is no mouse, because an input word has no place for how far it has moved.
+
+Saved games are states, written to `saves/` (`--saves DIR`); another build can go on from them as long as the generated assets, `src/world.slq` and `src/state.slq` are the same.
+
+`--record FILE` writes the input words of a run, and `--replay FILE` takes them from there instead of the keyboard. Together with `--digests` it opens no window and does not wait, but prints digests of the level, the state, the frame and the samples of every step. So one can play for a while and then have another build repeat it, for example one whose code has gone through another compiler, and compare:
+
+```sh
+build/play/doom --record keys.txt
+build/play/doom --replay keys.txt --digests > here.txt
+python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
+```
+
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On one core of a 2.1 GHz Xeon virtual machine, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in two or three runs each:
+
+| recording | average | 99 of 100 below | slowest |
+|---|---|---|---|
+| the title sequence with its three demos, 11,700 steps | 18 ms | 29 to 30 ms | 42 to 44 ms |
+| the automap of E1M1 for 400 steps, and the way there | 6 to 7 ms | 20 to 23 ms | 23 to 26 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 12 to 14 ms | 32 ms | 33 to 35 ms |
+
+Of this, the rules of the game take 1 to 2 ms, and the music as much. Frames of 640×400 take about three times as long.
+
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it, and `tools/play.py` takes out the main function that slq2d adds. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
 ## Tests
 
@@ -209,6 +248,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, and saving, loading and quitting.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
+- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, and opens its window on SDL's dummy drivers if there is SDL 2.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original

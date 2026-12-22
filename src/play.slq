@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What a program around the game calls (play/): the functions of src/doom.slq with
+// their compile-time parameters given, so that each can be compiled on its own.
+
+import src.world;
+import src.state;
+import src.music;
+import src.game;
+import src.doom;
+
+// tools/play.py puts other sizes here if they are asked for.
+WIDTH:=320;
+HEIGHT:=200;
+SAMPLES:=1260; // for each side and tic: 44,100 a second
+
+def playSize()lifted:int[32]^3{ return (WIDTH as int[32],HEIGHT as int[32],SAMPLES as int[32]); }
+def playStart()lifted:DoomState{ return titleDoomState(); }
+def playMusic()lifted:Music{ return newMusic(); }
+def playStep(const state:DoomState,const music:Music,const input:uint[16])lifted:DoomState×Music×uint[8][]×int[16][]{
+	return musicStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,input);
+}
+def playRequest(const state:DoomState)lifted:uint[8]{ return requestOf(state); }
+def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
+def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
+def playKeysFor(const state:DoomState)lifted:uint[8]{ return keysFor(state); }
