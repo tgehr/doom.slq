@@ -13,8 +13,9 @@ import tempfile
 import unittest
 
 from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, episode_wad, gallery, moving_pictures
+from tests.screen_fixtures import screen_art
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
-from tools import doom_info
+from tools import doom_info, doom_screens
 from tools.embed_wad import (
     Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
     pack_flat, pack_texture_opacity, resolve_sprite_frame, tangent_angle_table,
@@ -48,7 +49,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 11)
+        self.assertEqual(metadata["format"], 12)
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -326,10 +327,40 @@ class ImageTests(unittest.TestCase):
         with self.assertRaisesRegex(WadError, "flat FLOOR.*expected 4096"):
             compile_flats(wad, {"FLOOR"})
 
+    def test_pictures_and_texts(self):
+        art = screen_art()
+        there = {lump: each for lump, each in art.items() if lump != "STKEYS4"}
+        source, metadata = emit_assets(Wad(episode_wad([gallery()], pictures=there), "pictures.wad"), "E1M1")
+        tables = read_tables(source)
+        self.assertEqual(metadata["missing_pictures"], ["STKEYS4"])
+        for number, lump in enumerate(doom_screens.PICTURES):
+            self.assertIn(f"PIC_{lump}:={number}:!int[32];", source)
+            size = [tables[f"assetPicture{part}"][number] for part in ("Width", "Height", "LeftOffset", "TopOffset")]
+            if lump == "STKEYS4":
+                self.assertEqual(size, [0, 0, 0, 0])
+                continue
+            pattern = art[lump].pattern
+            self.assertEqual(size, [pattern.width, pattern.height, art[lump].left, art[lump].top])
+            words = tables["assetPicturePacked"][tables["assetPicturePackedOffset"][number]:][:(pattern.width * pattern.height + 7) // 8]
+            pixels = b"".join(word.to_bytes(8, "little") for word in words)
+            opacity = tables["assetPictureOpaquePacked"][tables["assetPictureOpaqueOffset"][number]:]
+            for place in range(pattern.width * pattern.height):
+                v, u = divmod(place, pattern.width)
+                self.assertEqual(opacity[place // 64] >> place % 64 & 1, pattern.opaque(u, v))
+                if pattern.opaque(u, v):
+                    self.assertEqual(pixels[place], pattern.at(u, v))
+        for number, (_, text) in enumerate(doom_info.MESSAGES):
+            codes = tables["assetText"][tables["assetTextFirst"][number]:][:tables["assetTextLength"][number]]
+            self.assertEqual("".join(" " if code == 255 else chr(code + 33) for code in codes), text.upper())
+
     def test_grayscale_palette(self):
         tables = read_tables(emit_assets(Wad(gallery().wad(), "gallery.wad"), "E1M1")[0])
-        self.assertEqual(bytes(tables["assetPalette0"]), make_palette())
-        self.assertEqual(bytes(tables["assetGrayscale0"]), grayscale_palette(make_palette()))
+        palettes = [make_palette(number) for number in range(14)]
+        self.assertEqual(bytes(tables["assetPalettes"]), b"".join(palettes))
+        self.assertEqual(bytes(tables["assetGrayscales"]), b"".join(map(grayscale_palette, palettes)))
+        # Without the others, the first palette has to do for everything.
+        single = replaced(Wad(gallery().wad(), "gallery.wad"), PLAYPAL=palettes[0])
+        self.assertEqual(bytes(read_tables(emit_assets(single, "E1M1")[0])["assetPalettes"]), palettes[0] * 14)
         self.assertEqual(grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))), bytes((76, 150, 29)))
         with self.assertRaises(WadError):
             grayscale_palette(b"\x00\x00")

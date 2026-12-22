@@ -673,7 +673,7 @@ def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
 							if from>=height{ from=(height-1) as int[64]; }
 							pixels[row]=colormapped(pixels[from],6:int[64]);
 						}else if list[s+VI_LIGHT]<0&&fixedMap=0{
-							pixels[row]=color;
+							pixels[row]=colormapped(color,0:int[64]);
 						}else{
 							pixels[row]=shadeScaled[width,shading](color,list[s+VI_LIGHT]+extraLight*16,0:int[64],scale,fixedMap);
 						}
@@ -699,18 +699,56 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](const w:World,const eye:Eye
 	return frame;
 }
 
-// Palette indices to display bytes: RGB triples, or one luminance byte each.
-def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][])lifted:uint[8][]{
-	pixels:=indexed.length;
-	frame:=array(pixels*(if colorEnabled then 3 else 1),0:uint[8]);
-	for i in 0..pixels{
-		if colorEnabled{
-			for channel in 0..3{ frame[3*i+channel]=assetPalette0[3*wide8(indexed[i])+channel]; }
-		}else{
-			frame[i]=assetGrayscale0[indexed[i]];
+// R_DrawPlayerSprites: the weapon in the player's hands and its flash, in front
+// of a view.
+def withWeapon[width:!ℕ,height:!ℕ,shading:!𝔹](const view:uint[8][],const w:World,const eye:Eye)lifted:uint[8][]{
+	pixels:=dup(view);
+	(pl,th,se):=(w[0],w[1],w[2]);
+	scale:=((65536*width) div 320) as int[32];
+	step:=((65536*320) div width) as int[64];
+	hidden:=pl[PL_POWERS+2]>128||(pl[PL_POWERS+2]&8)≠0;
+	light:=wide(se[sectorRecord(th[THING*pl[PL_THING]+MO_SECTOR])+SE_LIGHT])+16*wide(eye[5]);
+	fixedMap:=wide(eye[6]);
+	for part in 0..2{
+		state:=pl[(if part=0 then PL_GUN else PL_FLASH)];
+		if state≠0&&int16(assetStateFrame[state])≠NONE{
+			frame:=int16(assetStateFrame[state]);
+			sprite:=assetFrameSprite[8*frame];
+			size:=assetSpriteWidth[sprite];
+			x:=pl[(if part=0 then PL_GUN else PL_FLASH)+2]-(160+assetSpriteLeftOffset[sprite])*65536;
+			y:=pl[(if part=0 then PL_GUN else PL_FLASH)+3]-assetSpriteTopOffset[sprite]*65536;
+			left:=(width div 2+fixedMul(x,scale) div 65536) as int[32];
+			right:=(width div 2+fixedMul(x+size*65536,scale) div 65536) as int[32];
+			// Row 100 of the original's screen, as far as weapons are concerned, is
+			// in the middle of the view.
+			middle:=wide(100*65536+32768-y);
+			for column in 0..width{
+				if left<=column&&column<right{
+					u:=wide(column-left)*step div 65536;
+					if assetFrameFlip[8*frame]≠0{ u=wide(size)-1-u; }
+					for row in 0..height{
+						v:=(middle+(((row:!ℤ)-height div 2) as int[64])*step) div 65536;
+						(color,opaque):=if u>=0&&u<wide(size) then sampleSprite(sprite,u,v) else (0:uint[8],false:𝔹);
+						if opaque{
+							place:=row*width+column;
+							if hidden{
+								from:=row as int[64];
+								if fuzzBelow(row+7*column+wide(eye[4])){ from+=1; }else{ from-=1; }
+								if from<0{ from=0:int[64]; }
+								if from>=height{ from=(height-1) as int[64]; }
+								pixels[place]=colormapped(pixels[from*width+column],6:int[64]);
+							}else if assetStateBright[state]≠0&&fixedMap=0{
+								pixels[place]=colormapped(color,0:int[64]);
+							}else{
+								pixels[place]=shadeScaled[width,shading](color,light,0:int[64],192512:int[64],fixedMap);
+							}
+						}
+					}
+				}
+			}
 		}
 	}
-	return frame;
+	return pixels;
 }
 
 // The first embedded map as it starts, seen from anywhere.

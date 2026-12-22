@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The status bar, the messages, and the tints of the screen.
+//
+// These follow st_stuff.c, st_lib.c and hu_stuff.c of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.state;
+import src.pictures;
+
+// M_Random: random numbers for what the game does not depend on.
+def drawnRandom(const g:Game)lifted:Game×int[32]{
+	n:=dup(g);
+	(position,value):=random(n[GA_RANDOM]);
+	n[GA_RANDOM]=position;
+	return (n,value);
+}
+
+// --- The player's face.  There are eight for each of five degrees of health:
+// three that look around, then these, and two more after all of them.
+FACE_TURN:=3:!int[32];      // to the right, then to the left
+FACE_OUCH:=5:!int[32];
+FACE_GRIN:=6:!int[32];
+FACE_RAMPAGE:=7:!int[32];
+FACE_GOD:=40:!int[32];
+FACE_DEAD:=41:!int[32];
+
+def ownedBits(const pl:int[32]^PL_SIZE)lifted:int[32]{
+	bits:=0:int[32];
+	for k in 0..9{ if pl[PL_OWNED+k]≠0{ bits+=2^k; } }
+	return bits;
+}
+
+// ST_calcPainOffset.
+def painOffset(const health:int[32])lifted:int[32]{
+	return 8*(((100-smaller(health,100:int[32]))*5) div 101);
+}
+
+// Which way the face turns if someone at the given angle hurts the player: the
+// comparisons of ST_updateFaceWidget.
+def turnedFace(const from:int[32],const own:int[32])lifted:int[32]{
+	left:=unsigned(from)>unsigned(own);
+	between:=unsigned(if left then from-own else own-from);
+	if between<unsigned(ANG45){ return FACE_RAMPAGE; }
+	right:=if left then between>2147483648 else between<=2147483648;
+	return if right then FACE_TURN else FACE_TURN+1;
+}
+
+// ST_updateFaceWidget: reasons of higher rank keep the face from changing.
+def faceTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries(),const chance:int[32])lifted:Game{
+	n:=dup(g);
+	pain:=painOffset(pl[PL_HEALTH]);
+	hurtMuch:=pl[PL_HEALTH]-n[GA_OLDHEALTH]>20; // the wrong way round in the original, too
+	if n[GA_FACERANK]<10&&pl[PL_HEALTH]=0{
+		n[GA_FACERANK]=9:int[32];
+		n[GA_FACE]=FACE_DEAD:int[32];
+		n[GA_FACETICS]=1:int[32];
+	}
+	if n[GA_FACERANK]<9&&pl[PL_BONUS]≠0{
+		owned:=ownedBits(pl);
+		if owned≠n[GA_OLDOWNED]{
+			n[GA_OLDOWNED]=owned;
+			n[GA_FACERANK]=8:int[32];
+			n[GA_FACETICS]=70:int[32];
+			n[GA_FACE]=pain+FACE_GRIN;
+		}
+	}
+	attacker:=slotOf(th,pl[PL_ATTACKER]);
+	if n[GA_FACERANK]<8&&pl[PL_DAMAGE]≠0&&attacker>=0&&attacker≠pl[PL_THING]{
+		n[GA_FACERANK]=7:int[32];
+		n[GA_FACETICS]=35:int[32];
+		a:=THING*attacker;
+		t:=THING*pl[PL_THING];
+		look:=if hurtMuch then FACE_OUCH
+			else turnedFace(angleOf(th[a+MO_X]-th[t+MO_X],th[a+MO_Y]-th[t+MO_Y]),th[t+MO_ANGLE]);
+		n[GA_FACE]=pain+look;
+	}
+	if n[GA_FACERANK]<7&&pl[PL_DAMAGE]≠0{
+		n[GA_FACERANK]=if hurtMuch then 7:int[32] else 6:int[32];
+		n[GA_FACETICS]=35:int[32];
+		n[GA_FACE]=pain+(if hurtMuch then FACE_OUCH else FACE_RAMPAGE);
+	}
+	if n[GA_FACERANK]<6{
+		if pl[PL_ATTACKDOWN]=0{
+			n[GA_RAMPAGE]=-(1:int[32]);
+		}else if n[GA_RAMPAGE]<0{
+			n[GA_RAMPAGE]=70:int[32];
+		}else{
+			n[GA_RAMPAGE]-=1;
+			if n[GA_RAMPAGE]=0{
+				n[GA_FACERANK]=5:int[32];
+				n[GA_FACE]=pain+FACE_RAMPAGE;
+				n[GA_FACETICS]=1:int[32];
+				n[GA_RAMPAGE]=1:int[32];
+			}
+		}
+	}
+	if n[GA_FACERANK]<5&&pl[PL_POWERS]≠0{
+		n[GA_FACERANK]=4:int[32];
+		n[GA_FACE]=FACE_GOD:int[32];
+		n[GA_FACETICS]=1:int[32];
+	}
+	if n[GA_FACETICS]=0{
+		n[GA_FACE]=pain+chance%3;
+		n[GA_FACETICS]=17:int[32];
+		n[GA_FACERANK]=0:int[32];
+	}
+	n[GA_FACETICS]-=1;
+	return n;
+}
+
+// ST_Start and HU_Start: what a level starts with.
+def barStarted(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
+	n:=dup(g);
+	n[GA_FACE]=0:int[32];
+	n[GA_OLDHEALTH]=-(1:int[32]);
+	n[GA_OLDOWNED]=ownedBits(pl);
+	n[GA_MESSAGEON]=0:int[32];
+	n[GA_MESSAGEFORCED]=0:int[32];
+	n[GA_MESSAGEKEPT]=0:int[32];
+	n[GA_BARFRESH]=1:int[32];
+	return n;
+}
+
+// ST_Ticker, then HU_Ticker: what the bar and the messages do after a tic.
+def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries())lifted:Game{
+	(n,chance):=drawnRandom(g);
+	n=faceTicked(n,pl,th,chance);
+	n[GA_OLDHEALTH]=pl[PL_HEALTH];
+	if n[GA_MESSAGETICS]>0{
+		n[GA_MESSAGETICS]-=1;
+		if n[GA_MESSAGETICS]=0{
+			n[GA_MESSAGEON]=0:int[32];
+			n[GA_MESSAGEKEPT]=0:int[32];
+		}
+	}
+	if pl[PL_MESSAGE]≠0&&(n[GA_MESSAGEFORCED]≠0||(n[GA_SHOWMESSAGES]≠0&&n[GA_MESSAGEKEPT]=0)){
+		n[GA_MESSAGE]=pl[PL_MESSAGE];
+		n[GA_MESSAGEON]=1:int[32];
+		n[GA_MESSAGETICS]=140:int[32];
+		n[GA_MESSAGEKEPT]=n[GA_MESSAGEFORCED];
+		n[GA_MESSAGEFORCED]=0:int[32];
+	}
+	return n;
+}
+
+// The original draws only what changes.  Where a weapon's number changes, it
+// first restores the bare bar, without the panel that the numbers are on, and
+// that shows until the next time that it draws everything.
+def barDrawn(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
+	n:=dup(g);
+	owned:=ownedBits(pl);
+	n[GA_BARPATCHED]=if n[GA_BARFRESH]≠0 then 0:int[32] else n[GA_BARPATCHED]|(owned&(-1-n[GA_BAROWNED]));
+	n[GA_BAROWNED]=owned;
+	n[GA_BARFRESH]=0:int[32];
+	return n;
+}
+
+// ST_drawWidgets with the background: everything in the status bar.
+def withBar(const list:Pictures,const g:Game,const pl:int[32]^PL_SIZE)lifted:Pictures{
+	l:=placed(list,PIC_STBAR,0:int[32],168:int[32]);
+	kind:=assetWeaponAmmo[pl[PL_READY]];
+	if kind<4{ l=numbered(l,PIC_STTNUM0,44:int[32],171:int[32],pl[PL_AMMO+kind],3:int[32]); }
+	for k in 0..4{
+		y:=if k=0 then 173:int[32] else if k=1 then 179:int[32] else if k=2 then 191:int[32] else 185:int[32];
+		l=numbered(l,PIC_STYSNUM0,288:int[32],y,pl[PL_AMMO+k],3:int[32]);
+		l=numbered(l,PIC_STYSNUM0,314:int[32],y,pl[PL_MAXAMMO+k],3:int[32]);
+	}
+	l=placed(l,PIC_STTPRCNT,90:int[32],171:int[32]);
+	l=numbered(l,PIC_STTNUM0,90:int[32],171:int[32],pl[PL_HEALTH],3:int[32]);
+	l=placed(l,PIC_STTPRCNT,221:int[32],171:int[32]);
+	l=numbered(l,PIC_STTNUM0,221:int[32],171:int[32],pl[PL_ARMOR],3:int[32]);
+	l=placed(l,PIC_STARMS,104:int[32],168:int[32]);
+	for k in 0..6{
+		// Weapons 2 to 7: grey, or yellow if the player has them.
+		x:=(111+k%3*12) as int[32];
+		y:=(172+k div 3*10) as int[32];
+		grey:=PIC_STGNUM2+k;
+		if (g[GA_BARPATCHED]&(2^(k+1)))≠0{
+			l=partPlaced(l,PIC_STBAR,0:int[32],168:int[32],x-assetPictureLeftOffset[grey],y-assetPictureTopOffset[grey]-168,
+				assetPictureWidth[grey],assetPictureHeight[grey]);
+		}
+		l=placed(l,if pl[PL_OWNED+k+1]≠0 then PIC_STYSNUM2+k else grey,x,y);
+	}
+	l=placed(l,PIC_STFST00+g[GA_FACE],143:int[32],168:int[32]);
+	for k in 0..3{
+		// A skull key hides the card of its colour.
+		if pl[PL_CARDS+k+3]≠0{
+			l=placed(l,PIC_STKEYS0+k+3,239:int[32],(171+10*k) as int[32]);
+		}else if pl[PL_CARDS+k]≠0{
+			l=placed(l,PIC_STKEYS0+k,239:int[32],(171+10*k) as int[32]);
+		}
+	}
+	return l;
+}
+
+// HU_Drawer without the automap's part.
+def withMessage(const list:Pictures,const g:Game)lifted:Pictures{
+	if g[GA_MESSAGEON]=0{ return list; }
+	return written(list,g[GA_MESSAGE],0:int[32],0:int[32]);
+}
+
+// ST_doPaletteStuff: the palette for the screen, red from pain or rage, golden
+// from items, green in a radiation suit.
+def paletteOf(const pl:int[32]^PL_SIZE)lifted:int[32]{
+	red:=pl[PL_DAMAGE];
+	if pl[PL_POWERS+1]≠0{ red=larger(red,12-pl[PL_POWERS+1] div 64); }
+	if red≠0{ return 1+smaller((red+7) div 8,7:int[32]); }
+	if pl[PL_BONUS]≠0{ return 9+smaller((pl[PL_BONUS]+7) div 8,3:int[32]); }
+	if pl[PL_POWERS+3]>128||(pl[PL_POWERS+3]&8)≠0{ return 13:int[32]; }
+	return 0:int[32];
+}

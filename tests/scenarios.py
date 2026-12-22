@@ -15,10 +15,12 @@ import random
 
 from tests import reference
 from tests.map_fixtures import arena, courtyard, episode_wad, obstacle_course, switchboard
+from tests.screen_fixtures import screen_art, weapon_art
 from tools import doom_info
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 SAMPLE = 25  # tics between two recorded digests
+SCREEN = 5  # tics between two screens that are looked at (traceLevel in src/trace.slq)
 Commands = list[tuple[int, int, int, int]]  # forward, side, turn, buttons
 ATTACK, USE, CHANGE = 1, 2, 4
 
@@ -145,7 +147,7 @@ SCENARIOS = scenarios()
 
 def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     """One of the WADs, and the markers of its maps in the order of SCENES."""
-    wad = episode_wad(list(SCENES[name].values()), name == "registered", NUMBERS[name])
+    wad = episode_wad(list(SCENES[name].values()), name == "registered", NUMBERS[name], screen_art(), weapon_art())
     return wad, [f"E1M{number}" for number in NUMBERS[name]]
 
 
@@ -153,11 +155,13 @@ def map_of(scenario: Scenario) -> int:
     return list(SCENES[scenario.wad]).index(scenario.scene)
 
 
-def sampled(digests: list[int]) -> list[int]:
-    """Of the digests of all states, digests of everything up to every so many tics and to the end."""
+def sampled(digests: list[int], screens: list[int]) -> list[int]:
+    """Of the digests of all states and screens, digests of everything up to every so many tics and to the end."""
     found, total = [], 0
-    for tic, digest in enumerate(digests):
+    for tic, (digest, screen) in enumerate(zip(digests, screens, strict=True)):
         total = (total * 16777619 + digest + 1) % (1 << 32)
+        if tic and tic % SCREEN == 0:
+            total = (total * 16777619 + screen + 1) % (1 << 32)
         if tic % SAMPLE == 0 or tic == len(digests) - 1:
             found.append(total)
     return found
@@ -177,12 +181,12 @@ def read_golden() -> dict[str, tuple[int, list[int]]]:
     return found
 
 
-def write_golden(file: str, entries: dict[str, list[int]]) -> None:
-    """Record the digests of all states of some scenarios."""
+def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
+    """Record the digests of all states and screens of some scenarios."""
     GOLDEN.mkdir(exist_ok=True)
     (GOLDEN / f"{file}.txt").write_text("".join(
-        " ".join([name, str(len(digests)), *(f"{value:08x}" for value in sampled(digests))]) + "\n"
-        for name, digests in entries.items()
+        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens))]) + "\n"
+        for name, trace in entries.items()
     ))
 
 

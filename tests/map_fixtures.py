@@ -303,8 +303,13 @@ class Scene:
         return episode_wad([self])
 
 
-def episode_wad(scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None) -> bytes:
+def episode_wad(
+    scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None,
+    pictures: dict[str, SpriteArt] | None = None, weapons: dict[str, SpriteArt] | None = None,
+) -> bytes:
     """The scenes as E1M1, E1M2 and so on, or the given maps, with the artwork of all of them.
+
+    ``pictures`` and ``weapons`` are what is drawn in front of the view.
 
     Where scenes give one name to different patterns the first one counts, but
     the sizes have to agree, since the game can depend on them.
@@ -345,13 +350,15 @@ def episode_wad(scenes: list[Scene], registered: bool = False, numbers: list[int
         (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
         for flat, pattern in sorted(flats.items())
     ]
-    lumps += [("F_END", b""), ("S_START", b"")]
+    sprites.update(weapons or {})
+    lumps += [("F_END", b""), *((lump, _patch(art.pattern, art.left, art.top)) for lump, art in (pictures or {}).items())]
+    lumps.append(("S_START", b""))
     lumps += [(lump, _patch(art.pattern, art.left, art.top)) for lump, art in sorted(sprites.items())]
     lumps += [
         ("S_END", b""),
         ("PNAMES", struct.pack("<i", len(texture_names)) + b"".join(name(f"P{i}") for i in range(len(texture_names)))),
         ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
-        ("PLAYPAL", make_palette()),
+        ("PLAYPAL", b"".join(make_palette(number) for number in range(14))),
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
     ]
     return build_wad(lumps)

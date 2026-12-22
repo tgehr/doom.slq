@@ -62,3 +62,24 @@ def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8
 	tx:=x&63;
 	return packedByte(assetFlatPacked[wide16(flat)*512+(y&63)*8+tx div 8],tx&7);
 }
+
+// Pictures in front of the view; (x, y) has to lie inside.
+def samplePicture(const picture:int[32],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
+	texel:=y*wide(assetPictureWidth[picture])+x;
+	opaque:=assetPictureOpaquePacked[wide(assetPictureOpaqueOffset[picture])+texel div 64];
+	return (packedByte(assetPicturePacked[wide(assetPicturePackedOffset[picture])+texel div 8],texel&7),opaque[texel&63]);
+}
+
+// Palette indices to display bytes: RGB triples, or one luminance byte each.
+def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][],const palette:int[32])lifted:uint[8][]{
+	pixels:=indexed.length;
+	frame:=array(pixels*(if colorEnabled then 3 else 1),0:uint[8]);
+	for i in 0..pixels{
+		if colorEnabled{
+			for channel in 0..3{ frame[3*i+channel]=assetPalettes[768*palette+3*int8(indexed[i])+channel]; }
+		}else{
+			frame[i]=assetGrayscales[256*palette+int8(indexed[i])];
+		}
+	}
+	return frame;
+}

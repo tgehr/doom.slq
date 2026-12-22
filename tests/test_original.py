@@ -75,29 +75,40 @@ class OriginalTests(unittest.TestCase):
             results = project.evaluate(
                 [trace_call(scenarios.map_of(each), each) for each in chosen.values()], "src/trace.slq", timeout=900
             )
-            for (name, scenario), (digests, _) in zip(chosen.items(), results):
+            for (name, scenario), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
-                    self.compare(name, digests, project, scenario, wad, metadata)
+                    self.compare(name, digests, screens, project, scenario, wad, metadata)
         finally:
             project.close()
 
-    def compare(self, name, digests, project, scenario, wad, metadata) -> None:
+    def compare(self, name, digests, screens, project, scenario, wad, metadata) -> None:
         count, wanted = self.golden[name]
         there = None
         if self.program is not None:
-            there = scenarios.original(self.program, scenario, wad, metadata).digests
-            self.assertEqual((len(there), scenarios.sampled(there)), (count, wanted), f"{name}: the recorded digests are out of date")
-        got = scenarios.sampled(digests[:count])
+            there = scenarios.original(self.program, scenario, wad, metadata)
+            self.assertEqual(
+                (len(there.digests), scenarios.sampled(there.digests, there.screens)), (count, wanted),
+                f"{name}: the recorded digests are out of date",
+            )
+        got = scenarios.sampled(digests[:count], screens[:count])
         if got == wanted:
             return
         if there is None:
             place = next((place for place, (a, b) in enumerate(zip(wanted, got)) if a != b), len(got))
             self.fail(f"{name}: a difference in the {scenarios.SAMPLE} tics up to {place * scenarios.SAMPLE}; "
                       "set DOOMGENERIC to a checkout of doomgeneric to see what it is")
-        bad = next(tic for tic, (a, b) in enumerate(zip(there, digests)) if a != b)
-        here = project.evaluate([trace_call(scenarios.map_of(scenario), scenario, bad, bad)], "src/trace.slq")[0][1][0]
-        state = scenarios.original(self.program, scenario, wad, metadata, bad, bad).states[bad]
-        self.fail(f"{name}: first difference after tic {bad}\n" + "\n".join(reference.differences(state, here)[:40]))
+        bad = next(
+            tic for tic in range(count)
+            if there.digests[tic] != digests[tic] or tic % scenarios.SCREEN == 0 and tic and there.screens[tic] != screens[tic]
+        )
+        _, _, lists, pictures = project.evaluate(
+            [trace_call(scenarios.map_of(scenario), scenario, bad, bad)], "src/trace.slq"
+        )[0]
+        original = scenarios.original(self.program, scenario, wad, metadata, bad, bad)
+        found = reference.differences(original.states[bad], lists[0])[:40]
+        if bad and not found:
+            found = reference.picture_differences(original.pictures[bad], bytes(pictures[0]))
+        self.fail(f"{name}: first difference after tic {bad}\n" + "\n".join(found))
 
     def test_demos_of_the_real_wad(self):
         path = os.environ.get("DOOM1_WAD")
@@ -112,12 +123,12 @@ class OriginalTests(unittest.TestCase):
                 skill, commands = read_demo(wad, name)
                 chosen[name] = place, marker, scenarios.Scenario("", "", commands, skill)
             results = project.evaluate([trace_call(place, each) for place, _, each in chosen.values()], "src/trace.slq", timeout=900)
-            for (name, (_, marker, each)), (digests, _) in zip(chosen.items(), results):
+            for (name, (_, marker, each)), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
                     if self.program is not None:
-                        there = reference.run(self.program, wad.data, metadata, marker, each.skill, each.commands).digests
-                        self.assertEqual((len(there), scenarios.sampled(there)), self.golden[name])
-                    self.assertEqual((len(digests), scenarios.sampled(digests)), self.golden[name])
+                        there = reference.run(self.program, wad.data, metadata, marker, each.skill, each.commands)
+                        self.assertEqual((len(there.digests), scenarios.sampled(there.digests, there.screens)), self.golden[name])
+                    self.assertEqual((len(digests), scenarios.sampled(digests, screens)), self.golden[name])
         finally:
             project.close()
 

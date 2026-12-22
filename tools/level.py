@@ -235,8 +235,10 @@ class Level:
         return used
 
     def weapons(self) -> set[int]:
-        """Weapons that exist in this version of the game."""
-        return {0, 1, 2, 3, 4, 7} if self.shareware else {0, 1, 2, 3, 4, 5, 6, 7}
+        """Weapons of this version of the game, and whatever else lies around in the level."""
+        weapon = doom_info.PICKUP_CLASSES.index("weapon")
+        around = {pickup.what for spawn in self.spawns for pickup in [doom_info.PICKUPS[spawn.kind]] if pickup.kind == weapon}
+        return around | ({0, 1, 2, 3, 4, 7} if self.shareware else {0, 1, 2, 3, 4, 5, 6, 7})
 
     def object_types(self) -> set[str]:
         """Every type of object that can be in this level at some time."""

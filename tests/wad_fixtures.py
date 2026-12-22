@@ -15,11 +15,11 @@ def name(value: str) -> bytes:
     return value.encode("ascii").ljust(8, b"\0")
 
 
-def make_palette() -> bytes:
-    """Saturated synthetic palette with brightness increasing by index band."""
+def make_palette(number: int = 0) -> bytes:
+    """Saturated synthetic palette with brightness increasing by index band; every number has other hues."""
     palette = bytearray()
     for index in range(256):
-        hue = (index % 32) * 8 / 256
+        hue = ((index % 32) * 8 + number * 18) / 256 % 1
         saturation = 0 if index == 0 else 0.65
         value = 0.30 + 0.65 * (index // 32) / 7
         palette.extend(round(channel * 255) for channel in colorsys.hsv_to_rgb(hue, saturation, value))

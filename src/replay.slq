@@ -4,6 +4,7 @@
 
 import src.fixed;
 import src.world;
+import src.state;
 import src.doom;
 
 // Stable digests of measured values: for comparing replays, not cryptographic,
@@ -25,14 +26,14 @@ def digestTable(start:!ℕ,const table:!int[32][]):!ℕ{
 
 // What a player would call the state, then a digest of all of it: x, y, z,
 // angle, health, tic, digest.
-def summary(const state:!World){
-	(pl,th,se,li,od,bl):=dup(state);
+def summary(const state:!DoomState){
+	((pl,th,se,li,od,bl),ga):=dup(state);
 	t:=THING*pl[PL_THING];
 	digest:=2166136261:!ℕ;
-	for table in 0..6{
+	for table in 0..7{
 		digest=digestTable(digest,if table=0 then pl:!int[32][] else if table=1 then th:!int[32][]
 			else if table=2 then se:!int[32][] else if table=3 then li:!int[32][]
-			else if table=4 then od:!int[32][] else bl:!int[32][]);
+			else if table=4 then od:!int[32][] else if table=5 then bl:!int[32][] else ga:!int[32][]);
 	}
 	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],pl[PL_HEALTH],pl[PL_TIC],digest);
 }

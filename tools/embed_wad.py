@@ -20,12 +20,14 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import doom_info, doom_screens
 from tools.level import (
     Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables,
 )
 from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
 from tools.wad import Wad, WadError, checked_slice, name_bytes
 
+PALETTES = 14
 MAP_MARKER = re.compile(r"E[0-9]M[0-9]")
 ANIMATION_SPEED = 8
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
@@ -310,24 +312,39 @@ def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
     missing = required_names - available
     if missing:
         raise WadError(f"S_START/S_END is missing: {', '.join(sorted(missing))}")
-    sprites = []
-    for name in sorted(required_names):
-        data = wad.bytes(wad.first(name))
-        width, height, left_offset, top_offset = struct.unpack("<hhhh", checked_slice(data, 0, 8, f"sprite {name} header"))
-        _, _, columns = decode_patch(data, name)
-        pixels = bytearray(width * height)
-        opaque = bytearray(width * height)
-        for x, posts in enumerate(columns):
-            for top, values in posts:
-                for row, value in enumerate(values):
-                    offset = (top + row) * width + x
-                    pixels[offset] = value
-                    opaque[offset] = 1
-        sprites.append(Sprite(
-            name, width, height, left_offset, top_offset,
-            bytes(pixels), bytes(opaque),
-        ))
-    return sprites
+    return [compose_patch(wad, name) for name in sorted(required_names)]
+
+
+def compose_patch(wad: Wad, name: str) -> Sprite:
+    """The pixels of a single patch, and which of them it has."""
+    data = wad.bytes(wad.first(name))
+    width, height, left_offset, top_offset = struct.unpack("<hhhh", checked_slice(data, 0, 8, f"patch {name} header"))
+    _, _, columns = decode_patch(data, name)
+    pixels = bytearray(width * height)
+    opaque = bytearray(width * height)
+    for x, posts in enumerate(columns):
+        for top, values in posts:
+            for row, value in enumerate(values):
+                offset = (top + row) * width + x
+                pixels[offset] = value
+                opaque[offset] = 1
+    return Sprite(name, width, height, left_offset, top_offset, bytes(pixels), bytes(opaque))
+
+
+def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Sprite]:
+    """The artwork that is drawn in front of the view; what the WAD lacks is empty."""
+    present = {lump.name for lump in wad.lumps}
+    return [compose_patch(wad, name) if name in present else Sprite(name, 0, 0, 0, 0, b"", b"") for name in names]
+
+
+def text_tables(texts: Sequence[str]) -> list[tuple[str, str, list[int]]]:
+    """Texts one after the other, in places of the font."""
+    encoded = [doom_screens.encoded(text) for text in texts]
+    return [
+        ("assetText", "uint[8]", [code for each in encoded for code in each]),
+        ("assetTextFirst", "int[32]", [sum(map(len, encoded[:number])) for number in range(len(encoded))]),
+        ("assetTextLength", "int[32]", [len(each) for each in encoded]),
+    ]
 
 
 def read_flat_order(wad: Wad) -> list[str]:
@@ -490,7 +507,7 @@ def frame_tables(
 
 
 def packed_images(kind: str, images: Sequence[Texture | Sprite]) -> tuple[list[tuple[str, str, list[int]]], dict]:
-    """Pixel and opacity tables of textures or sprites, one after the other."""
+    """Pixel and opacity tables of textures, sprites or pictures, one after the other."""
     offsets, words, opaque_offsets, opaque_words = [], [], [], []
     for image in images:
         offsets.append(len(words))
@@ -576,6 +593,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
     palette = wad.bytes(wad.first("PLAYPAL"))
     if len(palette) < 768:
         raise WadError("PLAYPAL does not contain a complete first palette")
+    # The palettes for pain, items and the radiation suit follow the first one.
+    palettes = [palette[768 * number : 768 * (number + 1)] for number in range(PALETTES)]
+    palettes = [each if len(each) == 768 else palettes[0] for each in palettes]
     colormap = wad.bytes(wad.first("COLORMAP"))
     if len(colormap) < 32 * 256 or len(colormap) % 256:
         raise WadError("COLORMAP has fewer than 32 maps or a partial one")
@@ -604,6 +624,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
     texture_images, texture_sizes = packed_images("Texture", textures)
     sprite_images, sprite_sizes = packed_images("Sprite", sprites)
+    pictures = compile_pictures(wad, doom_screens.PICTURES)
+    picture_images, picture_sizes = packed_images("Picture", pictures)
+    texts = [text for _, text in doom_info.MESSAGES]
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
@@ -631,6 +654,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         # What the original finds under texture number 0, its "no texture".
         scalar("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
+        "\n".join(f"PIC_{picture.name}:={number}:!int[32];" for number, picture in enumerate(pictures)),
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
@@ -646,6 +670,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         *sprite_images,
         ("assetSpriteLeftOffset", "int[32]", [sprite.left_offset for sprite in sprites]),
         ("assetSpriteTopOffset", "int[32]", [sprite.top_offset for sprite in sprites]),
+        *picture_images,
+        ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
+        ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
+        *text_tables(texts),
         ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_flat(flat.pixels)]),
         ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
@@ -653,8 +681,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         ("assetFlatAnimationCount", "uint[32]", flat_animation[2]),
         ("assetFlatAnimationSpeed", "uint[32]", flat_animation[3]),
         ("assetFlatAnimationFrames", "uint[16]", flat_animation[4]),
-        ("assetPalette0", "uint[8]", list(palette[:768])),
-        ("assetGrayscale0", "uint[8]", list(grayscale_palette(palette[:768]))),
+        ("assetPalettes", "uint[8]", [value for each in palettes for value in each]),
+        ("assetGrayscales", "uint[8]", [value for each in palettes for value in grayscale_palette(each)]),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetSlopeAngle", "int[32]", tangent_angle_table()),
@@ -673,7 +701,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         ]
 
     metadata = {
-        "format": 11,
+        "format": 12,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -693,6 +721,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
         **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
+        "pictures": len(pictures),
+        "missing_pictures": [picture.name for picture in pictures if not picture.width],
+        **{f"picture_{key}": value for key, value in picture_sizes.items()},
         "textures": len(textures),
         "texture_names": [texture.name for texture in textures],
         "texture_animations": animations(texture_animations),

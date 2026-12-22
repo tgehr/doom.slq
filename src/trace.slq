@@ -6,12 +6,16 @@
 // original game, so that both can be compared tic by tic.  Things are named by
 // their position in the running order, counted from 1; 0 is none, and -1
 // something that has been removed.  Classical: the state has to be measured.
+// What is on the screen can be compared, too, except for the view itself.
 
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
-import src.level;
+import src.state;
 import src.player;
+import src.render;
+import src.status;
+import src.display;
 import src.game;
 
 def TRACELIMIT():!ℕ ⇒ 128+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+4*BUTTONS+64+3*EVENTLIMIT;
@@ -86,8 +90,9 @@ def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride(); }
 def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride(); }
 
 // The whole state.  The first numbers are gamestate, gameaction, episode, map,
-// skill, leveltime and prndindex.
-def describe(const w:!World):!int[32][]{
+// skill, leveltime, prndindex and rndindex.
+def describe(const state:!DoomState):!int[32][]{
+	(w,g):=state;
 	(pl,th,se,li,od,bl):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
@@ -95,7 +100,7 @@ def describe(const w:!World):!int[32][]{
 	n:=0:!ℕ;
 	for part in 0..things+2{
 		more:=if part=0 then [
-				0:!int[32],if pl[PL_EXIT]=0 then 0:!int[32] else 6:!int[32],assetEpisode() as !int[32],assetMapNumber[pl[PL_MAP]],pl[PL_SKILL]-1,pl[PL_TIC],pl[PL_RANDOM]
+				0:!int[32],if pl[PL_EXIT]=0 then 0:!int[32] else 6:!int[32],assetEpisode() as !int[32],assetMapNumber[pl[PL_MAP]],pl[PL_SKILL]-1,pl[PL_TIC],pl[PL_RANDOM],g[GA_RANDOM]
 			]:!int[32][] else if part=1 then describePlayer(w,places)~[things as !int[32]]
 			else describeThing(w,places,natural(od[OD_LIST+part-2]));
 		for k in 0..more.length{ list[n+k]=more[k]; }
@@ -146,6 +151,25 @@ def digestList(const list:!int[32][]):!uint[32]{
 	return digest as !uint[32];
 }
 
+// The screen with a pattern for the view, and with the weapon in front of that
+// unless it is blurred.
+def testScreen(const state:DoomState)lifted:uint[8][]{
+	view:=array(320*168,0:uint[8]);
+	for row in 0..168{
+		for column in 0..320{ view[320*row+column]=((3*column+5*row)%256) as uint[8]; }
+	}
+	armed:=withWeapon[320,168,true](view,state[0],eyeOf(state[0]));
+	if state[0][0][PL_POWERS+2]≠0{
+		for place in 0..320*168{ armed[place]=view[place]; }
+	}
+	return screenAround[320,200](armed,state);
+}
+def digestScreen(const pixels:!uint[8][],palette:!int[32]):!uint[32]{
+	digest:=(2166136261+natural(palette)):!ℕ;
+	for index in 0..pixels.length{ digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296; }
+	return digest as !uint[32];
+}
+
 // Set line specials at the start: a list of line and special, by turns.
 def withSpecials(const w:World,const changes:int[32][])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
@@ -169,21 +193,45 @@ def unrolled(const runs:!int[32][]):!int[32][]{
 }
 
 // Play a list of commands (see unrolled) from the start of a level.  For every
-// tic, with the start as tic 0: the digest of the state, and the state itself
-// for the tics from first up to last, at most so many numbers of it.
+// tic, with the start as tic 0: the digest of the state, and for every fifth
+// that of the screen; for the tics from first up to last also the state itself,
+// at most so many numbers of it, and the screen.
 def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
 	commands:=unrolled(runs);
-	state:=measure(withSpecials(startLevel(map,skill),changes)):!World;
+	(w,g):=measure(startGame(map,skill)):!DoomState;
+	state:=measure((withSpecials(w,changes),g):DoomState):!DoomState;
 	digests:=[]:!uint[32][];
+	screens:=[]:!uint[32][];
 	lists:=[]:!int[32][][];
+	pictures:=[]:!uint[8][][];
 	for tic in 0..commands.length div 4+1{
 		list:=describe(state);
 		digests~=[digestList(list)];
 		if first<=tic&&tic<=last{ lists~=[list[0..(if list.length<most then list.length else most)]]; }
+		wanted:=first<=tic&&tic<=last;
+		if tic>0&&(tic%5=0||wanted){
+			screen:=measure(testScreen(state));
+			screens~=[digestScreen(screen,paletteOf(state[0][0]))];
+			if wanted{ pictures~=[screen]; }
+		}else{ screens~=[0:!uint[32]]; }
 		if tic<commands.length div 4{
 			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
-			state=measure(playGame(state,command)):!World;
+			state=measure(playGame(state,command)):!DoomState;
 		}
 	}
-	return (digests,lists);
+	return (digests,screens,lists,pictures);
+}
+
+// A state with more to see in it: a key, the shotgun, and a long message.
+def furnished(const state:DoomState)lifted:DoomState{
+	(w,g):=dup(state);
+	(pl,th,se,li,od,bl):=w;
+	pl[PL_CARDS+1]=1:int[32];
+	pl[PL_CARDS+5]=1:int[32];
+	pl[PL_OWNED+2]=1:int[32];
+	pl[PL_ARMOR]=207:int[32];
+	g[GA_MESSAGE]=MSG_PD_YELLOWO:int[32];
+	g[GA_MESSAGEON]=1:int[32];
+	g[GA_BARPATCHED]=4:int[32];
+	return ((pl,th,se,li,od,bl):World,g);
 }

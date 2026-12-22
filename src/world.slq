@@ -64,7 +64,6 @@ PL_EXIT:=38;       // how the level has ended: 1 by an exit, 2 by a secret one
 // plus 1.  See strikeWithSkull and blocked in src/objects.slq.
 PL_LASTTRY:=92;
 PL_LASTLINE:=93;
-PL_TURNHELD:=37;   // tics for which a turn key has been held
 PL_POWERS:=40;     // 6: invulnerability, strength, invisibility, suit, map, light
 PL_CARDS:=46;      // 6: blue, yellow, red card, then skulls
 PL_OWNED:=52;      // 9 weapons

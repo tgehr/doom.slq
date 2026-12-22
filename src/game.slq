@@ -9,21 +9,35 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.state;
 import src.player;
 import src.level;
+import src.status;
 import src.tic;
+
+// A new game at tic 0 of a level.
+def startGame(const map:int[32],const skill:int[32])lifted:DoomState{
+	w:=startLevel(map,skill);
+	g:=barStarted(newGame(),w[0]);
+	return (w,g);
+}
 
 // Whoever is dead and presses use starts the level again with nothing.
 def reborn(const pl:int[32]^PL_SIZE)lifted:World{
 	p:=newPlayer(pl[PL_MAP],pl[PL_SKILL]);
 	p[PL_RANDOM]=pl[PL_RANDOM];
 	p[PL_ONGROUND]=pl[PL_ONGROUND];
-	p[PL_TURNHELD]=pl[PL_TURNHELD];
 	return enterLevel(p);
 }
 
 // G_Ticker: one tic of the game with a player's command.
-def playGame(const w:World,const command:Command)lifted:World{
-	if w[0][PL_LIFE]=2{ return playTic(reborn(w[0]),command); }
-	return playTic(w,command);
+def playGame(const state:DoomState,const command:Command)lifted:DoomState{
+	(w,g):=dup(state);
+	if w[0][PL_LIFE]=2{
+		w=reborn(w[0]);
+		g=barStarted(g,w[0]);
+	}
+	w=playTic(w,command);
+	g=barDrawn(barTicked(g,w[0],w[1]),w[0]);
+	return (w,g);
 }

@@ -165,10 +165,10 @@ class RenderTests(unittest.TestCase):
     def test_present_frame_applies_the_palette(self):
         frame = call(view(-100.37, -50.61, 41, 0.05, 4, 3))
         indexed, color, gray = self.projects["courtyard"].evaluate(
-            [f"measure({each})" for each in (frame, f"presentFrame[true]({frame})", f"presentFrame[false]({frame})")],
-            "src/render.slq",
+            [f"measure({each})" for each in (frame, f"presentFrame[true]({frame},9:int[32])", f"presentFrame[false]({frame},9:int[32])")],
+            ["src/images.slq", "src/render.slq"],
         )
-        palette = make_palette()
+        palette = make_palette(9)
         self.assertGreater(len(set(indexed)), 1)
         self.assertEqual(color, [palette[3 * index + channel] for index in indexed for channel in range(3)])
         self.assertEqual(gray, [grayscale_palette(palette)[index] for index in indexed])

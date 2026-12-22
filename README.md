@@ -2,13 +2,14 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state and a frame. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It is **not a full port yet**. What happens in a level is complete and follows the original exactly: movement, doors and lifts, monsters, weapons, damage, down to the last random number, so the three demos of the shareware WAD play through with the same state after every tic. The levels are drawn completely, too. What is around the levels is missing: see [What is missing](#what-is-missing).
+It is **not a full port yet**. What happens in a level is complete and follows the original exactly: movement, doors and lifts, monsters, weapons, damage, down to the last random number, so the three demos of the shareware WAD play through with the same state after every tic. The picture has the view, the weapon, the status bar, messages and the tints of the screen. What is around the levels is missing: see [What is missing](#what-is-missing).
 
 No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 ## Layout
 
 - `src/doom.slq` — `gameStep`, the pure transition: one tic and one frame.
+- `src/display.slq` — what is on the screen after a tic: the view, and what goes over it.
 - `src/game.slq` — the game around the levels; so far only starting a level again.
 - `src/tic.slq` — one tic of a level: the player, then everything that runs, in order.
 - `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
@@ -25,12 +26,15 @@ No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enou
 - `src/level.slq` — entering a level.
 - `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
 - `src/world.slq` — the state of a level, and putting things into it.
-- `src/render.slq` — the renderer.
-- `src/images.slq` — texels of textures, flats and sprites; animated pictures.
+- `src/state.slq` — the whole state: a level, and what there is around it.
+- `src/render.slq` — the view: walls, floors, things, the weapon in hand.
+- `src/status.slq` — the status bar with the player's face, messages, tints.
+- `src/pictures.slq` — painting pictures and texts over a frame of any size.
+- `src/images.slq` — texels of textures, flats, sprites and pictures; animated pictures; palettes.
 - `src/fixed.slq` — integer and 16.16 fixed-point arithmetic with C's results; angles.
 - `src/replay.slq` — runs a script of inputs and measures the results.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
-- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer) and `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers). Python standard library only.
+- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers) and `tools/doom_screens.py` (which pictures the screens need). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, a harness around the original game.
 
@@ -44,7 +48,7 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnable
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
-`DoomState` is the `World` of `src/world.slq`: six flat `int[32]` tables for the player, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where. `initialDoomState()` starts the first embedded map on the middle skill level, and `startLevel(map,skill)` any of them on any.
+`DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the player, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table for everything that a level does not depend on, such as the face in the status bar and the message on the screen. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where. `initialDoomState()` starts the first embedded map on the middle skill level, and `startGame(map,skill)` any of them on any.
 
 | Input bit | | Input bit | |
 |---:|---|---:|---|
@@ -54,14 +58,14 @@ One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle 
 | 8 | strafe right | 256 | run |
 | 16 | turn left | 512 × n | weapon key n, 1 to 7 |
 
-`commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playTic(world,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
+`commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
 
 The compile-time parameters:
 
-- `width`, `height` — size of the frame.
+- `width`, `height` — size of the frame, of which the view takes 84 % of the rows and the status bar the rest.
 - `audioEnabled` — return the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros.
 - `shading` — apply Doom's light diminishing through COLORMAP.
-- `colorEnabled` — the frame is three bytes per pixel (RGB from PLAYPAL) or one (Rec. 601 luminance). The palette lookup happens in Silq.
+- `colorEnabled` — the frame is three bytes per pixel (RGB from PLAYPAL) or one (Rec. 601 luminance). The palette lookup happens in Silq, with the palettes for pain, items and the radiation suit.
 
 ## Rendering
 
@@ -73,7 +77,9 @@ Doom finds what is visible by walking a BSP tree and keeping clip ranges per col
 - **Ties.** An eye on a line, or a ray through a vertex, is treated as if the eye were moved by an infinitesimal (e, e²). Finding the first triangle and walking on use the same rule, so every ray crosses a well-defined sequence of edges and no pixel is left undrawn.
 - **Loop bounds.** The generator casts sample rays from every triangle and emits twice the largest numbers of triangles and lines that any of them crossed (`assetRaySteps`, `assetRaySides`; 140 and 48 for E1M1). A ray that needs more stops early and leaves its far rows undrawn. These bounds are estimates, not proofs. A frame shows at most 128 things, as in Doom.
 
-`renderView[width,height,shading](world,eye)` returns one palette index per pixel for an eye given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map; `renderStill` is the same for the first map as it starts; `presentFrame[colorEnabled]` turns palette indices into bytes.
+- **In front of the view.** The weapon and its flash are drawn as in `R_DrawPSprite`. The status bar and the messages are first collected in a list of pictures at places on Doom's screen of 320×200 and then painted over the frame. At that size every pixel is Doom's, down to a glitch: when the player picks up a weapon, the box around its number in the status bar changes. At other sizes a pixel shows what lies under its middle.
+
+`renderView[width,height,shading](world,eye)` returns one palette index per pixel for an eye given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map; `renderStill` is the same for the first map as it starts; `presentFrame[colorEnabled]` turns palette indices into bytes. `screenOf[width,height,shading](state)` is the whole screen.
 
 Differences from Doom's own renderer: every pixel is sampled through its middle in 64-bit arithmetic, so textures do not swim or slip by a texel the way Doom's do; wall texture columns use line lengths rounded to whole units, as Doom's segs do; the pattern of the blur depends on row, column and tic instead of running on from pixel to pixel; and nothing overflows for lack of visplanes, drawsegs or openings.
 
@@ -83,9 +89,10 @@ Differences from Doom's own renderer: every pixel is sampled through its middle 
 
 - **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, and the things that single-player games have. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches. Eight pixels, or 64 opacity bits, are packed into one `uint[64]`; colour 0 is a colour like any other, since opacity is separate.
+- **Pictures**: the artwork of the status bar and the font. What a WAD does not have is not drawn.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 8.6 MB of Silq source, E1M1 alone 2.7 MB.
+The nine maps of the shareware episode together take 8.8 MB of Silq source, E1M1 alone 2.9 MB.
 
 `--raw-output` additionally embeds every byte of the WAD as chunked Silq arrays (`rawWadByte(index)`); nothing in the port reads that.
 
@@ -140,13 +147,14 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_embed_wad.py` compares the generated tables with the scenes, and covers composition, packing, animation order, sprite rotations and malformed input.
 - `test_map_mesh.py` checks the triangulation.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
-- `test_game_step.py` checks the state in which levels start, thing by thing, and input, purity and replays.
+- `test_game_step.py` checks input, purity and replays.
+- `test_screens.py` compares what is painted over the view, at sizes that the original does not have, with a model.
 - `test_original.py` compares the port with the original game, tic by tic; see below.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original
 
-`tests/reference/reference.c` links the original game logic, as distributed with doomgeneric, without screen, sound or clock. It runs a list of commands and describes the state after every tic as a list of integers: the player with weapon, ammunition and counters, every field of every thing, door, lift and light in running order, sectors, lines, buttons, the position in the table of random numbers, and the sounds and the message of the tic. `src/trace.slq` makes the same list from the state of the port.
+`tests/reference/reference.c` links the original game, as distributed with doomgeneric, without a window, sound or a clock. It runs a list of commands and describes the state after every tic as a list of integers: the player with weapon, ammunition and counters, every field of every thing, door, lift and light in running order, sectors, lines, buttons, the position in the table of random numbers, and the sounds and the message of the tic. `src/trace.slq` makes the same list from the state of the port. The screens are compared as well, every fifth one, with a fixed pattern in place of the view: weapon, status bar, messages and palette have to be the same in every pixel. The WADs for this have made-up artwork for everything, so no Doom data is needed.
 
 `tests/scenarios.py` has levels and commands: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them. `tests/golden/` has digests of what the original does, one for every 25 tics that takes in all tics before, so `make test` needs neither the original nor a C compiler.
 
@@ -167,7 +175,7 @@ Known differences:
 
 ## What is missing
 
-- The status bar and messages, the weapon in the picture, the red and golden tints of the screen, and the automap.
+- The automap.
 - What comes after an exit: the end of a level does not lead to the next one yet. The intermission, the ending, title and menus are missing too.
 - Sound beyond the numbers of the sounds.
 

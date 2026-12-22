@@ -9,24 +9,17 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.images;
 import src.world;
+import src.state;
 import src.level;
-import src.render;
 import src.player;
+import src.status;
 import src.game;
-
-DoomState:=World;
+import src.display;
 
 // The first embedded map as a new game on the middle skill level starts it.
-def initialDoomState()lifted:DoomState{ return startLevel(0:int[32],3:int[32]); }
-
-// What the player sees after a tic (R_SetupFrame).  P_UpdateSpecials sets the
-// animated pictures up before the tic is counted.
-def eyeOf(const w:World)lifted:Eye{
-	(pl,th):=(w[0],w[1]);
-	t:=THING*pl[PL_THING];
-	return (th[t+MO_X],th[t+MO_Y],pl[PL_VIEWZ],th[t+MO_ANGLE],larger(pl[PL_TIC]-1,0:int[32]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]);
-}
+def initialDoomState()lifted:DoomState{ return startGame(0:int[32],3:int[32]); }
 
 // The numbers (SFX_) of the sounds that a tic starts, then zeros.
 SOUNDSLOTS:=16;
@@ -43,10 +36,10 @@ def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8][]{
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
-	(command,held):=commandOf(input,state[0][PL_TURNHELD]);
-	(pl,th,se,li,od,bl):=playGame(state,command);
-	pl[PL_TURNHELD]=held;
-	next:=(pl,th,se,li,od,bl):World;
-	frame:=presentFrame[colorEnabled](renderView[width,height,shading](next,eyeOf(next)));
-	return (next,frame,if audioEnabled then soundEvents(pl) else array(SOUNDSLOTS,0:uint[8]));
+	(command,held):=commandOf(input,state[1][GA_TURNHELD]);
+	(w,g):=playGame(state,command);
+	g[GA_TURNHELD]=held;
+	next:=(w,g):DoomState;
+	frame:=presentFrame[colorEnabled](screenOf[width,height,shading](next),paletteOf(w[0]));
+	return (next,frame,if audioEnabled then soundEvents(w[0]) else array(SOUNDSLOTS,0:uint[8]));
 }

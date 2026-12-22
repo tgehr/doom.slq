@@ -17,6 +17,11 @@
 // module numbers them, and the messages for the player.  COMMANDS has "forward side turn buttons" per line.
 // With FIRST and LAST, the states of those tics are listed, at most MOST
 // numbers of each.
+//
+// After the digest of a state comes one of what is on the screen, without the
+// view itself: that is a pattern here, with the weapon in front of it.  If the
+// environment variable SCREENS names a file, the screens of the tics from FIRST
+// to LAST are written there, one byte per pixel.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -47,13 +52,17 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
-extern int numflats, numtextures, prndindex;
+extern int numflats, numtextures, prndindex, rndindex;
 extern gameaction_t gameaction;
 extern void T_FireFlicker(fireflicker_t *flick);
 extern int leveltime;
 extern switchlist_t alphSwitchList[];
 extern void P_Init(void);
 extern void M_Init(void);
+extern void D_Display(void);
+extern void R_SetupFrame(player_t *player);
+extern void R_DrawPlayerSprites(void);
+extern gamestate_t wipegamestate;
 
 // --- What doomgeneric asks of a platform.
 void DG_Init(void) {}
@@ -127,22 +136,40 @@ void __wrap_S_Start(void) {}
 
 // --- The message of a tic: HU_Ticker takes it away.
 static const char *message;
-static boolean has_bar;
 void __real_HU_Ticker(void);
 void __wrap_HU_Ticker(void)
 {
     message = players[0].message;
-    if (has_bar) __real_HU_Ticker();
+    __real_HU_Ticker();
     players[0].message = NULL;
 }
 
-// A WAD without the artwork of the status bar goes without one.
-void __real_HU_Start(void);
-void __real_ST_Start(void);
-void __real_ST_Ticker(void);
-void __wrap_HU_Start(void) { if (has_bar) __real_HU_Start(); }
-void __wrap_ST_Start(void) { if (has_bar) __real_ST_Start(); }
-void __wrap_ST_Ticker(void) { if (has_bar) __real_ST_Ticker(); }
+// --- The screen.
+static uint32_t screen;
+static int palette;
+
+void __wrap_R_RenderPlayerView(player_t *player)
+{
+    R_SetupFrame(player);
+    for (int y = 0; y < viewheight; y++) for (int x = 0; x < scaledviewwidth; x++)
+    {
+        I_VideoBuffer[(viewwindowy + y) * SCREENWIDTH + viewwindowx + x] = 3 * x + 5 * y;
+    }
+    // The blur of the port has another pattern.
+    if (!player->powers[pw_invisibility]) R_DrawPlayerSprites();
+}
+
+void __wrap_I_SetPalette(byte *colors)
+{
+    byte *all = W_CacheLumpName("PLAYPAL", PU_CACHE);
+    for (palette = 0; palette < 13 && memcmp(all + 768 * palette, colors, 768); palette++);
+}
+
+void __wrap_I_FinishUpdate(void)
+{
+    screen = 2166136261u + palette;
+    for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) screen = screen * 257u + I_VideoBuffer[i] + 1u;
+}
 
 // --- The state as a list.
 static int32_t list[1 << 20];
@@ -299,7 +326,7 @@ static void describe(void)
 {
     length = 0;
     put(gamestate); put(gameaction); put(gameepisode); put(gamemap); put(gameskill);
-    put(leveltime); put(prndindex);
+    put(leveltime); put(prndindex); put(rndindex);
     if (gamestate != GS_LEVEL) return;
     order_count = 0;
     for (thinker_t *each = thinkercap.next; each != &thinkercap; each = each->next)
@@ -376,6 +403,7 @@ int main(int argc, char **argv)
     // The original talks while it starts; the results go to the real output.
     FILE *out = fdopen(dup(1), "w");
     freopen("/dev/null", "w", stdout);
+    FILE *screens = getenv("SCREENS") ? fopen(getenv("SCREENS"), "wb") : NULL;
 
     Z_Init();
     V_Init();
@@ -390,8 +418,8 @@ int main(int argc, char **argv)
     keep_known_switches();
     P_Init();
     S_Init(8, 8);
-    has_bar = W_CheckNumForName("STBAR") >= 0;
-    if (has_bar) { HU_Init(); ST_Init(); }
+    HU_Init();
+    ST_Init();
     read_numbering(argv[2]);
 
     netcmds = commands;
@@ -409,11 +437,13 @@ int main(int argc, char **argv)
     for (;;)
     {
         describe();
-        fprintf(out, "%d %u", tic, digest());
+        if (tic) { wipegamestate = gamestate; D_Display(); }
+        fprintf(out, "%d %u %u", tic, digest(), screen);
+        if (screens && tic && first <= tic && tic <= last) fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, screens);
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
         if (fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
-        if (gameaction == ga_completed && !has_bar) break; // no artwork for what comes next either
+        if (gameaction == ga_completed) break;
         commands[0].forwardmove = forward;
         commands[0].sidemove = side;
         commands[0].angleturn = turn;
@@ -428,5 +458,6 @@ int main(int argc, char **argv)
         tic++;
     }
     fclose(out);
+    if (screens) fclose(screens);
     return 0;
 }

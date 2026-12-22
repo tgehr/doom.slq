@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The whole state: the level (src/world.slq), and what there is around it.
+
+import src.fixed;
+import src.world;
+
+// One table of int[32] for everything outside the level.
+GAME:=256;
+GA_TURNHELD:=7;     // tics for which a turn key has been held
+GA_RANDOM:=0;       // rndindex: position in the table of random numbers for what does not matter
+// The player's face in the status bar.
+GA_FACE:=1;         // which one is showing
+GA_FACETICS:=2;     // for so many tics
+GA_FACERANK:=3;     // how important the reason for it is: priority
+GA_RAMPAGE:=4;      // lastattackdown: counts while fire is held, or -1
+GA_OLDHEALTH:=5;    // the health in the last tic
+GA_OLDOWNED:=6;     // the weapons that the face has smiled about, a bit each
+// The message at the top of the screen.
+GA_MESSAGE:=8;      // its number
+GA_MESSAGETICS:=9;  // for how long it still shows
+GA_MESSAGEON:=10;
+GA_MESSAGEFORCED:=11; // message_dontfuckwithme: show the next one whatever the options say
+GA_MESSAGEKEPT:=12; // message_nottobefuckedwith: let no other replace it
+GA_SHOWMESSAGES:=13; // the option
+// How the status bar has been drawn so far; see barDrawn in src/status.slq.
+GA_BARFRESH:=14;    // the next time, everything is drawn anew
+GA_BAROWNED:=15;    // the weapons that it shows
+GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn
+
+Game:=int[32]^GAME;
+DoomState:=World×Game;
+
+// What the program starts with.
+def newGame()lifted:Game{
+	g:=vector(GAME,0:int[32]);
+	g[GA_RAMPAGE]=-(1:int[32]);
+	g[GA_OLDHEALTH]=-(1:int[32]);
+	g[GA_SHOWMESSAGES]=1:int[32];
+	return g;
+}

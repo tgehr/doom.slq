@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What is on the screen after a tic: the view, and what is drawn over it.
+//
+// The order follows D_Display of d_main.c of the Doom source as distributed
+// with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
+// 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.state;
+import src.render;
+import src.pictures;
+import src.status;
+
+// The view takes 168 of the 200 rows of the original's screen, the status bar
+// the rest.
+def viewRows(height:!ℕ):!ℕ ⇒ height*21 div 25;
+
+// What the player sees after a tic (R_SetupFrame).  P_UpdateSpecials sets the
+// animated pictures up before the tic is counted.
+def eyeOf(const w:World)lifted:Eye{
+	(pl,th):=(w[0],w[1]);
+	t:=THING*pl[PL_THING];
+	return (th[t+MO_X],th[t+MO_Y],pl[PL_VIEWZ],th[t+MO_ANGLE],larger(pl[PL_TIC]-1,0:int[32]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]);
+}
+
+// Everything that is drawn over the view.
+def overView(const state:DoomState)lifted:Pictures{
+	return withMessage(withBar(noPictures(),state[1],state[0][0]),state[1]);
+}
+
+// The screen with a view of the given rows on top.
+def screenAround[width:!ℕ,height:!ℕ](const view:uint[8][],const state:DoomState)lifted:uint[8][]{
+	blank:=view~array(width*(height sub viewRows(height)),0:uint[8]);
+	return painted[width,height](blank,overView(state));
+}
+
+// The screen as one palette index per pixel, in row order.
+def screenOf[width:!ℕ,height:!ℕ,shading:!𝔹](const state:DoomState)lifted:uint[8][]{
+	eye:=eyeOf(state[0]);
+	view:=renderView[width,viewRows(height),shading](state[0],eye);
+	return screenAround[width,height](withWeapon[width,viewRows(height),shading](view,state[0],eye),state);
+}

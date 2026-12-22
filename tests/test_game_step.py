@@ -36,8 +36,8 @@ class GameStepTests(unittest.TestCase):
         ])
         self.assertEqual(first, again)
         state, frame, sounds = first
-        self.assertEqual((state[0][0], sounds, silent[2]), (1, [0] * 16, [0] * 16))
-        self.assertEqual((still[0][0], len(frame)), (0, 24 * 15 * 3))
+        self.assertEqual((state[0][0][0], sounds, silent[2]), (1, [0] * 16, [0] * 16))
+        self.assertEqual((still[0][0][0], len(frame)), (0, 24 * 15 * 3))
         # Neither colour nor sound changes the game or the picture.
         self.assertEqual((gray[0], silent[0], silent[1]), (state, state, frame))
         palette = make_palette()

@@ -25,10 +25,10 @@ p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_
 r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("S_Start", "S_StartSound", "HU_Start", "HU_Ticker", "ST_Start", "ST_Ticker", "Z_Malloc",
-           "EV_BuildStairs")
+WRAPPED = ("S_Start", "S_StartSound", "HU_Ticker", "Z_Malloc", "EV_BuildStairs", "R_RenderPlayerView", "I_SetPalette",
+           "I_FinishUpdate")
 
-HEADER = "gamestate gameaction episode map skill leveltime prndindex".split()
+HEADER = "gamestate gameaction episode map skill leveltime prndindex rndindex".split()
 PLAYER = (
     "life viewz viewheight deltaviewheight bob health armor armortype".split()
     + [f"power{k}" for k in range(6)] + [f"card{k}" for k in range(6)] + ["backpack", "ready", "pending"]
@@ -79,7 +79,9 @@ def numbering(metadata: dict) -> str:
 @dataclass
 class Trace:
     digests: list[int]
+    screens: list[int]  # digests of the screens; the first one is nothing
     states: dict[int, list[int]]  # by tic
+    pictures: dict[int, bytes]  # screens by tic, one byte per pixel
 
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list[tuple], first=1, last=0, most=1 << 20,
@@ -95,16 +97,21 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         ran = subprocess.run(
             [program, directory / "game.wad", directory / "numbering", marker[1], marker[3], str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
+            env={**os.environ, "SCREENS": str(directory / "screens")},
         )
-    if ran.returncode:
-        raise RuntimeError(f"the reference failed with status {ran.returncode}: {ran.stderr[-2000:]}")
-    digests, states = [], {}
+        if ran.returncode:
+            raise RuntimeError(f"the reference failed with status {ran.returncode}: {ran.stderr[-2000:]}")
+        drawn = (directory / "screens").read_bytes()
+    trace = Trace([], [], {}, {})
     for line in ran.stdout.splitlines():
-        tic, digest, *values = map(int, line.split())
-        digests.append(digest)
+        tic, digest, screen, *values = map(int, line.split())
+        trace.digests.append(digest)
+        trace.screens.append(screen)
         if values:
-            states[tic] = values
-    return Trace(digests, states)
+            trace.states[tic] = values
+    seen = [tic for tic in trace.states if tic]
+    trace.pictures = {tic: drawn[64000 * place:64000 * (place + 1)] for place, tic in enumerate(seen)}
+    return trace
 
 
 def explain(state: list[int]) -> dict[str, int]:
@@ -177,3 +184,15 @@ def program() -> Path | None:
     if not source or not shutil.which("gcc"):
         return None
     return build(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-reference")
+
+
+def picture_differences(wanted: bytes, got: bytes) -> list[str]:
+    """What differs between two screens of 320 by 200."""
+    places = [place for place, (a, b) in enumerate(zip(wanted, got, strict=True)) if a != b]
+    if not places:
+        return ["the screens agree, so the palettes do not"]
+    rows, columns = [place // 320 for place in places], [place % 320 for place in places]
+    return [
+        f"{len(places)} pixels differ, in rows {min(rows)} to {max(rows)} and columns {min(columns)} to {max(columns)}",
+        *(f"({place % 320}, {place // 320}): original {wanted[place]}, port {got[place]}" for place in places[:10]),
+    ]

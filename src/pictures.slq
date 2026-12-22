@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Pictures and texts in front of the view.
+//
+// What is to be drawn is first collected in a list, in the order in which the
+// original draws it, and then painted over a frame in one go.  Places are those
+// of the original's screen of 320 by 200; a frame of another size shows the
+// same, scaled without smoothing.
+//
+// Placing follows V_DrawPatch (v_video.c), STlib_drawNum (st_lib.c) and
+// HUlib_drawTextLine (hu_lib.c) of the Doom source as distributed with
+// doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
+// 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.images;
+
+// How many pictures there are, then for each its number, where its upper left
+// corner goes, and which part of it shows: the first column and row times 256,
+// and the size in the same form.
+PICTURELIMIT:=700;
+PICTURE:=5;
+Pictures:=int[32]^(PICTURE*PICTURELIMIT+1);
+def noPictures()lifted:Pictures{ return vector(PICTURE*PICTURELIMIT+1,0:int[32]); }
+
+// Another picture, or a part of one, with the picture's origin at (x, y).
+def partPlaced(
+	const list:Pictures,const picture:int[32],const x:int[32],const y:int[32],
+	const left:int[32],const top:int[32],const width:int[32],const height:int[32]
+)lifted:Pictures{
+	more:=dup(list);
+	n:=more[0];
+	if n<PICTURELIMIT{
+		more[PICTURE*n+1]=picture;
+		more[PICTURE*n+2]=x-assetPictureLeftOffset[picture];
+		more[PICTURE*n+3]=y-assetPictureTopOffset[picture];
+		more[PICTURE*n+4]=left*256+top;
+		more[PICTURE*n+5]=width*256+height;
+		more[0]=n+1;
+	}
+	return more;
+}
+def placed(const list:Pictures,const picture:int[32],const x:int[32],const y:int[32])lifted:Pictures{
+	return partPlaced(list,picture,x,y,0:int[32],0:int[32],assetPictureWidth[picture],assetPictureHeight[picture]);
+}
+
+// A number that ends to the left of x, of at most so many digits; zero is the
+// picture of its first digit.
+def numbered(const list:Pictures,const zero:int[32],const x:int[32],const y:int[32],const number:int[32],const digits:int[32])lifted:Pictures{
+	more:=dup(list);
+	if number=0{ return placed(more,zero,x-assetPictureWidth[zero],y); }
+	rest:=dup(number);
+	for k in 0..5{
+		if k<digits&&rest>0{
+			more=placed(more,zero+rest%10,x-(k+1)*assetPictureWidth[zero],y);
+			rest=rest div 10;
+		}
+	}
+	return more;
+}
+
+// A line of text, as far as it fits on the screen.
+TEXTLIMIT:=80;
+def written(const list:Pictures,const text:int[32],const x:int[32],const y:int[32])lifted:Pictures{
+	more:=dup(list);
+	first:=assetTextFirst[text];
+	at:=dup(x);
+	for k in 0..TEXTLIMIT{
+		if k<assetTextLength[text]&&at<320{
+			code:=int8(assetText[first+k]);
+			if code>=64{
+				at+=4;
+			}else{
+				size:=assetPictureWidth[PIC_STCFN033+code];
+				if at+size>320{
+					at=320:int[32];
+				}else{
+					more=placed(more,PIC_STCFN033+code,at,y);
+					at+=size;
+				}
+			}
+		}
+	}
+	return more;
+}
+
+// The first of so many pixels whose middle is at or behind a place on a scale
+// of so many units.
+def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
+	return (2*pixels*place+(units-1)) div (2*units);
+}
+
+// The frame with the pictures of a list painted over it, in their order.
+def painted[width:!ℕ,height:!ℕ](const frame:uint[8][],const list:Pictures)lifted:uint[8][]{
+	pixels:=dup(frame);
+	for n in 0..PICTURELIMIT{
+		if n<list[0]{
+			picture:=list[PICTURE*n+1];
+			x:=list[PICTURE*n+2];
+			y:=list[PICTURE*n+3];
+			(from,size):=(list[PICTURE*n+4],list[PICTURE*n+5]);
+			left:=firstPixel(x+from div 256,width,320);
+			right:=smaller(firstPixel(x+from div 256+size div 256,width,320),width as int[32]);
+			top:=firstPixel(y+(from&255),height,200);
+			bottom:=firstPixel(y+(from&255)+(size&255),height,200);
+			for row in 0..height{
+				if top<=row&&row<bottom{
+					v:=wide(((((2*row+1)*100) div height) as int[32])-y);
+					// Most pictures are small: skip through the rest of a row.
+					for block in 0..(width+15) div 16{
+						if 16*block<right&&16*block+16>left{
+							for column in 16*block..16*block+16{
+								if left<=column&&column<right{
+									(color,opaque):=samplePicture(picture,wide(((((2*column+1)*160) div width) as int[32])-x),v);
+									if opaque{ pixels[row*width+column]=color; }
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return pixels;
+}
