@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import unittest
 
 from tests.map_fixtures import courtyard, episode_wad
@@ -45,8 +46,10 @@ class PlayTests(unittest.TestCase):
         cls.compiler = play.compiler_of(cls.project.slq2d)
         if shutil.which(cls.compiler) is None:
             raise unittest.SkipTest(f"there is no D compiler at {cls.compiler}")
-        cls.path = cls.project.path
-        cls.program = play.build(cls.path, cls.project.slq2d, WIDTH, HEIGHT, SAMPLES, "-O")
+        cls.path = cls.project.path / "play"
+        cls.program = cls.path / "doom"
+        (cls.project.path / "courtyard.wad").write_bytes(wad)
+        cls.started = cls.start("--", "--help")
         start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[16][]"
         cls.steps, cls.track = cls.project.evaluate(
             [f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})"],
@@ -56,6 +59,28 @@ class PlayTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.project.close()
+
+    @classmethod
+    def start(cls, *options: str) -> subprocess.CompletedProcess:
+        """What `make play` does, but for the size."""
+        return subprocess.run(
+            [sys.executable, ROOT / "tools" / "play.py", cls.project.path / "courtyard.wad", "--map", "E1M1", "--size", f"{WIDTH}x{HEIGHT}",
+             "--rate", str(35 * SAMPLES), "--output", cls.path, "--slq2d", cls.project.slq2d, "--dflags=-O", *options],
+            cwd=ROOT, text=True, capture_output=True, timeout=900,
+        )
+
+    def test_the_command_that_builds_and_starts_it(self):
+        self.assertEqual((self.started.returncode, self.started.stderr), (0, ""), self.started.stdout)
+        self.assertIn("--digests", self.started.stdout)
+        # Without options for the program, a -- comes last.  Nothing is built again.
+        built = self.program.stat().st_mtime_ns
+        for options in (["--build-only", "--"], ["--build-only"]):
+            again = self.start(*options)
+            self.assertEqual((again.returncode, again.stdout, again.stderr), (0, f"{self.program}\n", ""), options)
+        self.assertEqual(self.program.stat().st_mtime_ns, built)
+        played = self.start("--", "--replay", str(self.path / "missing.txt"), "--digests")
+        self.assertEqual((played.returncode, played.stdout), (1, ""))
+        self.assertIn("missing.txt", played.stderr)
 
     def run_program(self, words: list[int], *options: str, **environment: str) -> subprocess.CompletedProcess:
         (self.path / "keys.txt").write_text(list_of(words))

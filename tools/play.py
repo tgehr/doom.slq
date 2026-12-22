@@ -68,21 +68,13 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
     (project / "identity").write_text(digest(*parts))
 
 
-def build(project: Path, slq2d: str, width: int, height: int, samples: int, flags: str = FLAGS) -> Path:
-    """The program for the sources and assets in a directory laid out like this repository."""
-    translate(project, slq2d, width, height, samples)
-    compile_game(project, slq2d, flags)
-    return link(project, slq2d, flags)
-
-
 def compile_game(project: Path, slq2d: str, flags: str) -> None:
     run([compiler_of(slq2d), *flags.split(), "-c", "-of=slqmain.o", "slqmain.d"], project)
 
 
-def link(project: Path, slq2d: str, flags: str) -> Path:
+def link(project: Path, slq2d: str, flags: str) -> None:
     sources = sorted(map(str, (ROOT / "play").glob("*.d")))
     run([compiler_of(slq2d), *flags.split(), "-w", "-I.", "-J.", "-od=objects", "-of=doom", *sources, "slqmain.o"], project)
-    return project / "doom"
 
 
 def update(project: Path, slq2d: str, wad: Path, maps: list[str], size: tuple[int, int], rate: int, flags: str) -> Path:
@@ -123,9 +115,11 @@ def update(project: Path, slq2d: str, wad: Path, maps: list[str], size: tuple[in
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="What follows after -- are options for the program; -- --help lists them.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("wad", type=Path, help="a Doom WAD such as doom1.wad")
-    parser.add_argument("options", nargs="*", help="options for the program, after --; --help lists them")
     parser.add_argument("--episode", type=int, default=1, help="the episode to embed (default: 1)")
     parser.add_argument("--map", help="only this map instead, which is quicker to build")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
@@ -134,7 +128,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--build-only", action="store_true", help="do not start the program")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
     parser.add_argument("--dflags", default=FLAGS, help=f"options for the D compiler (default: {FLAGS})")
-    args = parser.parse_args(argv)
+    # Not left to argparse: in Python 3.12.3 and older versions it calls a -- after the
+    # options an error, whatever follows.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    own = argv[:argv.index("--")] if "--" in argv else argv
+    args = parser.parse_args(own)
     width, height = map(int, args.size.split("x"))
     slq2d = shutil.which(args.slq2d)
     try:
@@ -149,7 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(program)
         return 0
     sys.stdout.flush()
-    os.execv(program, [str(program), *args.options])
+    os.execv(program, [str(program), *argv[len(own) + 1:]])
 
 
 if __name__ == "__main__":
