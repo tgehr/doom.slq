@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What every object does each tic: move by its momentum, fall, and go through
+// its states.
+//
+// These follow P_XYMovement, P_ZMovement, P_MobjThinker, P_SetMobjState and
+// P_NightmareRespawn of p_mobj.c of the Doom source as distributed with
+// doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
+// 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+import src.harm;
+import src.things;
+import src.monsters;
+import src.shots;
+
+// P_SetMobjState: a new state with its action, and those after it that take no
+// time or that the action asks for.
+def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	s:=dup(state);
+	for link in 0..STATECHAIN{
+		if s=S_NULL{ return removed(n,slot); }
+		(pl,th,se,li,od,bl):=n;
+		th[t+MO_STATE]=s;
+		th[t+MO_TICS]=ticsOf(pl[PL_SKILL],s);
+		n=(pl,th,se,li,od,bl):World;
+		action:=assetStateAction[s];
+		wanted:=SAME:int[32];
+		if action=A_EXPLODE{
+			n=blast(n,slot,slotOf(n[1],n[1][t+MO_TARGET]),128:int[32]);
+		}else if action=A_BFGSPRAY{
+			n=spray(n,slot);
+		}else if action=A_POSATTACK||action=A_SPOSATTACK||action=A_TROOPATTACK||action=A_SARGATTACK||action=A_HEADATTACK||action=A_BRUISATTACK||action=A_SKULLATTACK||action=A_CYBERATTACK{
+			n=attack(n,slot,action);
+		}else if action≠0{
+			(n,wanted)=quietAction(n,slot,action);
+		}
+		if wanted≠SAME{
+			s=wanted;
+		}else if n[1][t+MO_TICS]≠0{
+			return n;
+		}else{
+			s=assetStateNext[s];
+		}
+	}
+	return n;
+}
+
+// A lost soul that has hit something, or stopped, comes to its senses.
+def recover(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SKULLFLY);
+	th[t+MO_MOMX]=0:int[32];
+	th[t+MO_MOMY]=0:int[32];
+	th[t+MO_MOMZ]=0:int[32];
+	return enterState((pl,th,se,li,od,bl):World,slot,assetTypeSpawnState[th[t+MO_TYPE]]);
+}
+
+def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
+	if x>limit{ return limit; }
+	if x<-limit{ return -limit; }
+	return x;
+}
+
+// P_XYMovement.
+def moveSideways(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
+	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover((pl,th,se,li,od,bl):World,slot); }
+	th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
+	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
+	xmove:=th[t+MO_MOMX];
+	ymove:=th[t+MO_MOMY];
+	n:=(pl,th,se,li,od,bl):World;
+	for half in 0..2{
+		if half=0||xmove≠0||ymove≠0{
+			x:=n[1][t+MO_X]+xmove;
+			y:=n[1][t+MO_Y]+ymove;
+			if xmove>MAXMOVE div 2||ymove>MAXMOVE div 2{
+				x=n[1][t+MO_X]+quotient(xmove,2:int[32]);
+				y=n[1][t+MO_Y]+quotient(ymove,2:int[32]);
+				xmove=xmove div 2;
+				ymove=ymove div 2;
+			}else{
+				xmove=0:int[32];
+				ymove=0:int[32];
+			}
+			(m,(went,floats,found)):=tryMove(n,slot,x,y);
+			n=m;
+			if !went{
+				n=blocked(n,slot,isPlayer,found);
+				if n[1][t+TH_KIND]=0{ return n; }
+			}
+		}
+	}
+	return slowDown(n,slot,isPlayer);
+}
+
+// What happens to a thing with momentum when something is in its way.
+def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int[32]^FOUND)lifted:World{
+	t:=THING*slot;
+	hit:=found[FO_HIT]-1;
+	n:=dup(w);
+	if isPlayer{ return slideMove(n,slot); }
+	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull(n,slot,hit); }
+	if (n[1][t+MO_FLAGS]&MF_MISSILE)≠0{
+		line:=found[FO_CEILINGLINE];
+		if hit>=0{
+			// A victim that wakes up and tries to move leaves another line there.
+			n=strike(startTrying(n,slot),slot,hit);
+			line=n[0][PL_LASTLINE];
+		}
+		if line≠0{
+			// Missiles vanish into the sky instead of hitting the wall below it.
+			if skyBehind(line-1){ return removed(n,slot); }
+		}
+		return burst(n,slot);
+	}
+	(pl,th,se,li,od,bl):=n;
+	th[t+MO_MOMX]=0:int[32];
+	th[t+MO_MOMY]=0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+def startTrying(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[PL_LASTTRY]=slot+1;
+	pl[PL_LASTLINE]=0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+// PIT_CheckThing for a lost soul: it hurts what it hits, and stops.  If the
+// victim wakes up and tries to move, the original mistakes it for the lost soul
+// and stops that instead.
+def strikeWithSkull(const w:World,const skull:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=startTrying(w,skull);
+	(position,times):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	n:=damage((pl,th,se,li,od,bl):World,target,skull,skull,(times%8+1)*assetTypeDamage[th[THING*skull+MO_TYPE]]);
+	return recover(n,n[0][PL_LASTTRY]-1);
+}
+
+// P_ZMovement.
+def moveUpDown(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
+	flags:=th[t+MO_FLAGS];
+	if isPlayer&&th[t+MO_Z]<th[t+MO_FLOORZ]{
+		// The view rises smoothly up a step.
+		pl[PL_VIEWHEIGHT]-=th[t+MO_FLOORZ]-th[t+MO_Z];
+		pl[PL_DELTAVIEW]=(VIEWHEIGHT-pl[PL_VIEWHEIGHT]) div 8;
+	}
+	th[t+MO_Z]=th[t+MO_Z]+th[t+MO_MOMZ];
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if (flags&MF_FLOAT)≠0&&target>=0&&(flags&(MF_SKULLFLY|MF_INFLOAT))=0{
+		// Floating monsters go to the height of their target when it is near.
+		o:=THING*target;
+		distance:=distanceEstimate(th[t+MO_X]-th[o+MO_X],th[t+MO_Y]-th[o+MO_Y]);
+		delta:=th[o+MO_Z]+th[t+MO_HEIGHT] div 2-th[t+MO_Z];
+		if delta<0&&distance<-(delta*3){
+			th[t+MO_Z]=th[t+MO_Z]-FLOATSPEED;
+		}else if delta>0&&distance<delta*3{
+			th[t+MO_Z]=th[t+MO_Z]+FLOATSPEED;
+		}
+	}
+	bounce:=(flags&MF_SKULLFLY)≠0;
+	if th[t+MO_Z]<=th[t+MO_FLOORZ]{
+		// Only later versions of the game make lost souls bounce off the floor.
+		if bounce&&assetRetail()≠0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if th[t+MO_MOMZ]<0{
+			if isPlayer&&th[t+MO_MOMZ]<-(8*65536){
+				pl[PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
+				pl=heardFrom(pl,SFX_OOF,th,slot);
+			}
+			th[t+MO_MOMZ]=0:int[32];
+		}
+		th[t+MO_Z]=th[t+MO_FLOORZ];
+		if bounce&&assetRetail()=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst((pl,th,se,li,od,bl):World,slot); }
+	}else if (flags&MF_NOGRAVITY)=0{
+		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;
+	}
+	if th[t+MO_Z]+th[t+MO_HEIGHT]>th[t+MO_CEILINGZ]{
+		if th[t+MO_MOMZ]>0{ th[t+MO_MOMZ]=0:int[32]; }
+		th[t+MO_Z]=th[t+MO_CEILINGZ]-th[t+MO_HEIGHT];
+		if bounce{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst((pl,th,se,li,od,bl):World,slot); }
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_NightmareRespawn: a dead monster comes back where it was at first.
+def respawn(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	index:=th[t+MO_SPAWN];
+	(x,y,kind):=(assetSpawnX[index]:int[32],assetSpawnY[index]:int[32],th[t+MO_TYPE]);
+	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,x,y);
+	if !free{ return (pl,th,se,li,od,bl); }
+	(n,fog):=spawn((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],ONFLOOR,MT_TFOG);
+	(pl,th,se,li,od,bl)=n;
+	pl=heardFrom(pl,SFX_TELEPT,th,fog);
+	(m,other):=spawn((pl,th,se,li,od,bl):World,x,y,ONFLOOR,MT_TFOG);
+	(pl,th,se,li,od,bl)=m;
+	pl=heardFrom(pl,SFX_TELEPT,th,other);
+	(k,again):=spawn((pl,th,se,li,od,bl):World,x,y,if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
+	(pl,th,se,li,od,bl)=k;
+	a:=THING*again;
+	th[a+MO_SPAWN]=index;
+	th[a+MO_ANGLE]=assetSpawnAngle[index];
+	if (assetSpawnOptions[index]&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }
+	th[a+MO_REACTION]=18:int[32];
+	return removed((pl,th,se,li,od,bl):World,slot);
+}
+
+// P_MobjThinker.
+def runObject(const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	if n[1][t+MO_MOMX]≠0||n[1][t+MO_MOMY]≠0||(n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0{
+		n=moveSideways(n,slot);
+		if n[1][t+TH_KIND]=0{ return n; }
+	}
+	if n[1][t+MO_Z]≠n[1][t+MO_FLOORZ]||n[1][t+MO_MOMZ]≠0{
+		n=moveUpDown(n,slot);
+		if n[1][t+TH_KIND]=0{ return n; }
+	}
+	(pl,th,se,li,od,bl):=n;
+	if th[t+MO_TICS]≠-1{
+		th[t+MO_TICS]=th[t+MO_TICS]-1;
+		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
+		return (pl,th,se,li,od,bl);
+	}
+	if pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
+		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]+1;
+		if th[t+MO_MOVECOUNT]>=420&&(pl[PL_TIC]&31)=0{
+			(position,chance):=random(pl[PL_RANDOM]);
+			pl[PL_RANDOM]=position;
+			if chance<=4{ return respawn((pl,th,se,li,od,bl):World,slot); }
+		}
+	}
+	return (pl,th,se,li,od,bl);
+}

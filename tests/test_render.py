@@ -179,7 +179,7 @@ class RenderTests(unittest.TestCase):
 
         def seen(skill: int) -> str:
             eye = ",".join(f"({value}):int[32]" for value in (x, y, z, angle, tic, 0, 0))
-            return f"measure(renderView[{width},{height},false](startLevel(0:int[32],{skill}:int[32]),({eye}):Eye))"
+            return f"measure(renderView[{width},{height},false](furnishedLevel(newPlayer(0:int[32],{skill}:int[32])),({eye}):Eye))"
 
         nobody, demon, spectre = self.projects["haunted"].evaluate(
             [seen(3), seen(1), seen(4)], ["src/world.slq", "src/render.slq"]
@@ -200,7 +200,7 @@ class RenderTests(unittest.TestCase):
 
         def seen(extra: int, colormap: int, shading: str) -> str:
             eye = ",".join(f"({value}):int[32]" for value in (x, y, z, angle, 0, extra, colormap))
-            return f"measure(renderView[64,40,{shading}](startLevel(0:int[32],3:int[32]),({eye}):Eye))"
+            return f"measure(renderView[64,40,{shading}](furnishedLevel(newPlayer(0:int[32],3:int[32])),({eye}):Eye))"
 
         plain, inverse, dim, bright, brighter = self.projects["crowd"].evaluate(
             [seen(0, 0, "false"), seen(0, 32, "true"), seen(0, 0, "true"), seen(1, 0, "true"), seen(9, 0, "true")],

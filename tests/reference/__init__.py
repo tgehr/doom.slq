@@ -24,8 +24,9 @@ m_config m_controls m_fixed m_menu m_misc m_random p_ceilng p_doors p_enemy p_fl
 p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main
 r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
-FLAGS = "-O2 -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("S_Start", "S_StartSound", "HU_Start", "HU_Ticker", "ST_Start", "ST_Ticker")
+FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
+WRAPPED = ("S_Start", "S_StartSound", "HU_Start", "HU_Ticker", "ST_Start", "ST_Ticker", "Z_Malloc",
+           "EV_BuildStairs")
 
 HEADER = "gamestate gameaction episode map skill leveltime prndindex".split()
 PLAYER = (
@@ -68,8 +69,11 @@ def build(source: Path, directory: Path) -> Path:
 
 
 def numbering(metadata: dict) -> str:
-    """Flats and textures in the order of the generated module."""
-    return "".join(f"F {name}\n" for name in metadata["flat_names"]) + "".join(f"T {name}\n" for name in metadata["texture_names"])
+    """Flats and textures in the order of the generated module, and the messages."""
+    return "".join([
+        *(f"F {name}\n" for name in metadata["flat_names"]), *(f"T {name}\n" for name in metadata["texture_names"]),
+        *(f"M {name} {text}\n" for name, text in doom_info.MESSAGES if name),
+    ])
 
 
 @dataclass
@@ -78,12 +82,16 @@ class Trace:
     states: dict[int, list[int]]  # by tic
 
 
-def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list[tuple], first=1, last=0, most=1 << 20) -> Trace:
+def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list[tuple], first=1, last=0, most=1 << 20,
+        specials: dict[int, int] | None = None) -> Trace:
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         (directory / "game.wad").write_bytes(wad)
         (directory / "numbering").write_text(numbering(metadata))
-        (directory / "commands").write_text("".join("%d %d %d %d\n" % command for command in commands))
+        (directory / "commands").write_text(
+            "".join("special %d %d\n" % change for change in (specials or {}).items())
+            + "".join("%d %d %d %d\n" % command for command in commands)
+        )
         ran = subprocess.run(
             [program, directory / "game.wad", directory / "numbering", marker[1], marker[3], str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
@@ -146,8 +154,9 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
     position += 1
     for number in range(count):
         take(("place", "line", "part", "timer"), f"button {number}.")
-    count = state[position]
-    position += 1
+    found["message"] = state[position]
+    count = state[position + 1]
+    position += 2
     found["sounds"] = count
     for number in range(count):
         found[f"sound {number}"] = doom_info.SOUNDS[state[position]] if 0 <= state[position] < len(doom_info.SOUNDS) else state[position]

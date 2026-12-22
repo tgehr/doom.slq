@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The game around the levels: starting them, and starting them again.
+//
+// This follows G_Ticker and G_DoReborn of g_game.c of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.player;
+import src.level;
+import src.tic;
+
+// Whoever is dead and presses use starts the level again with nothing.
+def reborn(const pl:int[32]^PL_SIZE)lifted:World{
+	p:=newPlayer(pl[PL_MAP],pl[PL_SKILL]);
+	p[PL_RANDOM]=pl[PL_RANDOM];
+	p[PL_ONGROUND]=pl[PL_ONGROUND];
+	p[PL_TURNHELD]=pl[PL_TURNHELD];
+	return enterLevel(p);
+}
+
+// G_Ticker: one tic of the game with a player's command.
+def playGame(const w:World,const command:Command)lifted:World{
+	if w[0][PL_LIFE]=2{ return playTic(reborn(w[0]),command); }
+	return playTic(w,command);
+}

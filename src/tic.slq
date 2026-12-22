@@ -2,51 +2,19 @@
 //
 // One tic of a level: the player, then everything that runs, in order.
 //
-// These follow p_tick.c, and P_MobjThinker and P_SetMobjState of p_mobj.c, of
-// the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id
-// Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// These follow p_tick.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).
 
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
-import src.things;
+import src.specials;
+import src.harm;
+import src.monsters;
+import src.objects;
+import src.movers;
 import src.player;
-
-// P_SetMobjState: a new state, and those after it that take no time.
-STATECHAIN:=8;
-def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	s:=dup(state);
-	for step in 0..STATECHAIN{
-		if s=S_NULL{ return removed((pl,th,se,li,od,bl):World,slot); }
-		th[t+MO_STATE]=s;
-		th[t+MO_TICS]=assetStateTics[s];
-		if th[t+MO_TICS]≠0{ return (pl,th,se,li,od,bl); }
-		s=assetStateNext[s];
-	}
-	return (pl,th,se,li,od,bl);
-}
-
-// P_MobjThinker.
-def runObject(const w:World,const slot:int[32])lifted:World{
-	n:=dup(w);
-	t:=THING*slot;
-	if n[1][t+MO_MOMX]≠0||n[1][t+MO_MOMY]≠0||(n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0{
-		n=moveSideways(n,slot);
-		if n[1][t+TH_KIND]=0{ return n; }
-	}
-	if n[1][t+MO_Z]≠n[1][t+MO_FLOORZ]||n[1][t+MO_MOMZ]≠0{
-		n=moveUpDown(n,slot);
-		if n[1][t+TH_KIND]=0{ return n; }
-	}
-	(pl,th,se,li,od,bl):=n;
-	if th[t+MO_TICS]≠-1{
-		th[t+MO_TICS]=th[t+MO_TICS]-1;
-		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
-	}
-	return (pl,th,se,li,od,bl);
-}
 
 // P_RunThinkers.  Things that are added while this runs have their turn at the
 // end; the slots of things that were removed are free from the next tic on.
@@ -56,12 +24,39 @@ def runThings(const w:World)lifted:World{
 		if i<od[OD_COUNT]{
 			slot:=od[OD_LIST+i];
 			t:=THING*slot;
-			if th[t+TH_KIND]=KIND_OBJECT{
+			kind:=th[t+TH_KIND];
+			if kind=KIND_OBJECT{
 				rests:=th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0&&th[t+MO_MOMZ]=0&&th[t+MO_Z]=th[t+MO_FLOORZ]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0;
-				if rests&&th[t+MO_TICS]>1{
-					th[t+MO_TICS]=th[t+MO_TICS]-1; // what most things do most of the time
-				}else if !rests||th[t+MO_TICS]≠-1{
+				// The copies that the general case makes of the world are the bulk of
+				// the work of a tic, so what happens most is done in place.
+				calm:=rests&&th[t+MO_TICS]>=1&&(pl[PL_SKILL]≠5||th[t+MO_TICS]≠-1);
+				next:=assetStateNext[th[t+MO_STATE]];
+				if calm&&th[t+MO_TICS]=1{
+					calm=next≠S_NULL&&ticsOf(pl[PL_SKILL],next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
+					if calm&&assetStateAction[next]=A_LOOK{ calm=noticesNothing(pl,th,se,slot); }
+				}
+				if calm{
+					if th[t+MO_TICS]>1{
+						th[t+MO_TICS]=th[t+MO_TICS]-1;
+					}else{
+						th[t+MO_STATE]=next;
+						th[t+MO_TICS]=ticsOf(pl[PL_SKILL],next);
+						if assetStateAction[next]=A_LOOK{
+							th[t+MO_THRESHOLD]=0:int[32];
+							th[t+MO_LASTLOOK]=0:int[32];
+						}
+					}
+				}else if !rests||th[t+MO_TICS]≠-1||(pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
 					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
+				}
+			}else if kind>KIND_OBJECT{
+				direction:=th[t+MV_DIRECTION];
+				waits:=if kind=KIND_DOOR then direction=0||direction=2 else if kind=KIND_PLATFORM then direction=PLAT_WAITING
+					else kind=KIND_FLICKER||kind=KIND_FLASH||kind=KIND_STROBE;
+				if waits&&th[t+MV_COUNT]>1{
+					th[t+MV_COUNT]=th[t+MV_COUNT]-1;
+				}else{
+					(pl,th,se,li,od,bl)=runMover((pl,th,se,li,od,bl):World,slot);
 				}
 			}
 		}
@@ -90,7 +85,8 @@ def playTic(const w:World,const command:Command)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	(pl[PL_FORWARD],pl[PL_SIDE],pl[PL_TURN],pl[PL_BUTTONS])=command;
 	pl[PL_EVENTS]=0:int[32];
-	n:=runThings(playerThink((pl,th,se,li,od,bl):World));
+	pl[PL_MESSAGE]=0:int[32];
+	n:=popButtons(runThings(playerThink((pl,th,se,li,od,bl):World)));
 	(pl,th,se,li,od,bl)=n;
 	pl[PL_TIC]+=1;
 	return (pl,th,se,li,od,bl);

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Seeing and hearing across the map.
+//
+// These follow p_sight.c, and P_NoiseAlert and P_RecursiveSound of p_enemy.c,
+// of the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996
+// id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  The recursions of
+// the original are loops here: over a stack of nodes, and over a queue of
+// sectors.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+
+SOUNDBLOCK:=64:!int[32]; // ML_SOUNDBLOCK
+STACK:=64;
+
+// P_DivlineSide: 0 in front, 1 behind, 2 on the line.  It compares x with the
+// height of a horizontal line, like the original.
+def sightSide(const x:int[32],const y:int[32],const lx:int[32],const ly:int[32],const ldx:int[32],const ldy:int[32])lifted:int[32]{
+	if ldx=0{
+		if x=lx{ return 2:int[32]; }
+		if x<=lx{ return (ldy>0) as int[32]; }
+		return (ldy<0) as int[32];
+	}
+	if ldy=0{
+		if x=ly{ return 2:int[32]; }
+		if y<=ly{ return (ldx<0) as int[32]; }
+		return (ldx>0) as int[32];
+	}
+	left:=(ldy div 65536)*((x-lx) div 65536);
+	right:=((y-ly) div 65536)*(ldx div 65536);
+	if right<left{ return 0:int[32]; }
+	if left=right{ return 2:int[32]; }
+	return 1:int[32];
+}
+
+// P_CrossSubsector: what the lines around a subsector leave of the slopes
+// between which the target can be seen, from (x, y, z) to (x+dx, y+dy).
+def throughSubsector(
+	const se:int[32][],const subsector:int[32],const x:int[32],const y:int[32],const z:int[32],const dx:int[32],const dy:int[32],
+	const top0:int[32],const bottom0:int[32]
+)lifted:𝔹×int[32]×int[32]{
+	top:=dup(top0);
+	bottom:=dup(bottom0);
+	first:=assetSubsectorFirst[subsector];
+	for i in 0..assetSubsectorSegsMax(){
+		if i>=assetSubsectorSegs[subsector]{ return (true,top,bottom); }
+		line:=assetSegLine[first+i];
+		(lx,ly,ldx,ldy):=(assetLineX[line]:int[32],assetLineY[line]:int[32],assetLineDX[line]:int[32],assetLineDY[line]:int[32]);
+		if sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
+			if backSector(line)=NONE||(assetLineFlags[line]&TWOSIDED)=0{ return (false,top,bottom); }
+			f:=sectorRecord(frontSector(line));
+			b:=sectorRecord(backSector(line));
+			steps:=se[f+SE_FLOOR]≠se[b+SE_FLOOR];
+			drops:=se[f+SE_CEILING]≠se[b+SE_CEILING];
+			if steps||drops{
+				(high,low,lowest):=lineOpening(se,line);
+				if low>=high{ return (false,top,bottom); }
+				fraction:=pathFraction(x,y,dx,dy,lx,ly,ldx,ldy);
+				if steps{ bottom=larger(bottom,fixedDiv(low-z,fraction)); }
+				if drops{ top=smaller(top,fixedDiv(high-z,fraction)); }
+				if top<=bottom{ return (false,top,bottom); }
+			}
+		}
+	}
+	return (true,top,bottom);
+}
+
+// P_CheckSight: whether one thing can see any part of another.
+def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
+	a:=THING*looker;
+	b:=THING*target;
+	from:=th[a+MO_SECTOR];
+	to:=th[b+MO_SECTOR]&(assetSectorStride()-1);
+	if assetReject[from*(assetSectorStride() div 64)+to div 64][to&63]{ return false; }
+	(x,y):=(th[a+MO_X],th[a+MO_Y]);
+	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
+	dx:=th[b+MO_X]-x;
+	dy:=th[b+MO_Y]-y;
+	top:=th[b+MO_Z]+th[b+MO_HEIGHT]-z;
+	bottom:=th[b+MO_Z]-z;
+	stack:=vector(STACK,0:int[32]);
+	stack[0]=assetMapRoot[map]:int[32];
+	depth:=1:int[32];
+	for step in 0..assetNodeLimit(){
+		if depth=0{ return true; }
+		depth-=1;
+		node:=stack[depth];
+		if node>=32768{
+			free:=true:𝔹;
+			(free,top,bottom)=throughSubsector(se,node-32768,x,y,z,dx,dy,top,bottom);
+			if !free{ return false; }
+		}else{
+			(nx,ny,ndx,ndy):=(assetNodeX[node],assetNodeY[node],assetNodeDX[node],assetNodeDY[node]);
+			side:=sightSide(x,y,nx,ny,ndx,ndy);
+			if side=2{ side=0:int[32]; }
+			if sightSide(x+dx,y+dy,nx,ny,ndx,ndy)≠side{
+				stack[depth]=assetNodeChild[2*node+1-side];
+				depth+=1;
+			}
+			stack[depth]=assetNodeChild[2*node+side];
+			depth+=1;
+		}
+	}
+	return true;
+}
+
+// P_NoiseAlert: everyone in a sector that the noise reaches will know who made
+// it.  It passes one line that blocks sound, but not two.
+def noise(const w:World,const maker:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	map:=pl[PL_MAP];
+	base:=map*assetSectorStride();
+	who:=referenceTo(th,maker);
+	start:=th[THING*maker+MO_SECTOR]-base;
+	// 1: reached without passing such a line, 2: behind one.
+	level:=vector(assetSectorLimit()+17,0:int[32]);
+	level[start]=1:int[32];
+	queue:=vector(2*assetSectorLimit()+17,0:int[32]);
+	queue[0]=start;
+	count:=1:int[32];
+	for turn in 0..2*assetSectorLimit(){
+		if turn>=count{ return (pl,th,se,li,od,bl); }
+		here:=queue[turn];
+		behind:=level[here];
+		se[SECTOR*here+SE_HEARD]=who;
+		first:=assetSectorLineFirst[base+here];
+		for i in 0..assetSectorLinesMax(){
+			if i<assetSectorLineCount[base+here]{
+				line:=assetSectorLines[first+i];
+				if (assetLineFlags[line]&TWOSIDED)≠0&&backSector(line)≠NONE{
+					(top,bottom,low):=lineOpening(se,line);
+					other:=(if frontSector(line)=base+here then backSector(line) else frontSector(line))-base;
+					blocks:=(assetLineFlags[line]&SOUNDBLOCK)≠0;
+					next:=if blocks then behind+1 else behind;
+					if top>bottom&&next<=2&&(level[other]=0||level[other]>next){
+						level[other]=next;
+						queue[count]=other;
+						count+=1;
+					}
+				}
+			}
+		}
+	}
+	return (pl,th,se,li,od,bl);
+}

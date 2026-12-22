@@ -2,18 +2,29 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state and a frame. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It is **not a full port yet**. Levels start as in the original, the player walks through them by the original's rules, exactly, and the renderer draws them completely; the rest of the game does not run yet. See [What is missing](#what-is-missing).
+It is **not a full port yet**. What happens in a level is complete and follows the original exactly: movement, doors and lifts, monsters, weapons, damage, down to the last random number, so the three demos of the shareware WAD play through with the same state after every tic. The levels are drawn completely, too. What is around the levels is missing: see [What is missing](#what-is-missing).
 
 No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 ## Layout
 
 - `src/doom.slq` — `gameStep`, the pure transition: one tic and one frame.
+- `src/game.slq` — the game around the levels; so far only starting a level again.
 - `src/tic.slq` — one tic of a level: the player, then everything that runs, in order.
-- `src/player.slq` — input, walking, the height of the view, power-ups.
-- `src/things.slq` — things on the move: attempts, sliding along walls, momentum, gravity.
+- `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
+- `src/weapons.slq` — the weapon in hand: raising, firing, running out of ammunition.
+- `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
+- `src/objects.slq` — what every object does each tic: momentum, gravity, states.
+- `src/shots.slq` — shots, bites, missiles, explosions.
+- `src/monsters.slq` — what monsters decide: looking, chasing, turning.
+- `src/sight.slq` — lines of sight, and how far noise carries.
+- `src/things.slq` — moving a thing: attempts, sliding along walls, friction.
+- `src/specials.slq` — lines that do something when crossed, used or shot; switches; teleports.
+- `src/sectors.slq` — starting doors, floors, ceilings, platforms, stairs and lights.
+- `src/harm.slq` — damage, death, and picking things up.
+- `src/level.slq` — entering a level.
 - `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
-- `src/world.slq` — the state of a level, and how a level starts.
+- `src/world.slq` — the state of a level, and putting things into it.
 - `src/render.slq` — the renderer.
 - `src/images.slq` — texels of textures, flats and sprites; animated pictures.
 - `src/fixed.slq` — integer and 16.16 fixed-point arithmetic with C's results; angles.
@@ -33,7 +44,7 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnable
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
-`DoomState` is the `World` of `src/world.slq`: six flat `int[32]` tables for the player, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where. `initialDoomState()` starts the first embedded map on the middle skill level, and `startLevel(map,skill)` any of them on any.
+`DoomState` is the `World` of `src/world.slq`: six flat `int[32]` tables for the player, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where. `initialDoomState()` starts the first embedded map on the middle skill level, and `startLevel(map,skill)` any of them on any.
 
 | Input bit | | Input bit | |
 |---:|---|---:|---|
@@ -119,7 +130,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 
 Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
-A step with a 320×200 frame of E1M1 takes about 13.5 ms, digests included, of which the tic itself is 0.3 ms (slq2d, one core of a 2.1 GHz Xeon virtual machine, average over 350 steps of walking and turning).
+A step with a 320×200 frame of E1M1 takes about 11 ms, digests included (slq2d, one core of a 2.1 GHz Xeon virtual machine, average over 350 steps of walking and turning). The tic itself takes 1.0 to 1.6 ms on average in the three demos.
 
 ## Tests
 
@@ -135,20 +146,30 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 
 ### Against the original
 
-`tests/reference/reference.c` links the original game logic, as distributed with doomgeneric, without screen, sound or clock. It runs a list of commands and describes the state after every tic as a list of integers; `src/trace.slq` makes the same list from the state of the port. `tests/scenarios.py` has levels and commands, and `tests/golden/` has digests of what the original does with them, one per tic, so `make test` needs neither the original nor a C compiler.
+`tests/reference/reference.c` links the original game logic, as distributed with doomgeneric, without screen, sound or clock. It runs a list of commands and describes the state after every tic as a list of integers: the player with weapon, ammunition and counters, every field of every thing, door, lift and light in running order, sectors, lines, buttons, the position in the table of random numbers, and the sounds and the message of the tic. `src/trace.slq` makes the same list from the state of the port.
 
-With a checkout of doomgeneric, the tests also run the original again and name the fields that differ, and the digests can be recorded anew:
+`tests/scenarios.py` has levels and commands: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them. `tests/golden/` has digests of what the original does, one for every 25 tics that takes in all tics before, so `make test` needs neither the original nor a C compiler.
+
+With a checkout of doomgeneric, the tests also run the original again and name the fields that differ, and the digests can be recorded anew; with the shareware WAD, they play its demos, 10,996 tics in all:
 
 ```sh
 git clone https://github.com/ozkl/doomgeneric     # e257a095 was used
 DOOMGENERIC=doomgeneric make test
 DOOMGENERIC=doomgeneric make golden
+DOOM1_WAD=/path/to/doom1.wad make test
 ```
+
+Known differences:
+
+- The original reads and writes outside its arrays in some situations: more than 8 special lines touched at once, more than 128 crossings on one path, stairs and "donuts" next to walls without a back. Here the lists are longer and what is over is dropped, and walls without a back are passed over. The harness sees a few fields that the original leaves uninitialized as 0, and rising stairs hurt what is stuck, as Chocolate Doom has found out.
+- There is a limit on things (`assetThingLimit`: what a map starts with, and room for 128 more plus two for each sector that can move or blink). Beyond it, new things do not appear.
+- Doom II is not covered: its monsters, its shotgun and its specials are left out.
 
 ## What is missing
 
-- Things stand still, and there are no doors, lifts, switches, lights, monsters, pickups, weapons or damage.
-- The status bar, the level's end, menus, and sound beyond the numbers of the sounds.
+- The status bar and messages, the weapon in the picture, the red and golden tints of the screen, and the automap.
+- What comes after an exit: the end of a level does not lead to the next one yet. The intermission, the ending, title and menus are missing too.
+- Sound beyond the numbers of the sounds.
 
 ## Licence
 

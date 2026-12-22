@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The player's weapons.
+//
+// The weapon in hand and its flash go through states of their own.  As with
+// monsters, an action returns the state that it wants next.
+//
+// These follow p_pspr.c, and P_SpawnPlayerMissile of p_mobj.c, of the Doom
+// source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software,
+// Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.harm;
+import src.sight;
+import src.monsters;
+import src.shots;
+
+BT_ATTACK:=1:!int[32];
+SLIGHTLY:=67108864:!int[32]; // 1<<26: how far to the sides a shot looks for a target
+
+// The pose of the player's body; none of these states has an action.
+def posed(const w:World,const state:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*pl[PL_THING];
+	th[t+MO_STATE]=state;
+	th[t+MO_TICS]=assetStateTics[state];
+	return (pl,th,se,li,od,bl);
+}
+def heardFromPlayer(const w:World,const sound:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	return (heardFrom(pl,sound,th,pl[PL_THING]),th,se,li,od,bl);
+}
+
+// P_SetPsprite for the flash, whose states only light up the place.
+def setFlash(const pl:int[32]^PL_SIZE,const state:int[32])lifted:int[32]^PL_SIZE{
+	p:=dup(pl);
+	s:=dup(state);
+	for link in 0..STATECHAIN{
+		p[PL_FLASH]=s;
+		if s=S_NULL{ return p; }
+		p[PL_FLASH+1]=assetStateTics[s];
+		action:=assetStateAction[s];
+		if action=A_LIGHT0{ p[PL_EXTRALIGHT]=0:int[32]; }
+		if action=A_LIGHT1{ p[PL_EXTRALIGHT]=1:int[32]; }
+		if action=A_LIGHT2{ p[PL_EXTRALIGHT]=2:int[32]; }
+		if p[PL_FLASH+1]≠0{ return p; }
+		s=assetStateNext[s];
+	}
+	return p;
+}
+
+// P_CheckAmmo: whether the weapon can fire.  If not, the player will change to
+// the best one that can.
+def loaded(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE×𝔹{
+	p:=dup(pl);
+	kind:=assetWeaponAmmo[p[PL_READY]];
+	if kind>=4{ return (p,true); }
+	if p[PL_AMMO+kind]>=(if p[PL_READY]=BFG then 40:int[32] else 1:int[32]){ return (p,true); }
+	paid:=assetShareware()=0;
+	best:=FIST:int[32];
+	if p[PL_OWNED+5]≠0&&p[PL_AMMO+2]≠0&&paid{ best=PLASMA:int[32]; }
+	else if p[PL_OWNED+3]≠0&&p[PL_AMMO]≠0{ best=CHAINGUN:int[32]; }
+	else if p[PL_OWNED+2]≠0&&p[PL_AMMO+1]≠0{ best=SHOTGUN:int[32]; }
+	else if p[PL_AMMO]≠0{ best=PISTOL:int[32]; }
+	else if p[PL_OWNED+7]≠0{ best=CHAINSAW:int[32]; }
+	else if p[PL_OWNED+4]≠0&&p[PL_AMMO+3]≠0{ best=MISSILE:int[32]; }
+	else if p[PL_OWNED+6]≠0&&p[PL_AMMO+2]>40&&paid{ best=BFG:int[32]; }
+	p[PL_PENDING]=best;
+	return (p,false);
+}
+
+// P_FireWeapon: the state in which the weapon fires, or goes down for lack of
+// ammunition.  The noise wakes monsters.
+def fire(const w:World)lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	ready:=pl[PL_READY];
+	(p,able):=loaded(pl);
+	n:=(p,th,se,li,od,bl):World;
+	if !able{ return (n,assetWeaponDown[ready]); }
+	return (noise(posed(n,S_PLAY_ATK1),pl[PL_THING]),assetWeaponAttack[ready]);
+}
+
+// P_BringUpWeapon: the state in which the wanted weapon comes up.
+def bringUp(const w:World)lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	if pl[PL_PENDING]=-1{ pl[PL_PENDING]=pl[PL_READY]; }
+	weapon:=pl[PL_PENDING];
+	if weapon=CHAINSAW{ pl=heardFrom(pl,SFX_SAWUP,th,pl[PL_THING]); }
+	pl[PL_PENDING]=-(1:int[32]);
+	pl[PL_GUN+3]=WEAPONBOTTOM:int[32];
+	return ((pl,th,se,li,od,bl):World,assetWeaponUp[weapon]);
+}
+
+// A_WeaponReady.
+def beReady(const w:World)lifted:World×int[32]{
+	n:=dup(w);
+	(ready,body):=(w[0][PL_READY],THING*w[0][PL_THING]);
+	if n[1][body+MO_STATE]=S_PLAY_ATK1||n[1][body+MO_STATE]=S_PLAY_ATK2{ n=posed(n,S_PLAY); }
+	if ready=CHAINSAW&&w[0][PL_GUN]=S_SAW{ n=heardFromPlayer(n,SFX_SAWIDL); }
+	(pl,th,se,li,od,bl):=n;
+	if pl[PL_PENDING]≠-1||pl[PL_HEALTH]=0{ return ((pl,th,se,li,od,bl):World,assetWeaponDown[ready]); }
+	if (pl[PL_BUTTONS]&BT_ATTACK)≠0{
+		// The big ones do not fire on while the key is held.
+		if pl[PL_ATTACKDOWN]=0||(ready≠MISSILE&&ready≠BFG){
+			pl[PL_ATTACKDOWN]=1:int[32];
+			return fire((pl,th,se,li,od,bl):World);
+		}
+	}else{
+		pl[PL_ATTACKDOWN]=0:int[32];
+	}
+	angle:=(128*pl[PL_TIC])&8191;
+	pl[PL_GUN+2]=65536+fixedMul(pl[PL_BOB],assetFineSine[angle+2048]);
+	pl[PL_GUN+3]=WEAPONTOP+fixedMul(pl[PL_BOB],assetFineSine[angle&4095]);
+	return ((pl,th,se,li,od,bl):World,SAME);
+}
+
+// P_BulletSlope: aim ahead, then a little to both sides; the slope, what is
+// there, and at which angle.
+def seek(const w:World,const slot:int[32])lifted:int[32]^3{
+	angle:=w[1][THING*slot+MO_ANGLE];
+	(slope,target):=aim(w,slot,angle,AIMRANGE);
+	if target>=0{ return (slope,target,angle); }
+	(left,leftTarget):=aim(w,slot,angle+SLIGHTLY,AIMRANGE);
+	if leftTarget>=0{ return (left,leftTarget,angle+SLIGHTLY); }
+	(right,rightTarget):=aim(w,slot,angle-SLIGHTLY,AIMRANGE);
+	return (right,rightTarget,angle-SLIGHTLY);
+}
+
+// P_GunShot.
+def gunShot(const w:World,const slope:int[32],const accurate:𝔹)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	body:=pl[PL_THING];
+	(position,strength):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	angle:=th[THING*body+MO_ANGLE];
+	if !accurate{
+		(next,difference):=randomDifference(pl[PL_RANDOM]);
+		pl[PL_RANDOM]=next;
+		angle+=difference*262144;
+	}
+	return shoot((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope,5*(strength%3+1));
+}
+
+// A_FirePistol, A_FireShotgun and A_FireCGun.
+def fireGun(const w:World,const action:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	ready:=pl[PL_READY];
+	kind:=assetWeaponAmmo[ready];
+	pl=heardFrom(pl,if action=A_FIRESHOTGUN then SFX_SHOTGN else SFX_PISTOL,th,pl[PL_THING]);
+	if action=A_FIRECGUN&&pl[PL_AMMO+kind]=0{ return (pl,th,se,li,od,bl); }
+	pl[PL_AMMO+kind]-=1;
+	pl=setFlash(pl,if action=A_FIRECGUN then assetWeaponFlash[ready]+pl[PL_GUN]-S_CHAIN1 else assetWeaponFlash[ready]:int[32]);
+	n:=posed((pl,th,se,li,od,bl):World,S_PLAY_ATK2);
+	(slope,target,angle):=seek(n,pl[PL_THING]);
+	if action=A_FIRESHOTGUN{
+		for pellet in 0..7{ n=gunShot(n,slope,false); }
+		return n;
+	}
+	return gunShot(n,slope,pl[PL_REFIRE]=0);
+}
+
+// A_FireMissile, A_FireBFG and A_FirePlasma, with P_SpawnPlayerMissile.
+def fireMissile(const w:World,const action:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	ready:=pl[PL_READY];
+	pl[PL_AMMO+assetWeaponAmmo[ready]]-=(if action=A_FIREBFG then 40:int[32] else 1:int[32]);
+	if action=A_FIREPLASMA{
+		(position,either):=random(pl[PL_RANDOM]);
+		pl[PL_RANDOM]=position;
+		pl=setFlash(pl,assetWeaponFlash[ready]+(either&1));
+	}
+	n:=(pl,th,se,li,od,bl):World;
+	body:=pl[PL_THING];
+	kind:=if action=A_FIREMISSILE then MT_ROCKET else if action=A_FIREBFG then MT_BFG else MT_PLASMA;
+	(slope,target,angle):=seek(n,body);
+	if target<0{ return launch(n,body,kind,th[THING*body+MO_ANGLE],0:int[32],NOBODY); }
+	return launch(n,body,kind,angle,fixedMul(assetTypeSpeed[kind],slope),NOBODY);
+}
+
+// A_Punch and A_Saw.
+def strikeByHand(const w:World,const saw:𝔹)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	body:=pl[PL_THING];
+	(position,strength):=random(pl[PL_RANDOM]);
+	(next,difference):=randomDifference(position);
+	pl[PL_RANDOM]=next;
+	amount:=2*(strength%10+1);
+	if !saw&&pl[PL_POWERS+1]≠0{ amount=10*amount; }
+	angle:=th[THING*body+MO_ANGLE]+difference*262144;
+	reach:=if saw then MELEERANGE+1 else MELEERANGE;
+	n:=(pl,th,se,li,od,bl):World;
+	(slope,target):=aim(n,body,angle,reach);
+	n=shoot(n,body,angle,reach,slope,amount);
+	if target<0{
+		if saw{ return heardFromPlayer(n,SFX_SAWFUL); }
+		return n;
+	}
+	(pl,th,se,li,od,bl)=heardFromPlayer(n,if saw then SFX_SAWHIT else SFX_PUNCH);
+	(t,o):=(THING*body,THING*target);
+	towards:=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
+	if saw{
+		// The saw drags the player round to its victim.
+		delta:=towards-th[t+MO_ANGLE];
+		if delta<0{
+			th[t+MO_ANGLE]=if delta<-53687091 then towards+51130563 else th[t+MO_ANGLE]-53687091;
+		}else{
+			th[t+MO_ANGLE]=if delta>53687091 then towards-51130563 else th[t+MO_ANGLE]+53687091;
+		}
+		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTATTACKED;
+	}else{
+		th[t+MO_ANGLE]=towards;
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// The action of a state of the weapon, and the state that is wanted next.
+def gunAction(const w:World,const action:int[32])lifted:World×int[32]{
+	if action=A_WEAPONREADY{ return beReady(w); }
+	if action=A_FIREPISTOL||action=A_FIRESHOTGUN||action=A_FIRECGUN{ return (fireGun(w,action),SAME); }
+	if action=A_FIREMISSILE||action=A_FIREBFG||action=A_FIREPLASMA{ return (fireMissile(w,action),SAME); }
+	if action=A_PUNCH||action=A_SAW{ return (strikeByHand(w,action=A_SAW),SAME); }
+	if action=A_BFGSOUND{ return (heardFromPlayer(w,SFX_BFG),SAME); }
+	(pl,th,se,li,od,bl):=dup(w);
+	ready:=pl[PL_READY];
+	if action=A_GUNFLASH{
+		return (posed((setFlash(pl,assetWeaponFlash[ready]:int[32]),th,se,li,od,bl):World,S_PLAY_ATK2),SAME);
+	}
+	if action=A_REFIRE&&(pl[PL_BUTTONS]&BT_ATTACK)≠0&&pl[PL_PENDING]=-1&&pl[PL_HEALTH]≠0{
+		pl[PL_REFIRE]+=1;
+		return fire((pl,th,se,li,od,bl):World);
+	}
+	if action=A_REFIRE||action=A_CHECKRELOAD{
+		if action=A_REFIRE{ pl[PL_REFIRE]=0:int[32]; }
+		(p,able):=loaded(pl);
+		return ((p,th,se,li,od,bl):World,if able then SAME else assetWeaponDown[ready]);
+	}
+	if action=A_LOWER{
+		pl[PL_GUN+3]+=6*65536;
+		if pl[PL_GUN+3]<WEAPONBOTTOM{ return ((pl,th,se,li,od,bl):World,SAME); }
+		if pl[PL_LIFE]=1{
+			pl[PL_GUN+3]=WEAPONBOTTOM:int[32];
+			return ((pl,th,se,li,od,bl):World,SAME);
+		}
+		if pl[PL_HEALTH]=0{ return ((pl,th,se,li,od,bl):World,S_NULL); }
+		pl[PL_READY]=pl[PL_PENDING];
+		return bringUp((pl,th,se,li,od,bl):World);
+	}
+	if action=A_RAISE{
+		pl[PL_GUN+3]-=6*65536;
+		if pl[PL_GUN+3]>WEAPONTOP{ return ((pl,th,se,li,od,bl):World,SAME); }
+		pl[PL_GUN+3]=WEAPONTOP:int[32];
+		return ((pl,th,se,li,od,bl):World,assetWeaponReady[ready]);
+	}
+	return ((pl,th,se,li,od,bl):World,SAME);
+}
+
+// P_SetPsprite for the weapon.
+GUNCHAIN:=12;
+def setGun(const w:World,const state:int[32])lifted:World{
+	n:=dup(w);
+	s:=dup(state);
+	for link in 0..GUNCHAIN{
+		(pl,th,se,li,od,bl):=n;
+		pl[PL_GUN]=s;
+		if s=S_NULL{ return (pl,th,se,li,od,bl); }
+		pl[PL_GUN+1]=assetStateTics[s];
+		if assetStateMisc1[s]≠0{
+			pl[PL_GUN+2]=assetStateMisc1[s]*65536;
+			pl[PL_GUN+3]=assetStateMisc2[s]*65536;
+		}
+		n=(pl,th,se,li,od,bl):World;
+		wanted:=SAME:int[32];
+		if assetStateAction[s]≠0{ (n,wanted)=gunAction(n,assetStateAction[s]); }
+		if wanted≠SAME{
+			s=wanted;
+		}else if n[0][PL_GUN+1]≠0{
+			return n;
+		}else{
+			s=assetStateNext[s];
+		}
+	}
+	return n;
+}
+
+// P_SetupPsprites: the weapon comes up at the start of a level.
+def drawWeapon(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[PL_GUN]=0:int[32];
+	pl[PL_FLASH]=0:int[32];
+	pl[PL_PENDING]=pl[PL_READY];
+	(n,state):=bringUp((pl,th,se,li,od,bl):World);
+	return setGun(n,state);
+}
+
+// P_MovePsprites.
+def moveWeapon(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	if pl[PL_GUN]≠0&&pl[PL_GUN+1]≠-1{
+		pl[PL_GUN+1]-=1;
+		if pl[PL_GUN+1]=0{ (pl,th,se,li,od,bl)=setGun((pl,th,se,li,od,bl):World,assetStateNext[pl[PL_GUN]]); }
+	}
+	if pl[PL_FLASH]≠0&&pl[PL_FLASH+1]≠-1{
+		pl[PL_FLASH+1]-=1;
+		if pl[PL_FLASH+1]=0{ pl=setFlash(pl,assetStateNext[pl[PL_FLASH]]); }
+	}
+	pl[PL_FLASH+2]=pl[PL_GUN+2];
+	pl[PL_FLASH+3]=pl[PL_GUN+3];
+	return (pl,th,se,li,od,bl);
+}

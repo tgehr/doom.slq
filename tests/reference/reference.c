@@ -10,8 +10,11 @@
 //
 // Usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]
 //
+// COMMANDS can start with lines "special LINE NUMBER", which change the special
+// of a line before the first tic.
+//
 // NUMBERING names the flats and textures in the order in which the generated
-// module numbers them.  COMMANDS has "forward side turn buttons" per line.
+// module numbers them, and the messages for the player.  COMMANDS has "forward side turn buttons" per line.
 // With FIRST and LAST, the states of those tics are listed, at most MOST
 // numbers of each.
 
@@ -63,12 +66,13 @@ void DG_SetWindowTitle(const char *title) { (void)title; }
 // --- Numbering of flats and textures.
 static int *flat_number, *texture_number; // by the original's number
 static int flats_known, textures_known;
+static char messages[100][60]; // what the player can read, from number 1 on
+static int messages_known;
 
 static void read_numbering(const char *path)
 {
     FILE *file = fopen(path, "r");
     char kind, name[16];
-    int count = 0;
     if (!file) I_Error("cannot read %s", path);
     flat_number = calloc(numflats, sizeof(int));
     texture_number = calloc(numtextures, sizeof(int));
@@ -77,24 +81,44 @@ static void read_numbering(const char *path)
     while (fscanf(file, " %c %15s", &kind, name) == 2)
     {
         if (kind == 'F') flat_number[R_FlatNumForName(name)] = flats_known++;
-        else texture_number[R_TextureNumForName(name)] = textures_known++;
-        count++;
+        else if (kind == 'T') texture_number[R_TextureNumForName(name)] = textures_known++;
+        else if (fscanf(file, " %59[^\n]", messages[++messages_known]) != 1) I_Error("bad message");
     }
     fclose(file);
 }
 
 // --- The sounds of a tic.
-typedef struct { int id, x, y; void *origin; } sound_t;
+typedef struct { int id, x, y; } sound_t;
 static sound_t sounds[256];
 static int sound_count;
 
 void __wrap_S_StartSound(void *origin, int id)
 {
     mobj_t *from = origin; // sector origins start with a thinker, x and y as well
-    if (sound_count < 256)
-    {
-        sounds[sound_count++] = (sound_t){id, from ? from->x : 0, from ? from->y : 0, origin};
-    }
+    if (sound_count == 256) return;
+    // A button that pops back passes the address of a pointer in the list of
+    // buttons as its origin.  What that means depends on the machine; on the
+    // original's the position is next to (0, 0).
+    if ((void *)buttonlist <= origin && origin < (void *)(buttonlist + MAXBUTTONS)) from = NULL;
+    sounds[sound_count++] = (sound_t){id, from ? from->x : 0, from ? from->y : 0};
+}
+
+// Fields that the original leaves as it finds them in memory are 0 here.
+void *__real_Z_Malloc(int size, int tag, void *user);
+void *__wrap_Z_Malloc(int size, int tag, void *user)
+{
+    return memset(__real_Z_Malloc(size, tag, user), 0, size);
+}
+
+// EV_BuildStairs is one that leaves fields: Chocolate Doom has found that
+// things on the stairs are then hurt, but do not stop them for good.
+int __real_EV_BuildStairs(line_t *line, stair_e type);
+int __wrap_EV_BuildStairs(line_t *line, stair_e type)
+{
+    thinker_t *last = thinkercap.prev;
+    int built = __real_EV_BuildStairs(line, type);
+    for (thinker_t *each = last->next; each != &thinkercap; each = each->next) ((floormove_t *)each)->crush = 10;
+    return built;
 }
 
 // Starting a level stops all sounds and starts its music, which a synthetic
@@ -208,7 +232,7 @@ static void describe_thinker(thinker_t *thinker)
     {
         floormove_t *floor = (floormove_t *)thinker;
         put(3);
-        put(sector_number(floor->sector)); put(floor->type); put(floor->crush != 0); put(floor->direction);
+        put(sector_number(floor->sector)); put(floor->type); put(floor->crush); put(floor->direction);
         put(floor->floordestheight); put(floor->speed);
         // Set only where they are used.
         put(floor->type == donutRaise || floor->type == lowerAndChange ? floor->newspecial : 0);
@@ -308,6 +332,9 @@ static void describe(void)
     {
         put(i); put(buttonlist[i].line - lines); put(1 << buttonlist[i].where); put(buttonlist[i].btimer);
     }
+    int number = 0;
+    for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;
+    put(message && !number ? -1 : number);
     put(sound_count);
     for (int i = 0; i < sound_count; i++)
     {
@@ -378,6 +405,7 @@ int main(int argc, char **argv)
     FILE *script = fopen(argv[6], "r");
     int forward, side, turn, buttons;
     if (!script) I_Error("cannot read %s", argv[6]);
+    while (fscanf(script, " special %d %d", &forward, &side) == 2) lines[forward].special = side;
     for (;;)
     {
         describe();
@@ -385,6 +413,7 @@ int main(int argc, char **argv)
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
         if (fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
+        if (gameaction == ga_completed && !has_bar) break; // no artwork for what comes next either
         commands[0].forwardmove = forward;
         commands[0].sidemove = side;
         commands[0].angleturn = turn;

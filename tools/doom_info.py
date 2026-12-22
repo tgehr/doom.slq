@@ -1185,6 +1185,157 @@ FLAGS = {name: 1 << bit for bit, name in enumerate((
 AMMUNITION = ("clip", "shell", "cell", "misl", "max", "noammo")
 
 
+# What a line special does (p_spec.c, p_switch.c): number, what triggers it,
+# whether it works again, the effect, and its kind and amount.  "monsters" can
+# trigger it too; with "only monsters" the player cannot.
+_LINE_SPECIALS = """
+2 cross once door open; 3 cross once door close; 4 cross once door normal monsters; 16 cross once door close30
+108 cross once door blazeraise; 109 cross once door blazeopen; 110 cross once door blazeclose
+5 cross once floor raise; 19 cross once floor lower; 30 cross once floor raisetotexture; 36 cross once floor turbolower
+37 cross once floor lowerandchange; 38 cross once floor lowertolowest; 56 cross once floor raisecrush
+58 cross once floor raise24; 59 cross once floor raise24andchange; 119 cross once floor raisetonearest
+130 cross once floor raiseturbo; 40 cross once raiseandlower
+6 cross once ceiling fastcrush; 25 cross once ceiling crushandraise; 44 cross once ceiling lowerandcrush
+141 cross once ceiling silentcrush; 57 cross once stopcrushing
+10 cross once platform downwaitup monsters; 22 cross once platform raisetonearest; 53 cross once platform perpetual
+121 cross once platform blaze; 54 cross once stopplatform
+8 cross once stairs build8; 100 cross once stairs turbo16
+12 cross once light 0; 13 cross once light 255; 35 cross once light 35; 17 cross once strobe; 104 cross once lightsoff
+39 cross once teleport monsters; 125 cross once teleport only monsters
+52 cross again exit; 124 cross again secretexit
+75 cross again door close; 76 cross again door close30; 86 cross again door open; 90 cross again door normal
+105 cross again door blazeraise; 106 cross again door blazeopen; 107 cross again door blazeclose
+82 cross again floor lowertolowest; 83 cross again floor lower; 84 cross again floor lowerandchange
+91 cross again floor raise; 92 cross again floor raise24; 93 cross again floor raise24andchange
+94 cross again floor raisecrush; 96 cross again floor raisetotexture; 98 cross again floor turbolower
+128 cross again floor raisetonearest; 129 cross again floor raiseturbo
+72 cross again ceiling lowerandcrush; 73 cross again ceiling crushandraise; 77 cross again ceiling fastcrush
+74 cross again stopcrushing
+87 cross again platform perpetual; 88 cross again platform downwaitup monsters; 95 cross again platform raisetonearest
+120 cross again platform blaze; 89 cross again stopplatform
+79 cross again light 35; 80 cross again light 0; 81 cross again light 255
+97 cross again teleport monsters; 126 cross again teleport only monsters
+1 push again manualdoor monsters; 26 push again manualdoor blue; 27 push again manualdoor yellow
+28 push again manualdoor red; 31 push once manualdoor; 32 push once manualdoor blue; 33 push once manualdoor red
+34 push once manualdoor yellow; 117 push again manualdoor blaze; 118 push once manualdoor blaze
+29 switch once door normal; 50 switch once door close; 103 switch once door open; 111 switch once door blazeraise
+112 switch once door blazeopen; 113 switch once door blazeclose
+133 switch once door blazeopen blue; 135 switch once door blazeopen red; 137 switch once door blazeopen yellow
+18 switch once floor raisetonearest; 23 switch once floor lowertolowest; 55 switch once floor raisecrush
+71 switch once floor turbolower; 101 switch once floor raise; 102 switch once floor lower
+131 switch once floor raiseturbo; 140 switch once floor raise512
+41 switch once ceiling lowertofloor; 49 switch once ceiling crushandraise
+14 switch once platform raiseandchange 32; 15 switch once platform raiseandchange 24
+20 switch once platform raisetonearest; 21 switch once platform downwaitup; 122 switch once platform blaze
+7 switch once stairs build8; 127 switch once stairs turbo16; 9 switch once donut
+11 switch once exit; 51 switch once secretexit
+42 switch again door close; 61 switch again door open; 63 switch again door normal; 114 switch again door blazeraise
+115 switch again door blazeopen; 116 switch again door blazeclose
+99 switch again door blazeopen blue; 134 switch again door blazeopen red; 136 switch again door blazeopen yellow
+45 switch again floor lower; 60 switch again floor lowertolowest; 64 switch again floor raise
+65 switch again floor raisecrush; 69 switch again floor raisetonearest; 70 switch again floor turbolower
+132 switch again floor raiseturbo
+43 switch again ceiling lowertofloor
+62 switch again platform downwaitup; 66 switch again platform raiseandchange 24; 67 switch again platform raiseandchange 32
+68 switch again platform raisetonearest; 123 switch again platform blaze
+138 switch again light 255; 139 switch again light 35
+24 shoot once floor raise; 46 shoot again door open monsters; 47 shoot once platform raisetonearest
+"""
+# The kinds of each effect in the order of the original's enumerations.
+EFFECT_KINDS = {
+    "door": "normal close30 close open raisein5 blazeraise blazeopen blazeclose".split(),
+    "floor": """lower lowertolowest turbolower raise raisetonearest raisetotexture lowerandchange raise24
+raise24andchange raisecrush raiseturbo donut raise512""".split(),
+    "ceiling": "lowertofloor raisetohighest lowerandcrush crushandraise fastcrush silentcrush".split(),
+    "platform": "perpetual downwaitup raiseandchange raisetonearest blaze".split(),
+    "stairs": "build8 turbo16".split(),
+}
+TRIGGERS = ("", "cross", "switch", "shoot", "push")
+EFFECTS = (
+    "", "door", "floor", "ceiling", "platform", "stairs", "light", "strobe", "lightsoff", "teleport", "exit",
+    "secretexit", "stopplatform", "stopcrushing", "donut", "raiseandlower", "manualdoor",
+)
+KEYS = {"blue": 1, "yellow": 2, "red": 3}  # which cards (and skulls) open it, plus 1
+
+# What the player reads (d_englsh.h); 0 is no message.
+_MESSAGES = """
+GOTARMOR Picked up the armor.
+GOTMEGA Picked up the MegaArmor!
+GOTHTHBONUS Picked up a health bonus.
+GOTARMBONUS Picked up an armor bonus.
+GOTSTIM Picked up a stimpack.
+GOTMEDIKIT Picked up a medikit.
+GOTSUPER Supercharge!
+GOTBLUECARD Picked up a blue keycard.
+GOTYELWCARD Picked up a yellow keycard.
+GOTREDCARD Picked up a red keycard.
+GOTBLUESKUL Picked up a blue skull key.
+GOTYELWSKUL Picked up a yellow skull key.
+GOTREDSKULL Picked up a red skull key.
+GOTINVUL Invulnerability!
+GOTBERSERK Berserk!
+GOTINVIS Partial Invisibility
+GOTSUIT Radiation Shielding Suit
+GOTMAP Computer Area Map
+GOTVISOR Light Amplification Visor
+GOTCLIP Picked up a clip.
+GOTCLIPBOX Picked up a box of bullets.
+GOTROCKET Picked up a rocket.
+GOTROCKBOX Picked up a box of rockets.
+GOTCELL Picked up an energy cell.
+GOTCELLBOX Picked up an energy cell pack.
+GOTSHELLS Picked up 4 shotgun shells.
+GOTSHELLBOX Picked up a box of shotgun shells.
+GOTBACKPACK Picked up a backpack full of ammo!
+GOTBFG9000 You got the BFG9000!  Oh, yes.
+GOTCHAINGUN You got the chaingun!
+GOTCHAINSAW A chainsaw!  Find some meat!
+GOTLAUNCHER You got the rocket launcher!
+GOTPLASMA You got the plasma gun!
+GOTSHOTGUN You got the shotgun!
+PD_BLUEO You need a blue key to activate this object
+PD_REDO You need a red key to activate this object
+PD_YELLOWO You need a yellow key to activate this object
+PD_BLUEK You need a blue key to open this door
+PD_REDK You need a red key to open this door
+PD_YELLOWK You need a yellow key to open this door
+"""
+
+# What picking something up does, by its sprite (P_TouchSpecialThing): the
+# class, which one, how much, and the message.
+PICKUP_CLASSES = ("", "armor", "bonus", "armorbonus", "sphere", "card", "body", "power", "ammo", "backpack", "weapon")
+_PICKUPS = """
+ARM1 armor 1 0 GOTARMOR; ARM2 armor 2 0 GOTMEGA; BON1 bonus 0 1 GOTHTHBONUS; BON2 armorbonus 0 1 GOTARMBONUS
+SOUL sphere 0 100 GOTSUPER; BKEY card 0 0 GOTBLUECARD; YKEY card 1 0 GOTYELWCARD; RKEY card 2 0 GOTREDCARD
+BSKU card 3 0 GOTBLUESKUL; YSKU card 4 0 GOTYELWSKUL; RSKU card 5 0 GOTREDSKULL
+STIM body 0 10 GOTSTIM; MEDI body 0 25 GOTMEDIKIT; PINV power 0 1050 GOTINVUL; PSTR power 1 1 GOTBERSERK
+PINS power 2 2100 GOTINVIS; SUIT power 3 2100 GOTSUIT; PMAP power 4 1 GOTMAP; PVIS power 5 4200 GOTVISOR
+CLIP ammo 0 1 GOTCLIP; AMMO ammo 0 5 GOTCLIPBOX; ROCK ammo 3 1 GOTROCKET; BROK ammo 3 5 GOTROCKBOX
+CELL ammo 2 1 GOTCELL; CELP ammo 2 5 GOTCELLBOX; SHEL ammo 1 1 GOTSHELLS; SBOX ammo 1 5 GOTSHELLBOX
+BPAK backpack 0 1 GOTBACKPACK; BFUG weapon 6 0 GOTBFG9000; MGUN weapon 3 0 GOTCHAINGUN; CSAW weapon 7 0 GOTCHAINSAW
+LAUN weapon 4 0 GOTLAUNCHER; PLAS weapon 5 0 GOTPLASMA; SHOT weapon 2 0 GOTSHOTGUN
+"""
+
+
+@dataclass(frozen=True)
+class LineSpecial:
+    trigger: int = 0
+    again: bool = False
+    effect: int = 0
+    kind: int = 0
+    amount: int = 0
+    key: int = 0
+    monsters: int = 0  # 1: they can trigger it too, 2: only they
+
+
+@dataclass(frozen=True)
+class Pickup:
+    kind: int = 0
+    what: int = 0
+    amount: int = 0
+    message: int = 0
+
+
 @dataclass(frozen=True)
 class State:
     name: str
@@ -1267,6 +1418,45 @@ def _read_types() -> tuple[ObjectType, ...]:
     return tuple(types)
 
 
+def _entries(text: str) -> list[list[str]]:
+    return [entry.split() for line in text.strip().splitlines() for entry in line.split(";") if entry.strip()]
+
+
+def _read_line_specials() -> tuple[LineSpecial, ...]:
+    found = {}
+    for number, trigger, again, effect, *rest in _entries(_LINE_SPECIALS):
+        kind = amount = key = monsters = 0
+        for position, word in enumerate(rest):
+            if word == "only":
+                monsters = 2
+            elif word == "monsters":
+                monsters = monsters or 1
+            elif word in KEYS:
+                key = KEYS[word]
+            elif effect == "manualdoor":
+                kind = int(word == "blaze")
+            elif effect in EFFECT_KINDS and position == 0:
+                kind = EFFECT_KINDS[effect].index(word)
+            else:
+                amount = int(word)
+        found[int(number)] = LineSpecial(
+            TRIGGERS.index(trigger), again == "again", EFFECTS.index(effect), kind, amount, key, monsters
+        )
+    return tuple(found.get(number, LineSpecial()) for number in range(max(found) + 1))
+
+
+def _read_pickups() -> tuple[Pickup, ...]:
+    """By object type: what P_TouchSpecialThing finds out from the sprite."""
+    by_sprite = {
+        sprite: Pickup(PICKUP_CLASSES.index(kind), int(what), int(amount), MESSAGE_NUMBER[message])
+        for sprite, kind, what, amount, message in _entries(_PICKUPS)
+    }
+    sprites = {state.name: state.sprite for state in STATES}
+    return tuple(
+        by_sprite.get(sprites[kind.spawn], Pickup()) if kind.flags & FLAGS["SPECIAL"] else Pickup() for kind in TYPES
+    )
+
+
 STATES = _read_states()
 TYPES = _read_types()
 WEAPONS = tuple(
@@ -1276,9 +1466,13 @@ WEAPONS = tuple(
 SOUNDS = tuple(_SOUNDS.split())
 ACTIONS = ("", *sorted({state.action for state in STATES} - {""}))
 
+MESSAGES = (("", ""), *(tuple(line.split(" ", 1)) for line in _MESSAGES.strip().splitlines()))
+MESSAGE_NUMBER = {name: number for number, (name, _) in enumerate(MESSAGES)}
+LINE_SPECIALS = _read_line_specials()
 STATE_NUMBER = {state.name: number for number, state in enumerate(STATES)}
 TYPE_NUMBER = {kind.name: number for number, kind in enumerate(TYPES)}
 SOUND_NUMBER = {name: number for number, name in enumerate(SOUNDS)}
+PICKUPS = _read_pickups()
 ACTION_NUMBER = {name: number for number, name in enumerate(ACTIONS)}
 TYPE_OF_THING = {kind.ednum: number for number, kind in reversed(list(enumerate(TYPES))) if kind.ednum > 0}
 

@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What monsters decide: look, chase, turn, and the states they go through.
+//
+// The original calls an action from every change of state, and actions change
+// states.  All of these calls come last in their action, so an action here
+// returns the state that it wants next, and enterQuietly goes on with it.
+// "Quiet" are the actions that harm nobody; those that shoot, bite or explode
+// are in src/objects.slq.  That a monster that gets hurt wakes up and takes a
+// step at once, as part of being hurt, is why there are two layers.
+//
+// These follow p_enemy.c, and P_SetMobjState of p_mobj.c, of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).  The monsters of Doom II are left out.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+import src.harm;
+import src.specials;
+import src.things;
+import src.sight;
+
+MELEERANGE:=4194304:!int[32]; // 64 units
+NODIR:=8:!int[32];
+SAME:=(-1):!int[32];          // no other state is wanted
+
+// Steps of a monster per unit of speed, by direction from east, counter-clockwise.
+STEPX:=([65536,47000,0,-47000,-65536,-47000,0,47000]:!int[32][]);
+STEPY:=([0,47000,65536,47000,0,-47000,-65536,-47000]:!int[32][]);
+
+// P_CheckMeleeRange.
+def inReach(const map:int[32],const th:int[32][],const se:int[32][],const slot:int[32],const target:int[32])lifted:𝔹{
+	a:=THING*slot;
+	b:=THING*target;
+	distance:=distanceEstimate(th[b+MO_X]-th[a+MO_X],th[b+MO_Y]-th[a+MO_Y]);
+	if distance>=MELEERANGE-20*65536+assetTypeRadius[th[b+MO_TYPE]]{ return false; }
+	return canSee(map,th,se,slot,target);
+}
+
+// P_CheckMissileRange: whether to shoot now, with the flags and the position
+// in the table of random numbers afterwards.
+def wantsToShoot(
+	const map:int[32],const th:int[32][],const se:int[32][],const slot:int[32],const target:int[32],const position:int[32]
+)lifted:𝔹×int[32]×int[32]{
+	a:=THING*slot;
+	b:=THING*target;
+	flags:=th[a+MO_FLAGS];
+	if !canSee(map,th,se,slot,target){ return (false,flags,position); }
+	if (flags&MF_JUSTHIT)≠0{ return (true,without(flags,MF_JUSTHIT),position); } // fight back
+	if th[a+MO_REACTION]≠0{ return (false,flags,position); }
+	kind:=th[a+MO_TYPE];
+	distance:=distanceEstimate(th[a+MO_X]-th[b+MO_X],th[a+MO_Y]-th[b+MO_Y])-64*65536;
+	if assetTypeMeleeState[kind]=S_NULL{ distance-=128*65536; } // no melee attack, so shoot more
+	distance=distance div 65536;
+	if kind=MT_CYBORG||kind=MT_SPIDER||kind=MT_SKULL{ distance=distance div 2; }
+	distance=smaller(distance,if kind=MT_CYBORG then 160:int[32] else 200:int[32]);
+	(next,chance):=random(position);
+	return (chance>=distance,flags,next);
+}
+
+// Where a step in a direction leads.
+def ahead(const th:int[32][],const slot:int[32],const direction:int[32])lifted:int[32]×int[32]{
+	t:=THING*slot;
+	speed:=assetTypeSpeed[th[t+MO_TYPE]];
+	return (th[t+MO_X]+speed*STEPX[direction],th[t+MO_Y]+speed*STEPY[direction]);
+}
+
+// P_Move: one step in a direction.  If only a door is in the way, opening it
+// counts.  The first result is 0 if nothing at all comes of it, and then the
+// caller need not call stepOn, which does what was found possible.
+def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]×int[32]^FOUND{
+	if direction=NODIR{ return (0:int[32],vector(FOUND,0:int[32])); }
+	(x,y):=ahead(w[1],slot,direction);
+	(goes,floats,found):=attempt(w[0][PL_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	if goes{ return (1:int[32],found); }
+	if floats&&(w[1][THING*slot+MO_FLAGS]&MF_FLOAT)≠0{ return (2:int[32],found); }
+	if found[FO_CROSSED]=0{ return (0:int[32],found); }
+	return (3:int[32],found);
+}
+// Remember who tried to move last (see PL_LASTTRY).
+def noted(const w:World,const slot:int[32],const found:int[32]^FOUND)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[PL_LASTTRY]=slot+1;
+	pl[PL_LASTLINE]=found[FO_CEILINGLINE];
+	return (pl,th,se,li,od,bl);
+}
+def stepOn(const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
+	t:=THING*slot;
+	flies:=(w[1][t+MO_FLAGS]&MF_FLOAT)≠0;
+	if outcome=1{
+		(x,y):=ahead(w[1],slot,direction);
+		(pl,th,se,li,od,bl):=moveTo(w,slot,x,y,found);
+		th[t+MO_MOVEDIR]=direction;
+		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_INFLOAT);
+		if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
+		return ((pl,th,se,li,od,bl):World,true);
+	}
+	(pl,th,se,li,od,bl):=dup(w);
+	if outcome=2{
+		th[t+MO_MOVEDIR]=direction;
+		th[t+MO_Z]=if th[t+MO_Z]<found[FO_FLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
+		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
+		return ((pl,th,se,li,od,bl):World,true);
+	}
+	th[t+MO_MOVEDIR]=NODIR;
+	m:=(pl,th,se,li,od,bl):World;
+	good:=false:𝔹;
+	for k in 0..LISTLIMIT{
+		i:=found[FO_CROSSED]-1-k;
+		if i>=0{
+			(l,used):=useLine(m,found[FO_CROSSLIST+i],0:int[32],slot);
+			m=l;
+			good=good||used;
+		}
+	}
+	return (m,good);
+}
+
+// P_TryWalk with an outcome of step: a new direction, to be kept for a while.
+def walkOn(const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
+	(n,good):=stepOn(w,slot,direction,outcome,found);
+	if !good{ return (n,false); }
+	(pl,th,se,li,od,bl):=n;
+	(position,count):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	th[THING*slot+MO_MOVECOUNT]=count&15;
+	return ((pl,th,se,li,od,bl):World,true);
+}
+
+def opposite(const direction:int[32])lifted:int[32]{
+	if direction=NODIR{ return NODIR; }
+	return (direction+4)&7;
+}
+
+// P_NewChaseDir: towards the target if possible, else around what is there,
+// and back only as a last resort.
+def turn(const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	o:=THING*slotOf(w[1],w[1][t+MO_TARGET]);
+	old:=w[1][t+MO_MOVEDIR];
+	back:=opposite(old);
+	dx:=w[1][o+MO_X]-w[1][t+MO_X];
+	dy:=w[1][o+MO_Y]-w[1][t+MO_Y];
+	first:=if dx>655360 then 0:int[32] else if dx<-655360 then 4:int[32] else NODIR;
+	second:=if dy<-655360 then 6:int[32] else if dy>655360 then 2:int[32] else NODIR;
+	diagonal:=if first=NODIR||second=NODIR then NODIR
+		else if dy<0 then (if dx>0 then 7:int[32] else 5:int[32]) else (if dx>0 then 1:int[32] else 3:int[32]);
+	upwards:=false:𝔹;
+	n:=dup(w);
+	// The diagonal, the two sides, the old direction, all eight, and back.  A
+	// random number is drawn before the second and before the fifth of these.
+	for turnTo in 0..13{
+		if turnTo=1||turnTo=4{
+			(pl,th,se,li,od,bl):=n;
+			(position,chance):=random(pl[PL_RANDOM]);
+			pl[PL_RANDOM]=position;
+			n=(pl,th,se,li,od,bl):World;
+			if turnTo=1{
+				if chance>200||absolute(dy)>absolute(dx){ (first,second)=(second,first); }
+			}else{
+				upwards=(chance&1)≠0;
+			}
+		}
+		direction:=if turnTo=0 then diagonal else if turnTo=1 then first else if turnTo=2 then second else if turnTo=3 then old
+			else if turnTo=12 then back else if upwards then (turnTo-4) as int[32] else (11-turnTo) as int[32];
+		if direction≠NODIR&&(direction≠back||turnTo=3||turnTo=12){
+			(outcome,found):=step(n,slot,direction);
+			n=noted(n,slot,found);
+			if outcome≠0{
+				(m,good):=walkOn(n,slot,direction,outcome,found);
+				n=m;
+				if good{ return n; }
+			}
+		}
+	}
+	(pl,th,se,li,od,bl):=n;
+	th[t+MO_MOVEDIR]=NODIR;
+	return (pl,th,se,li,od,bl);
+}
+
+// P_LookForPlayers with one player in the game: the original goes round its
+// four players, which only shows in who fails to notice anyone at first.
+def lookForPlayer(const w:World,const slot:int[32],const allAround:𝔹)lifted:World×𝔹{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	blink:=th[t+MO_LASTLOOK]=1;
+	th[t+MO_LASTLOOK]=0:int[32];
+	player:=pl[PL_THING];
+	if blink||pl[PL_HEALTH]<=0||!canSee(pl[PL_MAP],th,se,slot,player){ return ((pl,th,se,li,od,bl):World,false); }
+	if !allAround{
+		p:=THING*player;
+		dx:=th[p+MO_X]-th[t+MO_X];
+		dy:=th[p+MO_Y]-th[t+MO_Y];
+		// Behind its back it notices only what is close.
+		if absoluteAngle(angleOf(dx,dy)-th[t+MO_ANGLE])>ANG90&&distanceEstimate(dx,dy)>MELEERANGE{
+			return ((pl,th,se,li,od,bl):World,false);
+		}
+	}
+	th[t+MO_TARGET]=referenceTo(th,player);
+	return ((pl,th,se,li,od,bl):World,true);
+}
+// How far an angle is from 0, with 180 degrees as the highest number.
+def absoluteAngle(const angle:int[32])lifted:int[32]{
+	if angle=ANG180{ return HIGHEST; }
+	return absolute(angle);
+}
+
+// One of several sounds of a kind, chosen at random (A_Look, A_Scream).
+def variant(const pl:int[32]^PL_SIZE,const sound:int[32])lifted:int[32]^PL_SIZE×int[32]{
+	p:=dup(pl);
+	base:=if SFX_POSIT1<=sound&&sound<=SFX_POSIT3 then SFX_POSIT1:int[32] else if SFX_PODTH1<=sound&&sound<=SFX_PODTH3 then SFX_PODTH1:int[32]
+		else if sound=SFX_BGSIT1||sound=SFX_BGSIT2 then SFX_BGSIT1:int[32] else if sound=SFX_BGDTH1||sound=SFX_BGDTH2 then SFX_BGDTH1:int[32] else 0:int[32];
+	if base=0{ return (p,sound); }
+	(position,which):=random(p[PL_RANDOM]);
+	p[PL_RANDOM]=position;
+	return (p,base+which%(if base=SFX_POSIT1||base=SFX_PODTH1 then 3:int[32] else 2:int[32]));
+}
+// The two big bosses are heard everywhere.
+def voiced(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const slot:int[32])lifted:int[32]^PL_SIZE{
+	kind:=th[THING*slot+MO_TYPE];
+	if kind=MT_SPIDER||kind=MT_CYBORG{ return heard(pl,sound,0:int[32],0:int[32],0:int[32]); }
+	return heardFrom(pl,sound,th,slot);
+}
+
+// Whether A_Look would find nothing, which is what mostly happens.
+def noticesNothing(const pl:int[32][],const th:int[32][],const se:int[32][],const slot:int[32])lifted:𝔹{
+	t:=THING*slot;
+	maker:=slotOf(th,se[sectorRecord(th[t+MO_SECTOR])+SE_HEARD]);
+	if maker>=0{
+		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{ return false; }
+	}
+	return th[t+MO_LASTLOOK]=1||pl[PL_HEALTH]<=0||!canSee(pl[PL_MAP],th,se,slot,pl[PL_THING]);
+}
+
+// A_Look: wait for someone to come into sight, or for a noise.
+def look(const w:World,const slot:int[32])lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_THRESHOLD]=0:int[32];
+	maker:=slotOf(th,se[sectorRecord(th[t+MO_SECTOR])+SE_HEARD]);
+	found:=false:𝔹;
+	if maker>=0{
+		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{
+			th[t+MO_TARGET]=referenceTo(th,maker);
+			// Deaf ones have to see something too.
+			found=(th[t+MO_FLAGS]&MF_AMBUSH)=0||canSee(pl[PL_MAP],th,se,slot,maker);
+		}
+	}
+	if !found{
+		((pl,th,se,li,od,bl),found)=lookForPlayer((pl,th,se,li,od,bl):World,slot,false);
+		if !found{ return ((pl,th,se,li,od,bl):World,SAME); }
+	}
+	kind:=th[t+MO_TYPE];
+	if assetTypeSeeSound[kind]≠SFX_NONE{
+		(p,sound):=variant(pl,assetTypeSeeSound[kind]);
+		pl=voiced(p,sound,th,slot);
+	}
+	return ((pl,th,se,li,od,bl):World,assetTypeSeeState[kind]);
+}
+
+// A_Chase: go after the target, and attack it when that seems right.
+def chase(const w:World,const slot:int[32])lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	kind:=th[t+MO_TYPE];
+	map:=pl[PL_MAP];
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if th[t+MO_REACTION]≠0{ th[t+MO_REACTION]=th[t+MO_REACTION]-1; }
+	if th[t+MO_THRESHOLD]≠0{
+		alive:=false:𝔹;
+		if target>=0{ alive=th[THING*target+MO_HEALTH]>0; }
+		th[t+MO_THRESHOLD]=if alive then th[t+MO_THRESHOLD]-1 else 0:int[32];
+	}
+	// Turn towards the direction of movement.
+	if th[t+MO_MOVEDIR]<8{
+		angle:=th[t+MO_ANGLE]&(-536870912);
+		delta:=angle-th[t+MO_MOVEDIR]*ANG45;
+		th[t+MO_ANGLE]=if delta>0 then angle-ANG45 else if delta<0 then angle+ANG45 else angle;
+	}
+	shootable:=false:𝔹;
+	if target>=0{ shootable=(th[THING*target+MO_FLAGS]&MF_SHOOTABLE)≠0; }
+	if !shootable{
+		(n,found):=lookForPlayer((pl,th,se,li,od,bl):World,slot,true);
+		return (n,if found then SAME else assetTypeSpawnState[kind]);
+	}
+	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
+		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_JUSTATTACKED);
+		n:=(pl,th,se,li,od,bl):World;
+		return (if pl[PL_SKILL]≠5 then turn(n,slot) else n,SAME);
+	}
+	if assetTypeMeleeState[kind]≠S_NULL{
+		if inReach(map,th,se,slot,target){
+			return ((heardFrom(pl,assetTypeAttackSound[kind],th,slot),th,se,li,od,bl):World,assetTypeMeleeState[kind]);
+		}
+	}
+	if assetTypeMissileState[kind]≠S_NULL&&(pl[PL_SKILL]=5||th[t+MO_MOVECOUNT]=0){
+		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[PL_RANDOM]);
+		pl[PL_RANDOM]=position;
+		th[t+MO_FLAGS]=flags;
+		if shoots{
+			th[t+MO_FLAGS]=flags|MF_JUSTATTACKED;
+			return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]);
+		}
+	}
+	th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]-1;
+	tired:=th[t+MO_MOVECOUNT]<0;
+	n:=(pl,th,se,li,od,bl):World;
+	walks:=false:𝔹;
+	if !tired{
+		direction:=n[1][t+MO_MOVEDIR];
+		(outcome,found):=step(n,slot,direction);
+		if direction≠NODIR{ n=noted(n,slot,found); }
+		if outcome≠0{ (n,walks)=stepOn(n,slot,direction,outcome,found); }
+	}
+	if !walks{ n=turn(n,slot); }
+	if assetTypeActiveSound[kind]≠SFX_NONE{
+		(pl,th,se,li,od,bl)=n;
+		(position,chance):=random(pl[PL_RANDOM]);
+		pl[PL_RANDOM]=position;
+		if chance<3{ pl=heardFrom(pl,assetTypeActiveSound[kind],th,slot); }
+		n=(pl,th,se,li,od,bl):World;
+	}
+	return (n,SAME);
+}
+
+// A_FaceTarget.
+def faceTarget(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if target<0{ return (pl,th,se,li,od,bl); }
+	o:=THING*target;
+	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_AMBUSH);
+	th[t+MO_ANGLE]=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
+	if (th[o+MO_FLAGS]&MF_SHADOW)≠0{
+		(position,difference):=randomDifference(pl[PL_RANDOM]);
+		pl[PL_RANDOM]=position;
+		th[t+MO_ANGLE]=th[t+MO_ANGLE]+difference*2097152;
+	}
+	return (pl,th,se,li,od,bl);
+}
+// P_Random()-P_Random().
+def randomDifference(const position:int[32])lifted:int[32]×int[32]{
+	(next,a):=random(position);
+	(last,b):=random(next);
+	return (last,a-b);
+}
+
+// A_SpidRefire: keep shooting while there is something to shoot at.
+def keepShooting(const w:World,const slot:int[32])lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=faceTarget(w,slot);
+	t:=THING*slot;
+	(position,chance):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	next:=SAME:int[32];
+	if chance>=10{
+		target:=slotOf(th,th[t+MO_TARGET]);
+		sees:=false:𝔹;
+		if target>=0{ sees=th[THING*target+MO_HEALTH]>0&&canSee(pl[PL_MAP],th,se,slot,target); }
+		if !sees{ next=assetTypeSeeState[th[t+MO_TYPE]]; }
+	}
+	return ((pl,th,se,li,od,bl):World,next);
+}
+
+// A_BossDeath: when the last boss of a kind dies, the way out opens, or the
+// episode ends.
+def bossDeath(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	kind:=th[THING*slot+MO_TYPE];
+	map:=assetMapNumber[pl[PL_MAP]];
+	matters:=map=8&&(kind≠MT_BRUISER||assetEpisode()=1);
+	if assetRetail()≠0{
+		matters=if assetEpisode()=1 then map=8&&kind=MT_BRUISER else if assetEpisode()=2 then map=8&&kind=MT_CYBORG
+			else if assetEpisode()=3 then map=8&&kind=MT_SPIDER else (map=6&&kind=MT_CYBORG)||(map=8&&kind=MT_SPIDER);
+	}
+	if !matters||pl[PL_HEALTH]<=0{ return (pl,th,se,li,od,bl); }
+	for i in 0..assetThingLimit(){
+		if i<od[OD_COUNT]{
+			other:=od[OD_LIST+i];
+			o:=THING*other;
+			if th[o+TH_KIND]=KIND_OBJECT&&other≠slot&&th[o+MO_TYPE]=kind&&th[o+MO_HEALTH]>0{ return (pl,th,se,li,od,bl); }
+		}
+	}
+	n:=(pl,th,se,li,od,bl):World;
+	if assetEpisode()=1||(assetEpisode()=4&&map=8){
+		return affectTag(n,666:int[32],EFFECT_FLOOR,FLOOR_LOWERTOLOWEST,0:int[32],0:int[32])[0];
+	}
+	if assetEpisode()=4&&map=6{ return affectTag(n,666:int[32],EFFECT_DOOR,DOOR_BLAZEOPEN,0:int[32],0:int[32])[0]; }
+	pl[PL_EXIT]=1:int[32];
+	return (pl,th,se,li,od,bl);
+}
+
+// The actions of a state that harm nobody, and the state that is wanted next.
+def quietAction(const w:World,const slot:int[32],const action:int[32])lifted:World×int[32]{
+	t:=THING*slot;
+	kind:=w[1][t+MO_TYPE];
+	if action=A_LOOK{ return look(w,slot); }
+	if action=A_CHASE{ return chase(w,slot); }
+	if action=A_FACETARGET{ return (faceTarget(w,slot),SAME); }
+	if action=A_SPIDREFIRE{ return keepShooting(w,slot); }
+	if action=A_BOSSDEATH{ return (bossDeath(w,slot),SAME); }
+	(pl,th,se,li,od,bl):=dup(w);
+	if action=A_HOOF||action=A_METAL{
+		pl=heardFrom(pl,if action=A_HOOF then SFX_HOOF else SFX_METAL,th,slot);
+		return chase((pl,th,se,li,od,bl):World,slot);
+	}
+	if action=A_FALL{
+		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SOLID);
+	}else if action=A_PAIN{
+		pl=heardFrom(pl,assetTypePainSound[kind],th,slot);
+	}else if action=A_XSCREAM{
+		pl=heardFrom(pl,SFX_SLOP,th,slot);
+	}else if action=A_PLAYERSCREAM{
+		pl=heardFrom(pl,SFX_PLDETH,th,slot);
+	}else if action=A_SCREAM{
+		if assetTypeDeathSound[kind]≠SFX_NONE{
+			(p,sound):=variant(pl,assetTypeDeathSound[kind]);
+			pl=voiced(p,sound,th,slot);
+		}
+	}
+	return ((pl,th,se,li,od,bl):World,SAME);
+}
+
+// P_SetMobjState for states whose actions, and those that they lead to, are
+// quiet: the seeing, chasing and falling asleep of monsters.
+STATECHAIN:=8;
+def enterQuietly(const w:World,const slot:int[32],const state:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	s:=dup(state);
+	for link in 0..STATECHAIN{
+		if s=S_NULL{ return removed(n,slot); }
+		(pl,th,se,li,od,bl):=n;
+		th[t+MO_STATE]=s;
+		th[t+MO_TICS]=ticsOf(pl[PL_SKILL],s);
+		n=(pl,th,se,li,od,bl):World;
+		wanted:=SAME:int[32];
+		if assetStateAction[s]≠0{ (n,wanted)=quietAction(n,slot,assetStateAction[s]); }
+		if wanted≠SAME{
+			s=wanted;
+		}else if n[1][t+MO_TICS]≠0{
+			return n;
+		}else{
+			s=assetStateNext[s];
+		}
+	}
+	return n;
+}
+
+// P_DamageMobj.
+def damage(const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World{
+	(n,wakes):=hurt(w,target,inflictor,source,amount);
+	if wakes{ return enterQuietly(n,target,assetTypeSeeState[n[1][THING*target+MO_TYPE]]); }
+	return n;
+}

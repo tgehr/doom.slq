@@ -10,9 +10,10 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.level;
 import src.render;
 import src.player;
-import src.tic;
+import src.game;
 
 DoomState:=World;
 
@@ -43,7 +44,7 @@ def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8][]{
 // a new one; the caller decides what becomes of the old.
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
 	(command,held):=commandOf(input,state[0][PL_TURNHELD]);
-	(pl,th,se,li,od,bl):=playTic(state,command);
+	(pl,th,se,li,od,bl):=playGame(state,command);
 	pl[PL_TURNHELD]=held;
 	next:=(pl,th,se,li,od,bl):World;
 	frame:=presentFrame[colorEnabled](renderView[width,height,shading](next,eyeOf(next)));

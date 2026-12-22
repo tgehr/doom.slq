@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Shots, bites, missiles and explosions.
+//
+// These follow the shooting half of p_map.c, the missiles of p_mobj.c and the
+// attacks of p_enemy.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+import src.harm;
+import src.specials;
+import src.things;
+import src.sight;
+import src.monsters;
+
+MISSILERANGE:=134217728:!int[32]; // 32*64 units
+AIMRANGE:=67108864:!int[32];      // 16*64 units
+SLOPE:=40960:!int[32];            // 100*FRACUNIT/160, half of what is on screen
+
+// The height from which a thing shoots.
+def muzzle(const th:int[32][],const slot:int[32])lifted:int[32]{
+	return th[THING*slot+MO_Z]+th[THING*slot+MO_HEIGHT] div 2+8*65536;
+}
+// The path of a shot at an angle.
+def shotPath(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:Path×int[32]^2{
+	t:=THING*shooter;
+	(x,y):=(w[1][t+MO_X],w[1][t+MO_Y]);
+	reach:=distance div 65536;
+	return pathThrough[true](w[0][PL_MAP],w[1],w[5],x,y,x+reach*cosine(angle),y+reach*sine(angle));
+}
+
+// P_AimLineAttack: the slope at which a shot would hit something, and what, or
+// NOBODY.
+def aim(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:int[32]×int[32]{
+	(th,se):=(w[1],w[2]);
+	z:=muzzle(th,shooter);
+	top:=SLOPE:int[32];
+	bottom:=-SLOPE:int[32];
+	((count,fractions,what),start):=shotPath(w,shooter,angle,distance);
+	for k in 0..PATHLIMIT{
+		if k>=count{ return (0:int[32],NOBODY:int[32]); }
+		away:=fixedMul(distance,fractions[k]);
+		if what[k]>=0{
+			line:=what[k];
+			if (assetLineFlags[line]&TWOSIDED)=0||backSector(line)=NONE{ return (0:int[32],NOBODY:int[32]); }
+			(high,low,lowest):=lineOpening(se,line);
+			if low>=high{ return (0:int[32],NOBODY:int[32]); }
+			f:=sectorRecord(frontSector(line));
+			b:=sectorRecord(backSector(line));
+			if se[f+SE_FLOOR]≠se[b+SE_FLOOR]{ bottom=larger(bottom,fixedDiv(low-z,away)); }
+			if se[f+SE_CEILING]≠se[b+SE_CEILING]{ top=smaller(top,fixedDiv(high-z,away)); }
+			if top<=bottom{ return (0:int[32],NOBODY:int[32]); }
+		}else{
+			slot:=-what[k]-1;
+			o:=THING*slot;
+			if slot≠shooter&&(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0{
+				head:=fixedDiv(th[o+MO_Z]+th[o+MO_HEIGHT]-z,away);
+				feet:=fixedDiv(th[o+MO_Z]-z,away);
+				if head>=bottom&&feet<=top{
+					return (quotient(smaller(head,top)+larger(feet,bottom),2:int[32]),slot);
+				}
+			}
+		}
+	}
+	return (0:int[32],NOBODY:int[32]);
+}
+
+// P_SpawnPuff and P_SpawnBlood.
+def splash(const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32],const later:int[32],const rise:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,difference):=randomDifference(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	(n,slot):=spawn((pl,th,se,li,od,bl):World,x,y,z+difference*1024,kind);
+	(pl,th,se,li,od,bl)=n;
+	t:=THING*slot;
+	th[t+MO_MOMZ]=rise;
+	(next,early):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=next;
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	if later≠S_NULL{
+		th[t+MO_STATE]=later;
+		th[t+MO_TICS]=assetStateTics[later];
+	}
+	return (pl,th,se,li,od,bl);
+}
+def puff(const w:World,const x:int[32],const y:int[32],const z:int[32],const melee:𝔹)lifted:World{
+	// Punches do not spark.
+	return splash(w,x,y,z,MT_PUFF,if melee then S_PUFF3 else S_NULL,65536:int[32]);
+}
+def bleed(const w:World,const x:int[32],const y:int[32],const z:int[32],const amount:int[32])lifted:World{
+	return splash(w,x,y,z,MT_BLOOD,if amount<9 then S_BLOOD3 else if amount<=12 then S_BLOOD2 else S_NULL,131072:int[32]);
+}
+
+// P_LineAttack: a shot at an angle and a slope, which hits what is first in its way.
+def shoot(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32],const slope:int[32],const amount:int[32])lifted:World{
+	n:=dup(w);
+	z:=muzzle(w[1],shooter);
+	((count,fractions,what),start):=shotPath(w,shooter,angle,distance);
+	reach:=distance div 65536;
+	t:=THING*shooter;
+	dx:=w[1][t+MO_X]+reach*cosine(angle)-start[0];
+	dy:=w[1][t+MO_Y]+reach*sine(angle)-start[1];
+	for k in 0..PATHLIMIT{
+		if k>=count{ return n; }
+		away:=fixedMul(distance,fractions[k]);
+		if what[k]>=0{
+			line:=what[k];
+			if n[3][lineRecord(line)+LI_SPECIAL]≠0{ n=shootLine(n,line,shooter); }
+			hits:=true:𝔹;
+			if (assetLineFlags[line]&TWOSIDED)≠0&&backSector(line)≠NONE{
+				se:=n[2];
+				(high,low,lowest):=lineOpening(se,line);
+				f:=sectorRecord(frontSector(line));
+				b:=sectorRecord(backSector(line));
+				hits=(se[f+SE_FLOOR]≠se[b+SE_FLOOR]&&fixedDiv(low-z,away)>slope)
+					||(se[f+SE_CEILING]≠se[b+SE_CEILING]&&fixedDiv(high-z,away)<slope);
+			}
+			if hits{
+				// A little in front of the wall.
+				fraction:=fractions[k]-fixedDiv(4*UNIT,distance);
+				height:=z+fixedMul(slope,fixedMul(fraction,distance));
+				front:=frontSector(line);
+				if assetFlatIsSky[assetSectorCeilingFlat[front]]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
+					return n; // into the sky
+				}
+				return puff(n,start[0]+fixedMul(dx,fraction),start[1]+fixedMul(dy,fraction),height,distance=MELEERANGE);
+			}
+		}else{
+			slot:=-what[k]-1;
+			o:=THING*slot;
+			th:=n[1];
+			if slot≠shooter&&(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0{
+				if fixedDiv(th[o+MO_Z]+th[o+MO_HEIGHT]-z,away)>=slope&&fixedDiv(th[o+MO_Z]-z,away)<=slope{
+					fraction:=fractions[k]-fixedDiv(10*UNIT,distance);
+					x:=start[0]+fixedMul(dx,fraction);
+					y:=start[1]+fixedMul(dy,fraction);
+					height:=z+fixedMul(slope,fixedMul(fraction,distance));
+					bloodless:=(th[o+MO_FLAGS]&MF_NOBLOOD)≠0;
+					n=if bloodless then puff(n,x,y,height,distance=MELEERANGE) else bleed(n,x,y,height,amount);
+					if amount≠0{ n=damage(n,slot,shooter,shooter,amount); }
+					return n;
+				}
+			}
+		}
+	}
+	return n;
+}
+
+// --- Explosions.
+
+// P_RadiusAttack: harm to everything around a spot that can see it.
+def blast(const w:World,const spot:int[32],const source:int[32],const amount:int[32])lifted:World{
+	n:=dup(w);
+	map:=w[0][PL_MAP];
+	s:=THING*spot;
+	(x,y):=(w[1][s+MO_X],w[1][s+MO_Y]);
+	reach:=(amount+2097152)*65536; // the original's MAXRADIUS is in fixed point already, so this overflows
+	first:=(x-reach-assetMapBlockX[map]) div BLOCKSIZE;
+	right:=(x+reach-assetMapBlockX[map]) div BLOCKSIZE;
+	top:=(y+reach-assetMapBlockY[map]) div BLOCKSIZE;
+	by:=(y-reach-assetMapBlockY[map]) div BLOCKSIZE;
+	bx:=dup(first);
+	next:=blockFirst(map,n[5],bx,by);
+	for step in 0..assetThingLimit()+36{
+		if next=0{
+			bx+=1;
+			if bx>right{ bx=dup(first); by+=1; }
+			if by>top{ return n; }
+			next=blockFirst(map,n[5],bx,by);
+		}else{
+			slot:=next-1;
+			o:=THING*slot;
+			kind:=n[1][o+MO_TYPE];
+			if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER{
+				gap:=larger(absolute(n[1][o+MO_X]-x),absolute(n[1][o+MO_Y]-y))-n[1][o+MO_RADIUS];
+				distance:=larger(gap div 65536,0:int[32]);
+				if distance<amount{
+					if canSee(map,n[1],n[2],slot,spot){ n=damage(n,slot,spot,source,amount-distance); }
+				}
+			}
+			next=n[1][o+MO_BNEXT];
+		}
+	}
+	return n;
+}
+
+// --- Missiles.
+
+// P_ExplodeMissile.  A rocket's first state after that is the explosion.
+def burst(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	kind:=th[t+MO_TYPE];
+	state:=assetTypeDeathState[kind];
+	th[t+MO_MOMX]=0:int[32];
+	th[t+MO_MOMY]=0:int[32];
+	th[t+MO_MOMZ]=0:int[32];
+	th[t+MO_STATE]=state;
+	th[t+MO_TICS]=assetStateTics[state];
+	if assetStateAction[state]=A_EXPLODE{
+		(pl,th,se,li,od,bl)=blast((pl,th,se,li,od,bl):World,slot,slotOf(th,th[t+MO_TARGET]),128:int[32]);
+	}
+	(position,early):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_MISSILE);
+	pl=heardFrom(pl,assetTypeDeathSound[kind],th,slot);
+	return (pl,th,se,li,od,bl);
+}
+
+// What a missile does to the thing that it hits (PIT_CheckThing).
+def strike(const w:World,const missile:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*missile;
+	(position,times):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	return damage(
+		(pl,th,se,li,od,bl):World,target,missile,slotOf(th,th[t+MO_TARGET]),(times%8+1)*assetTypeDamage[th[t+MO_TYPE]]
+	);
+}
+
+// The speed of a missile: most are faster on the highest skill level.
+def missileSpeed(const skill:int[32],const kind:int[32])lifted:int[32]{
+	if skill=5&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 20*UNIT; }
+	return assetTypeSpeed[kind];
+}
+
+// P_SpawnMissile and P_SpawnPlayerMissile from where the direction is known:
+// it starts at the source, 32 units up, with half a tic's move, and may burst
+// at once (P_CheckMissileSpawn).
+def launch(const w:World,const source:int[32],const kind:int[32],const angle:int[32],const rise:int[32],const target:int[32])lifted:World{
+	s:=THING*source;
+	(n,slot):=spawn(w,w[1][s+MO_X],w[1][s+MO_Y],w[1][s+MO_Z]+32*65536,kind);
+	(pl,th,se,li,od,bl):=n;
+	t:=THING*slot;
+	pl=heardFrom(pl,assetTypeSeeSound[kind],th,slot);
+	th[t+MO_TARGET]=referenceTo(th,source);
+	direction:=dup(angle);
+	if target>=0{
+		// Shots at the partly invisible go astray.
+		if (th[THING*target+MO_FLAGS]&MF_SHADOW)≠0{
+			(position,difference):=randomDifference(pl[PL_RANDOM]);
+			pl[PL_RANDOM]=position;
+			direction+=difference*1048576;
+		}
+	}
+	speed:=missileSpeed(pl[PL_SKILL],kind);
+	th[t+MO_ANGLE]=direction;
+	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
+	th[t+MO_MOMX]=dx;
+	th[t+MO_MOMY]=dy;
+	th[t+MO_MOMZ]=rise;
+	(next,early):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=next;
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	th[t+MO_X]=th[t+MO_X]+dx div 2;
+	th[t+MO_Y]=th[t+MO_Y]+dy div 2;
+	th[t+MO_Z]=th[t+MO_Z]+rise div 2;
+	(m,(went,floats,found)):=tryMove((pl,th,se,li,od,bl):World,slot,th[t+MO_X],th[t+MO_Y]);
+	if went{ return m; }
+	if found[FO_HIT]≠0{ return burst(strike(m,slot,found[FO_HIT]-1),slot); }
+	return burst(m,slot);
+}
+
+// P_SpawnMissile: at something.
+def throwAt(const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{
+	(s,o):=(THING*source,THING*target);
+	th:=w[1];
+	dx:=th[o+MO_X]-th[s+MO_X];
+	dy:=th[o+MO_Y]-th[s+MO_Y];
+	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][PL_SKILL],kind)),1:int[32]);
+	return launch(w,source,kind,angleOf(dx,dy),quotient(th[o+MO_Z]-th[s+MO_Z],tics),target);
+}
+
+// --- The attacks of monsters.
+
+// One bullet, a little off (A_PosAttack, A_SPosAttack).
+def bullet(const w:World,const slot:int[32],const angle:int[32],const slope:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,difference):=randomDifference(pl[PL_RANDOM]);
+	(next,strength):=random(position);
+	pl[PL_RANDOM]=next;
+	return shoot((pl,th,se,li,od,bl):World,slot,angle+difference*1048576,MISSILERANGE,slope,(strength%5+1)*3);
+}
+
+// A bite or a scratch, of so many times some harm.
+def bite(const w:World,const slot:int[32],const target:int[32],const sides:int[32],const each:int[32],const sound:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl=heardFrom(pl,sound,th,slot);
+	(position,times):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	return damage((pl,th,se,li,od,bl):World,target,slot,slot,(times%sides+1)*each);
+}
+
+// The actions of monsters that attack.
+def attack(const w:World,const slot:int[32],const action:int[32])lifted:World{
+	t:=THING*slot;
+	target:=slotOf(w[1],w[1][t+MO_TARGET]);
+	if target<0{ return dup(w); }
+	map:=w[0][PL_MAP];
+	if action=A_BRUISATTACK{
+		// Barons do not turn to their target for this.
+		if inReach(map,w[1],w[2],slot,target){ return bite(w,slot,target,8:int[32],10:int[32],SFX_CLAW); }
+		return throwAt(w,slot,target,MT_BRUISERSHOT);
+	}
+	(pl,th,se,li,od,bl):=dup(w);
+	if action=A_SKULLATTACK{
+		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_SKULLFLY;
+		pl=heardFrom(pl,assetTypeAttackSound[th[t+MO_TYPE]],th,slot);
+		(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
+		o:=THING*target;
+		angle:=th[t+MO_ANGLE];
+		th[t+MO_MOMX]=fixedMul(20*UNIT,cosine(angle));
+		th[t+MO_MOMY]=fixedMul(20*UNIT,sine(angle));
+		tics:=larger(quotient(distanceEstimate(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]),20*UNIT),1:int[32]);
+		th[t+MO_MOMZ]=quotient(th[o+MO_Z]+th[o+MO_HEIGHT] div 2-th[t+MO_Z],tics);
+		return (pl,th,se,li,od,bl);
+	}
+	if action=A_SPOSATTACK{ pl=heardFrom(pl,SFX_SHOTGN,th,slot); }
+	(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
+	n:=(pl,th,se,li,od,bl):World;
+	if action=A_POSATTACK||action=A_SPOSATTACK{
+		angle:=th[t+MO_ANGLE];
+		(slope,goal):=aim(n,slot,angle,MISSILERANGE);
+		if action=A_POSATTACK{ return bullet((heardFrom(pl,SFX_PISTOL,th,slot),th,se,li,od,bl):World,slot,angle,slope); }
+		for pellet in 0..3{ n=bullet(n,slot,angle,slope); }
+		return n;
+	}
+	if action=A_CYBERATTACK{ return throwAt(n,slot,target,MT_ROCKET); }
+	near:=inReach(map,th,se,slot,target);
+	if action=A_TROOPATTACK{
+		if near{ return bite(n,slot,target,8:int[32],3:int[32],SFX_CLAW); }
+		return throwAt(n,slot,target,MT_TROOPSHOT);
+	}
+	if action=A_SARGATTACK{
+		if near{ return bite(n,slot,target,10:int[32],4:int[32],SFX_NONE); }
+		return n;
+	}
+	if action=A_HEADATTACK{
+		if near{ return bite(n,slot,target,6:int[32],10:int[32],SFX_NONE); }
+		return throwAt(n,slot,target,MT_HEADSHOT);
+	}
+	return n;
+}
+
+// A_BFGSpray: forty rays from whoever fired, in the direction of the ball.
+def spray(const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	source:=slotOf(w[1],w[1][t+MO_TARGET]);
+	if source<0{ return n; }
+	angle:=w[1][t+MO_ANGLE]-ANG90 div 2;
+	for ray in 0..40{
+		(slope,target):=aim(n,source,angle+(ANG90 div 40)*ray,AIMRANGE);
+		if target>=0{
+			o:=THING*target;
+			(m,flash):=spawn(n,n[1][o+MO_X],n[1][o+MO_Y],n[1][o+MO_Z]+n[1][o+MO_HEIGHT] div 4,MT_EXTRABFG);
+			(pl,th,se,li,od,bl):=m;
+			harm:=0:int[32];
+			for k in 0..15{
+				(position,part):=random(pl[PL_RANDOM]);
+				pl[PL_RANDOM]=position;
+				harm+=(part&7)+1;
+			}
+			n=damage((pl,th,se,li,od,bl):World,target,source,source,harm);
+		}
+	}
+	return n;
+}

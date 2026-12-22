@@ -715,5 +715,5 @@ def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][])lifted:uint[8][]{
 
 // The first embedded map as it starts, seen from anywhere.
 def renderStill[width:!ℕ,height:!ℕ,shading:!𝔹](const x:int[32],const y:int[32],const z:int[32],const angle:int[32],const tic:int[32])lifted:uint[8][]{
-	return renderView[width,height,shading](startLevel(0:int[32],3:int[32]),(x,y,z,angle,tic,0,0):Eye);
+	return renderView[width,height,shading](furnishedLevel(newPlayer(0:int[32],3:int[32])),(x,y,z,angle,tic,0,0):Eye);
 }

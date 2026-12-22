@@ -58,6 +58,12 @@ PL_DIDSECRET:=33;  // whether the secret level has been played
 PL_TOTALKILLS:=34; // what there is in the level
 PL_TOTALITEMS:=35;
 PL_TOTALSECRETS:=36;
+PL_EXIT:=38;       // how the level has ended: 1 by an exit, 2 by a secret one
+// Two of the original's global variables show through: who tried last to move
+// (tmthing), as slot+1, and the line that lowered the ceiling there (ceilingline),
+// plus 1.  See strikeWithSkull and blocked in src/objects.slq.
+PL_LASTTRY:=92;
+PL_LASTLINE:=93;
 PL_TURNHELD:=37;   // tics for which a turn key has been held
 PL_POWERS:=40;     // 6: invulnerability, strength, invisibility, suit, map, light
 PL_CARDS:=46;      // 6: blue, yellow, red card, then skulls
@@ -99,8 +105,38 @@ MO_LASTLOOK:=23;
 MO_SECTOR:=24;
 MO_BNEXT:=25;      // chain of the things in a block: slot+1, or 0
 MO_BPREV:=26;
+MO_SPAWN:=27;      // number of the entry in the generated list that it comes from
 
 KIND_OBJECT:=1:!int[32];
+KIND_DOOR:=2:!int[32];
+KIND_FLOOR:=3:!int[32];
+KIND_CEILING:=4:!int[32];
+KIND_PLATFORM:=5:!int[32]; // a ceiling or platform at rest has the negative number
+KIND_FLICKER:=6:!int[32];
+KIND_FLASH:=7:!int[32];
+KIND_STROBE:=8:!int[32];
+KIND_GLOW:=9:!int[32];
+
+// Movers and lights share the table, with entries of their own.
+MV_DIRECTION:=2;   // 1 up, -1 down; for platforms the original's status
+MV_SPEED:=3;
+MV_LOW:=4;         // where it goes down to; of lights the darkest
+MV_HIGH:=5;        // where it goes up to, or a floor either way; the brightest
+MV_WAIT:=6;        // tics at the top, or in the dark
+MV_COUNT:=7;       // tics that are left
+MV_CRUSH:=8;
+MV_TAG:=9;
+MV_OLD:=10;        // the direction from before it was stopped
+MV_NEWSPECIAL:=11; // what a floor becomes when it arrives
+MV_NEWFLAT:=12;
+MV_TYPE:=13;       // of doors, floors, ceilings and platforms (DOOR_, FLOOR_, ...)
+MV_SECTOR:=24;
+DOORSPEED:=131072:!int[32];
+DOORWAIT:=150:!int[32];
+PLATWAIT:=105:!int[32];
+PLAT_UP:=0:!int[32];
+PLAT_DOWN:=1:!int[32];
+PLAT_WAITING:=2:!int[32];
 
 // --- Sectors.
 SECTOR:=8;
@@ -109,11 +145,21 @@ SE_CEILING:=1;
 SE_LIGHT:=2;
 SE_FLOORFLAT:=3;
 SE_SPECIAL:=4;
+SE_MOVER:=5;       // slot+1 of what moves its floor or ceiling, or 0
+SE_HEARD:=6;       // soundtarget: who made the last noise here, a reference
 
 // --- Lines.
 LINE:=2;
 LI_SPECIAL:=0;
 LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face
+// After the lines come the buttons: switches that will pop back.
+BUTTON:=4;
+BUTTONS:=16;
+BU_LINE:=0;
+BU_PART:=1;        // 1, 2 or 4, as in LI_SWITCHED
+BU_SAVED:=2;       // the bit as it was
+BU_TIMER:=3;       // tics that are left; 0: not in use
+def buttonStart():!ℕ ⇒ LINE*assetLineLimit()+32;
 
 // --- Order: the slots of the things in the order in which they run (the
 // original's thinker list), then a queue of the slots that are not in use.
@@ -129,7 +175,7 @@ def queueStart():!ℕ ⇒ OD_LIST+2*assetThingLimit();
 // up to 16 entries in a form that cannot be written at a computed index.
 def thingEntries():!ℕ ⇒ THING*(assetThingLimit()+1);
 def sectorEntries():!ℕ ⇒ SECTOR*assetSectorLimit()+32;
-def lineEntries():!ℕ ⇒ LINE*assetLineLimit()+32;
+def lineEntries():!ℕ ⇒ buttonStart()+BUTTON*BUTTONS;
 def orderEntries():!ℕ ⇒ OD_LIST+3*assetThingLimit();
 def blockEntries():!ℕ ⇒ assetBlockStride();
 
@@ -307,6 +353,64 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	return ((pl,th,se,li,od,bl):World,slot);
 }
 
+// P_UnsetThingPosition and P_SetThingPosition around a change of place: the
+// table of things and the first things of the blocks afterwards.
+def relocated(
+	const map:int[32],const th:int[32]^thingEntries(),const bl:int[32]^blockEntries(),
+	const slot:int[32],const x:int[32],const y:int[32]
+)lifted:int[32]^thingEntries()×int[32]^blockEntries(){
+	n:=dup(th);
+	b:=dup(bl);
+	t:=THING*slot;
+	linked:=(n[t+MO_FLAGS]&MF_NOBLOCKMAP)=0;
+	if linked{
+		next:=n[t+MO_BNEXT];
+		before:=n[t+MO_BPREV];
+		if next≠0{ n[THING*(next-1)+MO_BPREV]=before; }
+		if before≠0{
+			n[THING*(before-1)+MO_BNEXT]=next;
+		}else{
+			old:=blockAt(map,n[t+MO_X],n[t+MO_Y]);
+			if old>=0{ b[old]=next; }
+		}
+	}
+	n[t+MO_X]=x;
+	n[t+MO_Y]=y;
+	n[t+MO_SECTOR]=sectorAt(map,x,y);
+	if linked{
+		block:=blockAt(map,x,y);
+		n[t+MO_BPREV]=0:int[32];
+		n[t+MO_BNEXT]=0:int[32];
+		if block>=0{
+			first:=b[block];
+			n[t+MO_BNEXT]=first;
+			if first≠0{ n[THING*(first-1)+MO_BPREV]=slot+1; }
+			b[block]=slot+1;
+		}
+	}
+	return (n,b);
+}
+
+// P_RemoveMobj: a thing is gone at once, but its slot stays in the running
+// order until the end of the tic, and what refers to it can still look at it.
+def removed(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0{
+		next:=th[t+MO_BNEXT];
+		before:=th[t+MO_BPREV];
+		if next≠0{ th[THING*(next-1)+MO_BPREV]=before; }
+		if before≠0{
+			th[THING*(before-1)+MO_BNEXT]=next;
+		}else{
+			block:=blockAt(pl[PL_MAP],th[t+MO_X],th[t+MO_Y]);
+			if block>=0{ bl[block]=next; }
+		}
+	}
+	th[t+TH_KIND]=0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+
 // P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which
 // leaves out what no single-player game has.
 def spawnFromMap(const w:World,const index:int[32])lifted:World{
@@ -316,6 +420,7 @@ def spawnFromMap(const w:World,const index:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=n;
 	t:=THING*slot;
 	th[t+MO_ANGLE]=assetSpawnAngle[index];
+	th[t+MO_SPAWN]=index;
 	if kind=MT_PLAYER{
 		pl[PL_THING]=slot;
 		th[t+MO_HEALTH]=pl[PL_HEALTH];
@@ -376,8 +481,8 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_SetupLevel: the player's map at tic 0.
-def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
+// P_LoadThings: the player's map with everything in it, but nothing running yet.
+def furnishedLevel(const player:int[32]^PL_SIZE)lifted:World{
 	w:=emptyLevel(player);
 	map:=player[PL_MAP];
 	skill:=player[PL_SKILL];
@@ -390,9 +495,4 @@ def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
 		}
 	}
 	return w;
-}
-
-// A level at tic 0 of a new game.
-def startLevel(const map:int[32],const skill:int[32])lifted:World{
-	return enterLevel(newPlayer(map,skill));
 }

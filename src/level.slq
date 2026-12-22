@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Entering a level.
+//
+// This follows P_SetupLevel, P_LoadThings (p_setup.c) and P_SpawnSpecials
+// (p_spec.c) of the Doom source as distributed with doomgeneric (Copyright (C)
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.sectors;
+import src.weapons;
+
+// P_SetupLevel: the player's map at tic 0.
+def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
+	w:=furnishedLevel(player);
+	map:=player[PL_MAP];
+	for i in 0..assetSectorLimit(){
+		if i<assetMapSectors[map]{
+			if w[2][SECTOR*i+SE_SPECIAL]≠0{ w=startSector(w,map*assetSectorStride()+i); }
+		}
+	}
+	return drawWeapon(w);
+}
+
+// A level at tic 0 of a new game.
+def startLevel(const map:int[32],const skill:int[32])lifted:World{
+	return enterLevel(newPlayer(map,skill));
+}

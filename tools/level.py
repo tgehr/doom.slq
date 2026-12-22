@@ -493,6 +493,12 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[tuple[str, str, list[in
     for name in ("up", "down", "ready", "attack", "flash"):
         tables.append((f"assetWeapon{name.capitalize()}", i32, [state[getattr(each, name)] for each in weapons]))
     tables.append(("assetRandom", i32, list(doom_info.RANDOM)))
+    for name in ("trigger", "again", "effect", "kind", "amount", "key", "monsters"):
+        tables.append((
+            f"assetSpecial{name.capitalize()}", i32, [int(getattr(each, name)) for each in doom_info.LINE_SPECIALS]
+        ))
+    for name in ("kind", "what", "amount", "message"):
+        tables.append((f"assetPickup{name.capitalize()}", i32, [getattr(each, name) for each in doom_info.PICKUPS]))
     return tables
 
 
@@ -504,6 +510,11 @@ def info_constants() -> list[tuple[str, int]]:
         *((f"SFX_{name.upper()}", number) for number, name in enumerate(doom_info.SOUNDS)),
         *((f"A_{name.upper()}", number) for number, name in enumerate(doom_info.ACTIONS) if name),
         *((f"MF_{name}", value) for name, value in doom_info.FLAGS.items()),
+        *((f"TRIGGER_{name.upper()}", number) for number, name in enumerate(doom_info.TRIGGERS) if name),
+        *((f"EFFECT_{name.upper()}", number) for number, name in enumerate(doom_info.EFFECTS) if name),
+        *((f"{effect.upper()}_{name.upper()}", number) for effect, names in doom_info.EFFECT_KINDS.items() for number, name in enumerate(names)),
+        *((f"PICKUP_{name.upper()}", number) for number, name in enumerate(doom_info.PICKUP_CLASSES) if name),
+        *((f"MSG_{name}", number) for number, (name, _) in enumerate(doom_info.MESSAGES) if name),
     ]
 
 

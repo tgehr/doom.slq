@@ -12,7 +12,7 @@ import struct
 import tempfile
 import unittest
 
-from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, gallery, moving_pictures
+from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, episode_wad, gallery, moving_pictures
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info
 from tools.embed_wad import (
@@ -23,27 +23,6 @@ from tools.level import fine_sine, spawn_angle
 
 NONE = 0xFFFF
 FIXED = 65536
-
-
-def join(*scenes: Scene) -> Wad:
-    """A WAD with the scenes as E1M1, E1M2, ...; the artwork is that of the first."""
-    lumps = []
-    for number, scene in enumerate(scenes):
-        wad = Wad(scene.wad(), "part")
-        for index, lump in enumerate(wad.lumps):
-            if index == 0:
-                lumps.append((f"E1M{number + 1}", b""))
-            elif index <= 10 or number == 0:
-                lumps.append((lump.name, wad.bytes(lump)))
-    order = [lump for lump in lumps if re.fullmatch("E1M.", lump[0])]
-    # Maps first, artwork last, as in the original.
-    maps, artwork = [], []
-    start = -20
-    for index, lump in enumerate(lumps):
-        if lump in order:
-            start = index
-        (maps if index - start <= 10 else artwork).append(lump)
-    return Wad(build_wad(maps + artwork), "joined.wad")
 
 
 def replaced(wad: Wad, **changes: bytes) -> Wad:
@@ -166,7 +145,7 @@ class MapTableTests(unittest.TestCase):
     def test_several_maps_share_one_numbering(self):
         first, second = courtyard(), courtyard(peopled=True)
         # One line more than a power of two in the first map must not disturb the second.
-        wad = join(first, second)
+        wad = Wad(episode_wad([first, second]), "both.wad")
         source, metadata = emit_assets(wad, ["E1M1", "E1M2"])
         both = read_tables(source)
         alone = read_tables(emit_assets(wad, "E1M2")[0])
@@ -385,7 +364,7 @@ class FileTests(unittest.TestCase):
         self.assertIn(f"def rawWadSize():!ℕ ⇒ {len(data)};", source)
 
     def test_command_line(self):
-        wad = join(courtyard(), courtyard(peopled=True))
+        wad = Wad(episode_wad([courtyard(), courtyard(peopled=True)]), "both.wad")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "doom1.wad").write_bytes(wad.data)

@@ -10,10 +10,11 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.level;
 import src.player;
-import src.tic;
+import src.game;
 
-def TRACELIMIT():!ℕ ⇒ 128+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+64+3*EVENTLIMIT;
+def TRACELIMIT():!ℕ ⇒ 128+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
@@ -44,7 +45,8 @@ def describePlayer(const w:!World,const places:!int[32][]):!int[32][]{
 	for k in 0..4{ list~=[pl[PL_AMMO+k],pl[PL_MAXAMMO+k]]; }
 	list~=[pl[PL_ATTACKDOWN],pl[PL_USEDOWN],pl[PL_REFIRE],pl[PL_KILLS],pl[PL_ITEMS],pl[PL_SECRETS],pl[PL_DAMAGE],pl[PL_BONUS]];
 	list~=[placeOf(w,places,pl[PL_ATTACKER]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]];
-	for k in 0..8{ list~=[pl[PL_GUN+k]]; }
+	for k in 0..4{ list~=[if pl[PL_GUN]=0 then 0:!int[32] else pl[PL_GUN+k]]; }
+	for k in 0..4{ list~=[if pl[PL_FLASH]=0 then 0:!int[32] else pl[PL_FLASH+k]]; }
 	list~=[pl[PL_DIDSECRET]];
 	return list;
 }
@@ -64,11 +66,24 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
 		]:!int[32][];
 	}
+	sector:=sectorPlace(th[t+MV_SECTOR]);
+	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
+	(low,high,wait,count,crush):=(th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_WAIT],th[t+MV_COUNT],th[t+MV_CRUSH]);
+	if kind=KIND_DOOR{ list=[kind,sector,type,high,speed,direction,wait,count]:!int[32][]; }
+	if kind=KIND_FLOOR{ list=[kind,sector,type,crush,direction,high,speed,th[t+MV_NEWSPECIAL],th[t+MV_NEWFLAT]]:!int[32][]; }
+	if kind=KIND_CEILING{ list=[kind,sector,type,crush,direction,low,high,speed,th[t+MV_TAG]]:!int[32][]; }
+	if kind=KIND_PLATFORM{ list=[kind,sector,type,crush,direction,low,high,speed,wait,count,th[t+MV_TAG]]:!int[32][]; }
+	if kind<0{ list=[kind,sector,type,th[t+MV_OLD]]:!int[32][]; }
+	if kind=KIND_FLICKER{ list=[kind,sector,count,high,low]:!int[32][]; }
+	if kind=KIND_FLASH{ list=[kind,sector,count,high,low,64:!int[32],7:!int[32]]:!int[32][]; }
+	if kind=KIND_STROBE{ list=[kind,sector,count,high,low,wait,5:!int[32]]:!int[32][]; }
+	if kind=KIND_GLOW{ list=[kind,sector,high,low,direction]:!int[32][]; }
 	return [list.length as !int[32]]~list;
 }
 
 // The number of a sector within its map.
 def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride(); }
+def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride(); }
 
 // The whole state.  The first numbers are gamestate, gameaction, episode, map,
 // skill, leveltime and prndindex.
@@ -80,7 +95,7 @@ def describe(const w:!World):!int[32][]{
 	n:=0:!ℕ;
 	for part in 0..things+2{
 		more:=if part=0 then [
-				0:!int[32],0:!int[32],assetEpisode() as !int[32],assetMapNumber[pl[PL_MAP]],pl[PL_SKILL]-1,pl[PL_TIC],pl[PL_RANDOM]
+				0:!int[32],if pl[PL_EXIT]=0 then 0:!int[32] else 6:!int[32],assetEpisode() as !int[32],assetMapNumber[pl[PL_MAP]],pl[PL_SKILL]-1,pl[PL_TIC],pl[PL_RANDOM]
 			]:!int[32][] else if part=1 then describePlayer(w,places)~[things as !int[32]]
 			else describeThing(w,places,natural(od[OD_LIST+part-2]));
 		for k in 0..more.length{ list[n+k]=more[k]; }
@@ -91,7 +106,7 @@ def describe(const w:!World):!int[32][]{
 	n+=1;
 	for i in 0..sectors{
 		s:=SECTOR*i;
-		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],0:!int[32],0:!int[32]]:!int[32][];
+		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],if se[s+SE_MOVER]=0 then 0:!int[32] else places[se[s+SE_MOVER]-1],placeOf(w,places,se[s+SE_HEARD])]:!int[32][];
 		for k in 0..7{ list[n+k]=more[k]; }
 		n+=7;
 	}
@@ -103,7 +118,18 @@ def describe(const w:!World):!int[32][]{
 		list[n+1]=li[LINE*i+LI_SWITCHED];
 		n+=2;
 	}
-	list[n]=0:!int[32];
+	busy:=n;
+	n+=1;
+	for i in 0..BUTTONS{
+		b:=buttonStart()+BUTTON*i;
+		if li[b+BU_TIMER]≠0{
+			list[busy]+=1;
+			more:=[i as !int[32],linePlaceOf(li[b+BU_LINE]),li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
+			for k in 0..4{ list[n+k]=more[k]; }
+			n+=4;
+		}
+	}
+	list[n]=pl[PL_MESSAGE];
 	list[n+1]=pl[PL_EVENTS];
 	n+=2;
 	for i in 0..natural(pl[PL_EVENTS]){
@@ -120,11 +146,34 @@ def digestList(const list:!int[32][]):!uint[32]{
 	return digest as !uint[32];
 }
 
-// Play a list of commands from the start of a level.  For every tic, with the
-// start as tic 0: the digest of the state, and the state itself for the tics
-// from first up to last, at most so many numbers of it.
-def traceLevel(map:!int[32],skill:!int[32],const commands:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
-	state:=measure(startLevel(map,skill)):!World;
+// Set line specials at the start: a list of line and special, by turns.
+def withSpecials(const w:World,const changes:int[32][])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	for i in 0..changes.length div 2{ li[LINE*changes[2*i]+LI_SPECIAL]=changes[2*i+1]; }
+	return (pl,th,se,li,od,bl);
+}
+
+// Commands from a list of (times, forward, side, turn, buttons), by fives.
+def unrolled(const runs:!int[32][]):!int[32][]{
+	total:=0:!ℕ;
+	for i in 0..runs.length div 5{ total+=natural(runs[5*i]); }
+	commands:=array(4*total,0:!int[32]);
+	n:=0:!ℕ;
+	for i in 0..runs.length div 5{
+		for turn in 0..natural(runs[5*i]){
+			for k in 0..4{ commands[n+k]=runs[5*i+1+k]; }
+			n+=4;
+		}
+	}
+	return commands;
+}
+
+// Play a list of commands (see unrolled) from the start of a level.  For every
+// tic, with the start as tic 0: the digest of the state, and the state itself
+// for the tics from first up to last, at most so many numbers of it.
+def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
+	commands:=unrolled(runs);
+	state:=measure(withSpecials(startLevel(map,skill),changes)):!World;
 	digests:=[]:!uint[32][];
 	lists:=[]:!int[32][][];
 	for tic in 0..commands.length div 4+1{
@@ -133,7 +182,7 @@ def traceLevel(map:!int[32],skill:!int[32],const commands:!int[32][],first:!ℤ,
 		if first<=tic&&tic<=last{ lists~=[list[0..(if list.length<most then list.length else most)]]; }
 		if tic<commands.length div 4{
 			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
-			state=measure(playTic(state,command)):!World;
+			state=measure(playGame(state,command)):!World;
 		}
 	}
 	return (digests,lists);

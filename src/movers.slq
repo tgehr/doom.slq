@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Sectors on the move: doors, floors, ceilings, platforms and lights, and what
+// they do to the things in them.
+//
+// These follow the running halves of p_doors.c, p_floor.c, p_ceilng.c,
+// p_plats.c and p_lights.c, and P_ChangeSector of p_map.c, of the Doom source
+// as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.map;
+import src.harm;
+import src.sectors;
+import src.things;
+import src.objects;
+
+// --- Everything near a sector whose height has changed.
+
+// P_ThingHeightClip and PIT_ChangeSector for one thing: whether it does not fit.
+def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	onFloor:=th[t+MO_Z]=th[t+MO_FLOORZ];
+	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
+	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
+	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
+		(pl,th,se,li,od,bl)=strikeWithSkull((pl,th,se,li,od,bl):World,slot,found[FO_HIT]-1);
+	}
+	th[t+MO_FLOORZ]=found[FO_FLOOR];
+	th[t+MO_CEILINGZ]=found[FO_CEILING];
+	if onFloor{
+		th[t+MO_Z]=found[FO_FLOOR];
+	}else if th[t+MO_Z]+th[t+MO_HEIGHT]>found[FO_CEILING]{
+		th[t+MO_Z]=found[FO_CEILING]-th[t+MO_HEIGHT];
+	}
+	if found[FO_CEILING]-found[FO_FLOOR]>=th[t+MO_HEIGHT]{ return ((pl,th,se,li,od,bl):World,false); }
+	if th[t+MO_HEALTH]<=0{
+		// Bodies are crushed to a pool of blood.
+		th[t+MO_STATE]=S_GIBS;
+		th[t+MO_TICS]=assetStateTics[S_GIBS];
+		th[t+MO_FLAGS]=without(th[t+MO_FLAGS],MF_SOLID);
+		th[t+MO_HEIGHT]=0:int[32];
+		th[t+MO_RADIUS]=0:int[32];
+		return ((pl,th,se,li,od,bl):World,false);
+	}
+	if (th[t+MO_FLAGS]&MF_DROPPED)≠0{ return (removed((pl,th,se,li,od,bl):World,slot),false); }
+	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0{ return ((pl,th,se,li,od,bl):World,false); }
+	if crush&&(pl[PL_TIC]&3)=0{
+		(hurtWorld,wakes):=hurt((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
+		(m,blood):=spawn(hurtWorld,th[t+MO_X],th[t+MO_Y],hurtWorld[1][t+MO_Z]+quotient(hurtWorld[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
+		(pl,th,se,li,od,bl)=m;
+		(first,a):=random(pl[PL_RANDOM]);
+		(second,b):=random(first);
+		(third,c):=random(second);
+		(fourth,d):=random(third);
+		pl[PL_RANDOM]=fourth;
+		th[THING*blood+MO_MOMX]=(a-b)*4096;
+		th[THING*blood+MO_MOMY]=(c-d)*4096;
+	}
+	return ((pl,th,se,li,od,bl):World,true);
+}
+
+// P_ChangeSector: whether something does not fit.
+def heightsChanged(const w:World,const sector:int[32],const crush:𝔹)lifted:World×𝔹{
+	n:=dup(w);
+	map:=w[0][PL_MAP];
+	stuck:=false:𝔹;
+	bx:=assetSectorBlocks[4*sector]:int[32];
+	right:=assetSectorBlocks[4*sector+1];
+	bottom:=assetSectorBlocks[4*sector+2];
+	top:=assetSectorBlocks[4*sector+3];
+	by:=bottom:int[32];
+	next:=if bx<=right&&by<=top then blockFirst(map,n[5],bx,by) else 0:int[32];
+	for step in 0..assetThingLimit()+assetBlockStride(){
+		if next=0{
+			by+=1;
+			if by>top{ by=bottom:int[32]; bx+=1; }
+			if bx>right{ return (n,stuck); }
+			next=blockFirst(map,n[5],bx,by);
+		}else{
+			slot:=next-1;
+			(m,jams):=settle(n,slot,crush);
+			n=m;
+			stuck=stuck||jams;
+			next=n[1][THING*slot+MO_BNEXT];
+		}
+	}
+	return (n,stuck);
+}
+
+// T_MovePlane: move a floor or a ceiling towards its goal.
+MOVE_OK:=0:!int[32];
+MOVE_CRUSHED:=1:!int[32];
+MOVE_ARRIVED:=2:!int[32];
+def movePlane(
+	const w:World,const sector:int[32],const ceiling:𝔹,const direction:int[32],const speed:int[32],const goal:int[32],const crush:int[32]
+)lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=dup(w);
+	place:=if ceiling then sectorRecord(sector)+SE_CEILING else sectorRecord(sector)+SE_FLOOR;
+	before:=se[place];
+	arrives:=if direction<0 then before-speed<goal else before+speed>goal;
+	se[place]=if arrives then goal else before+direction*speed;
+	(n,stuck):=heightsChanged((pl,th,se,li,od,bl):World,sector,crush≠0);
+	if !stuck||(!arrives&&ceiling&&direction>0){ return (n,if arrives then MOVE_ARRIVED else MOVE_OK); }
+	// A floor that rises, or a ceiling that sinks, can go on if it is to crush.
+	if !arrives&&crush=1&&(ceiling||direction>0){ return (n,MOVE_CRUSHED); }
+	(pl,th,se,li,od,bl)=n;
+	se[place]=before;
+	return (heightsChanged((pl,th,se,li,od,bl):World,sector,crush≠0)[0],if arrives then MOVE_ARRIVED else MOVE_CRUSHED);
+}
+
+// --- Running movers.
+
+// The end of a mover: its sector can be moved by others again.
+def stopped(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	se[sectorRecord(th[THING*slot+MV_SECTOR])+SE_MOVER]=0:int[32];
+	th[THING*slot+TH_KIND]=0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+
+// T_VerticalDoor.  Directions: 1 up, -1 down, 0 waiting at the top, 2 waiting
+// for the first time.
+def runDoor(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	sector:=th[t+MV_SECTOR];
+	type:=th[t+MV_TYPE];
+	direction:=th[t+MV_DIRECTION];
+	if direction=0||direction=2{
+		th[t+MV_COUNT]=th[t+MV_COUNT]-1;
+		if th[t+MV_COUNT]=0{
+			if direction=2{
+				if type=DOOR_RAISEIN5{
+					th[t+MV_DIRECTION]=1:int[32];
+					th[t+MV_TYPE]=DOOR_NORMAL;
+					pl=heardIn(pl,SFX_DOROPN,sector);
+				}
+			}else if type=DOOR_BLAZERAISE||type=DOOR_NORMAL{
+				th[t+MV_DIRECTION]=-(1:int[32]);
+				pl=heardIn(pl,if type=DOOR_NORMAL then SFX_DORCLS else SFX_BDCLS,sector);
+			}else if type=DOOR_CLOSE30{
+				th[t+MV_DIRECTION]=1:int[32];
+				pl=heardIn(pl,SFX_DOROPN,sector);
+			}
+		}
+		return (pl,th,se,li,od,bl);
+	}
+	goal:=if direction<0 then se[sectorRecord(sector)+SE_FLOOR] else th[t+MV_HIGH];
+	(n,result):=movePlane((pl,th,se,li,od,bl):World,sector,true,direction,th[t+MV_SPEED],goal,0:int[32]);
+	(pl,th,se,li,od,bl)=n;
+	if result=MOVE_ARRIVED{
+		if direction<0{
+			if type=DOOR_CLOSE30{
+				th[t+MV_DIRECTION]=0:int[32];
+				th[t+MV_COUNT]=1050:int[32];
+			}else if type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE{
+				(pl,th,se,li,od,bl)=stopped((pl,th,se,li,od,bl):World,slot);
+				pl=heardIn(pl,SFX_BDCLS,sector);
+			}else if type=DOOR_NORMAL||type=DOOR_CLOSE{
+				return stopped((pl,th,se,li,od,bl):World,slot);
+			}
+		}else{
+			if type=DOOR_NORMAL||type=DOOR_BLAZERAISE{
+				th[t+MV_DIRECTION]=0:int[32];
+				th[t+MV_COUNT]=th[t+MV_WAIT];
+			}else if type=DOOR_CLOSE30||type=DOOR_OPEN||type=DOOR_BLAZEOPEN{
+				return stopped((pl,th,se,li,od,bl):World,slot);
+			}
+		}
+	}else if result=MOVE_CRUSHED&&direction<0&&type≠DOOR_CLOSE&&type≠DOOR_BLAZECLOSE{
+		th[t+MV_DIRECTION]=1:int[32];
+		pl=heardIn(pl,SFX_DOROPN,sector);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// T_MoveFloor.
+def runFloor(const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
+	((pl,th,se,li,od,bl),result):=movePlane(w,sector,false,direction,w[1][t+MV_SPEED],w[1][t+MV_HIGH],w[1][t+MV_CRUSH]);
+	if (pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if result=MOVE_ARRIVED{
+		if (direction=1&&type=FLOOR_DONUT)||(direction=-1&&type=FLOOR_LOWERANDCHANGE){
+			se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL];
+			se[sectorRecord(sector)+SE_FLOORFLAT]=th[t+MV_NEWFLAT];
+		}
+		pl=heardIn(pl,SFX_PSTOP,sector);
+		return stopped((pl,th,se,li,od,bl):World,slot);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// T_MoveCeiling.
+def runCeiling(const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
+	up:=direction=1;
+	((pl,th,se,li,od,bl),result):=movePlane(
+		w,sector,true,direction,w[1][t+MV_SPEED],if up then w[1][t+MV_HIGH] else w[1][t+MV_LOW],if up then 0:int[32] else w[1][t+MV_CRUSH]
+	);
+	if (pl[PL_TIC]&7)=0&&type≠CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if result=MOVE_ARRIVED{
+		if type=CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_PSTOP,sector); }
+		if type=CEILING_RAISETOHIGHEST||type=CEILING_LOWERANDCRUSH||type=CEILING_LOWERTOFLOOR{
+			return stopped((pl,th,se,li,od,bl):World,slot);
+		}
+		if !up&&type≠CEILING_FASTCRUSH{ th[t+MV_SPEED]=65536:int[32]; }
+		th[t+MV_DIRECTION]=-direction;
+	}else if result=MOVE_CRUSHED&&!up&&type≠CEILING_FASTCRUSH&&type≠CEILING_LOWERTOFLOOR{
+		th[t+MV_SPEED]=8192:int[32];
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// T_PlatRaise.  The direction is the original's status.
+def runPlatform(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	sector:=th[t+MV_SECTOR];
+	type:=th[t+MV_TYPE];
+	status:=th[t+MV_DIRECTION];
+	if status=PLAT_WAITING{
+		th[t+MV_COUNT]=th[t+MV_COUNT]-1;
+		if th[t+MV_COUNT]=0{
+			th[t+MV_DIRECTION]=if se[sectorRecord(sector)+SE_FLOOR]=th[t+MV_LOW] then PLAT_UP else PLAT_DOWN;
+			pl=heardIn(pl,SFX_PSTART,sector);
+		}
+		return (pl,th,se,li,od,bl);
+	}
+	up:=status=PLAT_UP;
+	(n,result):=movePlane(
+		(pl,th,se,li,od,bl):World,sector,false,if up then 1:int[32] else -(1:int[32]),th[t+MV_SPEED],
+		if up then th[t+MV_HIGH] else th[t+MV_LOW],0:int[32]
+	);
+	(pl,th,se,li,od,bl)=n;
+	changes:=type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST;
+	if up&&changes&&(pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if up&&result=MOVE_CRUSHED{
+		th[t+MV_COUNT]=th[t+MV_WAIT];
+		th[t+MV_DIRECTION]=PLAT_DOWN;
+		pl=heardIn(pl,SFX_PSTART,sector);
+	}else if result=MOVE_ARRIVED{
+		th[t+MV_COUNT]=th[t+MV_WAIT];
+		th[t+MV_DIRECTION]=PLAT_WAITING;
+		pl=heardIn(pl,SFX_PSTOP,sector);
+		if up&&type≠PLATFORM_PERPETUAL{ return stopped((pl,th,se,li,od,bl):World,slot); }
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow.
+def runLight(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	kind:=th[t+TH_KIND];
+	place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
+	light:=se[place];
+	dark:=th[t+MV_LOW];
+	bright:=th[t+MV_HIGH];
+	if kind=KIND_GLOW{
+		light+=8*th[t+MV_DIRECTION];
+		if th[t+MV_DIRECTION]<0{
+			if light<=dark{ light+=8; th[t+MV_DIRECTION]=1:int[32]; }
+		}else{
+			if light>=bright{ light-=8; th[t+MV_DIRECTION]=-(1:int[32]); }
+		}
+		se[place]=light;
+		return (pl,th,se,li,od,bl);
+	}
+	th[t+MV_COUNT]=th[t+MV_COUNT]-1;
+	if th[t+MV_COUNT]≠0{ return (pl,th,se,li,od,bl); }
+	if kind=KIND_STROBE{
+		if light=dark{
+			se[place]=bright;
+			th[t+MV_COUNT]=5:int[32];
+		}else{
+			se[place]=dark;
+			th[t+MV_COUNT]=th[t+MV_WAIT];
+		}
+		return (pl,th,se,li,od,bl);
+	}
+	(position,number):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	if kind=KIND_FLICKER{
+		amount:=(number&3)*16;
+		se[place]=if light-amount<dark then dark else bright-amount;
+		th[t+MV_COUNT]=4:int[32];
+	}else if light=bright{
+		se[place]=dark;
+		th[t+MV_COUNT]=(number&7)+1;
+	}else{
+		se[place]=bright;
+		th[t+MV_COUNT]=(number&64)+1;
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+def runMover(const w:World,const slot:int[32])lifted:World{
+	kind:=w[1][THING*slot+TH_KIND];
+	if kind=KIND_DOOR{ return runDoor(w,slot); }
+	if kind=KIND_FLOOR{ return runFloor(w,slot); }
+	if kind=KIND_CEILING{ return runCeiling(w,slot); }
+	if kind=KIND_PLATFORM{ return runPlatform(w,slot); }
+	return runLight(w,slot);
+}

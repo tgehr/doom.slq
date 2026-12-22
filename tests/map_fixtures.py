@@ -250,8 +250,8 @@ class Scene:
                     art[f"{sprite}{suffix}"] = SpriteArt(Pattern(pattern.base, 32, 80, 8, True), 16, 68)
         return art
 
-    def wad(self) -> bytes:
-        """A complete one-map WAD: geometry, nodes, generated artwork, palette."""
+    def map_lumps(self, marker: str) -> list[tuple[str, bytes]]:
+        """The marker and the lumps of the map itself."""
         sides: list[Side] = []
         linedefs = []
         for line in self.lines:
@@ -263,30 +263,14 @@ class Scene:
                     numbers.append(len(sides))
                     sides.append(side)
             linedefs.append(struct.pack("<HHHHHHH", line.v1, line.v2, line.flags, line.special, line.tag, *numbers))
-        # The original does not start without a sky, whether or not a map shows it.
-        textures = {SKY_TEXTURE: Pattern(240, 256, 128), **self.textures}
-        flats = {SKY_FLAT: Pattern(250), **self.flats}
-        texture_names = sorted(textures)
-        entries = []
-        for patch, texture in enumerate(texture_names):
-            pattern = textures[texture]
-            entries.append(
-                struct.pack("<8sihhih", name(texture), 0, pattern.width, pattern.height, 0, 1)
-                + struct.pack("<hhhhh", 0, 0, patch, 1, 0)
-            )
-        offsets = []
-        position = 4 + 4 * len(entries)
-        for entry in entries:
-            offsets.append(position)
-            position += len(entry)
         x, y, angle = self.start
         outline = [
             (line.v1, line.v2, line.right.sector, None if line.left is None else line.left.sector)
             for line in self.lines
         ]
         segs, subsectors, nodes, vertices = build_tree(self.vertices, outline)
-        lumps = [
-            ("E1M1", b""),
+        return [
+            (marker, b""),
             ("THINGS", struct.pack("<hhHHH", x, y, angle, 1, 7) + b"".join(
                 struct.pack("<hhHHH", thing.x, thing.y, thing.angle, thing.kind, thing.options)
                 for thing in self.things
@@ -313,25 +297,64 @@ class Scene:
             ("REJECT", build_reject(len(self.sectors), self.blind)),
             ("BLOCKMAP", build_blockmap(self.vertices, outline)),
         ]
-        lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
-        lumps.append(("F_START", b""))
-        lumps += [
-            (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
-            for flat, pattern in sorted(flats.items())
-        ]
-        lumps += [("F_END", b""), ("S_START", b"")]
-        lumps += [
-            (lump, _patch(art.pattern, art.left, art.top))
-            for lump, art in sorted(self.sprite_art().items())
-        ]
-        lumps += [
-            ("S_END", b""),
-            ("PNAMES", struct.pack("<i", len(texture_names)) + b"".join(name(f"P{i}") for i in range(len(texture_names)))),
-            ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
-            ("PLAYPAL", make_palette()),
-            ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
-        ]
-        return build_wad(lumps)
+
+    def wad(self) -> bytes:
+        """A complete one-map WAD: geometry, nodes, generated artwork, palette."""
+        return episode_wad([self])
+
+
+def episode_wad(scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None) -> bytes:
+    """The scenes as E1M1, E1M2 and so on, or the given maps, with the artwork of all of them.
+
+    Where scenes give one name to different patterns the first one counts, but
+    the sizes have to agree, since the game can depend on them.
+    """
+    # The original does not start without a sky, whether or not a map shows it.
+    textures: dict[str, Pattern] = {}
+    flats: dict[str, Pattern] = {}
+    sprites: dict[str, SpriteArt] = {}
+    for scene in scenes:
+        for texture, pattern in {SKY_TEXTURE: Pattern(240, 256, 128), **scene.textures}.items():
+            known = textures.setdefault(texture, pattern)
+            if (known.width, known.height) != (pattern.width, pattern.height):
+                raise ValueError(f"the scenes have {texture} in different sizes")
+        for flat, pattern in {SKY_FLAT: Pattern(250), **scene.flats}.items():
+            flats.setdefault(flat, pattern)
+        for lump, art in scene.sprite_art().items():
+            sprites.setdefault(lump, art)
+    texture_names = sorted(textures)
+    entries = []
+    for patch, texture in enumerate(texture_names):
+        pattern = textures[texture]
+        entries.append(
+            struct.pack("<8sihhih", name(texture), 0, pattern.width, pattern.height, 0, 1)
+            + struct.pack("<hhhhh", 0, 0, patch, 1, 0)
+        )
+    offsets = []
+    position = 4 + 4 * len(entries)
+    for entry in entries:
+        offsets.append(position)
+        position += len(entry)
+    numbers = numbers or list(range(1, len(scenes) + 1))
+    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(f"E1M{number}")]
+    if registered:  # this marker is what tells the registered game, which has all weapons
+        lumps.append(("E3M1", b""))
+    lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
+    lumps.append(("F_START", b""))
+    lumps += [
+        (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
+        for flat, pattern in sorted(flats.items())
+    ]
+    lumps += [("F_END", b""), ("S_START", b"")]
+    lumps += [(lump, _patch(art.pattern, art.left, art.top)) for lump, art in sorted(sprites.items())]
+    lumps += [
+        ("S_END", b""),
+        ("PNAMES", struct.pack("<i", len(texture_names)) + b"".join(name(f"P{i}") for i in range(len(texture_names)))),
+        ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
+        ("PLAYPAL", make_palette()),
+        ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
+    ]
+    return build_wad(lumps)
 
 
 def _patch(pattern: Pattern, left: int = 0, top: int = 0) -> bytes:
@@ -628,4 +651,124 @@ def obstacle_course(turned: bool = False, start: tuple[float, float, int] = (5.5
             ((4, 8.5), 2028), ((8.5, 5), 2035), ((13, 4.5), 48), ((9.5, 1), 48), ((16, 6.5), 2035),
         )
     ]
+    return scene
+
+
+def switchboard(tagged: str = "dpxkosl") -> TileScene:
+    """One of everything that a line special can work on, all with tag 1.
+
+    A door with a closet behind it, a platform between floors of three heights,
+    a teleport destination, a crusher with victims, a pillar in a ring, a
+    stairwell, and two dark corners.  The line across the room, the outer
+    walls of the hall and the front of the door carry tag 1 too; the tests give
+    them their special.  ``tagged`` can leave out some of the sectors.
+    """
+    rows = [
+        " ccc  qqq  xxx  ",
+        " ccc  qqq  xxx  ",
+        "  d   ppp  xxx  ",
+        "aadaaapppaaaxaaa",
+        "aaaaaapppaaaaaaa",
+        "aaaaaarrraaaaaaa",
+        "aaaaaaaaaaaaakka",
+        "aaaaaaaaaaaaakka",
+        "bbbbbbbbbbbbbbbb",
+        "bnnnbbbbbbbllbbb",
+        "bnonbstuvbbllbbb",
+        "bnnnbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbb",
+    ]
+    textures = {
+        "WALL": Pattern(16), "UPPER": Pattern(32), "SHORT": Pattern(48, 64, 40), "SW1STRTN": Pattern(60, 64, 128),
+        "SW2STRTN": Pattern(64, 64, 128), "RISER": Pattern(68, 64, 24),
+    }
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112), "STEP": Pattern(128), "WET": Pattern(144)}
+
+    def sector(floor: int, ceiling: int, light: int = 160, riser: int = 0, flat: str = "FLOOR", special: int = 0) -> Sector:
+        return Sector([], floor, ceiling, flat, "CEIL", light, special=special, lower="RISER" if riser else "SHORT")
+
+    sectors = {
+        "a": sector(0, 160), "b": sector(0, 160, 96), "c": sector(0, 120, 224), "d": sector(0, 0, riser=1),
+        "p": sector(48, 160, riser=1), "q": sector(96, 160, 192, flat="STEP"), "r": sector(24, 160), "x": sector(16, 144, riser=1),
+        "k": sector(0, 144, riser=1), "n": sector(-16, 160, flat="WET", special=7), "o": sector(32, 160, riser=1),
+        "s": sector(0, 160, riser=1, flat="STEP"), "t": sector(0, 160, flat="STEP"), "u": sector(0, 160, flat="STEP"),
+        "v": sector(0, 160, flat="STEP"), "l": sector(0, 128, 32, riser=1),
+    }
+    for key in tagged:
+        sectors[key].tag = 1
+    trigger = {"special": 0, "tag": 1}  # the key makes the hall the front of these lines
+    scene = TileScene(
+        [], list(sectors.values()), textures, flats, rows=rows, keys="".join(sectors), cell=64,
+        borders={
+            ("a", "b"): trigger, ("a", "d"): trigger, ("a", " "): {**trigger, "middle": "SW1STRTN"},
+        },
+    )
+    scene.start = (*scene.place(8.5, 6.5), 270)
+    scene.things = [
+        Thing(*scene.place(*place), angle, kind) for kind, angle, *place in (
+            (14, 90, 12.5, 11), (3001, 90, 4.5, 3.5), (3004, 180, 13.8, 6.2), (2035, 0, 14.3, 5.6), (3002, 270, 2.5, 11.5),
+            (3001, 0, 9.5, 1.5), (2015, 0, 7.5, 8.5), (2012, 0, 2.5, 2.5), (2001, 0, 7.5, 5.5), (2008, 0, 9.5, 5.5),
+        )
+    ]
+    return scene
+
+
+def arena(guests: list[int], turned: bool = False, at_hand: tuple[int, ...] = ()) -> TileScene:
+    """A hall to fight in, with every weapon and item of Doom around the start.
+
+    ``guests`` are the numbers of further things, which stand around the hall,
+    and what is ``at_hand`` lies where the player starts.
+    There are pillars, a pit of slime, a raised gallery with steps, a closet
+    behind a door, a dark side room behind a line that stops monsters, one
+    behind lines that stop sound, and rooms that hurt.
+    """
+    rows = [
+        "eeeeeeee  gggggggg",
+        "eeeeeeee  gggggggg",
+        "eeeeeeeedd ggggggg",
+        "hhaaaaaaaaaaaaffff",
+        "hhaaaaaaaaaaaaffff",
+        "hhaa aaaaaaa aaaii",
+        "aaaaaaaaaaaaaaaaii",
+        "aaaaaassssaaaaaaii",
+        "aaaaaassssaaaaaaii",
+        "aaaaaaaaaaaaaaaajj",
+        "aaaa aaaaaaa aajjj",
+        "aaaaaaaaaaaaaaajjj",
+        "bbbbccccaaaaaaakkk",
+        "bbbbccccaaaaaaakkk",
+    ]
+    textures = {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112), "SLIME": Pattern(128)}
+
+    def sector(floor: int, ceiling: int, light: int = 176, special: int = 0, flat: str = "FLOOR", sky: bool = False) -> Sector:
+        return Sector([], floor, ceiling, flat, SKY_FLAT if sky else "CEIL", light, special=special)
+
+    sectors = {
+        "a": sector(0, 192), "b": sector(48, 192), "c": sector(24, 192), "d": sector(0, 0), "e": sector(0, 128, 96),
+        "f": sector(0, 256, 255, sky=True), "g": sector(16, 256, 255, sky=True), "h": sector(-8, 192, 128, 5, "SLIME"),
+        "i": sector(0, 128, 160, 1), "j": sector(0, 128, 144, 9), "k": sector(-24, 128, 200, 16, "SLIME"),
+        "s": sector(-32, 192, 150, 7, "SLIME"),
+    }
+    sectors["b"].tag = 666  # goes down when the last baron dies on the eighth map
+    scene = TileScene(
+        [], list(sectors.values()), textures, flats, rows=rows, keys="".join(sectors), cell=96, turned=turned,
+        borders={
+            ("a", "d"): {"special": 1}, ("e", "d"): {"special": 1}, ("a", "i"): {"flags": 2},
+            ("a", "j"): {"flags": 64}, ("j", "k"): {"flags": 64},
+        },
+    )
+    scene.start = (*scene.place(8, 4.5), 90)
+    scene.things = [Thing(*scene.start[:2], 0, kind) for kind in at_hand]
+    items = [
+        2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2010, 2011, 2012, 2013, 2014, 2015, 2018, 2019, 2022, 2023, 2024,
+        2025, 2026, 2045, 2046, 2047, 2048, 2049, 8, 17, 5, 6, 13, 38, 39, 40,
+    ]
+    for number, kind in enumerate(items):
+        scene.things.append(Thing(*scene.place(4.7 + number % 12 * 0.6, 1.2 + number // 12 * 0.8), 0, kind))
+    spots = [(column + 0.5, row + 0.5) for row in range(13, 5, -1) for column in range(0, 18, 2)]
+    spots = [spot for spot in spots if scene.at(int(spot[0]), int(spot[1])) not in " d"]
+    for number, kind in enumerate(guests):
+        column, row = spots[number * 7 % len(spots)]
+        scene.things.append(Thing(*scene.place(column, row), number * 45 % 360, kind))
     return scene
