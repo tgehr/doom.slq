@@ -10,9 +10,10 @@ import generated.doom1_assets;
 import src.fixed;
 
 def packedByte(const word:uint[64],const position:int[64])lifted:uint[8]{
-	pixel:=0:uint[8];
-	for bit in 0..8{ pixel[bit]=word[position*8+bit]; }
-	return pixel;
+	bits:=word as 𝔹^64;
+	half:=if (position&4)≠0 then bits[32..64] else bits[0..32];
+	quarter:=if (position&2)≠0 then half[16..32] else half[0..16];
+	return (if (position&1)≠0 then quarter[8..16] else quarter[0..8]) as uint[8];
 }
 
 // P_UpdateSpecials: basepic + ((tic / speed + index) % numpics), where index is

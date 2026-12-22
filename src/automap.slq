@@ -267,12 +267,13 @@ def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)
 
 // Everything that the map consists of: line number n with its colour, or
 // colour -1 if there is none.  First the grid, then the level, then the player.
+// This takes what it needs from the tables of the level without a copy of any: it
+// runs a few thousand times for a frame.
 GRIDLINES:=560;
 def mapLines():!ℕ ⇒ GRIDLINES+assetLineLimit()+7;
 def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 	nothing:=vector(4,0:int[32]);
-	(pl,th,se,li):=(w[0],w[1],w[2],w[3]);
-	map:=pl[PL_MAP];
+	map:=w[0][PL_MAP];
 	none:=-(1:int[32]);
 	(right,top):=(g[AM_X]+g[AM_WIDTH],g[AM_Y]+g[AM_HEIGHT]);
 	if n<GRIDLINES{
@@ -295,16 +296,16 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		flags:=assetLineFlags[line];
 		if (flags&128)≠0{ return (nothing,none); }
 		ends:=(assetLineX[line],assetLineY[line],assetLineX[line]+assetLineDX[line],assetLineY[line]+assetLineDY[line]):int[32]^4;
-		if (flags&256)=0&&(li[LINE*i+LI_SWITCHED]&8)=0{
-			return (ends,if pl[PL_POWERS+4]≠0 then 99:int[32] else none);
+		if (flags&256)=0&&(w[3][LINE*i+LI_SWITCHED]&8)=0{
+			return (ends,if w[0][PL_POWERS+4]≠0 then 99:int[32] else none);
 		}
 		back:=assetSideSector[2*line+1];
 		if back=NONE{ return (ends,176:int[32]); }
-		if li[LINE*i+LI_SPECIAL]=39{ return (ends,184:int[32]); }
+		if w[3][LINE*i+LI_SPECIAL]=39{ return (ends,184:int[32]); }
 		if (flags&32)≠0{ return (ends,176:int[32]); }
 		front:=assetSideSector[2*line];
-		if se[sectorRecord(back)+SE_FLOOR]≠se[sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
-		if se[sectorRecord(back)+SE_CEILING]≠se[sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
+		if w[2][sectorRecord(back)+SE_FLOOR]≠w[2][sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
+		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
 		return (ends,none);
 	}
 	// AM_drawPlayers: an arrow; 1198372 is 8/7 of the player's radius.
@@ -314,14 +315,14 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		else if part<=4 then (-1048576:int[32],-1348168:int[32],299593:int[32])
 		else (-748983:int[32],-1048576:int[32],299593:int[32]);
 	if part%2=0{ by=-by; }
-	t:=THING*pl[PL_THING];
-	(sin,cos):=(sine(th[t+MO_ANGLE]),cosine(th[t+MO_ANGLE]));
-	if th[t+MO_ANGLE]=0{
-		return ((ax+th[t+MO_X],th[t+MO_Y],bx+th[t+MO_X],by+th[t+MO_Y]):int[32]^4,209:int[32]);
+	t:=THING*w[0][PL_THING];
+	(sin,cos):=(sine(w[1][t+MO_ANGLE]),cosine(w[1][t+MO_ANGLE]));
+	if w[1][t+MO_ANGLE]=0{
+		return ((ax+w[1][t+MO_X],w[1][t+MO_Y],bx+w[1][t+MO_X],by+w[1][t+MO_Y]):int[32]^4,209:int[32]);
 	}
 	return ((
-		fixedMul(ax,cos)+th[t+MO_X],fixedMul(ax,sin)+th[t+MO_Y],
-		fixedMul(bx,cos)-fixedMul(by,sin)+th[t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+th[t+MO_Y]
+		fixedMul(ax,cos)+w[1][t+MO_X],fixedMul(ax,sin)+w[1][t+MO_Y],
+		fixedMul(bx,cos)-fixedMul(by,sin)+w[1][t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+w[1][t+MO_Y]
 	):int[32]^4,209:int[32]);
 }
 
