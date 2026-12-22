@@ -225,17 +225,17 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
-One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On one core of a 2.1 GHz Xeon virtual machine, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in two or three runs each:
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with two cores of a 2.1 GHz Xeon, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in five to nine runs each:
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 18 ms | 29 to 30 ms | 42 to 44 ms |
-| the automap of E1M1 for 400 steps, and the way there | 6 to 7 ms | 20 to 23 ms | 23 to 26 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 12 to 14 ms | 32 ms | 33 to 35 ms |
+| the title sequence with its three demos, 11,700 steps | 13 to 16 ms | 24 to 27 ms | 35 to 49 ms |
+| the automap of E1M1 for 400 steps, and the way there | 5 to 9 ms | 13 to 27 ms | 16 to 31 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 8 to 14 ms | 17 to 28 ms | 20 to 32 ms |
 
-Of this, the rules of the game take 1 to 2 ms, and the music as much. Frames of 640×400 take about three times as long.
+In the title sequence, drawing takes about half of this, the rules of the game about 2 ms, and the music about 1.5 ms. D's garbage collector takes another fifth, and is the only part that uses the second core. Frames of 640×400 take about three times as long.
 
-slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it, and `tools/play.py` takes out the main function that slq2d adds. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
 ## Tests
 

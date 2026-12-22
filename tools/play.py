@@ -25,8 +25,6 @@ from tools import embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
 FLAGS = "-O3 -mcpu=native"  # those of slq2d
-# The last line of what slq2d writes; the main function of the program is in play/main.d.
-MAIN = re.compile(r"^int main\(string\[\] args\)\{ return slqMain\(.*\n", re.MULTILINE)
 
 
 def digest(*parts: object) -> str:
@@ -61,8 +59,6 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
     source.write_text(text, encoding="utf-8")
     roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
     run([slq2d, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
-    code = project / "slqmain.d"
-    code.write_text(MAIN.sub("", code.read_text(encoding="utf-8")), encoding="utf-8")
     # A saved game fits as long as the state has the same layout and the same maps.
     parts = [project / "generated" / "doom1_assets.slq", *(project / "src" / f"{name}.slq" for name in ("world", "state"))]
     (project / "identity").write_text(digest(*parts))
