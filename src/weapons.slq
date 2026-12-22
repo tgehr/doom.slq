@@ -12,6 +12,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.harm;
 import src.sight;
 import src.monsters;

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Run a script of inputs through slq2d and write the frames as PNG files.
+"""Run a script of inputs through slq2d and write the frames as PNG files, or the sound as a WAV file.
 
-The frames are computed by filmReplay or filmProgram of src/replay.slq on the
-assets in generated/; this only spells the script out and packs the bytes.
+They are computed by the functions of src/replay.slq whose names start with film
+and sounds, on the assets in generated/; this only spells the script out and packs
+the bytes.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Sequence
+import wave
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,12 +51,8 @@ def png(width: int, height: int, channels: int, pixels: bytes, scale: int = 1) -
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-def film(
-    project: Path, slq2d: str, keys: Sequence[int], every: int, width: int, height: int, shading: bool, color: bool, title: bool = False,
-) -> list[bytes]:
-    flags = ",".join(str(flag).lower() for flag in (shading, color))
-    start = "filmProgram" if title else "filmReplay"
-    expression = f"{start}[{width},{height},{flags}]([{','.join(map(str, keys))}]:!uint[16][],{every})"
+def evaluate(project: Path, slq2d: str, expression: str) -> list[list[int]]:
+    """The arrays in the array that an expression of src/replay.slq gives."""
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "film"
         built = subprocess.run(
@@ -65,7 +63,29 @@ def film(
         ran = subprocess.run([binary], text=True, capture_output=True)
     if ran.returncode:
         raise RuntimeError(f"the replay failed:\n{ran.stderr}")
-    return [bytes(int(value) for value in re.findall(r"\d+", frame)) for frame in re.findall(r"\[([\d,]+)\]", ran.stdout)]
+    return [[int(value) for value in each.split(",")] for each in re.findall(r"\[([-\d,]+)\]", ran.stdout)]
+
+
+def words(keys: Sequence[int]) -> str:
+    return f"[{','.join(map(str, keys))}]:!uint[16][]"
+
+
+def film(
+    project: Path, slq2d: str, keys: Sequence[int], every: int, width: int, height: int, shading: bool, color: bool, title: bool = False,
+) -> list[bytes]:
+    flags = ",".join(str(flag).lower() for flag in (shading, color))
+    start = "filmProgram" if title else "filmReplay"
+    return [bytes(each) for each in evaluate(project, slq2d, f"{start}[{width},{height},{flags}]({words(keys)},{every})")]
+
+
+def record(path: Path, project: Path, slq2d: str, keys: Sequence[int], title: bool, rate: int) -> None:
+    """Write what is heard: 16 bits, two sides."""
+    track = evaluate(project, slq2d, f"soundsOf{'Program' if title else 'Replay'}[{rate // 35}]({words(keys)})")
+    with wave.open(str(path), "wb") as file:
+        file.setnchannels(2)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(b"".join(struct.pack(f"<{len(each)}h", *each) for each in track))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -76,6 +96,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--keys", type=parse_keys, default=[0], help="input words, such as 1*35,17*10")
     parser.add_argument("--every", type=int, default=0, help="keep the frame after every so many steps (default: the last)")
     parser.add_argument("--title", action="store_true", help="start with the title instead of the first level")
+    parser.add_argument("--sound", type=Path, help="write what is heard to this WAV file instead of the frames")
+    parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second of that (default: 44100)")
     parser.add_argument("--unshaded", action="store_true", help="without light diminishing")
     parser.add_argument("--gray", action="store_true", help="one luminance byte per pixel")
     parser.add_argument("--project", type=Path, default=ROOT, help="directory that holds src/ and generated/")
@@ -84,6 +106,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     width, height = map(int, args.size.split("x"))
     # A relative path to slq2d is relative to where this was called.
     slq2d = str(Path(args.slq2d).resolve()) if "/" in args.slq2d else args.slq2d
+    if args.sound:
+        args.sound.parent.mkdir(parents=True, exist_ok=True)
+        record(args.sound, args.project, slq2d, args.keys, args.title, args.rate)
+        print(args.sound)
+        return 0
     every = args.every or len(args.keys)
     frames = film(args.project, slq2d, args.keys, every, width, height, not args.unshaded, not args.gray, args.title)
     args.output.parent.mkdir(parents=True, exist_ok=True)

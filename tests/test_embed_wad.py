@@ -14,8 +14,9 @@ import unittest
 
 from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, episode_wad, gallery, moving_pictures
 from tests.screen_fixtures import demo, screen_art, screen_flats
+from tests.sound_fixtures import sound_lump
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
-from tools import doom_info, doom_screens
+from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
     Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
     pack_flat, pack_texture_opacity, resolve_sprite_frame, tangent_angle_table,
@@ -49,7 +50,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 13)
+        self.assertEqual(metadata["format"], 14)
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -435,6 +436,41 @@ class ScreenTableTests(unittest.TestCase):
         self.assertEqual(read, [(50, -40, -5, 1), (-25, 24, 2, 0x3E), (0, 0, 0, 0)])
 
 
+class SoundTests(unittest.TestCase):
+    def test_what_can_be_played(self):
+        samples = bytes(range(100, 140))
+        self.assertEqual(sounds.decode(sound_lump(samples)), samples)
+        # At twice the rate two samples become one; at a lower one some come twice.
+        self.assertEqual(sounds.decode(sound_lump(samples, 22050)), bytes(range(100, 140, 2)))
+        slow = sounds.decode(sound_lump(samples, 8000))
+        self.assertEqual((len(slow), slow[:6]), (40 * 11025 // 8000, bytes((100, 100, 101, 102, 102, 103))))
+        good = sound_lump(samples)
+        for bad in (b"", good[:7], b"\x02" + good[1:], sound_lump(samples, length=48), sound_lump(samples, length=len(good) - 7)):
+            self.assertEqual(sounds.decode(bad), b"")
+
+    def test_tables(self):
+        scene = courtyard()
+        scene.things = [Thing(10, 20, 0, 3004)]
+        lumps = {"DSPISTOL": sound_lump(bytes(range(90))), "DSPOSIT2": sound_lump(bytes(range(50, 153))), "DSCYBSIT": sound_lump(bytes(99))}
+        source, metadata = emit_assets(Wad(episode_wad([scene], extra=lumps), "sounds.wad"), "E1M1")
+        tables = read_tables(source)
+        self.assertEqual(metadata["sounds"], 2)  # no cyberdemon in this map
+        packed = struct.pack(f"<{len(tables['assetSoundPacked'])}Q", *tables["assetSoundPacked"])
+        for name, wanted in (("PISTOL", bytes(range(90))), ("POSIT2", bytes(range(50, 153))), ("CYBSIT", b""), ("SHOTGN", b"")):
+            number = tables[f"SFX_{name}"]
+            first, length = tables["assetSoundFirst"][number], tables["assetSoundLength"][number]
+            self.assertEqual(packed[first:first + length], wanted)
+        self.assertIn("shotgn", metadata["missing_sounds"])
+        self.assertEqual(tables["assetSoundPriority"][tables["SFX_SAWIDL"]], 118)
+
+    def test_every_sound_that_the_port_starts_is_embedded(self):
+        started = set(re.findall(r"SFX_([A-Z0-9]+)", "".join(path.read_text() for path in Path("src").glob("*.slq")))) - {"NONE"}
+        self.assertGreater(len(started), 40)
+        kinds = {kind.name for kind in doom_info.TYPES if doom_info.TYPES.index(kind) in doom_info.TYPE_OF_THING.values()}
+        everything = sounds.audible(doom_info.companions(kinds, set(range(8))), set(range(8)))
+        self.assertEqual({name.lower() for name in started} - everything, set())
+
+
 SINE_DIGEST = "a2a1181edd988c7f3f8220c8ffa82801d7c3bbf7ca9564551e90d877728a2ebb"
 
 
@@ -512,6 +548,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual(metadata["skies"], ["SKY1"])
         self.assertEqual(metadata["missing_pictures"], ["M_EPI4"])  # of The Ultimate Doom
         self.assertEqual(metadata["demos"], [5026, 3836, 2134, None])
+        self.assertEqual((metadata["sounds"], metadata["missing_sounds"]), (53, []))
 
 
 if __name__ == "__main__":

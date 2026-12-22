@@ -13,6 +13,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.state;
 import src.player;
 import src.pictures;
@@ -147,7 +148,10 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 	change:=2*up-1;
 	if action=DO_SIZE{ n[GA_BLOCKS]=larger(3:int[32],smaller(11:int[32],n[GA_BLOCKS]+change)); }
 	if action=DO_MOUSE{ n[GA_MOUSE]=larger(0:int[32],smaller(9:int[32],n[GA_MOUSE]+change)); }
-	if action=DO_SOUNDVOLUME{ n[GA_SOUNDVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_SOUNDVOLUME]+change)); }
+	if action=DO_SOUNDVOLUME{
+		n[GA_SOUNDVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_SOUNDVOLUME]+change));
+		p[PL_VOLUME]=8*n[GA_SOUNDVOLUME];
+	}
 	if action=DO_MUSICVOLUME{ n[GA_MUSICVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_MUSICVOLUME]+change)); }
 	if action=DO_LOAD{
 		n[GA_REQUEST]=REQUEST_LOAD+item;

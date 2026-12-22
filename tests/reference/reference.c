@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The original game logic, without screen, sound or clock, as a reference.
+// The original game logic, without screen, sound hardware or clock, as a reference.
 //
 // This links the Doom source as distributed with doomgeneric (Copyright (C)
 // 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard) and runs
@@ -26,6 +26,18 @@
 // environment variable SCREENS names a file, the screens of the tics from FIRST
 // to LAST are written there, one byte per pixel.
 
+// The sound logic belongs to this file: what it does can be seen from here, and
+// starting a sound, a level or a song goes through the functions below first.
+#define S_Start original_S_Start
+#define S_StartSound original_S_StartSound
+#define S_StartMusic original_S_StartMusic
+#define S_ChangeMusic original_S_ChangeMusic
+#include "s_sound.c"
+#undef S_Start
+#undef S_StartSound
+#undef S_StartMusic
+#undef S_ChangeMusic
+
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,7 +62,6 @@
 #include "p_setup.h"
 #include "p_spec.h"
 #include "r_local.h"
-#include "s_sound.h"
 #include "sounds.h"
 #include "st_stuff.h"
 #include "v_video.h"
@@ -117,15 +128,103 @@ typedef struct { int id, x, y; } sound_t;
 static sound_t sounds[256];
 static int sound_count;
 
-void __wrap_S_StartSound(void *origin, int id)
+void S_StartSound(void *origin, int id)
 {
+    static mobj_t nowhere[MAXBUTTONS];
     mobj_t *from = origin; // sector origins start with a thinker, x and y as well
-    if (sound_count == 256) return;
     // A button that pops back passes the address of a pointer in the list of
     // buttons as its origin.  What that means depends on the machine; on the
     // original's the position is next to (0, 0).
-    if ((void *)buttonlist <= origin && origin < (void *)(buttonlist + MAXBUTTONS)) from = NULL;
-    sounds[sound_count++] = (sound_t){id, from ? from->x : 0, from ? from->y : 0};
+    if ((void *)buttonlist <= origin && origin < (void *)(buttonlist + MAXBUTTONS))
+    {
+        from = &nowhere[((char *)origin - (char *)buttonlist) / sizeof(buttonlist[0])];
+    }
+    if (sound_count < 256) sounds[sound_count++] = (sound_t){id, from ? from->x : 0, from ? from->y : 0};
+    original_S_StartSound(from, id);
+}
+
+// --- The sound hardware: it plays 315 samples with every picture.
+enum { TIC_SAMPLES = 315, RATE = 11025, HARDWARE = 8 };
+static struct { int sound, volume, side, place; } playing[HARDWARE];
+static byte *samples_of[NUMSFX];
+static int length_of[NUMSFX];
+static uint32_t noise; // a digest of all samples since the last tic
+
+// I_SDL_PrecacheSounds, but for the rate: every sound is brought to 11025 a second.
+static void prepare(int sound)
+{
+    if (samples_of[sound]) return;
+    samples_of[sound] = calloc(1, 1);
+    int lump = S_sfx[sound].lumpnum;
+    if (lump < 0) return;
+    byte *data = W_CacheLumpNum(lump, PU_STATIC);
+    int size = W_LumpLength(lump);
+    if (size < 8 || data[0] != 3 || data[1]) return;
+    int rate = data[2] | data[3] << 8;
+    unsigned length = data[4] | data[5] << 8 | data[6] << 16 | (unsigned)data[7] << 24;
+    if (!rate || length > size - 8 || length <= 48) return;
+    length -= 32;
+    length_of[sound] = (long long)length * RATE / rate;
+    samples_of[sound] = malloc(length_of[sound] + 1);
+    for (int i = 0; i < length_of[sound]; i++)
+    {
+        int first = (long long)i * rate / RATE, last = (long long)(i + 1) * rate / RATE, sum = 0;
+        if (last <= first) last = first + 1;
+        for (int j = first; j < last; j++) sum += data[24 + j];
+        samples_of[sound][i] = sum / (last - first);
+    }
+}
+
+int __wrap_I_GetSfxLumpNum(sfxinfo_t *sound)
+{
+    char name[9];
+    snprintf(name, sizeof(name), "ds%s", (sound->link ? sound->link : sound)->name);
+    return W_CheckNumForName(name);
+}
+
+int __wrap_I_StartSound(sfxinfo_t *sound, int channel, int volume, int side)
+{
+    int number = sound - S_sfx;
+    prepare(number);
+    if (!length_of[number]) return -1;
+    playing[channel].sound = number;
+    playing[channel].volume = volume;
+    playing[channel].side = side;
+    playing[channel].place = 0;
+    return channel;
+}
+void __wrap_I_StopSound(int channel) { if (channel >= 0) playing[channel].sound = 0; }
+boolean __wrap_I_SoundIsPlaying(int channel)
+{
+    return channel >= 0 && playing[channel].sound && playing[channel].place < length_of[playing[channel].sound];
+}
+void __wrap_I_UpdateSoundParams(int channel, int volume, int side)
+{
+    playing[channel].volume = volume;
+    playing[channel].side = side;
+}
+
+// What SDL_mixer does with the volumes of I_SDL_UpdateSoundParams, in whole numbers.
+static void play_samples(void)
+{
+    int sums[2 * TIC_SAMPLES] = {0};
+    uint32_t value = 2166136261u;
+    for (int i = 0; i < HARDWARE; i++) if (playing[i].sound)
+    {
+        int left = (254 - playing[i].side) * playing[i].volume / 127, right = playing[i].side * playing[i].volume / 127;
+        for (int j = 0; j < TIC_SAMPLES && playing[i].place + j < length_of[playing[i].sound]; j++)
+        {
+            int sample = samples_of[playing[i].sound][playing[i].place + j] - 128;
+            sums[2 * j] += sample * (left > 255 ? 255 : left);
+            sums[2 * j + 1] += sample * (right > 255 ? 255 : right);
+        }
+        playing[i].place += TIC_SAMPLES;
+    }
+    for (int j = 0; j < 2 * TIC_SAMPLES; j++)
+    {
+        value = value * 257u + (uint32_t)(sums[j] > 32767 ? 32767 : sums[j] < -32768 ? -32768 : sums[j]) + 1u;
+    }
+    noise = noise * 16777619u + value + 1u;
 }
 
 // Fields that the original leaves as it finds them in memory are 0 here.
@@ -150,12 +249,13 @@ int __wrap_EV_BuildStairs(line_t *line, stair_e type)
 // and starts its music.  A synthetic WAD has none, so the numbers of the songs
 // have to do.
 static int song;
-void __wrap_S_ChangeMusic(int number, int looping) { (void)looping; song = number; }
-void __wrap_S_StartMusic(int number) { song = number; }
-void __wrap_S_Start(void)
+void S_ChangeMusic(int number, int looping) { (void)looping; song = number; }
+void S_StartMusic(int number) { song = number; }
+void S_Start(void)
 {
     static const int fourth[] = {mus_e3m4, mus_e3m2, mus_e3m3, mus_e1m5, mus_e2m7, mus_e2m4, mus_e2m6, mus_e2m5, mus_e1m9};
     sound_count = 0;
+    for (int i = 0; i < snd_channels; i++) if (channels[i].sfxinfo) S_StopChannel(i);
     song = gameepisode < 4 ? mus_e1m1 + (gameepisode - 1) * 9 + gamemap - 1 : fourth[gamemap - 1];
 }
 
@@ -202,7 +302,7 @@ static void show(void)
     static boolean helped;
     fresh = wipegamestate != gamestate || helped;
     if (!melting) wipegamestate = gamestate;
-    screen = 0;
+    screen = noise = 0;
     D_Display();
     helped = inhelpscreens;
 }
@@ -229,6 +329,7 @@ void __wrap_I_FinishUpdate(void)
     uint32_t value = 2166136261u + palette;
     for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) value = value * 257u + I_VideoBuffer[i] + 1u;
     screen = screen * 16777619u + value + 1u;
+    play_samples();
 }
 
 // --- The state as a list.
@@ -397,6 +498,13 @@ static void describe(void)
     int number = 0;
     for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;
     put(message && !number ? -1 : number);
+    put(noise);
+    for (int i = 0; i < HARDWARE; i++)
+    {
+        boolean busy = channels[i].sfxinfo != NULL;
+        put(busy ? playing[i].sound : 0); put(busy ? playing[i].volume : 0);
+        put(busy ? playing[i].side : 0); put(busy ? playing[i].place : 0);
+    }
     put(sound_count);
     for (int i = 0; i < sound_count; i++)
     {
@@ -574,7 +682,7 @@ int main(int argc, char **argv)
     R_Init();
     keep_known_switches();
     P_Init();
-    S_Init(8, 8);
+    S_Init(sfxVolume * 8, musicVolume * 8);
     HU_Init();
     ST_Init();
     read_numbering(argv[2]);
@@ -638,6 +746,7 @@ int main(int argc, char **argv)
         int before = gamemap;
         boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;
         G_Ticker();
+        S_UpdateSounds(players[consoleplayer].mo);
         gametic++;
         if (gamestate == GS_LEVEL && (!playing || before != gamemap)) remember_textures();
         tic++;

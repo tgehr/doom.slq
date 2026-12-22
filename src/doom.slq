@@ -5,12 +5,13 @@
 //
 // No host pointers, files, clocks, or audio and video handles cross this
 // boundary: timing, input collection, display and sound playback belong to
-// whoever calls gameStep.
+// whoever calls gameStep or soundStep.
 
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
 import src.world;
+import src.sounds;
 import src.state;
 import src.menu;
 import src.display;
@@ -40,7 +41,7 @@ SOUNDSLOTS:=16;
 def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8]^SOUNDSLOTS{
 	events:=vector(SOUNDSLOTS,0:uint[8]);
 	for i in 0..SOUNDSLOTS{
-		if i<pl[PL_EVENTS]{ events[i]=narrow8(pl[PL_EVENTLIST+4*i]); }
+		if i<pl[PL_EVENTS]{ events[i]=narrow8(pl[PL_EVENTLIST+3*i]); }
 	}
 	return events;
 }
@@ -51,17 +52,31 @@ def countingInput(const state:DoomState,const input:uint[16])lifted:uint[16]{
 	return if state[1][GA_MELT]=0 then dup(input) else narrow16(state[1][GA_MELTINPUT]);
 }
 
-// One 35-Hz tic plus one frame: the next state, the frame, the sounds.  While the
-// screen melts from one picture to another, time stands still.
+// One 35-Hz tic plus one frame: the next state, the frame, and the player's record
+// after the tic, for its sounds.  While the screen melts from one picture to
+// another, time stands still.
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
-def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
+def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×int[32]^PL_SIZE{
 	word:=countingInput(state,input);
 	played:=playKeys(state,word);
 	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,word);
-	sounds:=soundEvents(played[0][0]);
+	return (next,presentFrame[colorEnabled](screen,palette),played[0][0]);
+}
+
+// With the numbers of the sounds that start.
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
+	(next,frame,pl):=framedTic[width,height,shading,colorEnabled](state,input);
+	sounds:=soundEvents(pl);
 	// The sounds of a tic start with its first frame.
 	if !audioEnabled||state[1][GA_MELT]≠0{ sounds=vector(SOUNDSLOTS,0:uint[8]); }
-	return (next,presentFrame[colorEnabled](screen,palette),sounds);
+	return (next,frame,sounds);
+}
+
+// With what is heard for as long as the frame shows: so many samples for each
+// side, left and right by turns.  315 are 11025 a second, and 1260 are 44100.
+def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×int[16][]{
+	(next,frame,pl):=framedTic[width,height,shading,colorEnabled](state,input);
+	return (next,frame,mixed[samples](pl,state[1][GA_MELT]));
 }

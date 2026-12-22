@@ -9,6 +9,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 
 NOBODY:=(-1):!int[32]; // no slot
 BONUSADD:=6:!int[32];
@@ -162,7 +163,7 @@ def touch(const w:World,const slot:int[32],const toucher:int[32])lifted:World{
 	if (th[o+MO_FLAGS]&MF_COUNTITEM)≠0{ p[PL_ITEMS]+=1; }
 	p[PL_BONUS]+=BONUSADD;
 	sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
-	return removed((heard(p,sound,0:int[32],0:int[32],0:int[32]),th,se,li,od,bl):World,slot);
+	return removed((sounded(p,sound),th,se,li,od,bl):World,slot);
 }
 
 // --- Damage.
@@ -192,7 +193,7 @@ def killed(const w:World,const target:int[32])lifted:World{
 	state:=if torn then assetTypeGibState[kind] else assetTypeDeathState[kind];
 	if state=S_NULL{ return removed((pl,th,se,li,od,bl):World,target); }
 	th[t+MO_STATE]=state;
-	if assetStateAction[state]=A_SCREAM{ pl=heard(pl,assetTypeDeathSound[kind],0:int[32],0:int[32],0:int[32]); }
+	if assetStateAction[state]=A_SCREAM{ pl=sounded(pl,assetTypeDeathSound[kind]); }
 	(position,early):=random(pl[PL_RANDOM]);
 	pl[PL_RANDOM]=position;
 	th[t+MO_TICS]=larger(assetStateTics[state]-(early&3),1:int[32]);

@@ -16,6 +16,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.map;
 import src.harm;
 import src.specials;
@@ -220,7 +221,7 @@ def variant(const pl:int[32]^PL_SIZE,const sound:int[32])lifted:int[32]^PL_SIZEÃ
 // The two big bosses are heard everywhere.
 def voiced(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const slot:int[32])lifted:int[32]^PL_SIZE{
 	kind:=th[THING*slot+MO_TYPE];
-	if kind=MT_SPIDER||kind=MT_CYBORG{ return heard(pl,sound,0:int[32],0:int[32],0:int[32]); }
+	if kind=MT_SPIDER||kind=MT_CYBORG{ return sounded(pl,sound); }
 	return heardFrom(pl,sound,th,slot);
 }
 

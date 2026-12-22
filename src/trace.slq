@@ -11,6 +11,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.state;
 import src.player;
 import src.render;
@@ -18,7 +19,7 @@ import src.menu;
 import src.display;
 import src.game;
 
-def TRACELIMIT():!ℕ ⇒ 128+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+4*BUTTONS+64+3*EVENTLIMIT;
+def TRACELIMIT():!ℕ ⇒ 192+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
@@ -90,9 +91,9 @@ def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride(); }
 def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride(); }
 
 // What there is around the level, headed by gamestate, gameaction, episode, map,
-// skill, leveltime, prndindex and rndindex, and followed by the message and the
-// sounds of the tic.
-def describeGame(const state:!DoomState):!int[32][]{
+// skill, leveltime, prndindex and rndindex, and followed by the message of the
+// tic, a digest of its samples, the sounds that play, and those that have started.
+def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(pl,g):=(state[0][0],state[1]);
 	level:=g[GA_STATE]=ON_LEVEL;
 	list:=[
@@ -101,25 +102,31 @@ def describeGame(const state:!DoomState):!int[32][]{
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
 		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
-		if level then pl[PL_MESSAGE] else 0:!int[32],pl[PL_EVENTS]
+		if level then pl[PL_MESSAGE] else 0:!int[32],(samples as !𝔹^32) as !int[32]
 	]:!int[32][];
+	for k in 0..CHANNELS{
+		c:=PL_CHANNELS+CHANNEL*k;
+		busy:=pl[c+CH_SOUND]≠0;
+		for part in [CH_SOUND,CH_VOLUME,CH_SIDE,CH_PLACE]{ list~=[if busy then pl[c+part] else 0:!int[32]]; }
+	}
+	list~=[pl[PL_EVENTS]];
 	for i in 0..natural(pl[PL_EVENTS]){
-		for k in 0..3{ list~=[pl[PL_EVENTLIST+4*i+k]]; }
+		for k in 0..3{ list~=[pl[PL_EVENTLIST+3*i+k]]; }
 	}
 	return list;
 }
 
 // The whole state.
-def describe(const state:!DoomState):!int[32][]{
+def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(w,g):=state;
-	if g[GA_STATE]≠ON_LEVEL{ return describeGame(state); }
+	if g[GA_STATE]≠ON_LEVEL{ return describeGame(state,samples); }
 	(pl,th,se,li,od,bl):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
 	list:=array(TRACELIMIT(),0:!int[32]);
 	n:=0:!ℕ;
 	for part in 0..things+2{
-		more:=if part=0 then describeGame(state) else if part=1 then describePlayer(w,places)~[things as !int[32]]
+		more:=if part=0 then describeGame(state,samples) else if part=1 then describePlayer(w,places)~[things as !int[32]]
 			else describeThing(w,places,natural(od[OD_LIST+part-2]));
 		for k in 0..more.length{ list[n+k]=more[k]; }
 		n+=more.length;
@@ -169,7 +176,12 @@ def digestScreen(const pixels:!uint[8][],palette:!int[32]):!uint[32]{
 	for index in 0..pixels.length{ digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296; }
 	return digest as !uint[32];
 }
-// The digest of several screens, one after the other.
+def digestSamples(const samples:!int[16][]):!uint[32]{
+	digest:=2166136261:!ℕ;
+	for index in 0..samples.length{ digest=(digest*257+(samples[index] as !ℤ)+1)%4294967296; }
+	return digest as !uint[32];
+}
+// The digest of several such, one after the other.
 def digestMore(digest:!uint[32],screen:!uint[32]):!uint[32]{
 	return (((digest as !ℕ)*16777619+(screen as !ℕ)+1)%4294967296) as !uint[32];
 }
@@ -211,9 +223,9 @@ def withSeenLines(const state:DoomState)lifted:DoomState{
 // many numbers of it, and the last screen.
 Trace:=!uint[32][]×!uint[32][]×!int[32][][]×!uint[8][][];
 def noTrace():Trace{ return ([]:!uint[32][],[]:!uint[32][],[]:!int[32][][],[]:!uint[8][][]); }
-def tracedTic(const trace:Trace,const state:!DoomState,screens:!uint[32],const screen:!uint[8][],wanted:!𝔹,most:!ℕ):Trace{
+def tracedTic(const trace:Trace,const state:!DoomState,samples:!uint[32],screens:!uint[32],const screen:!uint[8][],wanted:!𝔹,most:!ℕ):Trace{
 	(digests,seen,lists,pictures):=trace;
-	list:=describe(state);
+	list:=describe(state,samples);
 	digests~=[digestList(list)];
 	seen~=[screens];
 	if wanted{
@@ -230,6 +242,7 @@ def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!
 	(w,g):=measure(startGame(map,skill)):!DoomState;
 	state:=measure((withSpecials(w,changes),g):DoomState):!DoomState;
 	trace:=noTrace();
+	samples:=0:!uint[32];
 	for tic in 0..commands.length div 4+1{
 		wanted:=first<=tic&&tic<=last;
 		screen:=[]:!uint[8][];
@@ -238,10 +251,12 @@ def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!
 			screen=measure(testScreen(withSeenLines(state)));
 			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state)));
 		}
-		trace=tracedTic(trace,state,digest,screen,wanted,most);
+		trace=tracedTic(trace,state,samples,digest,screen,wanted,most);
 		if tic<commands.length div 4{
 			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
-			(v,h):=measure(playGame(state,command)):!DoomState;
+			((pl,th,se,li,od,bl),h):=measure(playGame(state,command)):!DoomState;
+			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,0:!int[32]))));
+			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,bl):!World;
 			state=(v,measure(displayed((v,h):!DoomState))):!DoomState;
 		}
 	}
@@ -254,22 +269,23 @@ def traceProgram(const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
 	words:=[]:!uint[16][];
 	for i in 0..runs.length div 2{ words~=array(natural(runs[2*i]),narrow16(runs[2*i+1])); }
 	state:=measure(startProgram()):!DoomState;
-	trace:=tracedTic(noTrace(),state,0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
+	trace:=tracedTic(noTrace(),state,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
 	for tic in 1..words.length+1{
 		played:=measure(withSeenLines(playKeys(state,words[tic sub 1]))):!DoomState;
-		digest:=0:!uint[32];
+		(digest,samples):=(0:!uint[32],0:!uint[32]);
 		picture:=[]:!uint[8][];
 		over:=false:!𝔹;
 		for frame in 0..60{
 			if !over{
 				(screen,palette,next,done):=measure(shown[320,200,true,true,true](state,played,words[tic sub 1]));
 				digest=digestMore(digest,digestScreen(screen,palette));
+				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],state[1][GA_MELT]))));
 				state=next;
 				over=done;
 				picture=screen;
 			}
 		}
-		trace=tracedTic(trace,state,digest,picture,first<=tic&&tic<=last,most);
+		trace=tracedTic(trace,state,samples,digest,picture,first<=tic&&tic<=last,most);
 	}
 	return trace;
 }

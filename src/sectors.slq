@@ -13,6 +13,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.map;
 import src.harm;
 
@@ -57,11 +58,6 @@ def around(const se:int[32][],const sector:int[32])lifted:Around{
 	}
 	if next=HIGHEST{ next=own; }
 	return (low,high,next,ceiling,top,dark,bright);
-}
-
-// --- Sounds of sectors come from the middle of their bounding boxes.
-def heardIn(const pl:int[32]^PL_SIZE,const sound:int[32],const sector:int[32])lifted:int[32]^PL_SIZE{
-	return heard(pl,sound,assetSectorCentreX[sector],assetSectorCentreY[sector],-(sector+1));
 }
 
 // --- Starting something that runs.
@@ -111,9 +107,9 @@ def startDoor(const w:World,const sector:int[32],const type:int[32])lifted:World
 	);
 	(pl,th,se,li,od,bl):=n;
 	if opens{
-		if top≠se[s+SE_CEILING]{ pl=heardIn(pl,if fast then SFX_BDOPN else SFX_DOROPN,sector); }
+		if top≠se[s+SE_CEILING]{ pl=heardIn(pl,if fast then SFX_BDOPN else SFX_DOROPN,th,sector); }
 	}else{
-		pl=heardIn(pl,if fast then SFX_BDCLS else SFX_DORCLS,sector);
+		pl=heardIn(pl,if fast then SFX_BDCLS else SFX_DORCLS,th,sector);
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -240,7 +236,7 @@ def startPlatform(const w:World,const sector:int[32],const type:int[32],const am
 		status=either&1;
 	}
 	speed:=if changes then 32768:int[32] else if type=PLATFORM_DOWNWAITUP then 4*UNIT else if type=PLATFORM_BLAZE then 8*UNIT else 65536:int[32];
-	pl=heardIn(pl,if changes then SFX_STNMOV else SFX_PSTART,sector);
+	pl=heardIn(pl,if changes then SFX_STNMOV else SFX_PSTART,th,sector);
 	(n,slot):=startMover((pl,th,se,li,od,bl):World,KIND_PLATFORM,sector,type,status,speed,low,high,if changes then 0:int[32] else PLATWAIT,0:int[32]);
 	(pl,th,se,li,od,bl)=n;
 	th[THING*slot+MV_TAG]=assetLineTag[line];

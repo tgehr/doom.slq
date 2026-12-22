@@ -10,6 +10,7 @@ from tests.map_fixtures import courtyard, episode_wad
 from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, OPEN, RUN, TURN_LEFT, UP, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
+from tests.sound_fixtures import sounds
 from tests.wad_fixtures import make_palette
 from tools.embed_wad import Wad, emit_assets, grayscale_palette
 
@@ -45,6 +46,10 @@ def words(script: list[int]) -> str:
     return f"[{','.join(map(str, script))}]:!uint[16][]"
 
 
+def track(start: str, script: list[int]) -> str:
+    return f"soundsFrom[315](measure({start}),{words(script)})"
+
+
 def replay(script: list[int]) -> str:
     return f"runReplay[{WIDTH},{HEIGHT},true,true,true]({words(script)})"
 
@@ -73,6 +78,10 @@ ASKED = {
     "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + PLAY),
     "nothing to load": session(TITLE, CHOOSE),
     "offered": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
+    "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[16]))",
+    "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[16]))",
+    "menu sounds": track(START, [0, ESCAPE, 0, 0, DOWN] + [0] * 30),
+    "melting sounds": track(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 30),
     "quit": session(TITLE, [0] + press(ESCAPE, UP, FIRE, OPEN, ESCAPE, FIRE, FIRE) + [0] * 5),
 }
 
@@ -80,7 +89,7 @@ ASKED = {
 class GameStepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art())
+        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra=sounds())
         project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         try:
             values = project.evaluate(
@@ -158,6 +167,34 @@ class GameStepTests(unittest.TestCase):
         self.assertGreater(steps[8].sounds, 0)
         end = self.melting(steps, 8)
         self.assertEqual({each.sounds for each in steps[end:]}, {0})
+
+    def test_sounds_are_mixed(self):
+        # The step is the same with samples as with numbers.
+        state, frame, samples = self.got["sounding step"]
+        self.assertEqual([state, frame], [*self.got["same step"][:2]])
+        # Four times as many samples a second are the same ones four times.
+        self.assertEqual(len(samples), 2520)
+        first = self.got["menu sounds"][1]
+        self.assertEqual(samples, [first[2 * (place // 8) + place % 2] for place in range(2520)])
+
+        def heard(*played: tuple[str, int]) -> list[list[int]]:
+            """A track of sounds from nowhere at the usual volume, each from its tic on; one ends another."""
+            tics = [[0] * 630 for _ in range(35)]
+            for (name, first), end in zip(played, [*(first for _, first in played[1:]), len(tics)]):
+                data = sounds()[f"DS{name.upper()}"][24:-16]
+                for place, value in enumerate(data[:315 * (end - first)]):
+                    tic, sample = first + place // 315, place % 315
+                    tics[tic][2 * sample] = (value - 128) * (126 * 64 // 127)
+                    tics[tic][2 * sample + 1] = (value - 128) * (128 * 64 // 127)
+            return tics
+
+        self.assertEqual(self.got["menu sounds"], heard(("swtchn", 1), ("pstop", 4)))
+        # They go on while the screen melts, although the step is done again for every frame.
+        track = self.got["melting sounds"]
+        self.assertEqual(self.steps("end of a game")[8:39][-1].melt, 31)
+        wanted = heard(("swtchx", 0))[:31]
+        self.assertGreater(sum(map(any, wanted)), 2)
+        self.assertEqual(track[8:39], wanted)
 
     def test_games_are_saved_and_loaded_by_the_caller(self):
         steps = self.steps("saved and loaded")

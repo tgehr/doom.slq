@@ -11,6 +11,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.map;
 import src.harm;
 import src.things;

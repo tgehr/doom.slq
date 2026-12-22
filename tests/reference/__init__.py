@@ -22,14 +22,17 @@ UNITS = """am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_main
 g_game hu_lib hu_stuff info i_cdmus i_endoom i_joystick i_scale i_sound i_system i_timer memio m_argv m_bbox m_cheat
 m_config m_controls m_fixed m_menu m_misc m_random p_ceilng p_doors p_enemy p_floor p_inter p_lights p_map p_maputl
 p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main
-r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum w_file
+r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("S_Start", "S_StartSound", "S_StartMusic", "S_ChangeMusic", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs",
-           "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette", "I_FinishUpdate", "I_Quit", "NetUpdate")
+WRAPPED = ("HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
+           "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
+           "I_UpdateSoundParams")
 
 HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item question paused usergame
-demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song quit message""".split()
+demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song quit message samples""".split() + [
+    f"channel{k}.{part}" for k in range(8) for part in ("sound", "volume", "side", "place")
+]
 PLAYER = (
     "life viewz viewheight deltaviewheight bob health armor armortype".split()
     + [f"power{k}" for k in range(6)] + [f"card{k}" for k in range(6)] + ["backpack", "ready", "pending"]

@@ -10,6 +10,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.state;
 import src.images;
 import src.render;
@@ -197,7 +198,7 @@ def screenPalette(const state:DoomState)lifted:int[32]{
 //
 // If the screen has to melt from the old one to the new one, that takes more than
 // one frame.  Until the last of them the old state stays, and the tic is done
-// again for every frame, so that no picture has to be kept.
+// again for every frame, so that no picture has to be kept.  Sounds go on meanwhile.
 def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,testing:!𝔹](
 	const state:DoomState,const played:DoomState,const input:uint[16]
 )lifted:uint[8]^(width*height)×int[32]×DoomState×𝔹{
@@ -219,6 +220,10 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,testing:!𝔹](
 			g[GA_MELT]=tics;
 			g[GA_MELTINPUT]=int16(input);
 		}
+	}
+	if over{
+		(pl,th,se,li,od,bl):=w;
+		w=(soundsPlayed(pl,state[1][GA_MELT]+1),th,se,li,od,bl):World;
 	}
 	return (screen,palette,(w,g),over);
 }

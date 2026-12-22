@@ -11,6 +11,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.state;
 import src.player;
 import src.level;
@@ -37,6 +38,7 @@ def levelSong(const map:int[32])lifted:int[32]{
 def entering(const pl:Player,const map:int[32])lifted:Player{
 	p:=if pl[PL_LIFE]≠0 then newPlayer(map,pl[PL_SKILL]) else dup(pl);
 	p[PL_MAP]=map;
+	p[PL_VOLUME]=pl[PL_VOLUME];
 	p[PL_RANDOM]=pl[PL_RANDOM];
 	p[PL_ONGROUND]=pl[PL_ONGROUND];
 	p[PL_ATTACKER]=0:int[32];
@@ -102,7 +104,8 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 	n[GA_MELTINPUT]=0:int[32];
 	n=levelBegun(n,saved[0][0]);
 	n[GA_SHOWN]=ON_LEVEL:int[32];
-	return (saved[0],n);
+	(pl,th,se,li,od,bl):=saved[0];
+	return ((allSilenced(pl),th,se,li,od,bl):World,n);
 }
 
 // The program as it starts: before the title.
@@ -312,10 +315,11 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 	return ((pl,th,se,li,od,bl):World,g);
 }
 
-// What is left over from the last tic goes: its sounds, message and request.
+// What is left over from the last tic goes: its list of sounds, message and request.
 def freshTic(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),g):=dup(state);
 	pl[PL_EVENTS]=0:int[32];
+	pl[PL_VOLUME]=8*g[GA_SOUNDVOLUME];
 	pl[PL_MESSAGE]=0:int[32];
 	g[GA_REQUEST]=0:int[32];
 	g[GA_MELT]=0:int[32];
@@ -323,11 +327,17 @@ def freshTic(const state:DoomState)lifted:DoomState{
 	return ((pl,th,se,li,od,bl):World,g);
 }
 
+// What D_DoomLoop does after a tic, but for showing it.
+def ticOver(const state:DoomState)lifted:DoomState{
+	((pl,th,se,li,od,bl),g):=dup(state);
+	pl=soundsMoved(pl,th);
+	g[GA_TIC]+=1;
+	return ((pl,th,se,li,od,bl):World,g);
+}
+
 // One tic with a command, as in a demo.
 def playGame(const state:DoomState,const command:Command)lifted:DoomState{
-	(w,g):=gameTicked(freshTic(state),command);
-	g[GA_TIC]+=1;
-	return (w,g);
+	return ticOver(gameTicked(freshTic(state),command));
 }
 
 // One tic with the keys that are held: menus, commands, and the game.
@@ -337,7 +347,5 @@ def playKeys(const state:DoomState,const input:uint[16])lifted:DoomState{
 	command:=(0,0,0,0):int[32]^4;
 	(command,g)=commandFrom(menuTicked(g),input);
 	if g[GA_ADVANCE]≠0{ (pl,g)=titleAdvanced(pl,g); }
-	(w,n):=gameTicked(((pl,th,se,li,od,bl):World,g):DoomState,command);
-	n[GA_TIC]+=1;
-	return (w,n);
+	return ticOver(gameTicked(((pl,th,se,li,od,bl):World,g):DoomState,command));
 }

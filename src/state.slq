@@ -158,6 +158,3 @@ def newGame()lifted:Game{
 	g[AM_FOLLOW]=1:int[32];
 	return g;
 }
-
-// A sound from nowhere in particular.
-def sounded(const pl:Player,const sound:int[32])lifted:Player{ return heard(pl,sound,0:int[32],0:int[32],0:int[32]); }

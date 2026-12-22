@@ -1156,6 +1156,15 @@ bossit bospn bosdth manatk mandth sssit ssdth keenpn keendt skeact skesit skeatk
 radio
 """
 
+# How little each of them matters: one that starts takes the channel of one with
+# the same number or a greater one.
+SOUND_PRIORITIES = tuple(int(value) for value in """
+0 64 64 64 64 64 64 64 64 64 64 118 64 64 64 70 70 70 100 100 100 100 119 78 78 96 96 96 96 96 96 78 78 78 96
+32 98 98 98 98 98 98 98 94 92 90 90 90 90 90 90 70 70 70 70 70 70 32 32 70 70 70 70 70 70 70 70 32 32 32 32 32
+32 32 32 120 120 120 100 100 100 78 60 64 70 70 64 60 100 100 100 32 32 60 70 70 70 70 70 70 70 70 70 70 70 70
+70 70 60
+""".split())
+
 # What P_Random steps through.
 RANDOM = tuple(int(value) for value in """
 0 8 109 220 222 241 149 107 75 248 254 140 16 66 74 21

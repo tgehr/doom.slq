@@ -11,6 +11,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.map;
 import src.harm;
 import src.sectors;
@@ -137,14 +138,14 @@ def runDoor(const w:World,const slot:int[32])lifted:World{
 				if type=DOOR_RAISEIN5{
 					th[t+MV_DIRECTION]=1:int[32];
 					th[t+MV_TYPE]=DOOR_NORMAL;
-					pl=heardIn(pl,SFX_DOROPN,sector);
+					pl=heardIn(pl,SFX_DOROPN,th,sector);
 				}
 			}else if type=DOOR_BLAZERAISE||type=DOOR_NORMAL{
 				th[t+MV_DIRECTION]=-(1:int[32]);
-				pl=heardIn(pl,if type=DOOR_NORMAL then SFX_DORCLS else SFX_BDCLS,sector);
+				pl=heardIn(pl,if type=DOOR_NORMAL then SFX_DORCLS else SFX_BDCLS,th,sector);
 			}else if type=DOOR_CLOSE30{
 				th[t+MV_DIRECTION]=1:int[32];
-				pl=heardIn(pl,SFX_DOROPN,sector);
+				pl=heardIn(pl,SFX_DOROPN,th,sector);
 			}
 		}
 		return (pl,th,se,li,od,bl);
@@ -159,7 +160,7 @@ def runDoor(const w:World,const slot:int[32])lifted:World{
 				th[t+MV_COUNT]=1050:int[32];
 			}else if type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE{
 				(pl,th,se,li,od,bl)=stopped((pl,th,se,li,od,bl):World,slot);
-				pl=heardIn(pl,SFX_BDCLS,sector);
+				pl=heardIn(pl,SFX_BDCLS,th,sector);
 			}else if type=DOOR_NORMAL||type=DOOR_CLOSE{
 				return stopped((pl,th,se,li,od,bl):World,slot);
 			}
@@ -173,7 +174,7 @@ def runDoor(const w:World,const slot:int[32])lifted:World{
 		}
 	}else if result=MOVE_CRUSHED&&direction<0&&type≠DOOR_CLOSE&&type≠DOOR_BLAZECLOSE{
 		th[t+MV_DIRECTION]=1:int[32];
-		pl=heardIn(pl,SFX_DOROPN,sector);
+		pl=heardIn(pl,SFX_DOROPN,th,sector);
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -183,13 +184,13 @@ def runFloor(const w:World,const slot:int[32])lifted:World{
 	t:=THING*slot;
 	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
 	((pl,th,se,li,od,bl),result):=movePlane(w,sector,false,direction,w[1][t+MV_SPEED],w[1][t+MV_HIGH],w[1][t+MV_CRUSH]);
-	if (pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if (pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if result=MOVE_ARRIVED{
 		if (direction=1&&type=FLOOR_DONUT)||(direction=-1&&type=FLOOR_LOWERANDCHANGE){
 			se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL];
 			se[sectorRecord(sector)+SE_FLOORFLAT]=th[t+MV_NEWFLAT];
 		}
-		pl=heardIn(pl,SFX_PSTOP,sector);
+		pl=heardIn(pl,SFX_PSTOP,th,sector);
 		return stopped((pl,th,se,li,od,bl):World,slot);
 	}
 	return (pl,th,se,li,od,bl);
@@ -203,9 +204,9 @@ def runCeiling(const w:World,const slot:int[32])lifted:World{
 	((pl,th,se,li,od,bl),result):=movePlane(
 		w,sector,true,direction,w[1][t+MV_SPEED],if up then w[1][t+MV_HIGH] else w[1][t+MV_LOW],if up then 0:int[32] else w[1][t+MV_CRUSH]
 	);
-	if (pl[PL_TIC]&7)=0&&type≠CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if (pl[PL_TIC]&7)=0&&type≠CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if result=MOVE_ARRIVED{
-		if type=CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_PSTOP,sector); }
+		if type=CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_PSTOP,th,sector); }
 		if type=CEILING_RAISETOHIGHEST||type=CEILING_LOWERANDCRUSH||type=CEILING_LOWERTOFLOOR{
 			return stopped((pl,th,se,li,od,bl):World,slot);
 		}
@@ -228,7 +229,7 @@ def runPlatform(const w:World,const slot:int[32])lifted:World{
 		th[t+MV_COUNT]=th[t+MV_COUNT]-1;
 		if th[t+MV_COUNT]=0{
 			th[t+MV_DIRECTION]=if se[sectorRecord(sector)+SE_FLOOR]=th[t+MV_LOW] then PLAT_UP else PLAT_DOWN;
-			pl=heardIn(pl,SFX_PSTART,sector);
+			pl=heardIn(pl,SFX_PSTART,th,sector);
 		}
 		return (pl,th,se,li,od,bl);
 	}
@@ -239,15 +240,15 @@ def runPlatform(const w:World,const slot:int[32])lifted:World{
 	);
 	(pl,th,se,li,od,bl)=n;
 	changes:=type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST;
-	if up&&changes&&(pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,sector); }
+	if up&&changes&&(pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if up&&result=MOVE_CRUSHED{
 		th[t+MV_COUNT]=th[t+MV_WAIT];
 		th[t+MV_DIRECTION]=PLAT_DOWN;
-		pl=heardIn(pl,SFX_PSTART,sector);
+		pl=heardIn(pl,SFX_PSTART,th,sector);
 	}else if result=MOVE_ARRIVED{
 		th[t+MV_COUNT]=th[t+MV_WAIT];
 		th[t+MV_DIRECTION]=PLAT_WAITING;
-		pl=heardIn(pl,SFX_PSTOP,sector);
+		pl=heardIn(pl,SFX_PSTOP,th,sector);
 		if up&&type≠PLATFORM_PERPETUAL{ return stopped((pl,th,se,li,od,bl):World,slot); }
 	}
 	return (pl,th,se,li,od,bl);

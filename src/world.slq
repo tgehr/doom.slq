@@ -72,8 +72,18 @@ PL_MAXAMMO:=68;    // 4
 PL_GUN:=72;        // the weapon's sprite: state, tics, sx, sy
 PL_FLASH:=76;      // its flash: the same
 PL_EVENTS:=95;     // number of sounds started in this tic
-PL_EVENTLIST:=96;  // sound, x, y, and what makes it: slot+1, -(sector+1) or 0
+PL_EVENTLIST:=96;  // sound, x and y of each
 EVENTLIMIT:=64;
+PL_VOLUME:=94;     // snd_SfxVolume: of the loudest sounds, 0 to 120
+PL_CHANNELS:=288;  // the sounds that play (channels of s_sound.c)
+CHANNELS:=8;
+CHANNEL:=5;        // entries per record
+CH_SOUND:=0;       // 0: free
+CH_ORIGIN:=1;      // what makes it: slot+1, -(sector+1), NOWHERE-n for button n, or 0
+CH_PLACE:=2;       // samples that have been played
+CH_VOLUME:=3;      // 0 to 127
+CH_SIDE:=4;        // sep: from 0 for the left to 254 for the right
+NOWHERE:=(-1048576):!int[32];
 
 // --- Things.
 THING:=32;         // entries per record
@@ -279,21 +289,26 @@ def slotOf(const things:int[32][],const reference:int[32])lifted:int[32]{
 // The flags without one of them.
 def without(const flags:int[32],const flag:int[32])lifted:int[32]{ return flags&(-1-flag); }
 
-// S_StartSound: the player's record with one more sound at the end of the list.
-def heard(const pl:int[32]^PL_SIZE,const sound:int[32],const x:int[32],const y:int[32],const origin:int[32])lifted:int[32]^PL_SIZE{
+// S_StopSound: the sound that something makes ends; 0 stands for whatever comes
+// from nowhere.  Everything else about sounds is in src/sounds.slq.
+def silenced(const pl:int[32]^PL_SIZE,const origin:int[32])lifted:int[32]^PL_SIZE{
 	p:=dup(pl);
-	if sound≠SFX_NONE&&p[PL_EVENTS]<EVENTLIMIT{
-		e:=PL_EVENTLIST+4*p[PL_EVENTS];
-		p[e]=sound;
-		p[e+1]=x;
-		p[e+2]=y;
-		p[e+3]=origin;
-		p[PL_EVENTS]+=1;
+	done:=false:𝔹;
+	for k in 0..CHANNELS{
+		c:=PL_CHANNELS+CHANNEL*k;
+		if !done&&p[c+CH_SOUND]≠0&&p[c+CH_ORIGIN]=origin{
+			p[c+CH_SOUND]=0:int[32];
+			done=true:𝔹;
+		}
 	}
 	return p;
 }
-def heardFrom(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const slot:int[32])lifted:int[32]^PL_SIZE{
-	return heard(pl,sound,th[THING*slot+MO_X],th[THING*slot+MO_Y],slot+1);
+// The first part of S_Start: all sounds end.
+def allSilenced(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
+	p:=dup(pl);
+	p[PL_EVENTS]=0:int[32];
+	for k in 0..CHANNEL*CHANNELS{ p[PL_CHANNELS+k]=0:int[32]; }
+	return p;
 }
 
 // P_SpawnMobj: a new object at the end of the running order, and its slot.
@@ -395,6 +410,7 @@ def relocated(
 // order until the end of the tic, and what refers to it can still look at it.
 def removed(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
+	pl=silenced(pl,slot+1);
 	t:=THING*slot;
 	if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		next:=th[t+MO_BNEXT];
@@ -447,10 +463,9 @@ def spawnFromMap(const w:World,const index:int[32])lifted:World{
 
 // The player's map as it is before anything has been put into it.
 def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
-	pl:=dup(player);
+	pl:=allSilenced(player);
 	map:=pl[PL_MAP];
 	pl[PL_TIC]=0:int[32];
-	pl[PL_EVENTS]=0:int[32];
 	pl[PL_KILLS]=0:int[32];
 	pl[PL_ITEMS]=0:int[32];
 	pl[PL_SECRETS]=0:int[32];

@@ -92,6 +92,22 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!uint[16
 	return steps;
 }
 
+// What is heard, to listen to (tools/preview.py): the samples of all steps.
+def soundsFrom[samples:!ℕ](const start:!DoomState,const script:!uint[16][]){
+	state:=dup(start):DoomState;
+	track:=[]:!int[16][][];
+	for index in 0..script.length{
+		(next,frame,heard):=soundStep[32,20,samples,false,false](state,script[index]);
+		track~=[measure(heard)];
+		old:=measure(state,frame);
+		state=next;
+	}
+	last:=measure(state);
+	return track;
+}
+def soundsOfReplay[samples:!ℕ](const script:!uint[16][]){ return soundsFrom[samples](measure(initialDoomState()),script); }
+def soundsOfProgram[samples:!ℕ](const script:!uint[16][]){ return soundsFrom[samples](measure(titleDoomState()),script); }
+
 // The frames after every so many steps, to look at (tools/preview.py).
 def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][],every:!ℕ){
 	state:=dup(start):DoomState;

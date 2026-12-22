@@ -20,7 +20,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import doom_info, doom_screens, screens
+from tools import doom_info, doom_screens, screens, sounds
 from tools.level import (
     Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables,
 )
@@ -626,6 +626,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
     demo_tables, demos = screens.demo_tables(wad, episode, numbers)
+    wanted_sounds = sounds.audible(
+        set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels))
+    )
+    embedded_sounds = sounds.compile_sounds(wad, wanted_sounds)
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
@@ -686,6 +690,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         *screens.menu_tables(picture_numbers, levels[0].retail),
         *screens.intermission_tables(episode, numbers, picture_numbers),
         *demo_tables,
+        *sounds.sound_tables(embedded_sounds),
         ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_flat(flat.pixels)]),
         ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
@@ -713,7 +718,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         ]
 
     metadata = {
-        "format": 13,
+        "format": 14,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -734,6 +739,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         "sprite_names": [sprite.name for sprite in sprites],
         **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
         "demos": [len(demo.commands) if demo.map >= 0 else None for demo in demos],
+        "sounds": sum(bool(sound.samples) for sound in embedded_sounds),
+        "sound_samples": sum(len(sound.samples) for sound in embedded_sounds),
+        "missing_sounds": sorted(sound.name for sound in embedded_sounds if sound.name in wanted_sounds and not sound.samples),
         "pictures": len(pictures),
         "missing_pictures": [picture.name for picture in pictures if not picture.width],
         **{f"picture_{key}": value for key, value in picture_sizes.items()},

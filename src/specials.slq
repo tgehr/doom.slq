@@ -12,6 +12,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.map;
 import src.harm;
 import src.sectors;
@@ -144,9 +145,9 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 	// The original lets the first button in its list make the sound.
 	b:=buttonStart();
 	if li[b+BU_TIMER]≠0{
-		pl=heardIn(pl,SFX_SWTCHN,frontSector(li[b+BU_LINE]));
+		pl=heardIn(pl,SFX_SWTCHN,th,frontSector(li[b+BU_LINE]));
 	}else{
-		pl=heard(pl,SFX_SWTCHN,0:int[32],0:int[32],0:int[32]);
+		pl=sounded(pl,SFX_SWTCHN);
 	}
 	before:=li[l+LI_SWITCHED]&part;
 	li[l+LI_SWITCHED]=if before=0 then li[l+LI_SWITCHED]|part else without(li[l+LI_SWITCHED],part);
@@ -172,7 +173,6 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 // The end of P_UpdateSpecials: switches pop back.  Their sound comes from
 // nowhere on the map, as in the original, which takes its position from the
 // wrong place in memory.
-NOWHERE:=(-1048576):!int[32];
 def popButtons(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	for i in 0..BUTTONS{
@@ -182,7 +182,7 @@ def popButtons(const w:World)lifted:World{
 			if li[e+BU_TIMER]=0{
 				l:=lineRecord(li[e+BU_LINE]);
 				li[l+LI_SWITCHED]=without(li[l+LI_SWITCHED],li[e+BU_PART])|li[e+BU_SAVED];
-				pl=heard(pl,SFX_SWTCHN,0:int[32],0:int[32],NOWHERE);
+				pl=heard(pl,SFX_SWTCHN,th,NOWHERE-(i as int[32]),0:int[32],0:int[32]);
 			}
 		}
 	}
@@ -318,7 +318,7 @@ def hasKey(const pl:int[32]^PL_SIZE,const key:int[32],const forDoor:𝔹)lifted:
 	p[PL_MESSAGE]=if key=1 then (if forDoor then MSG_PD_BLUEK else MSG_PD_BLUEO)
 		else if key=2 then (if forDoor then MSG_PD_YELLOWK else MSG_PD_YELLOWO)
 		else (if forDoor then MSG_PD_REDK else MSG_PD_REDO);
-	return (heard(p,SFX_OOF,0:int[32],0:int[32],0:int[32]),false);
+	return (sounded(p,SFX_OOF),false);
 }
 
 // EV_VerticalDoor: open the door behind a line, or turn it round.
@@ -349,7 +349,7 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 		return (pl,th,se,li,od,bl);
 	}
 	blaze:=assetSpecialKind[special]≠0;
-	pl=heardIn(pl,if blaze then SFX_BDOPN else SFX_DOROPN,sector);
+	pl=heardIn(pl,if blaze then SFX_BDOPN else SFX_DOROPN,th,sector);
 	type:=if again then (if blaze then DOOR_BLAZERAISE else DOOR_NORMAL) else (if blaze then DOOR_BLAZEOPEN else DOOR_OPEN);
 	if !again{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
 	return startMover(

@@ -9,6 +9,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
+import src.sounds;
 import src.state;
 import src.player;
 import src.weapons;
