@@ -33,10 +33,14 @@ INPUT_FIRE:=64;
 INPUT_USE:=128;
 INPUT_RUN:=256;
 INPUT_WEAPON:=512; // times the number of a weapon key, 1 to 7
+INPUT_MENU:=4096;  // opens and closes the menu
+INPUT_MAP:=8192;   // shows and hides the automap
+INPUT_PAUSE:=16384;
+INPUT_MAPKEYS:=32768; // makes the weapon keys work on the automap
 
 // G_BuildTiccmd for the keyboard: the command, and for how long a turn key
 // has been held.
-def commandOf(const input:uint[16],const held:int[32])lifted:Command×int[32]{
+def commandOf(const input:int[32],const held:int[32])lifted:Command×int[32]{
 	run:=(input&INPUT_RUN)≠0;
 	turning:=(input&(INPUT_TURN_LEFT+INPUT_TURN_RIGHT))≠0;
 	long:=if turning then smaller(held+1,1000:int[32]) else 0:int[32];
@@ -56,7 +60,7 @@ def commandOf(const input:uint[16],const held:int[32])lifted:Command×int[32]{
 	if (input&INPUT_STRAFE_RIGHT)≠0{ side+=aside; }
 	if (input&INPUT_FIRE)≠0{ buttons=buttons|BT_ATTACK; }
 	if (input&INPUT_USE)≠0{ buttons=buttons|BT_USE; }
-	weapon:=int16((input div INPUT_WEAPON)&7);
+	weapon:=(input div INPUT_WEAPON)&7;
 	if weapon≠0{ buttons=buttons|BT_CHANGE|((weapon-1)*8); }
 	return ((forward,side,angle,buttons):Command,long);
 }

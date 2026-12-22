@@ -1299,6 +1299,26 @@ PD_YELLOWO You need a yellow key to activate this object
 PD_BLUEK You need a blue key to open this door
 PD_REDK You need a red key to open this door
 PD_YELLOWK You need a yellow key to open this door
+GGSAVED game saved.
+MSGOFF Messages OFF
+MSGON Messages ON
+DETAILHI High detail
+DETAILLO Low detail
+FOLLOWON Follow Mode ON
+FOLLOWOFF Follow Mode OFF
+GRIDON Grid ON
+GRIDOFF Grid OFF
+MARKSCLEARED All Marks Cleared
+MARKEDSPOT0 Marked Spot 0
+MARKEDSPOT1 Marked Spot 1
+MARKEDSPOT2 Marked Spot 2
+MARKEDSPOT3 Marked Spot 3
+MARKEDSPOT4 Marked Spot 4
+MARKEDSPOT5 Marked Spot 5
+MARKEDSPOT6 Marked Spot 6
+MARKEDSPOT7 Marked Spot 7
+MARKEDSPOT8 Marked Spot 8
+MARKEDSPOT9 Marked Spot 9
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the

@@ -1,48 +1,109 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""gameStep as a function: input, output, purity, and replays."""
+"""gameStep as a function: input, output, purity, replays, and what the menus ask of its caller."""
 
 from __future__ import annotations
 
+from typing import NamedTuple
 import unittest
 
-from tests.map_fixtures import courtyard
+from tests.map_fixtures import courtyard, episode_wad
+from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, OPEN, RUN, TURN_LEFT, UP, press
+from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tests.wad_fixtures import make_palette
 from tools.embed_wad import Wad, emit_assets, grayscale_palette
 
 FIXED = 65536
+WIDTH, HEIGHT = 24, 15
+START, TITLE = "initialDoomState()", "titleDoomState()"
+COMMANDS = [
+    (key, held) for held in (0, 4, 5, 30)
+    for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095)
+]
+
+
+class Step(NamedTuple):
+    """What session of src/replay.slq says about one step."""
+
+    request: int
+    melt: int  # how far the screen has melted
+    x: int
+    y: int
+    angle: int
+    tic: int
+    level: int  # digests: of the level, of all of the state, of the frame
+    state: int
+    frame: int
+    sounds: int
+
+
+def step(audio: str = "true", color: str = "true") -> str:
+    return f"gameStep[{WIDTH},{HEIGHT},{audio},true,{color}]({START},1:uint[16])"
+
+
+def words(script: list[int]) -> str:
+    return f"[{','.join(map(str, script))}]:!uint[16][]"
+
+
+def replay(script: list[int]) -> str:
+    return f"runReplay[{WIDTH},{HEIGHT},true,true,true]({words(script)})"
+
+
+def session(start: str, script: list[int]) -> str:
+    return f"session[{WIDTH},{HEIGHT}](measure({start}),{words(script)})"
+
+
+NEW_GAME = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE)[:-1]
+# The menu remembers what has been chosen last: saving is the fourth item, loading the third.
+SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE]
+PLAY = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + [0] * 4
+LOAD = press(ESCAPE, UP, FIRE, DOWN) + [FIRE]
+CHOOSE = press(ESCAPE, DOWN, DOWN, FIRE, FIRE)
+MIXED = [1, 17, 33, 5, 65, 129, 0, 257]
+# Everything that the tests ask for, so that one program has to be built.
+ASKED = {
+    "step": f"measure({step()})", "again": f"measure({step()})", "gray": f"measure({step(color='false')})",
+    "silent": f"measure({step(audio='false')})", "start": f"measure({START})",
+    "commands": f"[{','.join(f'measure(commandOf({key}:int[32],{held}:int[32]))' for key, held in COMMANDS)}]",
+    "ahead": replay([1] * 5), "turned": replay([16] * 7 + [32]), "wall": replay([2 | 256] * 60),
+    "mixed": replay(MIXED), "mixed again": replay(MIXED),
+    "first frame": f"digestBytes(measure({step()}[1]))",
+    "new game": session(TITLE, NEW_GAME + [LEFT] * 80),
+    "end of a game": session(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 80),
+    "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + PLAY),
+    "nothing to load": session(TITLE, CHOOSE),
+    "offered": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
+    "quit": session(TITLE, [0] + press(ESCAPE, UP, FIRE, OPEN, ESCAPE, FIRE, FIRE) + [0] * 5),
+}
 
 
 class GameStepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = Wad(courtyard(peopled=True).wad(), "courtyard.wad")
-        cls.project = Project(emit_assets(wad, "E1M1")[0])
+        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art())
+        project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
+        try:
+            values = project.evaluate(
+                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/doom.slq", "src/replay.slq"]
+            )
+        finally:
+            project.close()
+        cls.got = dict(zip(ASKED, values))
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.project.close()
-
-    def evaluate(self, expressions: list[str]) -> list:
-        return self.project.evaluate(expressions, ["src/world.slq", "src/player.slq", "src/doom.slq", "src/render.slq", "src/replay.slq"])
+    def steps(self, name: str) -> list[Step]:
+        return [Step(*each) for each in self.got[name]]
 
     def test_a_step_is_a_pure_function(self):
-        step = "gameStep[24,15,true,true,{color}]({state},{key}:uint[16])"
-        start = "initialDoomState()"
-        once = step.format(color="true", state=start, key=1)
-        first, again, gray, silent, still = self.evaluate([
-            f"measure({once})", f"measure({once})", f"measure({step.format(color='false', state=start, key=1)})",
-            f"measure({once.replace('true,true,true', 'false,true,true')})", f"measure({start})",
-        ])
+        first, again, gray, silent, still = (self.got[name] for name in ("step", "again", "gray", "silent", "start"))
         self.assertEqual(first, again)
         state, frame, sounds = first
         self.assertEqual((state[0][0][0], sounds, silent[2]), (1, [0] * 16, [0] * 16))
-        self.assertEqual((still[0][0][0], len(frame)), (0, 24 * 15 * 3))
+        self.assertEqual((still[0][0][0], len(frame)), (0, WIDTH * HEIGHT * 3))
         # Neither colour nor sound changes the game or the picture.
         self.assertEqual((gray[0], silent[0], silent[1]), (state, state, frame))
         palette = make_palette()
         shade = dict(zip((palette[3 * index:3 * index + 3] for index in range(256)), grayscale_palette(palette)))
-        self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(24 * 15)])
+        self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(WIDTH * HEIGHT)])
 
     def test_input_words_become_commands(self):
         def command(key: int, held: int) -> tuple:
@@ -54,30 +115,68 @@ class GameStepTests(unittest.TestCase):
             buttons = fire | use << 1 | (4 | (key >> 9 & 7) - 1 << 3 if key >> 9 & 7 else 0)
             return ((25, 50)[run] * (forward - back), (24, 40)[run] * (right - left), turn * (turn_left - turn_right), buttons), held
 
-        cases = [(key, held) for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095) for held in (0, 4, 5, 30)]
-        got = self.evaluate([f"measure(commandOf({key}:uint[16],{held}:int[32]))" for key, held in cases])
-        for (key, held), value in zip(cases, got):
+        for (key, held), value in zip(COMMANDS, self.got["commands"], strict=True):
             self.assertEqual((tuple(value[0]), value[1]), command(key, held), (key, held))
 
     def test_walking_and_looking(self):
-        def after(keys: list[int]) -> str:
-            return f"runReplay[2,2,true,false,false]([{','.join(map(str, keys))}]:!uint[16][])"
-
-        ahead, turned, wall = self.evaluate([after([1] * 5), after([16] * 7 + [32]), after([2 | 256] * 60)])
-        (x, y, z, angle, health, tic, _), frames, sounds = ahead
+        (x, y, z, angle, health, tic, _), frames, sounds = self.got["ahead"]
         self.assertEqual((angle, health, tic, len(frames), len(sounds)), (0, 100, 5, 5, 5))
         self.assertGreater(x, -100 * FIXED)
         # Left is towards larger angles; the first five tics of a turn are slow, until all turn keys are released.
-        self.assertEqual(turned[0][3], (5 * 320 + 2 * 640 - 640) * FIXED)
-        self.assertGreater(wall[0][0], (-353 + 15) * FIXED)
+        self.assertEqual(self.got["turned"][0][3], (5 * 320 + 2 * 640 - 640) * FIXED)
+        self.assertGreater(self.got["wall"][0][0], (-353 + 15) * FIXED)
 
     def test_replays_repeat(self):
-        run = "runReplay[16,10,true,true,true]([1,17,33,5,65,129,0,257]:!uint[16][])"
-        one, two = self.evaluate([run, run])
-        self.assertEqual(one, two)
+        one = self.got["mixed"]
+        self.assertEqual(one, self.got["mixed again"])
         self.assertGreater(len(set(one[1])), 4)
-        frame = self.evaluate(["digestBytes(measure(gameStep[16,10,true,true,true](initialDoomState(),1:uint[16])[1]))"])[0]
-        self.assertEqual(one[1][0], frame)
+        self.assertEqual(one[1][0], self.got["first frame"])
+
+    def melting(self, steps: list[Step], start: int) -> int:
+        """Check the melt that starts with one step, and return the first step after it."""
+        end = start
+        while steps[end].melt:
+            end += 1
+        self.assertEqual([each.melt for each in steps[start:end]], list(range(1, end - start + 1)))
+        self.assertGreater(end - start, 25)
+        # Neither the level nor the time goes on, but the picture changes.
+        self.assertEqual({(each.level, each.tic) for each in steps[start:end]}, {(steps[start - 1].level, steps[start - 1].tic)})
+        self.assertGreater(len({each.frame for each in steps[start:end]}), 20)
+        self.assertEqual({each.sounds for each in steps[start + 1:end + 1]}, {0})
+        self.assertEqual({each.melt for each in steps[:start] + steps[end:]}, {0})
+        return end
+
+    def test_time_stands_still_while_the_screen_melts(self):
+        steps = self.steps("new game")
+        # The last frame of the melt already shows the first tic of the level,
+        # which had no keys but fire: that has been pressed before.
+        end = self.melting(steps, len(NEW_GAME) - 1)
+        self.assertEqual([each.tic for each in steps[end:end + 5]], [1, 2, 3, 4, 5])
+        self.assertEqual(len({each.y for each in steps[end:end + 5]}), 5)
+        # The sound of the last choice comes with the first frame.
+        steps = self.steps("end of a game")
+        self.assertGreater(steps[8].sounds, 0)
+        end = self.melting(steps, 8)
+        self.assertEqual({each.sounds for each in steps[end:]}, {0})
+
+    def test_games_are_saved_and_loaded_by_the_caller(self):
+        steps = self.steps("saved and loaded")
+        saved = 6 + len(SAVE) - 1
+        loaded = saved + len(PLAY) + len(LOAD)
+        self.assertEqual({index: each.request for index, each in enumerate(steps) if each.request}, {saved: 17, loaded: 33})
+        self.assertEqual((steps[loaded].level, steps[loaded].tic), (steps[saved].level, steps[saved].tic))
+        for number in range(1, len(PLAY) + 1):  # it goes on in the same way
+            for part in ("x", "y", "angle", "tic", "level"):
+                self.assertEqual(getattr(steps[saved + number], part), getattr(steps[loaded + number], part), (number, part))
+        self.assertNotEqual(steps[saved].level, steps[saved + len(PLAY)].level)
+        self.assertEqual({each.melt for each in steps}, {0})
+        # A slot without a game cannot be chosen, unless the caller has one from before.
+        self.assertEqual({each.request for each in self.steps("nothing to load")}, {0})
+        self.assertEqual([each.request for each in self.steps("offered") if each.request], [32])
+
+    def test_quitting_is_up_to_the_caller(self):
+        # Use says no; then the menu opens at the same item, and fire says yes.
+        self.assertEqual([each.request for each in self.steps("quit")], [0] * 13 + [1])
 
 
 if __name__ == "__main__":

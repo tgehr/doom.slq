@@ -339,11 +339,25 @@ class ReferenceView:
         level = (15 - min(sector.light >> 4, 15)) * 4 - 80 // (index + 1)
         return max(0, color - min(max(level, 0), 31))
 
-    def decided(self) -> list[int | None]:
-        """Per pixel in row order: its palette index, or None near a boundary."""
+    def met_lines(self) -> set[int]:
+        """The lines that the rays through the middles of the columns meet before something closed."""
+        found = set()
+        for column in range(self.width):
+            for (_, _, line, _, _), (top, bottom, _, _, closed) in zip(self.crossings(column), self.windows(column)):
+                found.add(next(number for number, each in enumerate(self.scene.lines) if each is line))
+                if closed or top is not None and bottom is not None and top >= bottom:
+                    break
+        return found
+
+    def decided(self, pairs: bool = False) -> list[int | None]:
+        """Per pixel in row order: its palette index, or None near a boundary.
+
+        With ``pairs`` two columns always show what lies between them.
+        """
         pixels = []
         for row in range(self.height):
             for column in range(self.width):
-                values = {self.sample(column, row, ox, oy) for ox, oy in OFFSETS}
+                middle = column // 2 * 2 + Fraction(1, 2) if pairs else column
+                values = {self.sample(middle, row, ox, oy) for ox, oy in OFFSETS}
                 pixels.append(values.pop() if len(values) == 1 else None)
         return pixels

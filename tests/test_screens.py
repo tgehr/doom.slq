@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What is drawn in front of the view, at sizes that the original does not have.
+"""What is drawn in front of the view and instead of it, at sizes that the original does not have.
 
 At the original's size tests/test_original.py compares it with the original.
 """
@@ -11,10 +11,13 @@ import unittest
 from tests.map_fixtures import SpriteArt, courtyard, episode_wad
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
-from tools import doom_screens
+from tools import doom_info, doom_screens
 from tools.embed_wad import Wad, emit_assets
 
 ENTRY = 5  # numbers per picture in a list (PICTURE in src/pictures.slq)
+SIZES = [(320, 200), (640, 400), (200, 133), (37, 29), (330, 50)]
+MELTING = [(position, tics) for position in (0, 77, 250) for tics in (1, 5, 13, 24, 40)]
+MAPS = [(320, 200), (640, 400), (130, 70)]
 
 
 def painted(width: int, height: int, pictures: list[tuple[SpriteArt, list[int]]], background: int) -> list[int]:
@@ -31,35 +34,102 @@ def painted(width: int, height: int, pictures: list[tuple[SpriteArt, list[int]]]
     return pixels
 
 
+def melted(width: int, height: int, old: list[int], new: int, position: int, tics: int) -> list[int]:
+    """The old screen on its way down in front of one with the colour ``new``, after so many tics of f_wipe.c."""
+    chance = (doom_info.RANDOM[(position + 1 + number) % 256] for number in range(320))
+    starts = [-(next(chance) % 16)]
+    while len(starts) < 160:
+        starts.append(max(-15, min(0, starts[-1] + next(chance) % 3 - 1)))
+    depths = []
+    for start in starts:
+        depth = 0
+        for tic in range(tics + start):
+            depth += min(depth + 1 if depth < 16 else 8, 200 - depth)
+        depths.append(depth)
+    pixels = []
+    for row in range(height):
+        for column in range(width):
+            depth = depths[(2 * column + 1) * 320 // (2 * width) // 2]
+            covered = sum((2 * each + 1) * 200 // (2 * height) < depth for each in range(height))
+            pixels.append(new if row < covered else old[(row - covered) * width + column])
+    return pixels
+
+
 class ScreenTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.art = screen_art()
-        wad = episode_wad([courtyard()], pictures=cls.art, weapons=weapon_art())
-        cls.project = Project(emit_assets(Wad(wad, "screens.wad"), "E1M1")[0])
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.project.close()
-
-    def test_pictures_at_any_size(self):
+        art = screen_art()
+        cls.art = [art[lump] for lump in doom_screens.pictures(1)]
+        wad = episode_wad([courtyard()], pictures=art, weapons=weapon_art())
         # A card and the shotgun, a message that is too long for a line, and part of a picture.
         state = "furnished(initialDoomState())"
-        lists = f"partPlaced(overView({state}),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
-        sizes = [(320, 200), (640, 400), (200, 133), (37, 29), (330, 50)]
-        listed, *frames = self.project.evaluate(
-            [f"measure({lists})", *(f"measure(painted[{w},{h}](array({w}*{h},77:uint[8]),{lists}))" for w, h in sizes)],
-            ["generated/doom1_assets.slq", "src/pictures.slq", "src/display.slq", "src/doom.slq", "src/trace.slq"],
-        )
-        count = listed[0]
-        entries = [listed[1 + ENTRY * number:1 + ENTRY * (number + 1)] for number in range(count)]
-        self.assertGreater(count, 50)
+        pictures = f"partPlaced(overBackground({state}),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
+        title = "painted[96,64](vector(96*64,0:uint[8]),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]))"
+        opened = "withSeenLines(playKeys(initialDoomState(),8192:uint[16]))"
+        expressions = {
+            "pictures": f"measure({pictures})", "title": f"measure({title})",
+            **{("pictures", size): f"measure(painted[{size[0]},{size[1]}](vector({size[0]}*{size[1]},77:uint[8]),{pictures}))" for size in SIZES},
+            **{
+                ("melt", *case): f"measure(melted[96,64]({title},vector(96*64,250:uint[8]),{case[0]}:int[32],{case[1]}:int[32]))"
+                for case in MELTING
+            },
+            **{
+                ("map", size): f"measure(mapView[{size[0]},{size[1]},viewRows({size[1]})]({opened}[0],{opened}[1]))"
+                for size in MAPS
+            },
+        }
+        project = Project(emit_assets(Wad(wad, "screens.wad"), "E1M1")[0])
+        try:
+            values = project.evaluate(list(expressions.values()), [
+                "generated/doom1_assets.slq", "src/pictures.slq", "src/melt.slq", "src/automap.slq", "src/game.slq",
+                "src/display.slq", "src/doom.slq", "src/trace.slq",
+            ])
+        finally:
+            project.close()
+        cls.got = dict(zip(expressions, values))
+
+    def test_pictures(self):
+        listed = self.got["pictures"]
+        entries = [listed[1 + ENTRY * number:1 + ENTRY * (number + 1)] for number in range(listed[0])]
+        self.assertGreater(len(entries), 50)
         self.assertEqual(entries[-1][1:], [20, 3, 100 * 256 + 5, 33 * 256 + 20])
-        pictures = [(self.art[doom_screens.PICTURES[number]], place) for number, *place in entries]
+        pictures = [(self.art[number], place) for number, *place in entries]
         self.assertLessEqual(max(x + (size >> 8) for _, (x, _, _, size) in pictures[:-1]), 320)
-        for (width, height), frame in zip(sizes, frames):
+        for width, height in SIZES:
             with self.subTest((width, height)):
-                self.assertEqual(frame, painted(width, height, pictures, 77))
+                self.assertEqual(self.got["pictures", (width, height)], painted(width, height, pictures, 77))
+
+    def test_melting(self):
+        old = self.got["title"]
+        self.assertGreater(len(set(old)), 8)
+        for position, tics in MELTING:
+            with self.subTest(position=position, tics=tics):
+                self.assertEqual(self.got["melt", position, tics], melted(96, 64, old, 250, position, tics))
+
+    def test_automap(self):
+        """The same lines at any size: what is lit in one picture is next to something of the same colour in another."""
+        def lit(size: tuple[int, int]) -> dict[int, set[tuple[int, int]]]:
+            """Pixels by colour, in places of the original's screen."""
+            found: dict[int, set[tuple[int, int]]] = {}
+            for place, color in enumerate(self.got["map", size]):
+                if color:
+                    row, column = divmod(place, size[0])
+                    found.setdefault(color, set()).add(((2 * column + 1) * 160 // size[0], (2 * row + 1) * 100 // size[1]))
+            return found
+
+        original = lit(MAPS[0])
+        self.assertLessEqual({96, 176, 209}, set(original))  # middle, walls and the player
+        self.assertLess(max(y for places in original.values() for _, y in places), 168)
+        for size in MAPS[1:]:
+            other, reach = lit(size), max(2, 2 * 320 // size[0], 2 * 200 // size[1])
+            with self.subTest(size):
+                for color, places in original.items():
+                    if color == 96:
+                        continue
+                    for one, two in ((places, other[color]), (other[color], places)):
+                        for x, y in one:
+                            # The middle covers one pixel of a line at most.
+                            self.assertTrue(any((x + dx, y + dy) in two for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)), (color, x, y))
 
 
 if __name__ == "__main__":

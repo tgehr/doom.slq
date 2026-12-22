@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The melting screen between a level and something else.
+//
+// This follows f_wipe.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).  The original stops the game while the old screen slides down in 160
+// strips, which start at slightly different times.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.pictures;
+
+// wipe_initMelt: when each strip starts, as tics before 0, for a position in the
+// table of random numbers.  It takes 320 of those, 64 more than there are.
+STRIPS:=160;
+def meltStarts(const position:int[32])lifted:int[32]^STRIPS{
+	starts:=vector(STRIPS,0:int[32]);
+	start:=-(assetRandom[(position+1)&255]%16);
+	for strip in 0..STRIPS{
+		if strip>0{
+			start+=assetRandom[(position+1+strip)&255]%3-1;
+			if start>0{ start=0:int[32]; }
+			if start=-16{ start=-(15:int[32]); }
+		}
+		starts[strip]=start;
+	}
+	return starts;
+}
+
+// wipe_doMelt: how far a strip has come after so many tics, of 200 rows.
+def meltDepth(const tics:int[32])lifted:int[32]{
+	if tics<=0{ return 0:int[32]; }
+	if tics<=4{ return if tics=1 then 1:int[32] else if tics=2 then 3:int[32] else if tics=3 then 7:int[32] else 15:int[32]; }
+	return smaller(8*tics-9,200:int[32]);
+}
+// Whether nothing moves in a tic any more, which is when it ends.
+def meltOver(const position:int[32],const tics:int[32])lifted:𝔹{
+	starts:=meltStarts(position);
+	for strip in 0..STRIPS{ if meltDepth(tics-1+starts[strip])<200{ return false; } }
+	return true;
+}
+
+// The screen after so many tics.
+def melted[width:!ℕ,height:!ℕ](const old:uint[8]^(width*height),const new:uint[8]^(width*height),const position:int[32],const tics:int[32])lifted:uint[8]^(width*height){
+	frame:=vector(width*height,0:uint[8]);
+	starts:=meltStarts(position);
+	for column in 0..width{
+		strip:=(2*column+1)*160 div width div 2;
+		depth:=firstPixel(meltDepth(tics+starts[strip]),height,200);
+		for row in 0..height{
+			frame[row*width+column]=if row<depth then new[row*width+column] else old[(row-depth)*width+column];
+		}
+	}
+	return frame;
+}

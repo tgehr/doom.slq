@@ -25,7 +25,7 @@ def main() -> int:
         wad, markers = scenarios.scenario_wad(wad_name)
         metadata = emit_assets(Wad(wad, wad_name), markers)[1]
         scenarios.write_golden(wad_name, {
-            name: scenarios.original(program, scenario, wad, metadata)
+            name: (scenarios.original(program, scenario, wad, metadata), scenarios.screens_of(scenario))
             for name, scenario in scenarios.SCENARIOS.items() if scenario.wad == wad_name
         })
         print(f"recorded the scenarios of the {wad_name} WAD")
@@ -35,7 +35,7 @@ def main() -> int:
         entries = {}
         for name, marker in DEMOS.items():
             skill, commands = read_demo(wad, name)
-            entries[name] = reference.run(program, wad.data, metadata, marker, skill, commands)
+            entries[name] = reference.run(program, wad.data, metadata, marker, skill, commands), scenarios.SCREEN
         scenarios.write_golden("demos", entries)
         print("recorded the demos")
     return 0

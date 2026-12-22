@@ -12,34 +12,56 @@ import src.fixed;
 import src.images;
 import src.world;
 import src.state;
-import src.level;
-import src.player;
-import src.status;
-import src.game;
+import src.menu;
 import src.display;
+import src.game;
 
-// The first embedded map as a new game on the middle skill level starts it.
+// The first embedded map as a new game on the middle skill level starts it, and
+// the program as it starts, with the title.
 def initialDoomState()lifted:DoomState{ return startGame(0:int[32],3:int[32]); }
+def titleDoomState()lifted:DoomState{ return startProgram(); }
+
+// What the step that has led to a state asks its caller for: nothing (0), to end
+// the program (REQUEST_QUIT), to keep a copy of the state as saved game n, from 0
+// to 5 (REQUEST_SAVE+n), or to go on from restored(copy,state) with the copy that
+// is saved game n (REQUEST_LOAD+n).
+def requestOf(const state:DoomState)lifted:uint[8]{ return narrow8(state[1][GA_REQUEST]); }
+
+// A state whose menus offer a copy as saved game n, for a caller that has kept it
+// from an earlier run of the program.
+def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{
+	(w,g):=dup(state);
+	g[GA_SLOTS+n]=slotName(copy[0][0]);
+	return (w,g);
+}
 
 // The numbers (SFX_) of the sounds that a tic starts, then zeros.
 SOUNDSLOTS:=16;
-def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8][]{
-	events:=array(SOUNDSLOTS,0:uint[8]);
+def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8]^SOUNDSLOTS{
+	events:=vector(SOUNDSLOTS,0:uint[8]);
 	for i in 0..SOUNDSLOTS{
-		if i<pl[PL_EVENTS]{ events[i]=((pl[PL_EVENTLIST+4*i] as 𝔹^32)[0..8]) as uint[8]; }
+		if i<pl[PL_EVENTS]{ events[i]=narrow8(pl[PL_EVENTLIST+4*i]); }
 	}
 	return events;
 }
 
-// One 35-Hz tic plus one frame: the next state, the frame, the sounds.
+// The input word that counts: while the screen melts, that of the tic which has
+// started it.
+def countingInput(const state:DoomState,const input:uint[16])lifted:uint[16]{
+	return if state[1][GA_MELT]=0 then dup(input) else narrow16(state[1][GA_MELTINPUT]);
+}
+
+// One 35-Hz tic plus one frame: the next state, the frame, the sounds.  While the
+// screen melts from one picture to another, time stands still.
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
-	(command,held):=commandOf(input,state[1][GA_TURNHELD]);
-	(w,g):=playGame(state,command);
-	g[GA_TURNHELD]=held;
-	next:=(w,g):DoomState;
-	frame:=presentFrame[colorEnabled](screenOf[width,height,shading](next),paletteOf(w[0]));
-	return (next,frame,if audioEnabled then soundEvents(w[0]) else array(SOUNDSLOTS,0:uint[8]));
+	word:=countingInput(state,input);
+	played:=playKeys(state,word);
+	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,word);
+	sounds:=soundEvents(played[0][0]);
+	// The sounds of a tic start with its first frame.
+	if !audioEnabled||state[1][GA_MELT]≠0{ sounds=vector(SOUNDSLOTS,0:uint[8]); }
+	return (next,presentFrame[colorEnabled](screen,palette),sounds);
 }

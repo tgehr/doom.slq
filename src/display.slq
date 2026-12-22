@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// What is on the screen after a tic: the view, and what is drawn over it.
+// What is on the screen after a tic: the view, the automap or another
+// background, and what is drawn over it.
 //
 // The order follows D_Display of d_main.c of the Doom source as distributed
 // with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
@@ -10,13 +11,37 @@ import generated.doom1_assets;
 import src.fixed;
 import src.world;
 import src.state;
+import src.images;
 import src.render;
 import src.pictures;
 import src.status;
+import src.menu;
+import src.automap;
+import src.between;
+import src.ending;
+import src.melt;
 
-// The view takes 168 of the 200 rows of the original's screen, the status bar
-// the rest.
+// The status bar takes 32 of the 200 rows of the original's screen, the view or
+// the automap at most the rest, unless there is no bar.
 def viewRows(height:!ℕ):!ℕ ⇒ height*21 div 25;
+
+// R_ExecuteSetViewSize and R_InitBuffer: left and upper edge, width and height of
+// the view on that screen.
+def viewPlace(const g:Game)lifted:int[32]^4{
+	if g[GA_BLOCKS]=11{ return (0,0,320,200):int[32]^4; }
+	width:=32*g[GA_BLOCKS];
+	height:=(g[GA_BLOCKS]*168 div 10)&(-8);
+	return ((320-width) div 2,(168-height) div 2,width,height);
+}
+// The same in the pixels of a frame of any size.
+def viewWindow[width:!ℕ,height:!ℕ](const g:Game)lifted:int[32]^4{
+	(x,y,columns,rows):=viewPlace(g);
+	(left,right):=(firstPixel(x,width,320),firstPixel(x+columns,width,320));
+	(top,bottom):=(firstPixel(y,height,200),firstPixel(y+rows,height,200));
+	return (left,top,right-left,bottom-top);
+}
+// Whether there is a status bar.
+def showsBar(const g:Game)lifted:𝔹{ return g[GA_BLOCKS]<11||g[AM_ON]≠0; }
 
 // What the player sees after a tic (R_SetupFrame).  P_UpdateSpecials sets the
 // animated pictures up before the tic is counted.
@@ -26,20 +51,174 @@ def eyeOf(const w:World)lifted:Eye{
 	return (th[t+MO_X],th[t+MO_Y],pl[PL_VIEWZ],th[t+MO_ANGLE],larger(pl[PL_TIC]-1,0:int[32]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]);
 }
 
-// Everything that is drawn over the view.
-def overView(const state:DoomState)lifted:Pictures{
-	return withMessage(withBar(noPictures(),state[1],state[0][0]),state[1]);
+// Whether a screen of help covers everything.
+def showsHelp(const g:Game)lifted:𝔹{
+	return g[GA_MENU]≠0&&g[GA_QUESTION]=0&&(g[GA_MENUNOW]=MENU_READ1||g[GA_MENUNOW]=MENU_READ2);
 }
 
-// The screen with a view of the given rows on top.
-def screenAround[width:!ℕ,height:!ℕ](const view:uint[8][],const state:DoomState)lifted:uint[8][]{
-	blank:=view~array(width*(height sub viewRows(height)),0:uint[8]);
-	return painted[width,height](blank,overView(state));
+// What showing a tic leaves behind in the state.
+def displayed(const state:DoomState)lifted:Game{
+	g:=dup(state[1]);
+	if g[GA_STATE]=ON_LEVEL{
+		// The status bar is drawn anew when something else was in its place.
+		uncovered:=g[GA_SHOWN]≠ON_LEVEL||(g[GA_COVERED]&1)≠0||(g[GA_COVERED]=2&&g[GA_BLOCKS]<11);
+		if g[GA_BARFRESH]=0&&uncovered{ g[GA_BARFRESH]=2:int[32]; }
+		if showsBar(g){ g=barDrawn(g,state[0][0]); }
+	}
+	// The border of a small view is only drawn when something may have been in
+	// front of it, but then over the message.
+	views:=g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0;
+	if views&&g[GA_BLOCKS]<10&&(g[GA_MENU]≠0||g[GA_BEFORE]≠2||g[GA_SHOWN]≠ON_LEVEL){ g[GA_BORDER]=3:int[32]; }
+	g[GA_BORDERON]=0:int[32];
+	if views&&g[GA_BLOCKS]<10&&g[GA_BORDER]>0{
+		g[GA_BORDER]-=1;
+		g[GA_BORDERON]=1:int[32];
+	}
+	g[GA_BEFORE]=(if g[GA_MENU]≠0 then 1:int[32] else 0:int[32])+(if views then 2:int[32] else 0:int[32]);
+	covered:=if showsHelp(g) then 1:int[32] else 0:int[32];
+	if g[GA_STATE]=ON_LEVEL{ covered+=if g[GA_BLOCKS]=11 then 2:int[32] else 0:int[32]; }else{ covered+=g[GA_COVERED]&2; }
+	g[GA_COVERED]=covered;
+	g[GA_SHOWN]=g[GA_STATE];
+	return g;
 }
 
-// The screen as one palette index per pixel, in row order.
-def screenOf[width:!ℕ,height:!ℕ,shading:!𝔹](const state:DoomState)lifted:uint[8][]{
-	eye:=eyeOf(state[0]);
-	view:=renderView[width,viewRows(height),shading](state[0],eye);
-	return screenAround[width,height](withWeapon[width,viewRows(height),shading](view,state[0],eye),state);
+// The frame around a small view (R_FillBackScreen).
+def viewBorder(const g:Game)lifted:Pictures{
+	list:=noPictures();
+	if g[GA_STATE]≠ON_LEVEL||g[AM_ON]≠0||g[GA_BLOCKS]>=10{ return list; }
+	(x,y,width,height):=viewPlace(g);
+	for k in 0..36{ if 8*k<width{ list=placed(list,PIC_BRDR_T,x+(8*k as int[32]),y-8); } }
+	for k in 0..36{ if 8*k<width{ list=placed(list,PIC_BRDR_B,x+(8*k as int[32]),y+height); } }
+	for k in 0..19{ if 8*k<height{ list=placed(list,PIC_BRDR_L,x-8,y+(8*k as int[32])); } }
+	for k in 0..19{ if 8*k<height{ list=placed(list,PIC_BRDR_R,x+width,y+(8*k as int[32])); } }
+	list=placed(list,PIC_BRDR_TL,x-8,y-8);
+	list=placed(list,PIC_BRDR_TR,x+width,y-8);
+	list=placed(list,PIC_BRDR_BL,x-8,y+height);
+	return placed(list,PIC_BRDR_BR,x+width,y+height);
+}
+
+// Everything that is drawn over the background.
+def overBackground(const state:DoomState)lifted:Pictures{
+	(pl,g):=(state[0][0],state[1]);
+	list:=noPictures();
+	(x,y,width,height):=viewPlace(g);
+	if g[GA_STATE]=ON_LEVEL{
+		if showsBar(g){ list=withBar(list,g,pl); }
+		if g[GA_BORDERON]=0{ list=withMessage(list,g); }
+		if g[AM_ON]≠0{ list=withMapNotes(list,g,pl); }
+	}
+	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g); }
+	if g[GA_STATE]=ON_ENDING{ list=if g[FI_STAGE]=0 then endingText(g) else endingPictures(g); }
+	if g[GA_STATE]=ON_PAGE{ list=placed(list,g[GA_PAGE],0:int[32],0:int[32]); }
+	if g[GA_PAUSED]≠0{ list=placed(list,PIC_M_PAUSE,x+(width-68) div 2,if g[AM_ON]≠0 then 4:int[32] else y+4); }
+	return withMenu(list,g);
+}
+
+// The flat behind everything else, or -1: that of the text at the end of an
+// episode, or of the border of a small view.
+def backgroundFlat(const g:Game)lifted:int[32]{
+	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=0{ return if FLAT_ENDING=NONE then -(1:int[32]) else FLAT_ENDING; }
+	if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0&&g[GA_BLOCKS]<10{ return if FLAT_BORDER=NONE then -(1:int[32]) else FLAT_BORDER; }
+	return -(1:int[32]);
+}
+
+// The screen, given an image with the view in its upper left corner.
+def screenAround[width:!ℕ,height:!ℕ](const view:uint[8]^(width*height),const state:DoomState)lifted:uint[8]^(width*height){
+	(w,g):=(state[0],state[1]);
+	base:=vector(width*height,0:uint[8]);
+	flat:=backgroundFlat(g);
+	if flat>=0{
+		for row in 0..height{
+			for column in 0..width{
+				base[row*width+column]=sampleFlat(narrow16(flat),((2*column+1)*160 div width) as int[64],((2*row+1)*100 div height) as int[64]);
+			}
+		}
+	}
+	base=painted[width,height](base,viewBorder(g));
+	if g[GA_STATE]=ON_LEVEL{
+		if g[AM_ON]≠0{
+			base=mapView[width,height,viewRows(height)](w,g);
+		}else if g[GA_BLOCKS]>=10{
+			base=dup(view);
+		}else{
+			(left,top,columns,rows):=viewWindow[width,height](g);
+			for row in 0..height{
+				if row<rows{
+					for column in 0..width{
+						if column<columns{ base[(top+row)*width+left+column]=view[row*width+column]; }
+					}
+				}
+			}
+		}
+	}
+	return painted[width,height](base,overBackground(state));
+}
+
+// In place of the view: a pattern, and the weapon in front of that unless it is
+// blurred or scaled, which the original does in another way.  The tests compare
+// everything around the view with the original.
+def testView[width:!ℕ,height:!ℕ](const w:World,const g:Game)lifted:uint[8]^(width*height){
+	view:=vector(width*height,0:uint[8]);
+	for row in 0..height{
+		for column in 0..width{ view[width*row+column]=((3*column+5*row)%256) as uint[8]; }
+	}
+	if w[0][PL_POWERS+2]=0&&g[GA_BLOCKS]>=10&&g[GA_DETAIL]=0{
+		view=withWeapon[width,height,true](view,w,eyeOf(w),width as int[64],wide(viewWindow[width,height](g)[3]),false:𝔹);
+	}
+	return view;
+}
+
+// The screen as one palette index per pixel, in row order, and the state with the
+// lines marked that the player has seen now.
+def screenOf[width:!ℕ,height:!ℕ,shading:!𝔹,testing:!𝔹](const state:DoomState)lifted:uint[8]^(width*height)×DoomState{
+	(w,g):=dup(state);
+	eye:=eyeOf(w);
+	(left,top,size,rise):=viewWindow[width,height](g);
+	(columns,rows,low):=(wide(size),wide(rise),g[GA_DETAIL]≠0);
+	view:=vector(width*height,0:uint[8]);
+	if testing{
+		if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0{ view=testView[width,height](w,g); }
+	}else if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0{
+		(seen,lines):=renderWindow[width,height,shading](w,eye,columns,rows,low);
+		view=withWeapon[width,height,shading](seen,w,eye,columns,rows,low);
+		(pl,th,se,li,od,bl):=w;
+		w=(pl,th,se,lines,od,bl):World;
+	}
+	return (screenAround[width,height](view,state),(w,g));
+}
+
+// Which palette it is shown with.
+def screenPalette(const state:DoomState)lifted:int[32]{
+	return if state[1][GA_STATE]=ON_LEVEL then paletteOf(state[0][0]) else 0:int[32];
+}
+
+// D_Display after a tic that has led from one state to the next: the screen and
+// its palette, and the state to go on from, with whether that is the next one.
+//
+// If the screen has to melt from the old one to the new one, that takes more than
+// one frame.  Until the last of them the old state stays, and the tic is done
+// again for every frame, so that no picture has to be kept.
+def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,testing:!𝔹](
+	const state:DoomState,const played:DoomState,const input:uint[16]
+)lifted:uint[8]^(width*height)×int[32]×DoomState×𝔹{
+	changes:=played[1][GA_STATE]≠played[1][GA_SHOWN];
+	(screen,(w,g)):=screenOf[width,height,shading,testing]((played[0],displayed(played)):DoomState);
+	palette:=screenPalette((w,g):DoomState);
+	over:=true:𝔹;
+	if melting&&changes{
+		tics:=state[1][GA_MELT]+1;
+		position:=g[GA_RANDOM];
+		(before,same):=screenOf[width,height,shading,testing](state);
+		screen=painted[width,height](melted[width,height](before,screen,position,tics),withMenu(noPictures(),g));
+		over=meltOver(position,tics);
+		if over{
+			g[GA_RANDOM]=(position+64)&255;
+		}else{
+			(w,g)=dup(state);
+			g[GA_REQUEST]=0:int[32];
+			g[GA_MELT]=tics;
+			g[GA_MELTINPUT]=int16(input);
+		}
+	}
+	return (screen,palette,(w,g),over);
 }

@@ -304,22 +304,24 @@ class Scene:
 
 
 def episode_wad(
-    scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None,
+    scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None, episode: int = 1,
     pictures: dict[str, SpriteArt] | None = None, weapons: dict[str, SpriteArt] | None = None,
+    extra_flats: dict[str, Pattern] | None = None, extra: dict[str, bytes] | None = None,
 ) -> bytes:
     """The scenes as E1M1, E1M2 and so on, or the given maps, with the artwork of all of them.
 
-    ``pictures`` and ``weapons`` are what is drawn in front of the view.
+    ``pictures`` and ``weapons`` are what is drawn in front of the view, and
+    ``extra`` are further lumps.
 
     Where scenes give one name to different patterns the first one counts, but
     the sizes have to agree, since the game can depend on them.
     """
     # The original does not start without a sky, whether or not a map shows it.
     textures: dict[str, Pattern] = {}
-    flats: dict[str, Pattern] = {}
+    flats: dict[str, Pattern] = dict(extra_flats or {})
     sprites: dict[str, SpriteArt] = {}
     for scene in scenes:
-        for texture, pattern in {SKY_TEXTURE: Pattern(240, 256, 128), **scene.textures}.items():
+        for texture, pattern in {f"SKY{episode}": Pattern(240, 256, 128), **scene.textures}.items():
             known = textures.setdefault(texture, pattern)
             if (known.width, known.height) != (pattern.width, pattern.height):
                 raise ValueError(f"the scenes have {texture} in different sizes")
@@ -341,8 +343,8 @@ def episode_wad(
         offsets.append(position)
         position += len(entry)
     numbers = numbers or list(range(1, len(scenes) + 1))
-    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(f"E1M{number}")]
-    if registered:  # this marker is what tells the registered game, which has all weapons
+    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(f"E{episode}M{number}")]
+    if registered and "E3M1" not in (name for name, _ in lumps):  # tells the registered game, which has all weapons
         lumps.append(("E3M1", b""))
     lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
     lumps.append(("F_START", b""))
@@ -360,6 +362,7 @@ def episode_wad(
         ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
         ("PLAYPAL", b"".join(make_palette(number) for number in range(14))),
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
+        *(extra or {}).items(),
     ]
     return build_wad(lumps)
 
@@ -717,6 +720,39 @@ def switchboard(tagged: str = "dpxkosl") -> TileScene:
             (3001, 0, 9.5, 1.5), (2015, 0, 7.5, 8.5), (2012, 0, 2.5, 2.5), (2001, 0, 7.5, 5.5), (2008, 0, 9.5, 5.5),
         )
     ]
+    return scene
+
+
+def junction(guests: list[int] | None = None, at_hand: tuple[int, ...] = (), hall: int = 0) -> TileScene:
+    """A small room with an exit on the left and a secret one on the right, and something to count between them.
+
+    ``guests`` wait in a ``hall`` of that height ahead, in front of a sector with
+    the tag that the death of a boss changes, and what is ``at_hand`` lies on the
+    way there.
+    """
+    rows = [
+        "eaabaas",
+        "eaaaaas",
+        "eaacaas",
+    ]
+    if guests:
+        rows = [" ttttt ", *[" hhhhh "] * 5, *rows]
+    textures = {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112)}
+    sectors = [Sector([], floor, ceiling, "FLOOR", "CEIL", light, special=special, tag=tag) for floor, ceiling, light, special, tag in (
+        (0, 128, 160, 0, 0), (0, 128, 192, 0, 0), (0, 128, 144, 9, 0), (0, 128, 128, 0, 0), (0, 128, 128, 0, 0),
+        (hall, 160, 176, 0, 0), (40, 40, 144, 0, 666),
+    )]
+    scene = TileScene(
+        [], sectors[:7 if guests else 5], textures, flats, rows=rows, keys="abcesht", cell=64,
+        borders={("a", "e"): {"special": 52}, ("a", "s"): {"special": 124}},
+    )
+    scene.start = (*scene.place(3.5, 0.5), 90)
+    middle = (len(guests or ()) - 1) / 2
+    scene.things = [Thing(*scene.place(*place), 270, kind) for kind, *place in (
+        (2014, 3.5, 1.5), (2015, 2.5, 0.5), (2015, 4.5, 0.5), *([] if guests else [(2035, 3.5, 2.6)]),
+        *((kind, 3.5 + place - middle, 5.5) for place, kind in enumerate(guests or ())), *((kind, 3.5, 1.2) for kind in at_hand),
+    )]
     return scene
 
 

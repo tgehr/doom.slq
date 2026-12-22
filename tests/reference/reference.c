@@ -10,16 +10,19 @@
 //
 // Usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]
 //
-// COMMANDS can start with lines "special LINE NUMBER", which change the special
-// of a line before the first tic.
+// COMMANDS has "forward side turn buttons" per line.  It can start with lines
+// "special LINE NUMBER", which change the special of a line before the first
+// tic.  If EPISODE is 0, the program starts with its title instead of a level,
+// and each line of COMMANDS is an input word of the port: the keys that are held.
 //
 // NUMBERING names the flats and textures in the order in which the generated
-// module numbers them, and the messages for the player.  COMMANDS has "forward side turn buttons" per line.
+// module numbers them, and the messages for the player.
 // With FIRST and LAST, the states of those tics are listed, at most MOST
 // numbers of each.
 //
 // After the digest of a state comes one of what is on the screen, without the
-// view itself: that is a pattern here, with the weapon in front of it.  If the
+// view itself: that is a pattern here, with the weapon in front of it.  With an
+// EPISODE of 0 it takes in every frame that is shown while the screen melts.  If the
 // environment variable SCREENS names a file, the screens of the tics from FIRST
 // to LAST are written there, one byte per pixel.
 
@@ -29,10 +32,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "d_event.h"
 #include "d_loop.h"
 #include "d_player.h"
 #include "deh_main.h"
 #include "doomdef.h"
+#include "doomkeys.h"
 #include "doomstat.h"
 #include "g_game.h"
 #include "hu_stuff.h"
@@ -63,12 +68,23 @@ extern void D_Display(void);
 extern void R_SetupFrame(player_t *player);
 extern void R_DrawPlayerSprites(void);
 extern gamestate_t wipegamestate;
+extern void D_StartTitle(void);
+extern void D_DoAdvanceDemo(void);
+extern void M_Ticker(void);
+extern boolean advancedemo, sendpause, messageNeedsInput, inhelpscreens;
+extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
+extern short itemOn;
+extern int saveStringEnter, saveSlot;
+extern char *savegamedir;
+extern char *mapnames[];
+extern char *P_SaveGameFile(int slot);
 
 // --- What doomgeneric asks of a platform.
 void DG_Init(void) {}
 void DG_DrawFrame(void) {}
-void DG_SleepMs(uint32_t ms) { (void)ms; }
-uint32_t DG_GetTicksMs(void) { return 0; }
+static uint32_t clock_ms = 1; // only waiting takes time
+void DG_SleepMs(uint32_t ms) { clock_ms += ms; }
+uint32_t DG_GetTicksMs(void) { return clock_ms; }
 int DG_GetKey(int *pressed, unsigned char *key) { (void)pressed; (void)key; return 0; }
 void DG_SetWindowTitle(const char *title) { (void)title; }
 
@@ -130,9 +146,35 @@ int __wrap_EV_BuildStairs(line_t *line, stair_e type)
     return built;
 }
 
-// Starting a level stops all sounds and starts its music, which a synthetic
-// WAD does not have.
-void __wrap_S_Start(void) {}
+// Starting a level stops all sounds, also those that have just been started,
+// and starts its music.  A synthetic WAD has none, so the numbers of the songs
+// have to do.
+static int song;
+void __wrap_S_ChangeMusic(int number, int looping) { (void)looping; song = number; }
+void __wrap_S_StartMusic(int number) { song = number; }
+void __wrap_S_Start(void)
+{
+    static const int fourth[] = {mus_e3m4, mus_e3m2, mus_e3m3, mus_e1m5, mus_e2m7, mus_e2m4, mus_e2m6, mus_e2m5, mus_e1m9};
+    sound_count = 0;
+    song = gameepisode < 4 ? mus_e1m1 + (gameepisode - 1) * 9 + gamemap - 1 : fourth[gamemap - 1];
+}
+
+// Whoever has hurt the player in the last level is not there any more.
+void __real_P_SetupLevel(int episode, int map, int playermask, skill_t skill);
+void __wrap_P_SetupLevel(int episode, int map, int playermask, skill_t skill)
+{
+    __real_P_SetupLevel(episode, map, playermask, skill);
+    players[0].attacker = NULL;
+    // Something for the automap: without a view, nobody sees any lines.
+    for (int i = 0; i < numlines; i++) if (i % 3) lines[i].flags |= ML_MAPPED;
+}
+
+// The original makes commands ahead of time while it draws; here they come from a
+// list.
+void __wrap_NetUpdate(void) {}
+
+static int quit;
+void __wrap_I_Quit(void) { quit = 1; }
 
 // --- The message of a tic: HU_Ticker takes it away.
 static const char *message;
@@ -145,8 +187,25 @@ void __wrap_HU_Ticker(void)
 }
 
 // --- The screen.
-static uint32_t screen;
+static uint32_t screen; // a digest of all since the last tic
 static int palette;
+static boolean melting; // let the screen melt
+
+// The original draws the status bar anew one tic late when a screen of help has
+// covered it, and shows remains of that until then.
+static boolean fresh;
+void __real_ST_Drawer(boolean fullscreen, boolean refresh);
+void __wrap_ST_Drawer(boolean fullscreen, boolean refresh) { __real_ST_Drawer(fullscreen, refresh || fresh); }
+
+static void show(void)
+{
+    static boolean helped;
+    fresh = wipegamestate != gamestate || helped;
+    if (!melting) wipegamestate = gamestate;
+    screen = 0;
+    D_Display();
+    helped = inhelpscreens;
+}
 
 void __wrap_R_RenderPlayerView(player_t *player)
 {
@@ -155,8 +214,8 @@ void __wrap_R_RenderPlayerView(player_t *player)
     {
         I_VideoBuffer[(viewwindowy + y) * SCREENWIDTH + viewwindowx + x] = 3 * x + 5 * y;
     }
-    // The blur of the port has another pattern.
-    if (!player->powers[pw_invisibility]) R_DrawPlayerSprites();
+    // The blur of the port has another pattern, and it scales weapons in its own way.
+    if (!player->powers[pw_invisibility] && scaledviewwidth == SCREENWIDTH && !detailLevel) R_DrawPlayerSprites();
 }
 
 void __wrap_I_SetPalette(byte *colors)
@@ -167,8 +226,9 @@ void __wrap_I_SetPalette(byte *colors)
 
 void __wrap_I_FinishUpdate(void)
 {
-    screen = 2166136261u + palette;
-    for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) screen = screen * 257u + I_VideoBuffer[i] + 1u;
+    uint32_t value = 2166136261u + palette;
+    for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) value = value * 257u + I_VideoBuffer[i] + 1u;
+    screen = screen * 16777619u + value + 1u;
 }
 
 // --- The state as a list.
@@ -322,12 +382,31 @@ static void describe_thinker(thinker_t *thinker)
     list[start] = length - start - 1;
 }
 
+static void describe_level(void);
+
 static void describe(void)
 {
+    boolean level = gamestate == GS_LEVEL;
     length = 0;
-    put(gamestate); put(gameaction); put(gameepisode); put(gamemap); put(gameskill);
-    put(leveltime); put(prndindex); put(rndindex);
-    if (gamestate != GS_LEVEL) return;
+    put(gamestate); put(gameaction);
+    put(level ? gameepisode : 0); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
+    put(prndindex); put(rndindex);
+    put(menuactive); put(itemOn); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
+    put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
+    put(song); put(quit);
+    int number = 0;
+    for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;
+    put(message && !number ? -1 : number);
+    put(sound_count);
+    for (int i = 0; i < sound_count; i++)
+    {
+        put(sounds[i].id); put(sounds[i].x); put(sounds[i].y);
+    }
+    if (level) describe_level();
+}
+
+static void describe_level(void)
+{
     order_count = 0;
     for (thinker_t *each = thinkercap.next; each != &thinkercap; each = each->next)
     {
@@ -359,14 +438,6 @@ static void describe(void)
     {
         put(i); put(buttonlist[i].line - lines); put(1 << buttonlist[i].where); put(buttonlist[i].btimer);
     }
-    int number = 0;
-    for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;
-    put(message && !number ? -1 : number);
-    put(sound_count);
-    for (int i = 0; i < sound_count; i++)
-    {
-        put(sounds[i].id); put(sounds[i].x); put(sounds[i].y);
-    }
 }
 
 static uint32_t digest(void)
@@ -390,6 +461,92 @@ static void keep_known_switches(void)
         }
     }
     alphSwitchList[kept] = alphSwitchList[i];
+}
+
+// --- Keys.
+static boolean following = true; // whether the automap follows the player
+
+// A key goes down or up.  The menu and the rest know it by different names if
+// it is a weapon key that works on the automap.
+static void press(int key, int map_key, boolean down)
+{
+    event_t event = {down ? ev_keydown : ev_keyup, key, key == KEY_PAUSE ? 0 : key};
+    if (M_Responder(&event)) return;
+    boolean title = gameaction == ga_nothing && (demoplayback || gamestate == GS_DEMOSCREEN);
+    if (down && map_key == 'f' && automapactive && gamestate == GS_LEVEL && !title) following = !following;
+    event.data1 = map_key;
+    event.data2 = map_key == KEY_PAUSE ? 0 : map_key;
+    G_Responder(&event);
+}
+
+// The original has the player type a name for a saved game.  The port names it
+// after the level, and leaves saving to its caller; a file with nothing but the
+// name shows up in the menus, and loading it does nothing.
+static void finish_saving(void)
+{
+    if (!saveStringEnter) return;
+    char name[24] = {0};
+    strncpy(name, mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
+    FILE *file = fopen(P_SaveGameFile(saveSlot), "wb");
+    fwrite(name, 1, sizeof(name), file);
+    fclose(file);
+    saveStringEnter = 0;
+    menuactive = false;
+    players[0].message = "game saved.";
+}
+
+// Every key that has changed since the last word, in the order of the bits.
+static void press_keys(int before, int now)
+{
+    static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, ',', '.', KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
+                                 KEY_RSHIFT, 0, 0, 0, KEY_ESCAPE, KEY_TAB, KEY_PAUSE};
+    for (int bit = 0; bit < 15; bit++)
+    {
+        if (bit == 9 && (before >> 9 & 7) != (now >> 9 & 7))
+        {
+            for (int down = 0; down < 2; down++)
+            {
+                int number = (down ? now : before) >> 9 & 7;
+                // Zooming ends with the key, whatever else is held.
+                boolean map = automapactive && (now >> 15 & 1 || (!down && (number == 5 || number == 6)));
+                if (number) press('0' + number, map ? "fgmc=-0"[number - 1] : '0' + number, down);
+            }
+        }
+        if (bit >= 9 && bit < 12) continue;
+        boolean down = now >> bit & 1;
+        if ((before >> bit & 1) == down) continue;
+        int key = keys[bit];
+        finish_saving();
+        if (key == KEY_FIRE && menuactive) key = messageToPrint && messageNeedsInput ? 'y' : KEY_ENTER;
+        if (key == KEY_USE && menuactive) key = messageToPrint && messageNeedsInput ? 'n' : KEY_BACKSPACE;
+        press(key, keys[bit], down);
+    }
+}
+
+// The command that commandFrom of src/game.slq makes of an input word.
+static void command_from(int input, ticcmd_t *command)
+{
+    static int held;
+    memset(command, 0, sizeof(*command));
+    if (menuactive) input = 0;
+    if (gamestate == GS_LEVEL && automapactive)
+    {
+        if (!following) input &= ~(1 | 2 | 16 | 32);
+        if (input >> 15 & 1) input &= ~(7 << 9);
+    }
+    boolean run = input >> 8 & 1;
+    held = input & 48 ? held + 1 : 0;
+    int turn = held < 6 ? 320 : run ? 1280 : 640;
+    command->angleturn = turn * ((input >> 4 & 1) - (input >> 5 & 1));
+    command->forwardmove = (run ? 50 : 25) * ((input & 1) - (input >> 1 & 1));
+    command->sidemove = (run ? 40 : 24) * ((input >> 3 & 1) - (input >> 2 & 1));
+    command->buttons = (input >> 6 & 1) | (input >> 7 & 1) << 1;
+    if (input >> 9 & 7) command->buttons |= BT_CHANGE | ((input >> 9 & 7) - 1) << BT_WEAPONSHIFT;
+    if (sendpause)
+    {
+        sendpause = false;
+        command->buttons = BT_SPECIAL | BTS_PAUSE;
+    }
 }
 
 int main(int argc, char **argv)
@@ -427,29 +584,57 @@ int main(int argc, char **argv)
     playeringame[0] = true;
     consoleplayer = displayplayer = 0;
     precache = false;
-    G_InitNew(atoi(argv[5]) - 1, atoi(argv[3]), atoi(argv[4]));
-    remember_textures();
+    // Next to the list of commands.
+    savegamedir = strdup(argv[6]);
+    *(strrchr(savegamedir, '/') + 1) = 0;
+    M_Init();
+    boolean program = atoi(argv[3]) == 0;
+    if (program)
+    {
+        melting = true;
+        D_StartTitle();
+        gamestate = GS_DEMOSCREEN; // which the first tic does, too
+    }
+    else
+    {
+        G_InitNew(atoi(argv[5]) - 1, atoi(argv[3]), atoi(argv[4]));
+        remember_textures();
+        wipegamestate = GS_LEVEL;
+    }
 
     FILE *script = fopen(argv[6], "r");
-    int forward, side, turn, buttons;
+    int forward, side, turn, buttons, input, before_input = 0;
     if (!script) I_Error("cannot read %s", argv[6]);
     while (fscanf(script, " special %d %d", &forward, &side) == 2) lines[forward].special = side;
     for (;;)
     {
+        if (tic) show();
         describe();
-        if (tic) { wipegamestate = gamestate; D_Display(); }
         fprintf(out, "%d %u %u", tic, digest(), screen);
         if (screens && tic && first <= tic && tic <= last) fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, screens);
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
-        if (fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
-        if (gameaction == ga_completed) break;
-        commands[0].forwardmove = forward;
-        commands[0].sidemove = side;
-        commands[0].angleturn = turn;
-        commands[0].buttons = buttons;
+        if (program ? fscanf(script, "%d", &input) != 1
+                    : fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
         sound_count = 0;
         message = NULL;
+        quit = 0;
+        if (program)
+        {
+            press_keys(before_input, input);
+            before_input = input;
+            finish_saving();
+            M_Ticker();
+            command_from(input, &commands[0]);
+        }
+        else
+        {
+            commands[0].forwardmove = forward;
+            commands[0].sidemove = side;
+            commands[0].angleturn = turn;
+            commands[0].buttons = buttons;
+        }
+        if (advancedemo) D_DoAdvanceDemo();
         int before = gamemap;
         boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;
         G_Ticker();

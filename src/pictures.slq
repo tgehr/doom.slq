@@ -60,14 +60,19 @@ def numbered(const list:Pictures,const zero:int[32],const x:int[32],const y:int[
 	return more;
 }
 
-// A line of text, as far as it fits on the screen.
-TEXTLIMIT:=80;
-def written(const list:Pictures,const text:int[32],const x:int[32],const y:int[32])lifted:Pictures{
+// A line of one of the generated texts, as far as it fits on the screen; and
+// how wide it is (M_StringWidth).
+//
+// No line has more than 80 characters.
+def written(const list:Pictures,const line:int[32],const x:int[32],const y:int[32])lifted:Pictures{
+	return partWritten(list,line,x,y,80:int[32]);
+}
+def partWritten(const list:Pictures,const line:int[32],const x:int[32],const y:int[32],const limit:int[32])lifted:Pictures{
 	more:=dup(list);
-	first:=assetTextFirst[text];
+	first:=assetLineFirst[line];
 	at:=dup(x);
-	for k in 0..TEXTLIMIT{
-		if k<assetTextLength[text]&&at<320{
+	for k in 0..80{
+		if k<assetLineLength[line]&&k<limit&&at<320{
 			code:=int8(assetText[first+k]);
 			if code>=64{
 				at+=4;
@@ -85,6 +90,17 @@ def written(const list:Pictures,const text:int[32],const x:int[32],const y:int[3
 	return more;
 }
 
+def lineWidth(const line:int[32])lifted:int[32]{
+	size:=0:int[32];
+	for k in 0..80{
+		if k<assetLineLength[line]{
+			code:=int8(assetText[assetLineFirst[line]+k]);
+			size+=if code>=64 then 4:int[32] else assetPictureWidth[PIC_STCFN033+code];
+		}
+	}
+	return size;
+}
+
 // The first of so many pixels whose middle is at or behind a place on a scale
 // of so many units.
 def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
@@ -92,7 +108,7 @@ def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
 }
 
 // The frame with the pictures of a list painted over it, in their order.
-def painted[width:!ℕ,height:!ℕ](const frame:uint[8][],const list:Pictures)lifted:uint[8][]{
+def painted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const list:Pictures)lifted:uint[8]^(width*height){
 	pixels:=dup(frame);
 	for n in 0..PICTURELIMIT{
 		if n<list[0]{

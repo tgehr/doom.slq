@@ -50,6 +50,7 @@ RE_TOP:=14;        // the opening that is left after this line, rows
 RE_BOTTOM:=15;
 RE_HIDETOP:=16;    // tsilheight: hides tops of things above this height
 RE_HIDEBOTTOM:=17; // bsilheight: hides bottoms of things below this height
+RE_SHADE:=18;      // which colour map its textures are drawn with
 
 // A thing as it appears on the screen.
 VIS:=20;
@@ -116,14 +117,14 @@ def firstEdge(const start:int[64],const x0:int[64],const y0:int[64],const dx:int
 	return -(1:int[64]);
 }
 
-// How many screen rows have their centre above the projection of a height
+// How many of the view's rows have their centre above the projection of a height
 // that lies delta (16.16) above the eye, at the given projection scale.
-def rowsAbove[height:!ℕ](const delta:int[64],const scale:int[64])lifted:int[64]{
-	line:=height*32768-(delta*scale) div 65536;
-	rows:=(line+32767) div 65536;
-	if rows<0{ return 0:int[64]; }
-	if rows>height{ return height as int[64]; }
-	return rows;
+def rowsAbove(const rows:int[64],const delta:int[64],const scale:int[64])lifted:int[64]{
+	line:=rows*32768-(delta*scale) div 65536;
+	above:=(line+32767) div 65536;
+	if above<0{ return 0:int[64]; }
+	if above>rows{ return rows; }
+	return above;
 }
 
 // Texture column, depth and projection scale where a ray crosses an edge.
@@ -168,8 +169,8 @@ def isSky(const flat:uint[16])lifted:𝔹{
 }
 
 // The record of a one-sided line.
-def solidRecord[height:!ℕ](
-	const sectors:int[32][],const base:int[64],const side:int[64],const front:int[64],const z0:int[64],
+def solidRecord(
+	const rows:int[64],const sectors:int[32][],const base:int[64],const side:int[64],const front:int[64],const z0:int[64],
 	const measured:int[64]^3,const texture:uint[16]
 )lifted:int[64]^REC{
 	record:=vector(REC,0:int[64]);
@@ -185,8 +186,8 @@ def solidRecord[height:!ℕ](
 	record[RE_EDGE]=base;
 	record[RE_U]=u;
 	record[RE_REACH]=reach;
-	record[RE_CEIL]=rowsAbove[height](ceiling-z0,scale);
-	record[RE_FLOOR]=rowsAbove[height](floor-z0,scale);
+	record[RE_CEIL]=rowsAbove(rows,ceiling-z0,scale);
+	record[RE_FLOOR]=rowsAbove(rows,floor-z0,scale);
 	record[RE_SCALE]=scale;
 	// The texture hangs from the ceiling, or stands on the floor if unpegged.
 	middle:=ceiling-z0;
@@ -198,8 +199,8 @@ def solidRecord[height:!ℕ](
 }
 
 // The record of a line with an opening from sector front to sector back.
-def openRecord[height:!ℕ](
-	const sectors:int[32][],const lines:int[32][],const base:int[64],const side:int[64],
+def openRecord(
+	const rows:int[64],const sectors:int[32][],const lines:int[32][],const base:int[64],const side:int[64],
 	const front:int[64],const back:int[64],const z0:int[64],const measured:int[64]^3,
 	const above:int[64],const below:int[64]
 )lifted:int[64]^REC{
@@ -213,9 +214,9 @@ def openRecord[height:!ℕ](
 	// Two sky ceilings of different height meet without a wall.
 	top:=if skyFront&&isSky(assetSectorCeilingFlat[back]) then ceilB else ceilF;
 	pegging:=assetLineFlags[side div 2];
-	rows:=wide(assetSideYOffset[side])*65536-z0;
-	rowCeil:=rowsAbove[height](top-z0,scale);
-	rowFloor:=rowsAbove[height](floorF-z0,scale);
+	offset:=wide(assetSideYOffset[side])*65536-z0;
+	rowCeil:=rowsAbove(rows,top-z0,scale);
+	rowFloor:=rowsAbove(rows,floorF-z0,scale);
 	flags:=0:int[64];
 	openTop:=dup(above);
 	openBottom:=dup(below);
@@ -230,22 +231,22 @@ def openRecord[height:!ℕ](
 	rowHigh:=dup(rowCeil);
 	upper:=shownTexture(lines,side,assetSideUpper[side],1:int[32]);
 	if upper≠65535{
-		rowHigh=rowsAbove[height](ceilB-z0,scale);
+		rowHigh=rowsAbove(rows,ceilB-z0,scale);
 		if rowHigh>openTop{ openTop=dup(rowHigh); }
-		record[RE_UPPER]=rows+(if (pegging&8)≠0 then top else ceilB+wide(assetTextureHeight[upper])*65536);
+		record[RE_UPPER]=offset+(if (pegging&8)≠0 then top else ceilB+wide(assetTextureHeight[upper])*65536);
 	}
 	rowLow:=dup(rowFloor);
 	lower:=shownTexture(lines,side,assetSideLower[side],4:int[32]);
 	if lower≠65535{
-		rowLow=rowsAbove[height](floorB-z0,scale);
+		rowLow=rowsAbove(rows,floorB-z0,scale);
 		if rowLow<openBottom{ openBottom=dup(rowLow); }
-		record[RE_LOWER]=rows+(if (pegging&16)≠0 then top else floorB);
+		record[RE_LOWER]=offset+(if (pegging&16)≠0 then top else floorB);
 	}
 	middle:=shownTexture(lines,side,assetSideMiddle[side],2:int[32]);
 	if middle≠65535{
 		// Hangs from the lower ceiling, or stands on the higher floor.
 		flags+=8;
-		record[RE_MIDDLE]=rows+(if (pegging&16)≠0
+		record[RE_MIDDLE]=offset+(if (pegging&16)≠0
 			then (if floorF>floorB then floorF else floorB)+wide(assetTextureHeight[middle])*65536
 			else (if ceilF<ceilB then ceilF else ceilB));
 	}
@@ -283,8 +284,8 @@ def openRecord[height:!ℕ](
 
 // The record of the linedef that a ray leaves a triangle through, or one whose
 // flags are -1 if there is nothing to see of it.
-def crossingRecord[height:!ℕ](
-	const sectors:int[32][],const lines:int[32][],const tic:int[32],const base:int[64],const side:int[64],const next:int[64],
+def crossingRecord(
+	const rows:int[64],const sectors:int[32][],const lines:int[32][],const tic:int[32],const base:int[64],const side:int[64],const next:int[64],
 	const z0:int[64],const measured:int[64]^3,const above:int[64],const below:int[64]
 )lifted:int[64]^REC{
 	front:=wide16(assetTriSector[base div 3]);
@@ -295,7 +296,7 @@ def crossingRecord[height:!ℕ](
 	placed:=(u,reach,scale):int[64]^3;
 	middle:=shownTexture(lines,side,assetSideMiddle[side],2:int[32]);
 	if assetSideSector[if (side&1)=0 then side+1 else side-1]=NONE||next=65535{
-		return solidRecord[height](sectors,base,side,front,z0,placed,middle);
+		return solidRecord(rows,sectors,base,side,front,z0,placed,middle);
 	}
 	back:=wide16(assetTriSector[next]);
 	if isInvisible(sectors,front,back,middle){
@@ -303,22 +304,22 @@ def crossingRecord[height:!ℕ](
 		nothing[RE_FLAGS]=-(1:int[64]);
 		return nothing;
 	}
-	return openRecord[height](sectors,lines,base,side,front,back,z0,placed,above,below);
+	return openRecord(rows,sectors,lines,base,side,front,back,z0,placed,above,below);
 }
 
 // All linedefs that a ray crosses, nearest first, up to the first that hides
 // everything behind it: their number and their records.
-def castRay[height:!ℕ](
-	const sectors:int[32][],const lines:int[32][],const tic:int[32],const start:int[64],
+def castRay(
+	const rows:int[64],const sectors:int[32][],const lines:int[32][],const tic:int[32],const start:int[64],
 	const x0:int[64],const y0:int[64],const z0:int[64],const dx:int[64],const dy:int[64]
-)lifted:int[64]×int[64][]{
-	records:=array(REC*assetRaySides(),0:int[64]);
+)lifted:int[64]×int[64]^(REC*assetRaySides()){
+	records:=vector(REC*assetRaySides(),0:int[64]);
 	count:=0:int[64];
 	tie:=dy>0||(dy=0&&dx<0);
 	base:=firstEdge(start,x0,y0,dx,dy,tie);
 	alive:=base>=0;
 	above:=0:int[64];
-	below:=height as int[64];
+	below:=dup(rows);
 	rx:=0:int[64]; ry:=0:int[64]; cR:=0:int[64];
 	lx:=0:int[64]; ly:=0:int[64]; cL:=0:int[64];
 	if alive{
@@ -339,8 +340,8 @@ def castRay[height:!ℕ](
 				if count>=assetRaySides(){
 					alive=false;
 				}else{
-					record:=crossingRecord[height](
-						sectors,lines,tic,base,side,next,z0,
+					record:=crossingRecord(
+						rows,sectors,lines,tic,base,side,next,z0,
 						measureCrossing(base,x0,y0,rx,ry,cR,lx,ly,cL),above,below
 					);
 					if record[RE_FLAGS]>=0{
@@ -377,19 +378,19 @@ def colormapped(const color:uint[8],const level:int[64])lifted:uint[8]{
 	return assetColormap[level*256+wide8(color)];
 }
 
-// scalelight: walls and things dim with their projection scale.
-def shadeScaled[width:!ℕ,shading:!𝔹](const color:uint[8],const light:int[64],const contrast:int[64],const scale:int[64],const fixedMap:int[64])lifted:uint[8]{
-	if fixedMap≠0{ return colormapped(color,fixedMap); }
-	if !shading{ return color; }
+// scalelight: walls and things dim with their projection scale.  The colour map
+// for one, in a view of so many columns; 0 changes nothing.
+def scaledShade[shading:!𝔹](const columns:int[64],const light:int[64],const contrast:int[64],const scale:int[64],const fixedMap:int[64])lifted:int[64]{
+	if fixedMap≠0||!shading{ return fixedMap; }
 	lightnum:=light div 16+contrast;
 	if lightnum<0{ lightnum=0:int[64]; }
 	if lightnum>15{ lightnum=15:int[64]; }
 	index:=scale div 4096;
 	if index>47{ index=47:int[64]; }
-	level:=(15-lightnum)*4-(index*320 div width) div 2;
+	level:=(15-lightnum)*4-(index*320 div columns) div 2;
 	if level<0{ level=0:int[64]; }
 	if level>31{ level=31:int[64]; }
-	return colormapped(color,level);
+	return level;
 }
 
 // zlight: floors and ceilings dim with distance from the view plane.
@@ -426,20 +427,20 @@ def resolveRow(const records:int[64][],const count:int[64],const row:!ℕ)lifted
 }
 
 // R_MapPlane: the point of a floor or ceiling that is seen through a pixel.
-def planePixel[width:!ℕ,shading:!𝔹](
-	const flat:uint[16],const drop:int[64],const light:int[64],const slope:int[64],const tic:int[32],const fixedMap:int[64],
+def planePixel[shading:!𝔹](
+	const columns:int[64],const flat:uint[16],const drop:int[64],const light:int[64],const slope:int[64],const tic:int[32],const fixedMap:int[64],
 	const x0:int[64],const y0:int[64],const dx:int[64],const dy:int[64]
 )lifted:uint[8]{
 	rise:=if slope=0 then 1:int[64] else if slope<0 then -slope else slope;
 	x:=x0+((dx*drop) div rise) div 65536;
 	y:=y0+((dy*drop) div rise) div 65536;
 	color:=sampleFlat(animatedFlat(flat,tic),x div 65536,(0-y) div 65536);
-	return shadePlane[shading](color,light,((drop*width) div rise) div 65536,fixedMap);
+	return shadePlane[shading](color,light,((drop*columns) div rise) div 65536,fixedMap);
 }
 
 // The walls, planes and sky of one pixel; palette index 0 if a ray saw nothing.
-def scenePixel[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const sectors:int[32][],const lines:int[32][],const records:int[64][],const count:int[64],const row:!ℕ,
+def scenePixel[shading:!𝔹](
+	const columns:int[64],const rows:int[64],const sectors:int[32][],const lines:int[32][],const records:int[64][],const count:int[64],const row:!ℕ,
 	const tic:int[32],const extraLight:int[64],const fixedMap:int[64],const sky:uint[16],const skyColumn:int[64],
 	const x0:int[64],const y0:int[64],const z0:int[64],const dx:int[64],const dy:int[64]
 )lifted:uint[8]{
@@ -449,17 +450,17 @@ def scenePixel[width:!ℕ,height:!ℕ,shading:!𝔹](
 	r:=REC*(found div 8);
 	sector:=records[r+RE_SECTOR];
 	light:=wide(sectors[sectorPlace(sector)+SE_LIGHT])+extraLight*16;
-	slope:=(((2*row+1):!ℤ)-height) as int[64];
+	slope:=2*row+1-rows;
 	if kind<=2{
 		flat:=if kind=1 then assetSectorCeilingFlat[sector]
-			else ((sectors[sectorPlace(sector)+SE_FLOORFLAT] as 𝔹^32)[0..16]) as uint[16];
+			else narrow16(sectors[sectorPlace(sector)+SE_FLOORFLAT]);
 		if isSky(flat){
 			// Sky columns turn with the view, 1024 to the circle, and are drawn
 			// unlit with texture row 100 at the horizon.
-			return sampleTexture(sky,skyColumn,100+(slope*160) div width);
+			return sampleTexture(sky,skyColumn,100+(slope*160) div columns);
 		}
 		drop:=if kind=1 then wide(sectors[sectorPlace(sector)+SE_CEILING])-z0 else z0-wide(sectors[sectorPlace(sector)+SE_FLOOR]);
-		return planePixel[width,shading](flat,drop,light,slope,tic,fixedMap,x0,y0,dx,dy);
+		return planePixel[shading](columns,flat,drop,light,slope,tic,fixedMap,x0,y0,dx,dy);
 	}
 	side:=records[r+RE_SIDE];
 	texture:=shownTexture(lines,side,
@@ -469,7 +470,7 @@ def scenePixel[width:!ℕ,height:!ℕ,shading:!𝔹](
 	peg:=if kind=3 then records[r+RE_MIDDLE] else if kind=4 then records[r+RE_UPPER] else records[r+RE_LOWER];
 	v:=(peg+slope*records[r+RE_REACH]*16) div 65536;
 	color:=sampleTexture(animatedTexture(texture,tic),records[r+RE_U],v);
-	return shadeScaled[width,shading](color,light,wide8(assetLineContrast[side div 2])-1,records[r+RE_SCALE],fixedMap);
+	return colormapped(color,records[r+RE_SHADE]);
 }
 
 // R_ProjectSprite for one thing: its record, with depth 0 if it cannot be seen.
@@ -558,12 +559,12 @@ def lineIsBehind(
 }
 
 // The rows of a column in which a thing is not hidden by lines in front of it.
-def thingWindow[height:!ℕ](
-	const records:int[64][],const count:int[64],const list:int[64][],const s:int[64],
+def thingWindow(
+	const rows:int[64],const records:int[64][],const count:int[64],const list:int[64][],const s:int[64],
 	const x0:int[64],const y0:int[64],const sine0:int[64],const cosine0:int[64]
 )lifted:int[64]×int[64]{
 	top:=0:int[64];
-	bottom:=height as int[64];
+	bottom:=dup(rows);
 	for i in 0..assetRaySides(){
 		if i>=count{ return (top,bottom); }
 		if !lineIsBehind(records[REC*i+RE_EDGE],list[s+VI_DEPTH],list[s+VI_X],list[s+VI_Y],x0,y0,sine0,cosine0){
@@ -575,10 +576,9 @@ def thingWindow[height:!ℕ](
 	return (top,bottom);
 }
 
-// The column of a thing's sprite that a screen column shows, or -1.
-def spriteColumn[width:!ℕ](const list:int[64][],const s:int[64],const column:!ℕ)lifted:int[64]{
-	offset:=(((2*column+1):!ℤ)-width) as int[64];
-	u:=((list[s+VI_DEPTH]*offset) div width-list[s+VI_LEFT]) div 65536;
+// The column of a thing's sprite that a column of the view shows, or -1.
+def spriteColumn(const list:int[64][],const s:int[64],const columns:int[64],const offset:int[64])lifted:int[64]{
+	u:=((list[s+VI_DEPTH]*offset) div columns-list[s+VI_LEFT]) div 65536;
 	size:=wide(assetSpriteWidth[list[s+VI_SPRITE]]);
 	if u<0||u>=size{ return -(1:int[64]); }
 	if list[s+VI_FLIP]≠0{ return size-1-u; }
@@ -591,11 +591,13 @@ def fuzzBelow(const position:int[64])lifted:𝔹{
 	return (807151847202229:uint[64])[position%50];
 }
 
-// One screen column of the view, top to bottom.
-def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const sectors:int[32][],const lines:int[32][],const eye:Eye,const start:int[64],const sky:uint[16],
+// One column of a view of the given size, top to bottom, and the lines that its
+// ray meets, as so many places in the state.  The offset says which column: twice
+// the distance of its middle from that of the view.
+def viewColumn[height:!ℕ,shading:!𝔹](
+	const columns:int[64],const rows:int[64],const offset:int[64],const sectors:int[32][],const lines:int[32][],const eye:Eye,const start:int[64],const sky:uint[16],
 	const visible:int[64],const list:int[64][],const column:!ℕ
-)lifted:uint[8]^height{
+)lifted:uint[8]^height×int[64]×int[64]^assetRaySides(){
 	(x,y,z,angle,tic,extra,colors):=eye;
 	x0:=wide(x);
 	y0:=wide(y);
@@ -605,17 +607,27 @@ def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	extraLight:=wide(extra);
 	fixedMap:=wide(colors);
 	// The ray through the middle of the column: forward * width + right * offset.
-	offset:=(((2*column+1):!ℤ)-width) as int[64];
-	dx:=cosine0*width+sine0*offset;
-	dy:=sine0*width-cosine0*offset;
-	(count,records):=castRay[height](sectors,lines,tic,start,x0,y0,z0,dx,dy);
+	dx:=cosine0*columns+sine0*offset;
+	dy:=sine0*columns-cosine0*offset;
+	(count,records):=castRay(rows,sectors,lines,tic,start,x0,y0,z0,dx,dy);
 	skyColumn:=0:int[64];
 	if assetHasSky()≠0{ skyColumn=wideUnsigned(angleOf(narrow(dx),narrow(dy))) div 4194304; }
+	met:=vector(assetRaySides(),0:int[64]);
+	for i in 0..assetRaySides(){
+		if i<count{
+			light:=wide(sectors[sectorPlace(records[REC*i+RE_SECTOR])+SE_LIGHT])+extraLight*16;
+			contrast:=wide8(assetLineContrast[records[REC*i+RE_SIDE] div 2])-1;
+			records[REC*i+RE_SHADE]=scaledShade[shading](columns,light,contrast,records[REC*i+RE_SCALE],fixedMap);
+			met[i]=linePlace(records[REC*i+RE_SIDE] div 2);
+		}
+	}
 	pixels:=vector(height,0:uint[8]);
 	for row in 0..height{
-		pixels[row]=scenePixel[width,height,shading](
-			sectors,lines,records,count,row,tic,extraLight,fixedMap,sky,skyColumn,x0,y0,z0,dx,dy
-		);
+		if row<rows{
+			pixels[row]=scenePixel[shading](
+				columns,rows,sectors,lines,records,count,row,tic,extraLight,fixedMap,sky,skyColumn,x0,y0,z0,dx,dy
+			);
+		}
 	}
 
 	// Far to near.  Before each thing come the masked textures behind it, and
@@ -623,7 +635,7 @@ def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	drawn:=array(assetRaySides(),false:𝔹);
 	for n in 0..visibleLimit()+1{
 		s:=(VIS*n) as int[64];
-		u:=if n<visible then spriteColumn[width](list,s,column) else -(1:int[64]);
+		u:=if n<visible then spriteColumn(list,s,columns,offset) else -(1:int[64]);
 		if n=visible||u>=0{
 			for k in 0..assetRaySides(){
 				i:=(assetRaySides()-1-k) as int[64];
@@ -637,17 +649,12 @@ def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
 							drawn[i]=true;
 							side:=records[REC*i+RE_SIDE];
 							texture:=animatedTexture(shownTexture(lines,side,assetSideMiddle[side],2:int[32]),tic);
-							light:=wide(sectors[sectorPlace(records[REC*i+RE_SECTOR])+SE_LIGHT])+extraLight*16;
 							for row in 0..height{
 								if records[REC*i+RE_TOP]<=row&&row<records[REC*i+RE_BOTTOM]{
-									slope:=(((2*row+1):!ℤ)-height) as int[64];
+									slope:=2*row+1-rows;
 									v:=(records[REC*i+RE_MIDDLE]+slope*records[REC*i+RE_REACH]*16) div 65536;
 									(color,opaque):=sampleMasked(texture,records[REC*i+RE_U],v);
-									if opaque{
-										pixels[row]=shadeScaled[width,shading](
-											color,light,wide8(assetLineContrast[side div 2])-1,records[REC*i+RE_SCALE],fixedMap
-										);
-									}
+									if opaque{ pixels[row]=colormapped(color,records[REC*i+RE_SHADE]); }
 								}
 							}
 						}
@@ -656,91 +663,115 @@ def viewColumn[width:!ℕ,height:!ℕ,shading:!𝔹](
 			}
 		}
 		if u>=0{
-			(top,bottom):=thingWindow[height](records,count,list,s,x0,y0,sine0,cosine0);
+			(top,bottom):=thingWindow(rows,records,count,list,s,x0,y0,sine0,cosine0);
 			sprite:=((list[s+VI_SPRITE] as 𝔹^64)[0..16]) as uint[16];
 			depth:=list[s+VI_DEPTH];
-			scale:=(width*2147483648) div depth;
+			shade:=scaledShade[shading](columns,list[s+VI_LIGHT]+extraLight*16,0:int[64],(columns*2147483648) div depth,fixedMap);
 			for row in 0..height{
 				if top<=row&&row<bottom{
-					slope:=(((2*row+1):!ℤ)-height) as int[64];
-					(color,opaque):=sampleSprite(sprite,u,(list[s+VI_TOP]-z0+(depth*slope) div width) div 65536);
+					slope:=2*row+1-rows;
+					(color,opaque):=sampleSprite(sprite,u,(list[s+VI_TOP]-z0+(depth*slope) div columns) div 65536);
 					if opaque{
 						if list[s+VI_STYLE]≠0{
 							// R_DrawFuzzColumn darkens a neighbouring pixel of what is there.
 							from:=row as int[64];
 							if fuzzBelow(row+7*column+wide(tic)){ from+=1; }else{ from-=1; }
 							if from<0{ from=0:int[64]; }
-							if from>=height{ from=(height-1) as int[64]; }
+							if from>=rows{ from=rows-1; }
 							pixels[row]=colormapped(pixels[from],6:int[64]);
 						}else if list[s+VI_LIGHT]<0&&fixedMap=0{
 							pixels[row]=colormapped(color,0:int[64]);
 						}else{
-							pixels[row]=shadeScaled[width,shading](color,list[s+VI_LIGHT]+extraLight*16,0:int[64],scale,fixedMap);
+							pixels[row]=colormapped(color,shade);
 						}
 					}
 				}
 			}
 		}
 	}
-	return pixels;
+	return (pixels,count,met);
 }
 
-// The view as one palette index per pixel, in row order.
-def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](const w:World,const eye:Eye)lifted:uint[8][]{
-	frame:=array(width*height,0:uint[8]);
+// The view as one palette index per pixel, in row order.  It has so many columns
+// and rows of an image that can be larger.  At low detail, two columns are
+// always the same.  Then the table of lines, in which those are marked that a ray
+// has met: they are what the original marks as seen for the automap.
+def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
+	const w:World,const eye:Eye,const columns:int[64],const rows:int[64],const low:𝔹
+)lifted:uint[8]^(width*height)×int[32]^lineEntries(){
+	frame:=vector(width*height,0:uint[8]);
+	lines:=dup(w[3]);
 	map:=w[0][PL_MAP];
 	start:=locateTriangle(map,eye[0],eye[1]);
-	sky:=((assetMapSky[map] as 𝔹^32)[0..16]) as uint[16];
+	sky:=narrow16(assetMapSky[map]);
 	(visible,list):=projectThings(w[1],w[2],eye[0],eye[1],wide(sine(eye[3])),wide(cosine(eye[3])));
 	for column in 0..width{
-		pixels:=viewColumn[width,height,shading](w[2],w[3],eye,start,sky,visible,list,column);
-		for row in 0..height{ frame[row*width+column]=pixels[row]; }
+		if column<columns&&!(low&&column%2=1){
+			offset:=2*column+(if low then 2:int[64] else 1:int[64])-columns;
+			(pixels,count,met):=viewColumn[height,shading](columns,rows,offset,w[2],w[3],eye,start,sky,visible,list,column);
+			for row in 0..height{
+				if row<rows{
+					frame[row*width+column]=pixels[row];
+					if low&&column+1<columns{ frame[row*width+column+1]=pixels[row]; }
+				}
+			}
+			for i in 0..assetRaySides(){
+				if i<count{ lines[met[i]+LI_SWITCHED]=lines[met[i]+LI_SWITCHED]|8; }
+			}
+		}
 	}
-	return frame;
+	return (frame,lines);
+}
+def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](const w:World,const eye:Eye)lifted:uint[8]^(width*height){
+	return renderWindow[width,height,shading](w,eye,width as int[64],height as int[64],false:𝔹)[0];
 }
 
 // R_DrawPlayerSprites: the weapon in the player's hands and its flash, in front
 // of a view.
-def withWeapon[width:!ℕ,height:!ℕ,shading:!𝔹](const view:uint[8][],const w:World,const eye:Eye)lifted:uint[8][]{
+def withWeapon[width:!ℕ,height:!ℕ,shading:!𝔹](
+	const view:uint[8]^(width*height),const w:World,const eye:Eye,const columns:int[64],const rows:int[64],const low:𝔹
+)lifted:uint[8]^(width*height){
 	pixels:=dup(view);
 	(pl,th,se):=(w[0],w[1],w[2]);
-	scale:=((65536*width) div 320) as int[32];
-	step:=((65536*320) div width) as int[64];
+	pair:=if low then 2:int[64] else 1:int[64];
+	across:=columns div pair; // viewwidth
+	scale:=narrow(65536*across div 320);
+	step:=20971520 div across;
 	hidden:=pl[PL_POWERS+2]>128||(pl[PL_POWERS+2]&8)≠0;
 	light:=wide(se[sectorRecord(th[THING*pl[PL_THING]+MO_SECTOR])+SE_LIGHT])+16*wide(eye[5]);
 	fixedMap:=wide(eye[6]);
+	near:=scaledShade[shading](columns,light,0:int[64],192512:int[64],fixedMap);
 	for part in 0..2{
 		state:=pl[(if part=0 then PL_GUN else PL_FLASH)];
 		if state≠0&&int16(assetStateFrame[state])≠NONE{
 			frame:=int16(assetStateFrame[state]);
 			sprite:=assetFrameSprite[8*frame];
 			size:=assetSpriteWidth[sprite];
+			shade:=if assetStateBright[state]≠0&&fixedMap=0 then 0:int[64] else near;
 			x:=pl[(if part=0 then PL_GUN else PL_FLASH)+2]-(160+assetSpriteLeftOffset[sprite])*65536;
 			y:=pl[(if part=0 then PL_GUN else PL_FLASH)+3]-assetSpriteTopOffset[sprite]*65536;
-			left:=(width div 2+fixedMul(x,scale) div 65536) as int[32];
-			right:=(width div 2+fixedMul(x+size*65536,scale) div 65536) as int[32];
+			left:=across div 2+wide(fixedMul(x,scale) div 65536);
+			right:=across div 2+wide(fixedMul(x+size*65536,scale) div 65536);
 			// Row 100 of the original's screen, as far as weapons are concerned, is
 			// in the middle of the view.
 			middle:=wide(100*65536+32768-y);
 			for column in 0..width{
-				if left<=column&&column<right{
-					u:=wide(column-left)*step div 65536;
+				if column<columns&&left<=column div pair&&column div pair<right{
+					u:=(column div pair-left)*step div 65536;
 					if assetFrameFlip[8*frame]≠0{ u=wide(size)-1-u; }
 					for row in 0..height{
-						v:=(middle+(((row:!ℤ)-height div 2) as int[64])*step) div 65536;
-						(color,opaque):=if u>=0&&u<wide(size) then sampleSprite(sprite,u,v) else (0:uint[8],false:𝔹);
+						v:=(middle+(row-rows div 2)*(step div pair)) div 65536;
+						(color,opaque):=if row<rows&&u>=0&&u<wide(size) then sampleSprite(sprite,u,v) else (0:uint[8],false:𝔹);
 						if opaque{
 							place:=row*width+column;
 							if hidden{
 								from:=row as int[64];
 								if fuzzBelow(row+7*column+wide(eye[4])){ from+=1; }else{ from-=1; }
 								if from<0{ from=0:int[64]; }
-								if from>=height{ from=(height-1) as int[64]; }
+								if from>=rows{ from=rows-1; }
 								pixels[place]=colormapped(pixels[from*width+column],6:int[64]);
-							}else if assetStateBright[state]≠0&&fixedMap=0{
-								pixels[place]=colormapped(color,0:int[64]);
 							}else{
-								pixels[place]=shadeScaled[width,shading](color,light,0:int[64],192512:int[64],fixedMap);
+								pixels[place]=colormapped(color,shade);
 							}
 						}
 					}

@@ -151,6 +151,7 @@ SE_HEARD:=6;       // soundtarget: who made the last noise here, a reference
 LINE:=2;
 LI_SPECIAL:=0;
 LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face
+                   // 8: the player has seen the line (ML_MAPPED)
 // After the lines come the buttons: switches that will pop back.
 BUTTON:=4;
 BUTTONS:=16;

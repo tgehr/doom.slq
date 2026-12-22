@@ -5,6 +5,8 @@
 import src.fixed;
 import src.world;
 import src.state;
+import src.menu;
+import src.game;
 import src.doom;
 
 // Stable digests of measured values: for comparing replays, not cryptographic,
@@ -40,8 +42,8 @@ def summary(const state:!DoomState){
 
 // Run exactly one gameStep per input.  Frames and sounds become digests; each
 // state is measured once its successor exists.
-def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
-	state:=initialDoomState();
+def replayFrom[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][]){
+	state:=dup(start):DoomState;
 	frames:=[]:!ℕ[];
 	sounds:=[]:!ℕ[];
 	for index in 0..script.length{
@@ -53,10 +55,46 @@ def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabl
 	}
 	return (summary(measure(state)),frames,sounds);
 }
+// From the start of the first level, or from the title of the program.
+def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
+	return replayFrom[width,height,audioEnabled,shading,colorEnabled](measure(initialDoomState()),script);
+}
+def runProgram[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
+	return replayFrom[width,height,audioEnabled,shading,colorEnabled](measure(titleDoomState()),script);
+}
+
+// What a caller has to do for the menus to work: keep the saved games, go on from
+// them, and stop when the player quits.  For every step this gives the request,
+// how far the screen has melted, x, y, angle and tic, digests of the level and of
+// all of the state, one of the frame, and the number of sounds.
+def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!uint[16][]){
+	state:=dup(start):!DoomState;
+	saved:=vector(6,start):!DoomState^6;
+	steps:=[]:!ℤ[][];
+	playing:=true:!𝔹;
+	for index in 0..script.length{
+		if playing{
+			(next,frame,audio):=measure(gameStep[width,height,true,true,true](state,script[index]));
+			state=next;
+			request:=measure(requestOf(state)) as !ℕ;
+			if request=REQUEST_QUIT{ playing=false; }
+			for slot in 0..6{
+				if request=REQUEST_SAVE+slot{ saved[slot]=state; }
+				if request=REQUEST_LOAD+slot{ state=measure(restored(saved[slot],state)); }
+			}
+			(x,y,z,angle,health,tic,all):=summary(state);
+			level:=digestTable(digestTable(digestTable(digestTable(0:!ℕ,state[0][1]),state[0][2]),state[0][3]),state[0][4]);
+			sounds:=0:!ℤ;
+			for slot in 0..SOUNDSLOTS{ if audio[slot]≠0{ sounds+=1; } }
+			steps~=[[request,state[1][GA_MELT] as !ℤ,x as !ℤ,y as !ℤ,angle as !ℤ,tic as !ℤ,level,all,digestBytes(frame),sounds]:!ℤ[]];
+		}
+	}
+	return steps;
+}
 
 // The frames after every so many steps, to look at (tools/preview.py).
-def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
-	state:=initialDoomState();
+def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][],every:!ℕ){
+	state:=dup(start):DoomState;
 	frames:=[]:!uint[8][][];
 	for index in 0..script.length{
 		(next,frame,audio):=gameStep[width,height,false,shading,colorEnabled](state,script[index]);
@@ -67,6 +105,12 @@ def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const sc
 	}
 	last:=measure(state);
 	return frames;
+}
+def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
+	return filmFrom[width,height,shading,colorEnabled](measure(initialDoomState()),script,every);
+}
+def filmProgram[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
+	return filmFrom[width,height,shading,colorEnabled](measure(titleDoomState()),script,every);
 }
 
 def main(){

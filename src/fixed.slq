@@ -33,6 +33,8 @@ def wide16(const x:uint[16])lifted:int[64]{
 def narrow(const x:int[64])lifted:int[32]{
 	return ((x as 𝔹^64)[0..32]) as int[32];
 }
+def narrow16(const x:int[32])lifted:uint[16]{ return ((x as 𝔹^32)[0..16]) as uint[16]; }
+def narrow8(const x:int[32])lifted:uint[8]{ return ((x as 𝔹^32)[0..8]) as uint[8]; }
 def int8(const x:uint[8])lifted:int[32]{
 	return ((x as 𝔹^8)~vector(24,0:𝔹)) as int[32];
 }

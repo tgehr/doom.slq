@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Things to do in synthetic levels, for comparing the port with the original.
+"""Things to do in synthetic levels and around them, for comparing the port with the original.
 
-A scenario is a level, a skill, and one command per tic.  What the original
-makes of it is recorded in tests/golden, as digests of the whole state that
-take in all states before.  The levels are the maps of two WADs, so the tests
-have only two modules to build.
+A scenario is a level, a skill, and one command per tic, or for the program as a
+whole one word of keys per tic.  What the original makes of it is recorded in
+tests/golden, as digests of the whole state and of the screen that take in all
+those before.  The levels are the maps of a few WADs, so the tests have only as
+many modules to build.
 """
 
 from __future__ import annotations
@@ -14,15 +15,18 @@ from pathlib import Path
 import random
 
 from tests import reference
-from tests.map_fixtures import arena, courtyard, episode_wad, obstacle_course, switchboard
-from tests.screen_fixtures import screen_art, weapon_art
-from tools import doom_info
+from tests.map_fixtures import arena, courtyard, episode_wad, junction, obstacle_course, switchboard
+from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
+from tools import doom_info, doom_screens
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 SAMPLE = 25  # tics between two recorded digests
 SCREEN = 5  # tics between two screens that are looked at (traceLevel in src/trace.slq)
 Commands = list[tuple[int, int, int, int]]  # forward, side, turn, buttons
 ATTACK, USE, CHANGE = 1, 2, 4
+# Bits of an input word (src/player.slq).
+UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS = (1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15))
+TURN_LEFT, TURN_RIGHT = 16, 32
 
 
 def wander(seed: int, tics: int) -> Commands:
@@ -67,6 +71,79 @@ def try_everything(seed: int, tics: int) -> Commands:
     return found[:tics]
 
 
+def press(*keys: int) -> list[int]:
+    """Words that press one key after the other."""
+    return [word for key in keys for word in (key, 0)]
+
+
+def hammer(seed: int, tics: int) -> list[int]:
+    """Press keys at random from the title on, most of them for the menus."""
+    chance = random.Random(seed)
+    found = [0] * chance.randint(1, 40)
+    while len(found) < tics:
+        kind = chance.random()
+        if kind < 0.55:
+            word = chance.choice([UP, DOWN, DOWN, DOWN, TURN_LEFT, TURN_RIGHT, FIRE, FIRE, FIRE, FIRE, OPEN, ESCAPE, ESCAPE])
+        elif kind < 0.75:
+            word = chance.choice([UP, UP, UP, UP | RUN, UP | TURN_LEFT, UP | TURN_RIGHT, FIRE, FIRE | UP, OPEN, DOWN])
+        elif kind < 0.85:
+            word = chance.randint(1, 7) * WEAPON
+        elif kind < 0.93:
+            word = chance.choice([MAP, PAUSE])
+        else:
+            word = chance.getrandbits(15)
+        found += [word] * chance.choice([1, 1, 1, 2, 3, 12]) + [0] * chance.choice([0, 1, 1, 2, 6])
+    return found[:tics]
+
+
+def look_around(seed: int, tics: int) -> list[int]:
+    """A new game, and there mostly keys for the automap."""
+    chance = random.Random(seed)
+    found = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [UP] * chance.randint(5, 60) + press(MAP)
+    while len(found) < tics:
+        kind = chance.random()
+        if kind < 0.35:
+            word = MAP_KEYS | chance.randint(1, 7) * WEAPON
+        elif kind < 0.7:
+            word = chance.choice([UP, DOWN, TURN_LEFT, TURN_RIGHT]) | (MAP_KEYS if chance.random() < 0.2 else 0)
+        elif kind < 0.78:
+            word = chance.choice([MAP, MAP, ESCAPE])
+        elif kind < 0.9:
+            word = chance.choice([UP, UP | TURN_LEFT, UP | TURN_RIGHT, UP | RUN, FIRE, OPEN])
+        else:
+            word = MAP_KEYS | chance.randint(5, 6) * WEAPON | chance.choice([0, UP, DOWN, TURN_LEFT, TURN_RIGHT])
+        found += [word] * chance.choice([1, 1, 2, 8, 20]) + [0] * chance.choice([0, 1, 3])
+    return found[:tics]
+
+
+def travel(episode: int, route: str, seed: int, after: int) -> list[int]:
+    """A new game of an episode of junctions, through the exits (n) and secret exits (s) of a route.
+
+    Last, there can be a boss to kill (k), if that ends the episode.
+    """
+    chance = random.Random(seed)
+    found = [0] * 5 + press(ESCAPE, FIRE, *[DOWN] * (episode - 1), FIRE, *[DOWN] * chance.randint(0, 1), FIRE)
+    for number, way in enumerate(route):
+        if way == "k":
+            found += [UP] * 14 + press(7 * WEAPON) + [0] * 30 + [FIRE] * 300
+            break
+        found += [RUN | (LEFT if way == "n" else RIGHT)] * 22
+        # Fire goes on: to the end of the counting, to the way to the next
+        # level, and there.  Wait for the end of the counting once.
+        for wait in (400 if number == 2 else chance.randint(1, 60), chance.randint(1, 40), chance.randint(1, 150)):
+            found += [0] * wait + [FIRE]
+        found += [0] * 14
+    return found + [0] * after
+
+
+@dataclass(frozen=True)
+class Program:
+    """Input words for the program, from its title on."""
+
+    wad: str
+    words: list[int]
+
+
 @dataclass(frozen=True)
 class Scenario:
     wad: str
@@ -103,17 +180,32 @@ SCENES = {
         "swarm": arena([SOUL] * 10 + [CACODEMON] * 6 + [SPECTRE] * 6, True, HEAVY),
         "barons": arena([BARON] * 2, at_hand=HEAVY),
     },
+    **{
+        episode: {f"junction-{number}": junction(*guests.get(number, ())) for number in range(1, 10)}
+        for episode, guests in {
+            "second": {8: ([CYBERDEMON], HEAVY)}, "third": {8: ([SPIDER], HEAVY)},
+            "fourth": {6: ([CYBERDEMON], HEAVY), 7: ([SOUL] * 4, HEAVY, 80), 8: ([SPIDER], HEAVY)},
+        }.items()
+    },
 }
+EPISODES = {"shareware": 1, "registered": 1, "second": 2, "third": 3, "fourth": 4}
 # The maps that these are: E1M1, E1M2 and so on, except that something happens
 # when the barons die on the eighth.
-NUMBERS = {"shareware": [1, 2, 3, 4, 5, 6, 7, 8, 9], "registered": [1, 2, 3, 4, 8]}
+NUMBERS = {name: list(range(1, 10)) for name in EPISODES} | {"registered": [1, 2, 3, 4, 8]}
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
 # after 331, and the second baron after 1318.
 KILL = (6, 6, 5, 4, 6)
 
 
-def scenarios() -> dict[str, Scenario]:
+# What the title sequences play: skill, map and commands.
+DEMOS = {
+    "shareware": {"DEMO1": (3, 1, wander(21, 150)), "DEMO2": (4, 7, fight(22, 200)), "DEMO3": (2, 2, wander(23, 120))},
+    "fourth": {f"DEMO{number}": (number, number, wander(number, 30)) for number in range(1, 5)},
+}
+
+
+def scenarios() -> dict[str, Scenario | Program]:
     found = {
         "walk-courtyard": Scenario("shareware", "courtyard", wander(3, 900)),
         "walk-steps": Scenario("shareware", "steps", wander(2, 1000)),
@@ -139,6 +231,23 @@ def scenarios() -> dict[str, Scenario]:
         found[f"{scene}-dies"] = Scenario("registered", scene, fight(seed, tics, KILL, 0.3), 1)
     for scene, skill, seed, tics in (("crowd", 5, 1, 2000), ("crowd", 3, 2, 1000), ("swarm", 2, 6, 1000)):
         found[f"{scene}-skill-{skill}"] = Scenario("registered", scene, fight(seed, tics, BIG, 0.5), skill)
+    found["title"] = Program("shareware", [0] * 1150)
+    # With these seeds games are started, saved, left and quit, and most options changed.
+    for seed in (4, 19):
+        found[f"hammer-{seed}"] = Program("shareware", hammer(seed, 900))
+    found["look-around"] = Program("shareware", look_around(1, 900))
+    # Through all levels; then the text, and in the third episode what follows it.
+    found["second-episode"] = Program("second", travel(2, "nnnnsnnnk", 1, 300))
+    found["third-episode"] = Program("third", travel(3, "nnnnnsnnk", 2, 3 * len(doom_screens.ENDING_TEXTS[3]) + 250 + 1300))
+    # The Ultimate Doom has other pages of help and another title sequence.
+    found["fourth-episode"] = Program("fourth", travel(4, "nsnnnnnnn", 3, 3 * len(doom_screens.ENDING_TEXTS[4]) + 300))
+    # And lost souls bounce off the floor in it, which one of these does six times,
+    # and other bosses open the way out: they die after 221 and 132 tics.
+    straight = [(0, 0, 0, CHANGE | 6 << 3)] + [(0, 0, 0, 0)] * 30 + [(0, 0, 0, ATTACK)] * 200 + [(0, 0, 0, 0)] * 100
+    for number, commands in ((6, fight(27, 330, KILL, 0.3)), (7, straight), (8, straight)):
+        exits = {line: 0 for line, each in enumerate(SCENES["fourth"][f"junction-{number}"].lines) if each.special}
+        found[f"ultimate-guests-{number}"] = Scenario("fourth", f"junction-{number}", [(25, 0, 0, 0)] * 14 + commands, 2, exits)
+    found["ultimate-title"] = Program("fourth", [0] * 180 + press(ESCAPE, UP, UP, FIRE, FIRE, FIRE, ESCAPE) + [0] * 700)
     return found
 
 
@@ -147,20 +256,30 @@ SCENARIOS = scenarios()
 
 def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     """One of the WADs, and the markers of its maps in the order of SCENES."""
-    wad = episode_wad(list(SCENES[name].values()), name == "registered", NUMBERS[name], screen_art(), weapon_art())
-    return wad, [f"E1M{number}" for number in NUMBERS[name]]
+    episode = EPISODES[name]
+    demos = {lump: demo(skill, episode, number, commands) for lump, (skill, number, commands) in DEMOS.get(name, {}).items()}
+    wad = episode_wad(
+        list(SCENES[name].values()), name != "shareware", NUMBERS[name], episode, screen_art(episode), weapon_art(),
+        screen_flats(episode), demos,
+    )
+    return wad, [f"E{episode}M{number}" for number in NUMBERS[name]]
 
 
 def map_of(scenario: Scenario) -> int:
     return list(SCENES[scenario.wad]).index(scenario.scene)
 
 
-def sampled(digests: list[int], screens: list[int]) -> list[int]:
+def screens_of(scenario: Scenario | Program) -> int:
+    """Every how many tics the screen is looked at."""
+    return 1 if isinstance(scenario, Program) else SCREEN
+
+
+def sampled(digests: list[int], screens: list[int], every: int = SCREEN) -> list[int]:
     """Of the digests of all states and screens, digests of everything up to every so many tics and to the end."""
     found, total = [], 0
     for tic, (digest, screen) in enumerate(zip(digests, screens, strict=True)):
         total = (total * 16777619 + digest + 1) % (1 << 32)
-        if tic and tic % SCREEN == 0:
+        if tic and tic % every == 0:
             total = (total * 16777619 + screen + 1) % (1 << 32)
         if tic % SAMPLE == 0 or tic == len(digests) - 1:
             found.append(total)
@@ -168,11 +287,7 @@ def sampled(digests: list[int], screens: list[int]) -> list[int]:
 
 
 def read_golden() -> dict[str, tuple[int, list[int]]]:
-    """By scenario: how many states the original went through, and the digests of them.
-
-    The original stops where a level ends, because a synthetic WAD has no
-    artwork for what comes then.
-    """
+    """By scenario: how many states the original went through, and the digests of them."""
     found = {}
     for path in sorted(GOLDEN.glob("*.txt")):
         for line in path.read_text().splitlines():
@@ -181,17 +296,21 @@ def read_golden() -> dict[str, tuple[int, list[int]]]:
     return found
 
 
-def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
-    """Record the digests of all states and screens of some scenarios."""
+def write_golden(file: str, entries: dict[str, tuple[reference.Trace, int]]) -> None:
+    """Record digests of all states, and of every so many screens, of some scenarios."""
     GOLDEN.mkdir(exist_ok=True)
     (GOLDEN / f"{file}.txt").write_text("".join(
-        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens))]) + "\n"
-        for name, trace in entries.items()
+        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens, every))]) + "\n"
+        for name, (trace, every) in entries.items()
     ))
 
 
-def original(program: Path, scenario: Scenario, wad: bytes, metadata: dict, first: int = 1, last: int = 0) -> reference.Trace:
+def original(
+    program: Path, scenario: Scenario | Program, wad: bytes, metadata: dict, first: int = 1, last: int = 0
+) -> reference.Trace:
     """What the original does, with the states of some tics."""
-    marker = f"E1M{NUMBERS[scenario.wad][map_of(scenario)]}"
+    if isinstance(scenario, Program):
+        return reference.run(program, wad, metadata, "", 0, scenario.words[:last] if last >= first else scenario.words, first, last)
+    marker = f"E{EPISODES[scenario.wad]}M{NUMBERS[scenario.wad][map_of(scenario)]}"
     commands = scenario.commands[:last] if last >= first else scenario.commands
     return reference.run(program, wad, metadata, marker, scenario.skill, commands, first, last, specials=scenario.specials)

@@ -148,13 +148,16 @@ def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntrie
 	return n;
 }
 
-// The original draws only what changes.  Where a weapon's number changes, it
-// first restores the bare bar, without the panel that the numbers are on, and
-// that shows until the next time that it draws everything.
+// The original draws only what changes.  Before it draws the number of a weapon
+// again, it restores the bare bar there, without the panel that the numbers are
+// on.  So the panel is only whole after everything has been drawn for the first
+// time in a level, and the boxes of the numbers show the bar from then on: of
+// one that changes, and of all of them if everything is drawn again.
 def barDrawn(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
 	n:=dup(g);
 	owned:=ownedBits(pl);
-	n[GA_BARPATCHED]=if n[GA_BARFRESH]≠0 then 0:int[32] else n[GA_BARPATCHED]|(owned&(-1-n[GA_BAROWNED]));
+	n[GA_BARPATCHED]=if n[GA_BARFRESH]=1 then 0:int[32] else if n[GA_BARFRESH]≠0 then 511:int[32]
+		else n[GA_BARPATCHED]|(owned&(-1-n[GA_BAROWNED]));
 	n[GA_BAROWNED]=owned;
 	n[GA_BARFRESH]=0:int[32];
 	return n;
@@ -201,7 +204,7 @@ def withBar(const list:Pictures,const g:Game,const pl:int[32]^PL_SIZE)lifted:Pic
 // HU_Drawer without the automap's part.
 def withMessage(const list:Pictures,const g:Game)lifted:Pictures{
 	if g[GA_MESSAGEON]=0{ return list; }
-	return written(list,g[GA_MESSAGE],0:int[32],0:int[32]);
+	return written(list,assetTextLine[g[GA_MESSAGE]],0:int[32],0:int[32]);
 }
 
 // ST_doPaletteStuff: the palette for the screen, red from pain or rage, golden

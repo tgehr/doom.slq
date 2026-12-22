@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run a script of inputs through slq2d and write the frames as PNG files.
 
-The frames are computed by filmReplay of src/replay.slq on the assets in
-generated/; this only spells the script out and packs the bytes.
+The frames are computed by filmReplay or filmProgram of src/replay.slq on the
+assets in generated/; this only spells the script out and packs the bytes.
 """
 
 from __future__ import annotations
@@ -49,9 +49,12 @@ def png(width: int, height: int, channels: int, pixels: bytes, scale: int = 1) -
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-def film(project: Path, slq2d: str, keys: Sequence[int], every: int, width: int, height: int, shading: bool, color: bool) -> list[bytes]:
+def film(
+    project: Path, slq2d: str, keys: Sequence[int], every: int, width: int, height: int, shading: bool, color: bool, title: bool = False,
+) -> list[bytes]:
     flags = ",".join(str(flag).lower() for flag in (shading, color))
-    expression = f"filmReplay[{width},{height},{flags}]([{','.join(map(str, keys))}]:!uint[16][],{every})"
+    start = "filmProgram" if title else "filmReplay"
+    expression = f"{start}[{width},{height},{flags}]([{','.join(map(str, keys))}]:!uint[16][],{every})"
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "film"
         built = subprocess.run(
@@ -72,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--scale", type=int, default=2, help="enlarge each pixel this many times")
     parser.add_argument("--keys", type=parse_keys, default=[0], help="input words, such as 1*35,17*10")
     parser.add_argument("--every", type=int, default=0, help="keep the frame after every so many steps (default: the last)")
+    parser.add_argument("--title", action="store_true", help="start with the title instead of the first level")
     parser.add_argument("--unshaded", action="store_true", help="without light diminishing")
     parser.add_argument("--gray", action="store_true", help="one luminance byte per pixel")
     parser.add_argument("--project", type=Path, default=ROOT, help="directory that holds src/ and generated/")
@@ -81,7 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # A relative path to slq2d is relative to where this was called.
     slq2d = str(Path(args.slq2d).resolve()) if "/" in args.slq2d else args.slq2d
     every = args.every or len(args.keys)
-    frames = film(args.project, slq2d, args.keys, every, width, height, not args.unshaded, not args.gray)
+    frames = film(args.project, slq2d, args.keys, every, width, height, not args.unshaded, not args.gray, args.title)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for number, frame in enumerate(frames, 1):
         path = args.output if len(frames) == 1 else args.output.with_stem(f"{args.output.stem}-{number * every:05}")

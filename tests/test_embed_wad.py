@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, episode_wad, gallery, moving_pictures
-from tests.screen_fixtures import screen_art
+from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens
 from tools.embed_wad import (
@@ -49,7 +49,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 12)
+        self.assertEqual(metadata["format"], 13)
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -327,14 +327,14 @@ class ImageTests(unittest.TestCase):
         with self.assertRaisesRegex(WadError, "flat FLOOR.*expected 4096"):
             compile_flats(wad, {"FLOOR"})
 
-    def test_pictures_and_texts(self):
+    def test_pictures(self):
         art = screen_art()
         there = {lump: each for lump, each in art.items() if lump != "STKEYS4"}
         source, metadata = emit_assets(Wad(episode_wad([gallery()], pictures=there), "pictures.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(metadata["missing_pictures"], ["STKEYS4"])
-        for number, lump in enumerate(doom_screens.PICTURES):
-            self.assertIn(f"PIC_{lump}:={number}:!int[32];", source)
+        for number, lump in enumerate(doom_screens.pictures(1)):
+            self.assertEqual(tables[f"PIC_{lump}"], number)
             size = [tables[f"assetPicture{part}"][number] for part in ("Width", "Height", "LeftOffset", "TopOffset")]
             if lump == "STKEYS4":
                 self.assertEqual(size, [0, 0, 0, 0])
@@ -349,10 +349,6 @@ class ImageTests(unittest.TestCase):
                 self.assertEqual(opacity[place // 64] >> place % 64 & 1, pattern.opaque(u, v))
                 if pattern.opaque(u, v):
                     self.assertEqual(pixels[place], pattern.at(u, v))
-        for number, (_, text) in enumerate(doom_info.MESSAGES):
-            codes = tables["assetText"][tables["assetTextFirst"][number]:][:tables["assetTextLength"][number]]
-            self.assertEqual("".join(" " if code == 255 else chr(code + 33) for code in codes), text.upper())
-
     def test_grayscale_palette(self):
         tables = read_tables(emit_assets(Wad(gallery().wad(), "gallery.wad"), "E1M1")[0])
         palettes = [make_palette(number) for number in range(14)]
@@ -364,6 +360,79 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))), bytes((76, 150, 29)))
         with self.assertRaises(WadError):
             grayscale_palette(b"\x00\x00")
+
+
+class ScreenTableTests(unittest.TestCase):
+    """What there is around the levels: texts, menus, the way from level to level, demos."""
+
+    def tables(self, episode: int, numbers: list[int], **extra: bytes) -> tuple[dict, dict]:
+        wad = episode_wad(
+            [gallery()] * len(numbers), numbers=numbers, episode=episode, pictures=screen_art(episode),
+            extra_flats=screen_flats(episode), extra=extra,
+        )
+        source, metadata = emit_assets(Wad(wad, "around.wad"), [f"E{episode}M{number}" for number in numbers])
+        return read_tables(source), metadata
+
+    def test_texts(self):
+        tables, _ = self.tables(3, [1])
+        texts = [*doom_info.MESSAGES, *doom_screens.texts(3)]
+        self.assertEqual(len(tables["assetTextLine"]), len(texts))
+        for number, (key, text) in enumerate(texts):
+            first = tables["assetTextLine"][number]
+            lines = []
+            for line in range(first, first + tables["assetTextLines"][number]):
+                codes = tables["assetText"][tables["assetLineFirst"][line]:][:tables["assetLineLength"][line]]
+                lines.append("".join(" " if code == 255 else chr(code + 33) for code in codes))
+            self.assertEqual("\n".join(lines), text.upper())
+            if number >= len(doom_info.MESSAGES):
+                self.assertEqual(tables[f"TEXT_{key}"], number)
+
+    def test_menus(self):
+        tables, _ = self.tables(1, [1])
+        menus = doom_screens.menus(False)
+        names = [menu.name for menu in menus]
+        for number, menu in enumerate(menus):
+            self.assertEqual(tables[f"MENU_{menu.name}"], number)
+            self.assertEqual(
+                [tables[f"assetMenu{part}"][number] for part in ("X", "Y", "Start", "Previous")],
+                [menu.x, menu.y, menu.start, names.index(menu.previous) if menu.previous else -1],
+            )
+            self.assertEqual(tables["assetMenuItems"][number], len(menu.items))
+            for place, item in enumerate(menu.items, tables["assetMenuFirst"][number]):
+                self.assertEqual(
+                    [tables[f"assetItem{part}"][place] for part in ("Picture", "Action", "Slider", "Key")],
+                    [
+                        tables[f"PIC_{item.picture}"] if item.picture else -1,
+                        tables[f"DO_{item.action.upper()}"] if item.action else 0, int(item.slider), item.key,
+                    ],
+                )
+
+    def test_from_level_to_level(self):
+        tables, _ = self.tables(2, [1, 2, 6, 9])
+        # By number: the place of a map among the embedded ones (0 if it is not there), and what comes after it.
+        self.assertEqual(tables["assetMapOfNumber"], [0, 0, 1, 0, 0, 0, 2, 0, 0, 3])
+        self.assertEqual(tables["assetMapAfter"], [NONE, 2, 3, 4, 5, 6, 7, 8, 9, 6])
+        self.assertEqual(tables["assetParTime"], [0, 90, 90, 90, 120, 90, 360, 240, 30, 170])
+        self.assertEqual((tables["assetSpotX"][8], tables["assetSpotY"][8]), (235, 158))
+        first = [tables[f"PIC_WIA1{number:02d}00"] for number in (0, 1, 2, 3, 4, 5, 6, 7, 4)]
+        self.assertEqual(tables["assetMotionFirst"], first)
+        self.assertEqual(tables["assetMotionLevel"], [1, 2, 3, 4, 5, 6, 7, 8, 8])
+        self.assertEqual(
+            [tables[name] for name in ("PIC_LEVELS", "PIC_BETWEEN", "PIC_ENDING")],
+            [tables[name] for name in ("PIC_WILV10", "PIC_WIMAP1", "PIC_VICTORY2")],
+        )
+        flats = self.tables(2, [1])[1]["flat_names"]
+        self.assertEqual([flats[tables["FLAT_ENDING"]], flats[tables["FLAT_BORDER"]]], ["SFLR6_1", "FLOOR7_2"])
+
+    def test_demos(self):
+        commands = [(50, -40, -1280, 1), (-25, 24, 640, 0x3E), (0, 0, 0, 0)]
+        good = demo(4, 1, 2, commands)
+        tables, metadata = self.tables(1, [1, 2], DEMO1=good, DEMO2=demo(5, 1, 7, commands), DEMO3=b"\x6d\x01", DEMO4=b"\x68" + good[1:])
+        self.assertEqual(metadata["demos"], [3, None, None, None])
+        self.assertEqual(tables["assetDemoMap"], [1, -1, -1, -1])
+        self.assertEqual((tables["assetDemoSkill"][0], tables["assetDemoTics"], tables["assetDemoFirst"]), (4, [3, 0, 0, 0], [0, 3, 3, 3]))
+        read = [struct.unpack("<bbbB", word.to_bytes(4, "little")) for word in tables["assetDemoCommands"]]
+        self.assertEqual(read, [(50, -40, -5, 1), (-25, 24, 2, 0x3E), (0, 0, 0, 0)])
 
 
 SINE_DIGEST = "a2a1181edd988c7f3f8220c8ffa82801d7c3bbf7ca9564551e90d877728a2ebb"
@@ -441,6 +510,8 @@ class FileTests(unittest.TestCase):
         # S_LIGHTDONE lasts no time and names a frame that does not exist.
         self.assertEqual(metadata["missing_frames"], ["SHTGE"])
         self.assertEqual(metadata["skies"], ["SKY1"])
+        self.assertEqual(metadata["missing_pictures"], ["M_EPI4"])  # of The Ultimate Doom
+        self.assertEqual(metadata["demos"], [5026, 3836, 2134, None])
 
 
 if __name__ == "__main__":

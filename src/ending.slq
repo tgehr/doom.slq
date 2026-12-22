@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The end of an episode: a text, then a picture.
+//
+// These follow f_finale.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.state;
+import src.pictures;
+
+// F_StartFinale.
+def endingStarted(const g:Game)lifted:Game{
+	n:=dup(g);
+	n[GA_STATE]=ON_ENDING:int[32];
+	n[GA_MUSIC]=MUS_VICTOR:int[32];
+	n[FI_STAGE]=0:int[32];
+	n[FI_TICS]=0:int[32];
+	return n;
+}
+
+// The characters of the text, with the ends of its lines.
+ENDINGLINES:=32;
+def endingLength()lifted:int[32]{
+	size:=assetTextLines[TEXT_ENDING]-1;
+	for k in 0..ENDINGLINES{
+		if k<assetTextLines[TEXT_ENDING]{ size+=assetLineLength[assetTextLine[TEXT_ENDING]+k]; }
+	}
+	return size;
+}
+
+// F_Ticker, and the shots of F_BunnyScroll.
+def endingTicked(const pl:Player,const g:Game)lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	n[FI_TICS]+=1;
+	if n[FI_STAGE]=0{
+		if n[FI_TICS]>endingLength()*3+250{
+			n[FI_STAGE]=1:int[32];
+			n[FI_TICS]=0:int[32];
+			n[GA_SHOWN]=-(1:int[32]);
+			if assetEpisode()=3{ n[GA_MUSIC]=MUS_BUNNY:int[32]; }
+		}
+	}
+	if assetEpisode()=3&&n[FI_STAGE]=1&&n[FI_TICS]>=1130{
+		if n[FI_TICS]<1180{ n[FI_SHOT]=0:int[32]; }else{
+			shot:=smaller((n[FI_TICS]-1180) div 5,6:int[32]);
+			if shot>n[FI_SHOT]{
+				p=sounded(p,SFX_PISTOL);
+				n[FI_SHOT]=shot;
+			}
+		}
+	}
+	return (p,n);
+}
+
+// F_TextWrite: the text as far as it has come.
+def endingText(const g:Game)lifted:Pictures{
+	list:=noPictures();
+	left:=larger(quotient(g[FI_TICS]-10,3:int[32]),0:int[32]);
+	for row in 0..ENDINGLINES{
+		if row<assetTextLines[TEXT_ENDING]&&left>0{
+			line:=assetTextLine[TEXT_ENDING]+row;
+			at:=10:int[32];
+			for k in 0..80{
+				if k<assetLineLength[line]&&k<left&&at<320{
+					code:=int8(assetText[assetLineFirst[line]+k]);
+					if code>=64{
+						at+=4;
+					}else if at+assetPictureWidth[PIC_STCFN033+code]>320{
+						at=320:int[32];
+					}else{
+						list=placed(list,PIC_STCFN033+code,at,(10+11*row) as int[32]);
+						at+=assetPictureWidth[PIC_STCFN033+code];
+					}
+				}
+			}
+			left-=assetLineLength[line]+1;
+		}
+	}
+	return list;
+}
+
+// F_ArtScreenDrawer; the third episode's picture scrolls into another one, on
+// which then something happens.
+def endingPictures(const g:Game)lifted:Pictures{
+	if assetEpisode()≠3{ return placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]); }
+	scrolled:=320-quotient(g[FI_TICS]-230,2:int[32]);
+	scrolled=larger(0:int[32],smaller(320:int[32],scrolled));
+	other:=PIC_ENDING+1;
+	list:=noPictures();
+	if scrolled<320{ list=partPlaced(list,PIC_ENDING,-scrolled,0:int[32],scrolled,0:int[32],320-scrolled,assetPictureHeight[PIC_ENDING]); }
+	if scrolled>0{ list=partPlaced(list,other,320-scrolled,0:int[32],0:int[32],0:int[32],scrolled,assetPictureHeight[other]); }
+	if g[FI_TICS]<1130{ return list; }
+	shot:=if g[FI_TICS]<1180 then 0:int[32] else smaller((g[FI_TICS]-1180) div 5,6:int[32]);
+	return placed(list,PIC_ENDING+2+shot,108:int[32],68:int[32]);
+}

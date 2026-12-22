@@ -2,12 +2,14 @@
 //
 // The whole state: the level (src/world.slq), and what there is around it.
 
+import generated.doom1_assets;
 import src.fixed;
 import src.world;
 
-// One table of int[32] for everything outside the level.
+// One table of int[32] for everything outside the level.  Names in the notes
+// are those of the original's variables.
 GAME:=256;
-GA_TURNHELD:=7;     // tics for which a turn key has been held
+
 GA_RANDOM:=0;       // rndindex: position in the table of random numbers for what does not matter
 // The player's face in the status bar.
 GA_FACE:=1;         // which one is showing
@@ -22,13 +24,123 @@ GA_MESSAGETICS:=9;  // for how long it still shows
 GA_MESSAGEON:=10;
 GA_MESSAGEFORCED:=11; // message_dontfuckwithme: show the next one whatever the options say
 GA_MESSAGEKEPT:=12; // message_nottobefuckedwith: let no other replace it
-GA_SHOWMESSAGES:=13; // the option
 // How the status bar has been drawn so far; see barDrawn in src/status.slq.
-GA_BARFRESH:=14;    // the next time, everything is drawn anew
+GA_BARFRESH:=14;    // the next time, everything is drawn anew; 1 if that is for the first time
 GA_BAROWNED:=15;    // the weapons that it shows
 GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn
+GA_BORDER:=7;       // borderdrawcount: how often the border of a small view is still to be drawn
+GA_COVERED:=17;     // what was in its place in the last tic: 1 a screen of help, 2 the view
+GA_BORDERON:=18;    // the border hides the message
+GA_BEFORE:=19;      // what the last frame had: 1 a menu, 2 the view
+
+// What is going on.
+GA_STATE:=20;       // gamestate: one of the four below
+GA_SHOWN:=21;       // wipegamestate: which of them the screen has shown last, or -1
+GA_ACTION:=22;      // gameaction: what the next tic begins with
+GA_TIC:=23;         // gametic
+GA_INPUT:=24;       // the input word of the last tic
+GA_TURNHELD:=25;    // tics for which a turn key has been held
+GA_PLAYING:=26;     // usergame: this is a game of the player's own
+GA_PAUSED:=27;
+GA_SENDPAUSE:=28;   // the pause key has gone down
+GA_SECRETEXIT:=29;  // the level has been left by the secret exit
+GA_NEWSKILL:=30;    // for a new game, d_skill and d_map
+GA_NEWMAP:=31;
+GA_REQUEST:=32;     // what the caller is asked to do; see src/menu.slq
+GA_MUSIC:=33;       // the song that plays, or 0
+// The title sequence.
+GA_ADVANCE:=34;     // advancedemo: go on with the next part
+GA_SEQUENCE:=35;    // demosequence: which part this is
+GA_PAGE:=36;        // the picture that is showing
+GA_PAGETICS:=37;    // for how long
+GA_DEMO:=38;        // the demo that is playing, from 1 on, or 0
+GA_DEMOTIC:=39;     // its next command
+
+// While the screen melts, the state stays as it was before the tic that has
+// changed it, with how far the melting has come, and the input word of that tic.
+GA_MELT:=170;
+GA_MELTINPUT:=171;
+
+// The menus.
+GA_MENU:=40;        // menuactive
+GA_MENUNOW:=41;     // which one
+GA_MENUITEM:=42;    // itemOn
+GA_SKULL:=43;       // which of the two skulls
+GA_SKULLTICS:=44;   // until the other
+GA_QUESTION:=45;    // the text of a question or a notice in front of the menu, or 0
+GA_ANSWER:=46;      // what yes does: the number of a menu item's action, or 0 if any key will do
+GA_MENULAST:=48;    // 9: the item of each menu that was chosen last
+// The options.
+GA_SHOWMESSAGES:=58;
+GA_DETAIL:=59;      // 1 for low
+GA_BLOCKS:=60;      // size of the view: 3 to 11
+GA_MOUSE:=61;
+GA_SOUNDVOLUME:=62;
+GA_MUSICVOLUME:=63;
+GA_SLOTS:=64;       // 6: the text that names each saved game, or 0
+
+// Between two levels (wi_stuff.c).
+WI_STAGE:=70;       // state: 0 counting, 1 the way to the next level, 2 leaving
+WI_STEP:=71;        // sp_state: what is being counted
+WI_COUNT:=72;       // cnt: tics that a stage still has
+WI_TIC:=73;         // bcnt
+WI_PAUSE:=74;       // cnt_pause
+WI_HURRY:=75;       // acceleratestage
+WI_POINTER:=76;     // snl_pointeron
+WI_SHOWN:=77;       // 5: kills, items, secrets, time and par as far as they are counted
+WI_FINAL:=82;       // 5: and what they come to
+WI_LAST:=87;        // number of the map that is over, and of the next one
+WI_NEXT:=88;
+WI_DIDSECRET:=89;
+WI_PICTURE:=90;     // 10: picture of each animation, or -1
+WI_TURN:=100;       // 10: when it moves on
+// The end of an episode (f_finale.c).
+FI_STAGE:=110;      // 0 text, 1 picture
+FI_TICS:=111;
+FI_SHOT:=112;       // laststage of F_BunnyScroll
+
+// The automap (am_map.c), in the original's units: places in 16.16, and scales
+// for a map that is 320 pixels wide and 168 high.
+AM_ON:=120;         // automapactive
+AM_X:=121;          // m_x, m_y, m_w, m_h: what part of the level it shows
+AM_Y:=122;
+AM_WIDTH:=123;
+AM_HEIGHT:=124;
+AM_SCALE:=125;      // scale_mtof: pixels per unit
+AM_UNSCALE:=126;    // scale_ftom: the reverse
+AM_PANX:=127;       // m_paninc: how far it moves per tic
+AM_PANY:=128;
+AM_ZOOM:=129;       // mtof_zoommul and ftom_zoommul
+AM_UNZOOM:=130;
+AM_SAVED:=131;      // 4: old_m_x, y, w and h, from before all of the level was shown
+AM_SEENX:=135;      // f_oldloc: where the player was when the map moved there
+AM_SEENY:=136;
+AM_WHOLE:=137;      // bigstate
+AM_FOLLOW:=138;     // followplayer
+AM_GRID:=139;
+AM_NEXTMARK:=140;   // markpointnum
+AM_MARKS:=141;      // 10 times x and y; x is -1 if there is none
+AM_LEVEL:=161;      // the level that it has been set up for, plus 1
+
+// gamestate.
+ON_LEVEL:=0:!int[32];
+ON_INTERMISSION:=1:!int[32];
+ON_ENDING:=2:!int[32];
+ON_PAGE:=3:!int[32];
+// gameaction.
+ACT_LOADLEVEL:=1:!int[32];
+ACT_NEWGAME:=2:!int[32];
+ACT_PLAYDEMO:=5:!int[32];
+ACT_COMPLETED:=6:!int[32];
+ACT_WORLDDONE:=8:!int[32];
+// Songs: those of the levels are numbered from 1 by episode and map.
+MUS_INTER:=28:!int[32];
+MUS_INTRO:=29:!int[32];
+MUS_BUNNY:=30:!int[32];
+MUS_VICTOR:=31:!int[32];
 
 Game:=int[32]^GAME;
+Player:=int[32]^PL_SIZE;
 DoomState:=World×Game;
 
 // What the program starts with.
@@ -36,6 +148,16 @@ def newGame()lifted:Game{
 	g:=vector(GAME,0:int[32]);
 	g[GA_RAMPAGE]=-(1:int[32]);
 	g[GA_OLDHEALTH]=-(1:int[32]);
+	g[GA_SKULLTICS]=10:int[32];
+	for menu in 0..9{ g[GA_MENULAST+menu]=assetMenuStart[menu]:int[32]; }
 	g[GA_SHOWMESSAGES]=1:int[32];
+	g[GA_BLOCKS]=10:int[32];
+	g[GA_MOUSE]=5:int[32];
+	g[GA_SOUNDVOLUME]=8:int[32];
+	g[GA_MUSICVOLUME]=8:int[32];
+	g[AM_FOLLOW]=1:int[32];
 	return g;
 }
+
+// A sound from nowhere in particular.
+def sounded(const pl:Player,const sound:int[32])lifted:Player{ return heard(pl,sound,0:int[32],0:int[32],0:int[32]); }

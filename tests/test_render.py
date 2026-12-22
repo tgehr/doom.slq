@@ -92,6 +92,15 @@ def ray_through(vertex, column, steps, width=16, height=10):
     return (vertex[0] * 65536 - steps * dx, vertex[1] * 65536 - steps * dy, 41 * 65536, 0, width, height, False)
 
 
+# Views that take a part of a larger frame, some with two columns for every ray.
+WINDOWS = {
+    "crowd": [(view(-250.4, -100.6, 41, 0.04, 64, 40), False), (view(230.6, 120.3, 41, 0.62, 96, 60, shading=True), True)],
+    "gallery": [(view(60.3, 260.7, 41, 0.37, 48, 30, shading=True), False), (view(60.3, 260.7, 41, 0.87, 64, 40), True)],
+    "gratings": [(view(60.3, 260.7, 41, 0.6, 80, 50), False), (view(240.2, 200.6, 41, 0.52, 80, 50, shading=True), True)],
+    "cell": [(view(48.3, 96.6, 41, 0.02, 32, 40), False), (view(200.4, 30.2, 41, 0.4, 64, 30), True)],
+}
+FRAME = (100, 64)  # of those
+
 # Eyes on a two-sided line, on its end point, and with a ray through a vertex.
 AWKWARD_VIEWS = [
     view(128, 64, 41, 0.1), view(128, 64, 41, 0.6), view(160, 100, 57, 0.45), view(128, 64, 17, 0.1),
@@ -100,35 +109,79 @@ AWKWARD_VIEWS = [
 ]
 
 
+def integers(*values: int) -> str:
+    return ",".join(f"({value}):int[32]" for value in values)
+
+
+def eye(spec, tic=0, extra=0, colormap=0) -> str:
+    x, y, z, angle, *_ = spec
+    return f"({integers(x, y, z, angle - TURN * (angle >> 31), tic, extra, colormap)}):Eye"
+
+
 def call(spec, tic=0) -> str:
     x, y, z, angle, width, height, shading = spec
-    angle -= TURN * (angle >> 31)
+    return f"renderStill[{width},{height},{str(shading).lower()}]({integers(x, y, z, angle - TURN * (angle >> 31), tic)})"
+
+
+def level(skill: int = 3) -> str:
+    return f"furnishedLevel(newPlayer(0:int[32],{skill}:int[32]))"
+
+
+def seen(spec, skill=3, extra=0, colormap=0, tic=0) -> str:
+    return f"renderView[{spec[4]},{spec[5]},{str(spec[6]).lower()}]({level(skill)},{eye(spec, tic, extra, colormap)})"
+
+
+def window(spec, low: bool) -> str:
     return (
-        f"renderStill[{width},{height},{'true' if shading else 'false'}]"
-        f"({x}:int[32],{y}:int[32],{z}:int[32],({angle}):int[32],{tic}:int[32])"
+        f"renderWindow[{FRAME[0]},{FRAME[1]},{str(spec[6]).lower()}]({level()},{eye(spec)},"
+        f"{spec[4]}:int[64],{spec[5]}:int[64],{str(low).lower()}:𝔹)"
     )
+
+
+SMALL = view(-100.37, -50.61, 41, 0.05, 4, 3)
+HAUNTED, BLUR_TIC = view(-40.4, -20.6, 41, 0.07, 96, 72), 5
+PLAIN, SHADED = (view(-250.4, -100.6, 41, 0.04, shading=shading) for shading in (False, True))
+# What the tests want to know about each scene, so that one program per scene has to be built.
+ASKED = {
+    name: {
+        **{("view", spec): call(spec) for spec in VIEWS.get(name, [])},
+        **{("window", *each): window(*each) for each in WINDOWS.get(name, [])},
+        **{
+            "courtyard": {
+                "indexed": call(SMALL), "color": f"presentFrame[true]({call(SMALL)},9:int[32])",
+                "gray": f"presentFrame[false]({call(SMALL)},9:int[32])",
+            },
+            "cell": {("awkward", spec): call(spec) for spec in AWKWARD_VIEWS},
+            "pictures": {("moving", spec, tic): call(spec, tic) for spec, tic in MOVING_VIEWS},
+            "haunted": {skill: seen(HAUNTED, skill, tic=BLUR_TIC) for skill in (3, 1, 4)},
+            "crowd": {
+                "plain": seen(PLAIN), "inverse": seen(SHADED, colormap=32), "dim": seen(SHADED),
+                "bright": seen(SHADED, extra=1), "brighter": seen(SHADED, extra=9),
+            },
+        }.get(name, {}),
+    }
+    for name in SCENES
+}
 
 
 class RenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.scenes = {name: make() for name, make in SCENES.items()}
-        cls.projects = {}
+        cls.got = {}
         for name, scene in cls.scenes.items():
-            assets, _ = emit_assets(Wad(scene.wad(), f"{name}.wad"), "E1M1")
-            cls.projects[name] = Project(assets)
+            project = Project(emit_assets(Wad(scene.wad(), f"{name}.wad"), "E1M1")[0])
+            try:
+                values = project.evaluate(
+                    [f"measure({each})" for each in ASKED[name].values()], ["src/world.slq", "src/images.slq", "src/render.slq"]
+                )
+            finally:
+                project.close()
+            cls.got[name] = dict(zip(ASKED[name], values))
 
-    @classmethod
-    def tearDownClass(cls):
-        for project in getattr(cls, "projects", {}).values():
-            project.close()
-
-    def frames(self, name: str, specs: list) -> list[list[int]]:
-        return self.projects[name].evaluate([f"measure({call(spec)})" for spec in specs], "src/render.slq")
-
-    def assert_matches_reference(self, name: str, spec, frame: list[int], least: float, nudge=Fraction(0), tic=0):
+    def assert_matches_reference(self, name: str, spec, frame: list[int], least: float, nudge=Fraction(0), tic=0, low=False):
         x, y, z, angle, width, height, shading = spec
-        expected = ReferenceView(self.scenes[name], x, y, z, angle, width, height, shading, nudge, tic).decided()
+        expected = ReferenceView(self.scenes[name], x, y, z, angle, width, height, shading, nudge, tic).decided(low)
         self.assertEqual(len(frame), len(expected))
         wrong = [
             (index % width, index // width, want, got)
@@ -142,20 +195,37 @@ class RenderTests(unittest.TestCase):
 
     def test_views_match_the_reference(self):
         for name, specs in VIEWS.items():
-            for spec, frame in zip(specs, self.frames(name, specs)):
+            for spec in specs:
                 with self.subTest(scene=name, view=spec):
-                    self.assert_matches_reference(name, spec, frame, 0.45)
+                    self.assert_matches_reference(name, spec, self.got[name]["view", spec], 0.45)
+
+    def test_views_that_do_not_fill_the_frame(self):
+        for name, windows in WINDOWS.items():
+            for spec, low in windows:
+                frame, lines = self.got[name]["window", spec, low]
+                x, y, z, angle, width, height, shading = spec
+                with self.subTest(scene=name, view=spec, low=low):
+                    rows = [frame[FRAME[0] * row:FRAME[0] * (row + 1)] for row in range(FRAME[1])]
+                    self.assert_matches_reference(name, spec, [each for row in rows[:height] for each in row[:width]], 0.4, low=low)
+                    self.assertEqual({each for row in rows[:height] for each in row[width:]} | {each for row in rows[height:] for each in row}, {0})
+                    if low:
+                        self.assertTrue(all(row[0:width:2] == row[1:width:2] for row in rows[:height]))
+                        continue
+                    # Each line that a ray has met is marked for the automap.
+                    met = ReferenceView(self.scenes[name], x, y, z, angle, width, height, shading).met_lines()
+                    marked = {line for line in range(len(self.scenes[name].lines)) if lines[2 * line + 1] & 8}
+                    self.assertEqual(marked, met)
+                    self.assertTrue(0 < len(met) < len(self.scenes[name].lines))
 
     def test_awkward_eyes_see_what_a_nudged_eye_sees(self):
-        for spec, frame in zip(AWKWARD_VIEWS, self.frames("cell", AWKWARD_VIEWS)):
+        for spec in AWKWARD_VIEWS:
+            frame = self.got["cell"]["awkward", spec]
             with self.subTest(view=spec):
                 self.assertNotIn(0, frame, "a pixel was left undrawn")
                 self.assert_matches_reference("cell", spec, frame, 0.6, nudge=Fraction(1, 1 << 30))
 
     def test_sky_and_animated_pictures(self):
-        frames = self.projects["pictures"].evaluate(
-            [f"measure({call(spec, tic)})" for spec, tic in MOVING_VIEWS], "src/render.slq"
-        )
+        frames = [self.got["pictures"]["moving", spec, tic] for spec, tic in MOVING_VIEWS]
         for (spec, tic), frame in zip(MOVING_VIEWS, frames):
             with self.subTest(view=spec, tic=tic):
                 self.assert_matches_reference("pictures", spec, frame, 0.3, tic=tic)
@@ -163,48 +233,29 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(frames[1], frames[2])
 
     def test_present_frame_applies_the_palette(self):
-        frame = call(view(-100.37, -50.61, 41, 0.05, 4, 3))
-        indexed, color, gray = self.projects["courtyard"].evaluate(
-            [f"measure({each})" for each in (frame, f"presentFrame[true]({frame},9:int[32])", f"presentFrame[false]({frame},9:int[32])")],
-            ["src/images.slq", "src/render.slq"],
-        )
+        indexed, color, gray = (self.got["courtyard"][name] for name in ("indexed", "color", "gray"))
         palette = make_palette(9)
         self.assertGreater(len(set(indexed)), 1)
         self.assertEqual(color, [palette[3 * index + channel] for index in indexed for channel in range(3)])
         self.assertEqual(gray, [grayscale_palette(palette)[index] for index in indexed])
 
     def test_partly_invisible_things_blur_what_is_behind_them(self):
-        x, y, z, angle, *_ = view(-40.4, -20.6, 41, 0.07)
-        width, height, tic = 96, 72, 5
-
-        def seen(skill: int) -> str:
-            eye = ",".join(f"({value}):int[32]" for value in (x, y, z, angle, tic, 0, 0))
-            return f"measure(renderView[{width},{height},false](furnishedLevel(newPlayer(0:int[32],{skill}:int[32])),({eye}):Eye))"
-
-        nobody, demon, spectre = self.projects["haunted"].evaluate(
-            [seen(3), seen(1), seen(4)], ["src/world.slq", "src/render.slq"]
-        )
+        width, height = HAUNTED[4:6]
+        nobody, demon, spectre = (self.got["haunted"][skill] for skill in (3, 1, 4))
         covered = [before != after for before, after in zip(nobody, demon)]
         self.assertGreater(sum(covered), 200)
         expected = list(nobody)
         for column in range(width):
             for row in range(height):
                 if covered[row * width + column]:
-                    step = 1 if FUZZ[(row + 7 * column + tic) % 50] == "+" else -1
+                    step = 1 if FUZZ[(row + 7 * column + BLUR_TIC) % 50] == "+" else -1
                     source = min(max(row + step, 0), height - 1)
                     expected[row * width + column] = max(0, expected[source * width + column] - 6)
         self.assertEqual(spectre, expected)
 
     def test_colour_maps_and_added_light(self):
-        x, y, z, angle, *_ = view(-250.4, -100.6, 41, 0.04)
-
-        def seen(extra: int, colormap: int, shading: str) -> str:
-            eye = ",".join(f"({value}):int[32]" for value in (x, y, z, angle, 0, extra, colormap))
-            return f"measure(renderView[64,40,{shading}](furnishedLevel(newPlayer(0:int[32],3:int[32])),({eye}):Eye))"
-
-        plain, inverse, dim, bright, brighter = self.projects["crowd"].evaluate(
-            [seen(0, 0, "false"), seen(0, 32, "true"), seen(0, 0, "true"), seen(1, 0, "true"), seen(9, 0, "true")],
-            ["src/world.slq", "src/render.slq"],
+        plain, inverse, dim, bright, brighter = (
+            self.got["crowd"][name] for name in ("plain", "inverse", "dim", "bright", "brighter")
         )
         # The fixture's colour map n subtracts n; the sky (240) is never mapped.
         self.assertEqual(inverse, [c if c == 240 else max(0, c - 32) for c in plain])

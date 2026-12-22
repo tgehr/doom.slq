@@ -20,7 +20,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import doom_info, doom_screens
+from tools import doom_info, doom_screens, screens
 from tools.level import (
     Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables,
 )
@@ -337,16 +337,6 @@ def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Sprite]:
     return [compose_patch(wad, name) if name in present else Sprite(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
-def text_tables(texts: Sequence[str]) -> list[tuple[str, str, list[int]]]:
-    """Texts one after the other, in places of the font."""
-    encoded = [doom_screens.encoded(text) for text in texts]
-    return [
-        ("assetText", "uint[8]", [code for each in encoded for code in each]),
-        ("assetTextFirst", "int[32]", [sum(map(len, encoded[:number])) for number in range(len(encoded))]),
-        ("assetTextLength", "int[32]", [len(each) for each in encoded]),
-    ]
-
-
 def read_flat_order(wad: Wad) -> list[str]:
     """Return original flat indices between F_START and F_END, excluding markers."""
     start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_START"), None)
@@ -602,6 +592,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
 
     all_sectors = [sector for level in levels for sector in level.sectors]
     required_flats = {name for sector in all_sectors for name in (sector.floor_flat, sector.ceiling_flat)}
+    episode = int(markers[0][1])
+    if not 1 <= episode <= 4 or any(int(marker[1]) != episode for marker in markers):
+        raise WadError("the maps have to be of one episode, 1 to 4")
+    numbers = [int(marker[3]) for marker in markers]
     has_sky = "F_SKY1" in required_flats
     skies = {f"SKY{marker[1]}" for marker in markers} if has_sky else set()
     required_textures = skies.union(*(level.texture_names() for level in levels))
@@ -613,6 +607,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
 
     flat_order = read_flat_order(wad)
+    ending, after_ending = doom_screens.ENDINGS[episode]
+    if levels[0].retail and episode == 1:
+        after_ending = "CREDIT"
+    required_flats.update({ending, doom_screens.BORDER_FLAT} & set(flat_order))
     flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
     for group in flat_animations:
         required_flats.update(group.names)
@@ -624,9 +622,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
     texture_images, texture_sizes = packed_images("Texture", textures)
     sprite_images, sprite_sizes = packed_images("Sprite", sprites)
-    pictures = compile_pictures(wad, doom_screens.PICTURES)
+    pictures = compile_pictures(wad, doom_screens.pictures(episode))
     picture_images, picture_sizes = packed_images("Picture", pictures)
-    texts = [text for _, text in doom_info.MESSAGES]
+    picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
+    demo_tables, demos = screens.demo_tables(wad, episode, numbers)
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
@@ -654,7 +653,17 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         # What the original finds under texture number 0, its "no texture".
         scalar("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
-        "\n".join(f"PIC_{picture.name}:={number}:!int[32];" for number, picture in enumerate(pictures)),
+        "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
+        "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episode)),
+        "\n".join(f"{name}:={value}:!int[32];" for name, value in (
+            # The pictures and flats around the levels that depend on the episode.
+            ("PIC_LEVELS", picture_numbers[f"WILV{episode - 1}0"]),
+            ("PIC_BETWEEN", picture_numbers[f"WIMAP{episode - 1}" if episode < 4 else "INTERPIC"]),
+            ("PIC_ENDING", picture_numbers[after_ending]),
+            ("FLAT_ENDING", flat_indices.get(ending, MESH_NONE)),
+            ("FLAT_BORDER", flat_indices.get(doom_screens.BORDER_FLAT, MESH_NONE)),
+        )),
+        scalar("assetMotionCount", len(doom_screens.ANIMATIONS.get(episode, ()))),
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
@@ -673,7 +682,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         *picture_images,
         ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
-        *text_tables(texts),
+        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episode))]),
+        *screens.menu_tables(picture_numbers, levels[0].retail),
+        *screens.intermission_tables(episode, numbers, picture_numbers),
+        *demo_tables,
         ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_flat(flat.pixels)]),
         ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
@@ -701,7 +713,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         ]
 
     metadata = {
-        "format": 12,
+        "format": 13,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -721,6 +733,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
         **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
+        "demos": [len(demo.commands) if demo.map >= 0 else None for demo in demos],
         "pictures": len(pictures),
         "missing_pictures": [picture.name for picture in pictures if not picture.width],
         **{f"picture_{key}": value for key, value in picture_sizes.items()},

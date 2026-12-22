@@ -84,8 +84,6 @@ def runThings(const w:World)lifted:World{
 def playTic(const w:World,const command:Command)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	(pl[PL_FORWARD],pl[PL_SIDE],pl[PL_TURN],pl[PL_BUTTONS])=command;
-	pl[PL_EVENTS]=0:int[32];
-	pl[PL_MESSAGE]=0:int[32];
 	n:=popButtons(runThings(playerThink((pl,th,se,li,od,bl):World)));
 	(pl,th,se,li,od,bl)=n;
 	pl[PL_TIC]+=1;

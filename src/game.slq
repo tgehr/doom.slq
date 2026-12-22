@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The game around the levels: starting them, and starting them again.
+// The game around the levels: the keys, the title sequence, starting levels,
+// and what comes after them.
 //
-// This follows G_Ticker and G_DoReborn of g_game.c of the Doom source as
+// These follow G_Responder, G_Ticker and what they call in g_game.c, and
+// D_DoAdvanceDemo and D_PageTicker of d_main.c of the Doom source as
 // distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
 // Copyright (C) 2005-2014 Simon Howard).
 
@@ -13,31 +15,329 @@ import src.state;
 import src.player;
 import src.level;
 import src.status;
+import src.menu;
+import src.automap;
+import src.between;
+import src.ending;
 import src.tic;
 
-// A new game at tic 0 of a level.
+// --- Starting levels.
+
+// S_Start: the song of a level.  Those of the fourth episode are borrowed.
+def levelSong(const map:int[32])lifted:int[32]{
+	number:=assetMapNumber[map];
+	if assetEpisode()<4{ return (assetEpisode() sub 1)*9+number; }
+	return if number=1 then 22:int[32] else if number=2 then 20:int[32] else if number=3 then 21:int[32]
+		else if number=4 then 5:int[32] else if number=5 then 16:int[32] else if number=6 then 13:int[32]
+		else if number=7 then 15:int[32] else if number=8 then 14:int[32] else 9:int[32];
+}
+
+// Who enters a level: whoever is dead has nothing any more, and nobody
+// remembers the things of the last level.
+def entering(const pl:Player,const map:int[32])lifted:Player{
+	p:=if pl[PL_LIFE]≠0 then newPlayer(map,pl[PL_SKILL]) else dup(pl);
+	p[PL_MAP]=map;
+	p[PL_RANDOM]=pl[PL_RANDOM];
+	p[PL_ONGROUND]=pl[PL_ONGROUND];
+	p[PL_ATTACKER]=0:int[32];
+	p[PL_LASTTRY]=0:int[32];
+	p[PL_LASTLINE]=0:int[32];
+	return p;
+}
+
+// G_DoLoadLevel: what changes around a level when it starts for this player.
+def levelBegun(const g:Game,const pl:Player)lifted:Game{
+	n:=dup(g);
+	n[GA_STATE]=ON_LEVEL:int[32];
+	n[GA_PAUSED]=0:int[32];
+	n[GA_SENDPAUSE]=0:int[32];
+	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }
+	n[GA_MUSIC]=levelSong(pl[PL_MAP]);
+	return barStarted(n,pl);
+}
+def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
+	w:=enterLevel(entering(pl,map));
+	return (w,levelBegun(g,w[0]));
+}
+
+// G_InitNew.
+def gameStarted(const pl:Player,const g:Game,const map:int[32],const skill:int[32])lifted:DoomState{
+	p:=dup(pl);
+	n:=dup(g);
+	p[PL_RANDOM]=0:int[32];
+	n[GA_RANDOM]=0:int[32];
+	p[PL_LIFE]=2:int[32];
+	p[PL_SKILL]=skill;
+	n[GA_PLAYING]=1:int[32];
+	n[GA_DEMO]=0:int[32];
+	n[AM_ON]=0:int[32];
+	return levelLoaded(p,n,map);
+}
+
+// A new game at tic 0 of a level, already on the screen.
 def startGame(const map:int[32],const skill:int[32])lifted:DoomState{
-	w:=startLevel(map,skill);
-	g:=barStarted(newGame(),w[0]);
+	(w,g):=gameStarted(newPlayer(map,skill),newGame(),map,skill);
+	g[GA_SHOWN]=ON_LEVEL:int[32];
 	return (w,g);
 }
 
-// Whoever is dead and presses use starts the level again with nothing.
-def reborn(const pl:int[32]^PL_SIZE)lifted:World{
-	p:=newPlayer(pl[PL_MAP],pl[PL_SKILL]);
-	p[PL_RANDOM]=pl[PL_RANDOM];
-	p[PL_ONGROUND]=pl[PL_ONGROUND];
-	return enterLevel(p);
+// G_DoLoadGame: the game of a saved state in the place of the one that is going
+// on, with everything that is not part of a game, such as the options, as it is
+// now.  The original forgets some of what happens in a level when it saves it,
+// for example whom the monsters are after; here nothing is lost.  The screen does
+// not melt, since the state has no picture of what was there before.
+def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
+	n:=dup(current[1]);
+	n[GA_ACTION]=saved[1][GA_ACTION];
+	n[GA_SECRETEXIT]=saved[1][GA_SECRETEXIT];
+	n[GA_ADVANCE]=0:int[32];
+	n[GA_DEMO]=0:int[32];
+	n[GA_PLAYING]=1:int[32];
+	n[GA_MENU]=0:int[32];
+	n[GA_QUESTION]=0:int[32];
+	n[AM_ON]=0:int[32];
+	n[GA_RANDOM]=0:int[32];
+	n[GA_REQUEST]=0:int[32];
+	n[GA_MELT]=0:int[32];
+	n[GA_MELTINPUT]=0:int[32];
+	n=levelBegun(n,saved[0][0]);
+	n[GA_SHOWN]=ON_LEVEL:int[32];
+	return (saved[0],n);
+}
+
+// The program as it starts: before the title.
+def startProgram()lifted:DoomState{
+	p:=newPlayer(0:int[32],3:int[32]);
+	p[PL_LIFE]=0:int[32];
+	g:=titleWanted(newGame()):Game;
+	g[GA_STATE]=ON_PAGE:int[32];
+	g[GA_SHOWN]=ON_PAGE:int[32];
+	return (emptyLevel(p),g);
+}
+
+// --- The title sequence.
+
+// D_DoAdvanceDemo: pages and demos by turns.
+def titleAdvanced(const pl:Player,const g:Game)lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	p[PL_LIFE]=0:int[32];
+	n[GA_ADVANCE]=0:int[32];
+	n[GA_PLAYING]=0:int[32];
+	n[GA_PAUSED]=0:int[32];
+	n[GA_ACTION]=0:int[32];
+	part:=(n[GA_SEQUENCE]+1)%(if assetRetail()=1 then 7 else 6);
+	n[GA_SEQUENCE]=part;
+	if part%2=1||part=6{
+		n[GA_ACTION]=ACT_PLAYDEMO:int[32];
+	}else{
+		n[GA_STATE]=ON_PAGE:int[32];
+		n[GA_PAGE]=if part=0 then PIC_TITLEPIC:int[32] else if part=2||assetRetail()=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
+		n[GA_PAGETICS]=if part=0 then 170:int[32] else 200:int[32];
+		if part=0{ n[GA_MUSIC]=MUS_INTRO:int[32]; }
+	}
+	return (p,n);
+}
+
+// G_ReadDemoTiccmd.
+def demoCommand(const place:int[32])lifted:Command{
+	word:=assetDemoCommands[place] as 𝔹^32;
+	forward:=(word[0..8]~vector(24,word[7])) as int[32];
+	side:=(word[8..16]~vector(24,word[15])) as int[32];
+	turn:=(vector(8,0:𝔹)~word[16..24]~vector(16,word[23])) as int[32];
+	buttons:=(word[24..32]~vector(24,0:𝔹)) as int[32];
+	return (forward,side,turn,buttons);
+}
+
+// --- Keys.
+
+// G_Responder, for a key that the menu has left alone.
+def keyChanged(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	used:=false:𝔹;
+	if down{
+		(p,n,used)=menuPressed(p,n,key);
+		if used{ return (p,n); }
+	}
+	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){
+		// Any key brings up the menu.
+		if down{ n=menuOpened(n); }
+		return (p,n);
+	}
+	if n[GA_STATE]=ON_LEVEL{
+		(p,n,used)=mapKey(p,th,n,key,down,special);
+		if used{ return (p,n); }
+	}
+	if down&&key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }
+	return (p,n);
+}
+
+// D_ProcessEvents: every key that has gone up or down since the last tic, in
+// the order of the bits.
+def responded(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const input:uint[16])lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	before:=n[GA_INPUT];
+	now:=int16(input);
+	special:=(now&INPUT_MAPKEYS)≠0;
+	for bit in 0..15{
+		if bit=9{
+			(old,new):=((before div INPUT_WEAPON)&7,(now div INPUT_WEAPON)&7);
+			if old≠new{
+				if old≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+old,false,special); }
+				if new≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+new,true,special); }
+			}
+		}
+		if bit<9||bit>=12{
+			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,th,n,bit as int[32],(now&2^bit)≠0,special); }
+		}
+	}
+	n[GA_INPUT]=now;
+	return (p,n);
+}
+
+// G_BuildTiccmd.  Nothing that is meant for a menu or the automap reaches the
+// player.
+def commandFrom(const g:Game,const input:uint[16])lifted:Command×Game{
+	n:=dup(g);
+	word:=int16(input);
+	if n[GA_MENU]≠0{ word=0:int[32]; }
+	if n[GA_STATE]=ON_LEVEL&&n[AM_ON]≠0{
+		if n[AM_FOLLOW]=0{ word=word&(-1-INPUT_FORWARD-INPUT_BACK-INPUT_TURN_LEFT-INPUT_TURN_RIGHT); }
+		if (word&INPUT_MAPKEYS)≠0{ word=word&(-1-7*INPUT_WEAPON); }
+	}
+	(command,held):=commandOf(word,n[GA_TURNHELD]);
+	n[GA_TURNHELD]=held;
+	(forward,side,turn,buttons):=command;
+	if n[GA_SENDPAUSE]≠0{
+		n[GA_SENDPAUSE]=0:int[32];
+		buttons=BT_SPECIAL+1;
+	}
+	return ((forward,side,turn,buttons),n);
+}
+
+// --- Playing.
+
+// G_DoCompleted: from a level to the intermission, or to the end of the episode.
+def completed(const pl:Player,const g:Game)lifted:Player×Game{
+	p:=dup(pl);
+	// G_PlayerFinishLevel.
+	for k in 0..6{
+		p[PL_POWERS+k]=0:int[32];
+		p[PL_CARDS+k]=0:int[32];
+	}
+	p[PL_EXTRALIGHT]=0:int[32];
+	p[PL_COLORMAP]=0:int[32];
+	p[PL_DAMAGE]=0:int[32];
+	p[PL_BONUS]=0:int[32];
+	n:=dup(g);
+	n[AM_ON]=0:int[32];
+	last:=assetMapNumber[p[PL_MAP]];
+	if last=8{ return (p,endingStarted(n)); }
+	if last=9{ p[PL_DIDSECRET]=1:int[32]; }
+	// A map that has not been embedded gives way to the first one that has.
+	next:=if n[GA_SECRETEXIT]≠0 then 9:int[32] else assetMapAfter[last];
+	return (p,betweenStarted(n,p,last,assetMapNumber[assetMapOfNumber[next]]));
+}
+
+// The actions that a tic can begin with.
+def acted(const w:World,const g:Game,const action:int[32])lifted:DoomState{
+	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],g,w[0][PL_MAP]); }
+	if action=ACT_NEWGAME{ return gameStarted(w[0],g,g[GA_NEWMAP],g[GA_NEWSKILL]); }
+	if action=ACT_WORLDDONE{ return levelLoaded(w[0],g,assetMapOfNumber[g[WI_NEXT]]); }
+	if action=ACT_PLAYDEMO{
+		// G_DoPlayDemo; a demo of a map that is not embedded ends at once.
+		demo:=if g[GA_SEQUENCE]=6 then 3:int[32] else g[GA_SEQUENCE] div 2;
+		n:=dup(g);
+		if assetDemoMap[demo]<0{
+			n[GA_ADVANCE]=1:int[32];
+			return (w,n);
+		}
+		(v,m):=gameStarted(w[0],n,assetDemoMap[demo],assetDemoSkill[demo]);
+		m[GA_PLAYING]=0:int[32];
+		m[GA_DEMO]=demo+1;
+		m[GA_DEMOTIC]=0:int[32];
+		return (v,m);
+	}
+	(pl,th,se,li,od,bl):=dup(w);
+	n:=dup(g);
+	if action=ACT_COMPLETED{ (pl,n)=completed(pl,n); }
+	return ((pl,th,se,li,od,bl):World,n);
 }
 
 // G_Ticker: one tic of the game with a player's command.
-def playGame(const state:DoomState,const command:Command)lifted:DoomState{
+def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 	(w,g):=dup(state);
-	if w[0][PL_LIFE]=2{
-		w=reborn(w[0]);
-		g=barStarted(g,w[0]);
+	// Whoever is dead and has pressed use starts the level again.
+	action:=if w[0][PL_LIFE]=2 then ACT_LOADLEVEL:int[32] else g[GA_ACTION];
+	g[GA_ACTION]=0:int[32];
+	if action≠0{ (w,g)=acted(w,g,action); }
+	order:=dup(command);
+	if g[GA_DEMO]≠0{
+		demo:=g[GA_DEMO]-1;
+		if g[GA_DEMOTIC]<assetDemoTics[demo]{
+			order=demoCommand(assetDemoFirst[demo]+g[GA_DEMOTIC]);
+			g[GA_DEMOTIC]+=1;
+		}else{
+			// G_CheckDemoStatus.
+			g[GA_DEMO]=0:int[32];
+			g[GA_ADVANCE]=1:int[32];
+		}
 	}
-	w=playTic(w,command);
-	g=barDrawn(barTicked(g,w[0],w[1]),w[0]);
+	buttons:=order[3];
+	if (buttons&BT_SPECIAL)≠0&&(buttons&3)=1{ g[GA_PAUSED]=1-g[GA_PAUSED]; }
+	if g[GA_STATE]=ON_LEVEL{
+		// A menu stops the player's own game, but not before its first tic.
+		if g[GA_PAUSED]=0&&!(g[GA_MENU]≠0&&g[GA_DEMO]=0&&w[0][PL_VIEWZ]≠1){
+			(pl,th,se,li,od,bl):=playTic(w,order);
+			if pl[PL_EXIT]≠0{
+				g[GA_ACTION]=ACT_COMPLETED:int[32];
+				g[GA_SECRETEXIT]=pl[PL_EXIT]-1;
+				pl[PL_EXIT]=0:int[32];
+			}
+			w=(pl,th,se,li,od,bl):World;
+		}
+		g=barTicked(mapTicked(w[0],w[1],g),w[0],w[1]);
+		return (w,g);
+	}
+	(pl,th,se,li,od,bl):=w;
+	if g[GA_STATE]=ON_INTERMISSION{ (pl,g)=betweenTicked(pl,g,buttons); }
+	if g[GA_STATE]=ON_ENDING{ (pl,g)=endingTicked(pl,g); }
+	if g[GA_STATE]=ON_PAGE{
+		// D_PageTicker.
+		g[GA_PAGETICS]-=1;
+		if g[GA_PAGETICS]<0{ g[GA_ADVANCE]=1:int[32]; }
+	}
+	return ((pl,th,se,li,od,bl):World,g);
+}
+
+// What is left over from the last tic goes: its sounds, message and request.
+def freshTic(const state:DoomState)lifted:DoomState{
+	((pl,th,se,li,od,bl),g):=dup(state);
+	pl[PL_EVENTS]=0:int[32];
+	pl[PL_MESSAGE]=0:int[32];
+	g[GA_REQUEST]=0:int[32];
+	g[GA_MELT]=0:int[32];
+	g[GA_MELTINPUT]=0:int[32];
+	return ((pl,th,se,li,od,bl):World,g);
+}
+
+// One tic with a command, as in a demo.
+def playGame(const state:DoomState,const command:Command)lifted:DoomState{
+	(w,g):=gameTicked(freshTic(state),command);
+	g[GA_TIC]+=1;
 	return (w,g);
+}
+
+// One tic with the keys that are held: menus, commands, and the game.
+def playKeys(const state:DoomState,const input:uint[16])lifted:DoomState{
+	((pl,th,se,li,od,bl),g):=freshTic(state);
+	(pl,g)=responded(pl,th,g,input);
+	command:=(0,0,0,0):int[32]^4;
+	(command,g)=commandFrom(menuTicked(g),input);
+	if g[GA_ADVANCE]≠0{ (pl,g)=titleAdvanced(pl,g); }
+	(w,n):=gameTicked(((pl,th,se,li,od,bl):World,g):DoomState,command);
+	n[GA_TIC]+=1;
+	return (w,n);
 }

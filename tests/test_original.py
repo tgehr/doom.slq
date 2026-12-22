@@ -31,7 +31,20 @@ def runs(commands: scenarios.Commands) -> str:
     return ",".join(str(value) for each in found for value in each)
 
 
-def trace_call(place: int, scenario: scenarios.Scenario, first: int = 1, last: int = 0) -> str:
+def program_call(scenario: scenarios.Program, first: int = 1, last: int = 0) -> str:
+    """The words as (times, word)."""
+    found: list[list[int]] = []
+    for word in scenario.words[:last] if last >= first else scenario.words:
+        if found and found[-1][1] == word:
+            found[-1][0] += 1
+        else:
+            found.append([1, word])
+    return f"traceProgram([{','.join(str(value) for each in found for value in each)}]:!int[32][],{first},{last},1000000)"
+
+
+def trace_call(place: int, scenario: scenarios.Scenario | scenarios.Program, first: int = 1, last: int = 0) -> str:
+    if isinstance(scenario, scenarios.Program):
+        return program_call(scenario, first, last)
     changes = ",".join(str(value) for change in scenario.specials.items() for value in change)
     commands = scenario.commands[:last] if last >= first else scenario.commands
     return (
@@ -66,6 +79,15 @@ class OriginalTests(unittest.TestCase):
     def test_registered_scenarios(self):
         self.play("registered")
 
+    def test_second_episode(self):
+        self.play("second")
+
+    def test_third_episode(self):
+        self.play("third")
+
+    def test_fourth_episode(self):
+        self.play("fourth")
+
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
@@ -73,7 +95,7 @@ class OriginalTests(unittest.TestCase):
         project = Project(source)
         try:
             results = project.evaluate(
-                [trace_call(scenarios.map_of(each), each) for each in chosen.values()], "src/trace.slq", timeout=900
+                [self.call(each) for each in chosen.values()], "src/trace.slq", timeout=900
             )
             for (name, scenario), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
@@ -81,16 +103,21 @@ class OriginalTests(unittest.TestCase):
         finally:
             project.close()
 
+    def call(self, scenario, first: int = 1, last: int = 0) -> str:
+        return trace_call(0 if isinstance(scenario, scenarios.Program) else scenarios.map_of(scenario), scenario, first, last)
+
     def compare(self, name, digests, screens, project, scenario, wad, metadata) -> None:
         count, wanted = self.golden[name]
+        every = scenarios.screens_of(scenario)
         there = None
         if self.program is not None:
             there = scenarios.original(self.program, scenario, wad, metadata)
             self.assertEqual(
-                (len(there.digests), scenarios.sampled(there.digests, there.screens)), (count, wanted),
+                (len(there.digests), scenarios.sampled(there.digests, there.screens, every)), (count, wanted),
                 f"{name}: the recorded digests are out of date",
             )
-        got = scenarios.sampled(digests[:count], screens[:count])
+        self.assertEqual(len(digests), count)
+        got = scenarios.sampled(digests, screens, every)
         if got == wanted:
             return
         if there is None:
@@ -99,11 +126,9 @@ class OriginalTests(unittest.TestCase):
                       "set DOOMGENERIC to a checkout of doomgeneric to see what it is")
         bad = next(
             tic for tic in range(count)
-            if there.digests[tic] != digests[tic] or tic % scenarios.SCREEN == 0 and tic and there.screens[tic] != screens[tic]
+            if there.digests[tic] != digests[tic] or tic % every == 0 and tic and there.screens[tic] != screens[tic]
         )
-        _, _, lists, pictures = project.evaluate(
-            [trace_call(scenarios.map_of(scenario), scenario, bad, bad)], "src/trace.slq"
-        )[0]
+        _, _, lists, pictures = project.evaluate([self.call(scenario, bad, bad)], "src/trace.slq")[0]
         original = scenarios.original(self.program, scenario, wad, metadata, bad, bad)
         found = reference.differences(original.states[bad], lists[0])[:40]
         if bad and not found:

@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The automap.
+//
+// This follows am_map.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).  At a width of 320 pixels it draws the same pixels; at other sizes
+// the same lines, scaled.
+//
+// The movement keys move the map when it does not follow the player.  The
+// weapon keys do the rest while the key for it is held: 1 follow, 2 grid, 3 mark
+// a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.state;
+import src.menu;
+import src.pictures;
+
+UNIT16:=65536:!int[32];
+FARAWAY:=2147483647:!int[32];
+MAPWIDTH:=320:!int[32];
+MAPHEIGHT:=168:!int[32];
+ZOOMIN:=66846:!int[32];  // 1.02
+ZOOMOUT:=64250:!int[32]; // 1 / 1.02
+
+// FTOM: so many pixels in units of the level.
+def fromPixels(const g:Game,const pixels:int[32])lifted:int[32]{ return fixedMul(pixels*65536,g[AM_UNSCALE]); }
+
+// The scales at which all of the level fits, and at which only the player does.
+def leastScale(const map:int[32])lifted:int[32]{
+	return smaller(
+		fixedDiv(MAPWIDTH*65536,assetMapMaxX[map]-assetMapMinX[map]),
+		fixedDiv(MAPHEIGHT*65536,assetMapMaxY[map]-assetMapMinY[map])
+	);
+}
+def greatestScale()lifted:int[32]{ return fixedDiv(MAPHEIGHT*65536,2097152:int[32]); }
+
+// AM_changeWindowLoc.
+def mapMoved(const g:Game,const map:int[32])lifted:Game{
+	n:=dup(g);
+	if n[AM_PANX]≠0||n[AM_PANY]≠0{
+		n[AM_FOLLOW]=0:int[32];
+		n[AM_SEENX]=FARAWAY:int[32];
+	}
+	halfWidth:=quotient(n[AM_WIDTH],2:int[32]);
+	halfHeight:=quotient(n[AM_HEIGHT],2:int[32]);
+	x:=n[AM_X]+n[AM_PANX];
+	y:=n[AM_Y]+n[AM_PANY];
+	if x+halfWidth>assetMapMaxX[map]{ x=assetMapMaxX[map]-halfWidth; }
+	else if x+halfWidth<assetMapMinX[map]{ x=assetMapMinX[map]-halfWidth; }
+	if y+halfHeight>assetMapMaxY[map]{ y=assetMapMaxY[map]-halfHeight; }
+	else if y+halfHeight<assetMapMinY[map]{ y=assetMapMinY[map]-halfHeight; }
+	n[AM_X]=x;
+	n[AM_Y]=y;
+	return n;
+}
+
+// AM_activateNewScale: a new scale, around the same middle.
+def mapScaled(const g:Game,const scale:int[32])lifted:Game{
+	n:=dup(g);
+	n[AM_SCALE]=scale;
+	n[AM_UNSCALE]=fixedDiv(UNIT16,scale);
+	(width,height):=(n[AM_WIDTH],n[AM_HEIGHT]);
+	n[AM_WIDTH]=fromPixels(n,MAPWIDTH);
+	n[AM_HEIGHT]=fromPixels(n,MAPHEIGHT);
+	n[AM_X]+=quotient(width,2:int[32])-quotient(n[AM_WIDTH],2:int[32]);
+	n[AM_Y]+=quotient(height,2:int[32])-quotient(n[AM_HEIGHT],2:int[32]);
+	return n;
+}
+
+// AM_Start, with AM_LevelInit if this is the first time in this level.
+def mapOpened(const pl:Player,const th:int[32]^thingEntries(),const g:Game)lifted:Game{
+	n:=dup(g);
+	map:=pl[PL_MAP];
+	if n[AM_LEVEL]≠map+1{
+		n[AM_LEVEL]=map+1;
+		for k in 0..10{ n[AM_MARKS+2*k]=-(1:int[32]); }
+		n[AM_NEXTMARK]=0:int[32];
+		least:=leastScale(map);
+		scale:=fixedDiv(least,45875:int[32]); // 0.7
+		n[AM_SCALE]=if scale>greatestScale() then least else scale;
+		n[AM_UNSCALE]=fixedDiv(UNIT16,n[AM_SCALE]);
+	}
+	t:=THING*pl[PL_THING];
+	n[AM_ON]=1:int[32];
+	n[AM_SEENX]=FARAWAY:int[32];
+	n[AM_PANX]=0:int[32];
+	n[AM_PANY]=0:int[32];
+	n[AM_ZOOM]=UNIT16:int[32];
+	n[AM_UNZOOM]=UNIT16:int[32];
+	n[AM_WIDTH]=fromPixels(n,MAPWIDTH);
+	n[AM_HEIGHT]=fromPixels(n,MAPHEIGHT);
+	n[AM_X]=th[t+MO_X]-quotient(n[AM_WIDTH],2:int[32]);
+	n[AM_Y]=th[t+MO_Y]-quotient(n[AM_HEIGHT],2:int[32]);
+	n=mapMoved(n,map);
+	for k in 0..4{ n[AM_SAVED+k]=n[AM_X+k]; }
+	if n[GA_BARFRESH]=0{ n[GA_BARFRESH]=2:int[32]; }
+	return n;
+}
+
+// AM_Responder.  The last part of the result says whether the key is used up.
+def mapKey(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game×𝔹{
+	p:=dup(pl);
+	n:=dup(g);
+	if n[AM_ON]=0{
+		if down&&key=KEY_MAP{ return (p,mapOpened(p,th,n),true); }
+		return (p,n,false);
+	}
+	if key=KEY_MAP{
+		if !down{ return (p,n,false); }
+		n[AM_WHOLE]=0:int[32];
+		n[AM_ON]=0:int[32];
+		return (p,n,true);
+	}
+	if key=KEY_UP||key=KEY_DOWN||key=KEY_LEFT||key=KEY_RIGHT{
+		if n[AM_FOLLOW]≠0{ return (p,n,false); }
+		// 4 pixels per tic.
+		step:=if !down then 0:int[32] else if key=KEY_UP||key=KEY_RIGHT then fromPixels(n,4:int[32]) else -fromPixels(n,4:int[32]);
+		if key=KEY_UP||key=KEY_DOWN{ n[AM_PANY]=step; }else{ n[AM_PANX]=step; }
+		return (p,n,down);
+	}
+	if key=KEY_WEAPON+5||key=KEY_WEAPON+6{
+		if down&&!special{ return (p,n,false); }
+		closer:=key=KEY_WEAPON+5;
+		n[AM_ZOOM]=if !down then UNIT16:int[32] else if closer then ZOOMIN:int[32] else ZOOMOUT:int[32];
+		n[AM_UNZOOM]=if !down then UNIT16:int[32] else if closer then ZOOMOUT:int[32] else ZOOMIN:int[32];
+		return (p,n,down);
+	}
+	if !down||!special{ return (p,n,false); }
+	if key=KEY_WEAPON+1{
+		n[AM_FOLLOW]=1-n[AM_FOLLOW];
+		n[AM_SEENX]=FARAWAY:int[32];
+		p[PL_MESSAGE]=if n[AM_FOLLOW]≠0 then MSG_FOLLOWON:int[32] else MSG_FOLLOWOFF:int[32];
+		return (p,n,true);
+	}
+	if key=KEY_WEAPON+2{
+		n[AM_GRID]=1-n[AM_GRID];
+		p[PL_MESSAGE]=if n[AM_GRID]≠0 then MSG_GRIDON:int[32] else MSG_GRIDOFF:int[32];
+		return (p,n,true);
+	}
+	if key=KEY_WEAPON+3{
+		mark:=n[AM_NEXTMARK];
+		p[PL_MESSAGE]=MSG_MARKEDSPOT0+mark;
+		(x,y):=(n[AM_X]+quotient(n[AM_WIDTH],2:int[32]),n[AM_Y]+quotient(n[AM_HEIGHT],2:int[32]));
+		n[AM_MARKS+2*mark]=x;
+		n[AM_MARKS+2*mark+1]=y;
+		n[AM_NEXTMARK]=(mark+1)%10;
+		return (p,n,true);
+	}
+	if key=KEY_WEAPON+4{
+		for k in 0..10{ n[AM_MARKS+2*k]=-(1:int[32]); }
+		n[AM_NEXTMARK]=0:int[32];
+		p[PL_MESSAGE]=MSG_MARKSCLEARED:int[32];
+		return (p,n,true);
+	}
+	if key=KEY_WEAPON+7{
+		n[AM_WHOLE]=1-n[AM_WHOLE];
+		if n[AM_WHOLE]≠0{
+			for k in 0..4{ n[AM_SAVED+k]=n[AM_X+k]; }
+			return (p,mapScaled(n,leastScale(p[PL_MAP])),true);
+		}
+		// AM_restoreScaleAndLoc.
+		for k in 2..4{ n[AM_X+k]=n[AM_SAVED+k]; }
+		if n[AM_FOLLOW]=0{
+			for k in 0..2{ n[AM_X+k]=n[AM_SAVED+k]; }
+		}else{
+			t:=THING*p[PL_THING];
+			n[AM_X]=th[t+MO_X]-quotient(n[AM_WIDTH],2:int[32]);
+			n[AM_Y]=th[t+MO_Y]-quotient(n[AM_HEIGHT],2:int[32]);
+		}
+		n[AM_SCALE]=fixedDiv(MAPWIDTH*65536,n[AM_WIDTH]);
+		n[AM_UNSCALE]=fixedDiv(UNIT16,n[AM_SCALE]);
+		return (p,n,true);
+	}
+	return (p,n,false);
+}
+
+// AM_Ticker.
+def mapTicked(const pl:Player,const th:int[32]^thingEntries(),const g:Game)lifted:Game{
+	if g[AM_ON]=0{ return g; }
+	n:=dup(g);
+	map:=pl[PL_MAP];
+	if n[AM_FOLLOW]≠0{
+		t:=THING*pl[PL_THING];
+		if n[AM_SEENX]≠th[t+MO_X]||n[AM_SEENY]≠th[t+MO_Y]{
+			n[AM_X]=fromPixels(n,fixedMul(th[t+MO_X],n[AM_SCALE]) div 65536)-quotient(n[AM_WIDTH],2:int[32]);
+			n[AM_Y]=fromPixels(n,fixedMul(th[t+MO_Y],n[AM_SCALE]) div 65536)-quotient(n[AM_HEIGHT],2:int[32]);
+			n[AM_SEENX]=th[t+MO_X];
+			n[AM_SEENY]=th[t+MO_Y];
+		}
+	}
+	if n[AM_UNZOOM]≠UNIT16{
+		// AM_changeWindowScale.
+		scale:=fixedMul(n[AM_SCALE],n[AM_ZOOM]);
+		if scale<leastScale(map){ scale=leastScale(map); }else if scale>greatestScale(){ scale=greatestScale(); }
+		n=mapScaled(n,scale);
+	}
+	if n[AM_PANX]≠0||n[AM_PANY]≠0{ n=mapMoved(n,map); }
+	return n;
+}
+
+// --- Drawing.
+
+// CXMTOF and CYMTOF: where a place of the level is on the map.
+def mapColumn[width:!ℕ](const g:Game,const x:int[32])lifted:int[64]{
+	return (wide(x-g[AM_X])*wide(g[AM_SCALE])*width div 320) div 4294967296;
+}
+def mapRow[height:!ℕ,rows:!ℕ](const g:Game,const y:int[32])lifted:int[64]{
+	return rows-(wide(y-g[AM_Y])*wide(g[AM_SCALE])*height div 200) div 4294967296;
+}
+
+// On which sides of the map a point lies: 1 left, 2 right, 4 below, 8 above.
+def outside[width:!ℕ,rows:!ℕ](const x:int[64],const y:int[64])lifted:int[32]{
+	code:=if y<0 then 8:int[32] else if y>=rows then 4:int[32] else 0:int[32];
+	if x<0{ return code+1; }
+	if x>=width{ return code+2; }
+	return code;
+}
+def quotient64(const a:int[64],const b:int[64])lifted:int[64]{
+	q:=(if a<0 then -a else a) div (if b<0 then -b else b);
+	if (a<0)≠(b<0){ return -q; }
+	return q;
+}
+
+// AM_clipMline: the part of a line that is on the map, from (x, y) to (x, y),
+// and whether there is any.
+def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)lifted:int[64]^4×𝔹{
+	(ax,ay,bx,by):=line;
+	nothing:=vector(4,0:int[64]);
+	(right,top):=(g[AM_X]+g[AM_WIDTH],g[AM_Y]+g[AM_HEIGHT]);
+	if (ay>top&&by>top)||(ay<g[AM_Y]&&by<g[AM_Y]){ return (nothing,false); }
+	if (ax<g[AM_X]&&bx<g[AM_X])||(ax>right&&bx>right){ return (nothing,false); }
+	x0:=mapColumn[width](g,ax);
+	y0:=mapRow[height,rows](g,ay);
+	x1:=mapColumn[width](g,bx);
+	y1:=mapRow[height,rows](g,by);
+	code0:=outside[width,rows](x0,y0);
+	code1:=outside[width,rows](x1,y1);
+	for k in 0..8{
+		if (code0&code1)≠0{ return (nothing,false); }
+		if code0=0&&code1=0{ return ((x0,y0,x1,y1):int[64]^4,true); }
+		code:=if code0≠0 then code0 else code1;
+		(x,y):=(0:int[64],0:int[64]);
+		if (code&8)≠0{
+			x=x0+quotient64((x1-x0)*y0,y0-y1);
+		}else if (code&4)≠0{
+			x=x0+quotient64((x1-x0)*(y0-rows),y0-y1);
+			y=(rows sub 1) as int[64];
+		}else if (code&2)≠0{
+			y=y0+quotient64((y1-y0)*(((width sub 1) as int[64])-x0),x1-x0);
+			x=(width sub 1) as int[64];
+		}else{
+			y=y0+quotient64((y1-y0)*(-x0),x1-x0);
+		}
+		if code0≠0{
+			x0=x; y0=y;
+			code0=outside[width,rows](x0,y0);
+		}else{
+			x1=x; y1=y;
+			code1=outside[width,rows](x1,y1);
+		}
+	}
+	return (nothing,false);
+}
+
+// Everything that the map consists of: line number n with its colour, or
+// colour -1 if there is none.  First the grid, then the level, then the player.
+GRIDLINES:=560;
+def mapLines():!ℕ ⇒ GRIDLINES+assetLineLimit()+7;
+def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
+	nothing:=vector(4,0:int[32]);
+	(pl,th,se,li):=(w[0],w[1],w[2],w[3]);
+	map:=pl[PL_MAP];
+	none:=-(1:int[32]);
+	(right,top):=(g[AM_X]+g[AM_WIDTH],g[AM_Y]+g[AM_HEIGHT]);
+	if n<GRIDLINES{
+		if g[AM_GRID]=0{ return (nothing,none); }
+		// AM_drawGrid: the edges of the blocks.
+		k:=n%(GRIDLINES div 2);
+		upright:=n<GRIDLINES div 2;
+		(low,high,origin):=if upright then (g[AM_X],right,assetMapBlockX[map]) else (g[AM_Y],top,assetMapBlockY[map]);
+		past:=low-origin-quotient(low-origin,8388608:int[32])*8388608;
+		at:=(if past≠0 then low+8388608-past else low)+8388608*k;
+		if k>0&&at<low||at>=high{ return (nothing,none); }
+		if upright{ return ((at,g[AM_Y],at,top):int[32]^4,104:int[32]); }
+		return ((g[AM_X],at,right,at):int[32]^4,104:int[32]);
+	}
+	if n<GRIDLINES+assetLineLimit(){
+		// AM_drawWalls.
+		i:=n sub GRIDLINES;
+		if i>=assetMapLines[map]{ return (nothing,none); }
+		line:=map*assetLineStride()+i;
+		flags:=assetLineFlags[line];
+		if (flags&128)≠0{ return (nothing,none); }
+		ends:=(assetLineX[line],assetLineY[line],assetLineX[line]+assetLineDX[line],assetLineY[line]+assetLineDY[line]):int[32]^4;
+		if (flags&256)=0&&(li[LINE*i+LI_SWITCHED]&8)=0{
+			return (ends,if pl[PL_POWERS+4]≠0 then 99:int[32] else none);
+		}
+		back:=assetSideSector[2*line+1];
+		if back=NONE{ return (ends,176:int[32]); }
+		if li[LINE*i+LI_SPECIAL]=39{ return (ends,184:int[32]); }
+		if (flags&32)≠0{ return (ends,176:int[32]); }
+		front:=assetSideSector[2*line];
+		if se[sectorRecord(back)+SE_FLOOR]≠se[sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
+		if se[sectorRecord(back)+SE_CEILING]≠se[sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
+		return (ends,none);
+	}
+	// AM_drawPlayers: an arrow; 1198372 is 8/7 of the player's radius.
+	part:=n sub (GRIDLINES+assetLineLimit());
+	(ax,bx,by):=if part=0 then (-1048576:int[32],1198372:int[32],0:int[32])
+		else if part<=2 then (1198372:int[32],599186:int[32],299593:int[32])
+		else if part<=4 then (-1048576:int[32],-1348168:int[32],299593:int[32])
+		else (-748983:int[32],-1048576:int[32],299593:int[32]);
+	if part%2=0{ by=-by; }
+	t:=THING*pl[PL_THING];
+	(sin,cos):=(sine(th[t+MO_ANGLE]),cosine(th[t+MO_ANGLE]));
+	if th[t+MO_ANGLE]=0{
+		return ((ax+th[t+MO_X],th[t+MO_Y],bx+th[t+MO_X],by+th[t+MO_Y]):int[32]^4,209:int[32]);
+	}
+	return ((
+		fixedMul(ax,cos)+th[t+MO_X],fixedMul(ax,sin)+th[t+MO_Y],
+		fixedMul(bx,cos)-fixedMul(by,sin)+th[t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+th[t+MO_Y]
+	):int[32]^4,209:int[32]);
+}
+
+def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
+
+// AM_Drawer without the marks: one palette index per pixel of a screen of the
+// given size, of which the map takes so many rows.
+def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const g:Game)lifted:uint[8]^(width*height){
+	pixels:=vector(width*height,0:uint[8]);
+	for n in 0..mapLines(){
+		(line,color):=mapLine(w,g,n);
+		if color>=0{
+			(ends,visible):=clipped[width,height,rows](g,line);
+			if visible{
+				// AM_drawFline.
+				(x,y,x1,y1):=ends;
+				dx:=if x1<x then x-x1 else x1-x;
+				dy:=if y1<y then y-y1 else y1-y;
+				sx:=if x1<x then -(1:int[64]) else 1:int[64];
+				sy:=if y1<y then -(1:int[64]) else 1:int[64];
+				flat:=dx>dy;
+				d:=if flat then 2*dy-dx else 2*dx-dy;
+				steps:=if flat then dx else dy;
+				shade:=narrow8(color);
+				for k in 0..longest(width,rows){
+					if k<=steps{
+						pixels[y*width+x]=shade;
+						if d>=0{
+							if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
+						}
+						if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
+					}
+				}
+			}
+		}
+	}
+	// AM_drawCrosshair.
+	pixels[rows div 2*width+width div 2]=96:uint[8];
+	return pixels;
+}
+
+// AM_drawMarks, and the name of the level.
+def withMapNotes(const list:Pictures,const g:Game,const pl:Player)lifted:Pictures{
+	l:=dup(list);
+	for k in 0..10{
+		if g[AM_MARKS+2*k]≠-1{
+			x:=mapColumn[320](g,g[AM_MARKS+2*k]);
+			y:=mapRow[200,168](g,g[AM_MARKS+2*k+1]);
+			if x>=0&&x<=315&&y>=0&&y<=162{ l=placed(l,PIC_AMMNUM0+k,narrow(x),narrow(y)); }
+		}
+	}
+	name:=TEXT_LEVEL1-1+assetMapNumber[pl[PL_MAP]];
+	return written(l,assetTextLine[name],0:int[32],167-assetPictureHeight[PIC_STCFN033]);
+}

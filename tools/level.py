@@ -218,6 +218,20 @@ class Level:
             return 1 + max(depth(self.nodes[child][12]), depth(self.nodes[child][13]))
         return depth(len(self.nodes) - 1)
 
+    def bounds(self) -> list[int]:
+        """AM_findMinMaxBoundaries: least and greatest x and y of the vertices, in 16.16."""
+        found = []
+        for axis in (0, 1):
+            least, greatest = 0x7FFFFFFF, -0x7FFFFFFF
+            for vertex in self.vertices:
+                # A vertex that is less than all before it does not count for the maximum.
+                if vertex[axis] * FIXED < least:
+                    least = vertex[axis] * FIXED
+                elif vertex[axis] * FIXED > greatest:
+                    greatest = vertex[axis] * FIXED
+            found += [least, greatest]
+        return found
+
     def switch_names(self) -> list[tuple[str, str]]:
         names = _SWITCHES if self.shareware else _SWITCHES + _REGISTERED_SWITCHES
         return [(f"SW1{name}", f"SW2{name}") for name in names]
@@ -361,6 +375,7 @@ def level_tables(
             ("BlockWidth", level.block_width), ("BlockHeight", level.block_height),
             ("SpawnFirst", length("assetSpawnX")), ("Spawns", len(level.spawns)),
             ("Sky", textures.get(f"SKY{level.marker[1]}", NONE)),
+            *zip(("MinX", "MaxX", "MinY", "MaxY"), level.bounds()),
         ):
             add(f"assetMap{name}", i32, [value])
 

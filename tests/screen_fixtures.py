@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Synthetic artwork for everything that is drawn in front of the view.
+"""Synthetic artwork for everything that is drawn in front of the view or instead of it, and demos.
 
 As in tests/map_fixtures.py the patterns say which picture is where.  The sizes
 are such that the original draws nothing outside its screen, which would stop
@@ -11,38 +11,52 @@ from __future__ import annotations
 from tests.map_fixtures import Pattern, SpriteArt
 from tools import doom_info, doom_screens
 
-
 # What the original loads, but shows only in network games.
-UNUSED = ["STFB0"]
+UNUSED = [
+    "STFB0", "WIFRGS", "WIKILRS", "WIVCTMS", "WIMSTT", "WIOSTS",
+    *(f"STPB{player}" for player in range(4)), *(f"WIBP{player}" for player in range(1, 5)),
+]
+FULL = {
+    "TITLEPIC", "CREDIT", "HELP1", "HELP2", "WIMAP0", "WIMAP1", "WIMAP2", "INTERPIC", "VICTORY2", "PFUB1", "PFUB2", "ENDPIC",
+}
+# Width, height and origin by the beginning of the name; the first that fits counts.
+_SIZES = (
+    ("STBAR", 320, 32), ("STARMS", 40, 32), ("STTNUM1", 11, 16, -2, 0), ("STTNUM", 14, 16), ("STTPRCNT", 14, 16),
+    ("STTMINUS", 8, 6, 0, -5), ("STYSNUM", 4, 6), ("STGNUM", 4, 6), ("STKEYS", 7, 5), ("AMMNUM", 5, 6), ("BRDR", 8, 8),
+    ("M_DOOM", 123, 50), ("M_PAUSE", 68, 15), ("M_SKULL", 20, 19), ("M_LS", 8, 12, 0, 7), ("M_THERMO", 5, 13), ("M_THERM", 8, 13),
+    ("M_GD", 58, 12, -1, -1), ("M_MSGO", 44, 11, 0, -1),
+    ("WINUM", 11, 13), ("WICOLON", 5, 12), ("WIPCNT", 14, 12), ("WISUCKS", 90, 13),
+    # The first arrow does not fit at the southernmost places, so the second is needed.
+    ("WIURH0", 50, 40, 4, -5), ("WIURH1", 40, 32, 20, 31), ("WISPLAT", 24, 20, 12, 10), ("END", 100, 60),
+)
 
 
 def _size(lump: str, number: int) -> tuple[int, int, int, int]:
-    """Width, height and origin of a picture of the status bar or the font."""
-    if lump == "STBAR":
-        return 320, 32, 0, 0
-    if lump == "STARMS":
-        return 40, 32, 0, 0
-    if lump == "STTNUM1":  # not every digit fills its place
-        return 11, 16, -2, 0
-    if lump.startswith("STTNUM") or lump == "STTPRCNT":
-        return 14, 16, 0, 0
-    if lump == "STTMINUS":
-        return 8, 6, 0, -5
-    if lump.startswith(("STYSNUM", "STGNUM")):
-        return 4, 6, 0, 0
-    if lump.startswith("STKEYS"):
-        return 7, 5, 0, 0
+    """Width, height and origin of a picture."""
+    if lump in FULL:
+        return 320, 200, 0, 0
+    for start, width, height, *origin in _SIZES:
+        if lump.startswith(start):
+            return width, height, *(origin or (0, 0))
+    if lump == "STCFN033":  # the original takes the height of a line from this one
+        return 4, 9, 0, 0
     if lump.startswith("STCFN"):
         return 4 + number % 6, 7 + number % 2, 0, -(number % 3)
-    return 24 + number % 3, 29 + number % 2, -(3 + number % 3), -(number % 3)  # a face
+    if lump.startswith("STF"):  # a face
+        return 24 + number % 3, 29 + number % 2, -(3 + number % 3), -(number % 3)
+    if lump.startswith("WIA"):  # something that moves
+        return 16 + number % 9, 12 + number % 7, 0, -(number % 2)
+    if lump.startswith("WILV"):
+        return 90 + 7 * number % 60, 12 + number % 6, 0, 0
+    return 40 + 11 * number % 60, 11 + number % 4, -(number % 2), -(number % 3 // 2)  # words
 
 
-def screen_art() -> dict[str, SpriteArt]:
+def screen_art(episode: int = 1) -> dict[str, SpriteArt]:
     """The pictures by name."""
     found = {}
-    for number, lump in enumerate(doom_screens.PICTURES + UNUSED):
+    for number, lump in enumerate(doom_screens.pictures(episode) + UNUSED):
         width, height, left, top = _size(lump, number)
-        pattern = Pattern(37 * number % 240, width, height, 8 if width > 60 else 3, holes=height < 32)
+        pattern = Pattern(37 * number % 240, width, height, 8 if width > 60 else 3, holes=height < 32 and width < 320)
         found[lump] = SpriteArt(pattern, left, top)
     return found
 
@@ -60,3 +74,16 @@ def weapon_art() -> dict[str, SpriteArt]:
         )
         for number, (sprite, frame) in enumerate(frames)
     }
+
+
+def screen_flats(episode: int = 1) -> dict[str, Pattern]:
+    """What is behind the text at the end, and around a small view."""
+    return {doom_screens.ENDINGS[episode][0]: Pattern(33, block=16), doom_screens.BORDER_FLAT: Pattern(97, block=8)}
+
+
+def demo(skill: int, episode: int, number: int, commands: list[tuple[int, int, int, int]]) -> bytes:
+    """A demo of version 1.9; turns are rounded to what fits into it."""
+    header = bytes((109, skill - 1, episode, number, 0, 0, 0, 0, 0, 1, 0, 0, 0))
+    return header + b"".join(
+        bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for forward, side, turn, buttons in commands
+    ) + b"\x80"

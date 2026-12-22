@@ -25,10 +25,11 @@ p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_
 r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("S_Start", "S_StartSound", "HU_Ticker", "Z_Malloc", "EV_BuildStairs", "R_RenderPlayerView", "I_SetPalette",
-           "I_FinishUpdate")
+WRAPPED = ("S_Start", "S_StartSound", "S_StartMusic", "S_ChangeMusic", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs",
+           "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette", "I_FinishUpdate", "I_Quit", "NetUpdate")
 
-HEADER = "gamestate gameaction episode map skill leveltime prndindex rndindex".split()
+HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item question paused usergame
+demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song quit message""".split()
 PLAYER = (
     "life viewz viewheight deltaviewheight bob health armor armortype".split()
     + [f"power{k}" for k in range(6)] + [f"card{k}" for k in range(6)] + ["backpack", "ready", "pending"]
@@ -84,18 +85,19 @@ class Trace:
     pictures: dict[int, bytes]  # screens by tic, one byte per pixel
 
 
-def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list[tuple], first=1, last=0, most=1 << 20,
+def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
         specials: dict[int, int] | None = None) -> Trace:
+    """Play commands in a level, or without a marker input words from the title on."""
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         (directory / "game.wad").write_bytes(wad)
         (directory / "numbering").write_text(numbering(metadata))
         (directory / "commands").write_text(
             "".join("special %d %d\n" % change for change in (specials or {}).items())
-            + "".join("%d %d %d %d\n" % command for command in commands)
+            + "".join(("%d %d %d %d\n" if marker else "%d\n") % command for command in commands)
         )
         ran = subprocess.run(
-            [program, directory / "game.wad", directory / "numbering", marker[1], marker[3], str(skill),
+            [program, directory / "game.wad", directory / "numbering", marker[1:2] or "0", marker[3:4] or "0", str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
             env={**os.environ, "SCREENS": str(directory / "screens")},
         )
@@ -134,6 +136,12 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
             position += 1
 
     take(HEADER)
+    count = state[position]
+    position += 1
+    found["sounds"] = count
+    for number in range(count):
+        found[f"sound {number}"] = doom_info.SOUNDS[state[position]] if 0 <= state[position] < len(doom_info.SOUNDS) else state[position]
+        take(("id", "x", "y"), f"sound {number}.")
     if found["gamestate"] != 0:
         return
     take(PLAYER)
@@ -161,13 +169,6 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
     position += 1
     for number in range(count):
         take(("place", "line", "part", "timer"), f"button {number}.")
-    found["message"] = state[position]
-    count = state[position + 1]
-    position += 2
-    found["sounds"] = count
-    for number in range(count):
-        found[f"sound {number}"] = doom_info.SOUNDS[state[position]] if 0 <= state[position] < len(doom_info.SOUNDS) else state[position]
-        take(("id", "x", "y"), f"sound {number}.")
 
 
 def differences(wanted: list[int], got: list[int], ignore=lambda name: False) -> list[str]:
