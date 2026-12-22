@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Synthetic multi-sector maps for the mesh and ray-walking renderer tests.
 
 A scene is described the way one would draw it: every sector is a list of

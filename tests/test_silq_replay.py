@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import ast
-import importlib.util
 import math
 import os
-import shutil
 import struct
-import subprocess
-import sys
-import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -23,6 +17,7 @@ from tools.embed_wad import (
     grayscale_palette,
     read_pnames,
 )
+from tests.silq_runner import Project
 from tests.wad_fixtures import (
     make_animated_portal_wad, make_animated_wad, make_masked_portal_wad,
     make_portal_wad, make_rotating_sprite_wad, make_sky_portal_wad, make_sky_wad,
@@ -609,36 +604,9 @@ class SilqReplayTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        compiler = os.environ.get("SILQ", "silq")
-        cls.silq = shutil.which(compiler)
-        if cls.silq is None:
-            raise unittest.SkipTest(f"Silq executable not found: {compiler}; set SILQ to its path")
-
-        cls.temporary_directory = tempfile.TemporaryDirectory(prefix="silq-doom-tests-")
-        cls.project = Path(cls.temporary_directory.name)
-        # SILQ_DOOM_EXECUTOR=slq2d runs every expression as compiled D instead of
-        # in the interpreter. The expected values below do not depend on which.
-        cls.executor = os.environ.get("SILQ_DOOM_EXECUTOR") or "silq"
-        if cls.executor not in ("silq", "slq2d"):
-            raise ValueError("SILQ_DOOM_EXECUTOR must be silq or slq2d")
-        if cls.executor == "slq2d":
-            harness = ROOT / "slq2d" / "tests" / "differential.py"
-            if not harness.is_file():
-                raise unittest.SkipTest("slq2d submodule not checked out; run `git submodule update --init`")
-            spec = importlib.util.spec_from_file_location("slq2d_differential", harness)
-            cls.differential = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = cls.differential
-            spec.loader.exec_module(cls.differential)
-            cls.tools = cls.differential.find_tools()
-            cls.build_directory = Path(tempfile.mkdtemp(prefix="build-", dir=cls.project))
-            cls.build_count = 0
-        (cls.project / "src").mkdir()
-        (cls.project / "generated").mkdir()
-        for name in ("doom.slq", "replay.slq"):
-            shutil.copyfile(ROOT / "src" / name, cls.project / "src" / name)
         wad = Wad(make_wad(), "synthetic-test.wad")
         source, _ = emit_assets(wad, "E1M1")
-        (cls.project / "generated" / "doom1_assets.slq").write_text(source, encoding="utf-8")
+        cls.project = Project(source)
         palette = wad.bytes(wad.first("PLAYPAL"))[:768]
         cls.color_palette = [tuple(palette[index : index + 3]) for index in range(0, 768, 3)]
         cls.grayscale_palette = list(grayscale_palette(palette))
@@ -756,49 +724,18 @@ class SilqReplayTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        if hasattr(cls, "temporary_directory"):
-            cls.temporary_directory.cleanup()
+        if hasattr(cls, "project"):
+            cls.project.close()
 
     def run_silq(self, expression: str, source: str = "src/replay.slq", timeout: int = 120):
-        if self.executor == "slq2d":
-            type(self).build_count += 1
-            binary = self.differential.build_expression(
-                self.tools, self.build_directory, self.project, [source], expression, f"e{self.build_count}"
-            )
-            ran = self.differential.run_binary(binary, timeout)
-            if ran.returncode:
-                self.fail(f"slq2d program failed with exit status {ran.returncode}\nstderr:\n{ran.stderr}")
-            try:
-                return ast.literal_eval(ran.stdout.strip())
-            except (SyntaxError, ValueError) as error:
-                self.fail(f"unexpected slq2d output {ran.stdout!r}: {error}")
-        result = subprocess.run(
-            [self.silq, f"--run={expression}", source],
-            cwd=self.project,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            check=False,
-        )
-        if result.returncode:
-            self.fail(
-                f"Silq run failed with exit status {result.returncode}\n"
-                f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-            )
-        try:
-            return ast.literal_eval(result.stdout.strip())
-        except (SyntaxError, ValueError) as error:
-            self.fail(f"unexpected Silq output {result.stdout!r}: {error}")
+        return self.project.evaluate([expression], source, timeout)[0]
 
     def run_with_assets(self, source: str, expression: str, timeout: int = 120):
-        generated = self.project / "generated" / "doom1_assets.slq"
-        original = generated.read_text(encoding="utf-8")
         try:
-            generated.write_text(source, encoding="utf-8")
+            self.project.use(source)
             return self.run_silq(expression, "src/doom.slq", timeout=timeout)
         finally:
-            generated.write_text(original, encoding="utf-8")
+            self.project.use(self.synthetic_source)
 
     def run_replay(self, expression: str):
         return self.run_silq(expression)
@@ -1370,20 +1307,14 @@ class SilqReplayTests(unittest.TestCase):
             for channel in self.color_palette[index]
         ]
         expected_gray = [self.grayscale_palette[index] for index in indices]
-        generated = self.project / "generated" / "doom1_assets.slq"
-        original = generated.read_text(encoding="utf-8")
-        try:
-            generated.write_text(self.portal_source, encoding="utf-8")
-            color = self.run_silq(
-                "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
-                "src/doom.slq",
-            )
-            gray = self.run_silq(
-                "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
-                "src/doom.slq",
-            )
-        finally:
-            generated.write_text(original, encoding="utf-8")
+        color = self.run_with_assets(
+            self.portal_source,
+            "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
+        )
+        gray = self.run_with_assets(
+            self.portal_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
+        )
         self.assertEqual(color, expected_color)
         self.assertEqual(gray, expected_gray)
         self.assertEqual(len(color), width * height * 3)
@@ -1435,22 +1366,14 @@ class SilqReplayTests(unittest.TestCase):
             for channel in self.color_palette[index]
         ]
         expected_gray = [self.grayscale_palette[index] for index in indices]
-        generated = self.project / "generated" / "doom1_assets.slq"
-        original = generated.read_text(encoding="utf-8")
-        try:
-            generated.write_text(self.masked_source, encoding="utf-8")
-            color = self.run_silq(
-                "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))",
-                "src/doom.slq",
-                timeout=180,
-            )
-            gray = self.run_silq(
-                "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))",
-                "src/doom.slq",
-                timeout=180,
-            )
-        finally:
-            generated.write_text(original, encoding="utf-8")
+        color = self.run_with_assets(
+            self.masked_source,
+            "measure(renderFrame[8,16,false,true](0:int[32],0:int[32],0:uint[10]))", timeout=180,
+        )
+        gray = self.run_with_assets(
+            self.masked_source,
+            "measure(renderFrame[8,16,false,false](0:int[32],0:int[32],0:uint[10]))", timeout=180,
+        )
         self.assertEqual(color, expected_color)
         self.assertEqual(gray, expected_gray)
         color_path = PREVIEW_DIRECTORY / "synthetic-masked-portal-color.png"
@@ -1516,7 +1439,6 @@ class SilqReplayTests(unittest.TestCase):
         self.assertTrue(flat_color_reference.is_file())
         self.assertTrue(flat_gray_reference.is_file())
         frames = {}
-        # Separate simulator runs avoid holding multiple quantum frames alive.
         for mode in modes:
             color_enabled = "true" if mode == "color" else "false"
             for view, angle in (("room", 0), ("room-turned", 64)):
@@ -1589,9 +1511,8 @@ class SilqReplayTests(unittest.TestCase):
         source_path = PREVIEW_DIRECTORY / "original-startan3-texture.png"
         write_png(source_path, texture.width, texture.height, source_color, "color", scale=2)
 
-        generated = self.project / "generated" / "doom1_assets.slq"
         try:
-            generated.write_text(real_source, encoding="utf-8")
+            self.project.use(real_source)
             frame = self.run_silq(
                 "measure(renderFrame[32,20,false,true](0:int[32],0:int[32],0:uint[10]))",
                 "src/doom.slq",
@@ -1602,7 +1523,7 @@ class SilqReplayTests(unittest.TestCase):
             write_png(output, 32, 20, frame, "color")
             self.assertTrue(output.is_file())
         finally:
-            generated.write_text(self.synthetic_source, encoding="utf-8")
+            self.project.use(self.synthetic_source)
         print(f"Rendered original STARTAN3 room and source texture: {PREVIEW_DIRECTORY}")
 
     def test_collision_trace_stops_at_synthetic_wall(self):

@@ -12,7 +12,7 @@ The implementation uses ideas and scope references from [Doom](https://github.co
 - `tools/embed_wad.py` — deterministic WAD-to-Silq compiler; Python standard library only.
 - `tools/map_mesh.py` — triangulates the map for the renderer; used by `embed_wad.py`.
 - `generated/` — generated typed assets, manifest, and optional raw-WAD module. These files are intentionally not distributed.
-- `tests/` — synthetic-WAD unit tests and Silq interpreter regression tests.
+- `tests/` — unit and regression tests on synthetic WADs; the Silq code runs through slq2d.
 
 No Doom WAD or extracted commercial asset data is included. Supply your own `doom1.wad`; the original shareware WAD is sufficient for E1M1.
 
@@ -96,7 +96,14 @@ The host owns timing, keyboard collection, file I/O, presentation, and sound pla
 
 ## Build and run
 
-The `slq2d` submodule pins a Silq commit as a submodule of its own, and `make silq-interpreter` builds that checkout's interpreter at `slq2d/silq/silq`, which the Makefile then uses. Any other Silq works too: place it on `PATH` or set `SILQ` to its executable. The test suite passes with the pinned commit, `78ebea1645204c6d94f351ad69825145ba934e86`, and with `a62ddc1925565c7c5efc1d37f4562674a43f43b9`. With commit `1f02d21ccdc8ffade5bc464b4606b1ebfec65208` (release build, LDC 1.42.0) the simulator fails an assertion at `qsim.d(871)` on `castRay`, and 20 of the tests fail.
+The Silq code is type-checked and run by [slq2d](https://github.com/tgehr/slq2d), a submodule that links Silq's own frontend, emits D from the type-checked, lowered tree, and runs that. slq2d pins a Silq commit as a submodule of its own (`78ebea1645204c6d94f351ad69825145ba934e86`). The first build checks that out and fetches its D compiler:
+
+```sh
+git submodule update --init --recursive
+make slq2d
+```
+
+`make slq2d SILQ_SRC=/path/to/silq` builds it with another Silq source checkout instead, and `SLQ2D=/path/to/slq2d` makes the targets below use another executable.
 
 From the project root, run the self-contained suite:
 
@@ -104,7 +111,7 @@ From the project root, run the self-contained suite:
 make verify
 ```
 
-This requires Silq but not `doom1.wad`. It uses the synthetic WAD and writes viewable PNGs under `test-output/`. To generate and run the real E1M1 assets instead:
+This does not need `doom1.wad`. It uses the synthetic WADs and writes viewable PNGs under `test-output/`. To generate and run the real E1M1 assets instead:
 
 ```sh
 make verify-real WAD=/path/to/doom1.wad
@@ -123,15 +130,13 @@ Equivalently, run the build and replay steps directly:
 ```sh
 python3 tools/embed_wad.py /path/to/doom1.wad \
   --output generated/doom1_assets.slq
-silq src/doom.slq
-silq src/replay.slq
-silq --run src/replay.slq
+slq2d/build/slq2d src/replay.slq
 ```
 
 The default `main` runs two tics at 2×2 with audio events and color enabled and shading disabled. The reusable driver accepts an arbitrary classical input script:
 
 ```sh
-silq --run='runReplay[4,4,true,true,true]([1,1,64,32,0]:!uint[16][])' src/replay.slq
+slq2d/build/slq2d --run='runReplay[4,4,true,true,true]([1,1,64,32,0]:!uint[16][])' src/replay.slq
 ```
 
 For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state into the following call, measures that tic's frame/audio/collision outputs, and records stable frame and audio digests. It returns the measured final state, frame hashes, audio hashes, and collision trace. The digest is for regression comparisons, not cryptography.
@@ -143,13 +148,13 @@ For each tic, `runReplay` calls `gameStep`, carries the unmeasured next state in
 - `make check` — generate assets and type-check the kernel and replay driver.
 - `make check-raw` — also type-check the complete raw-WAD module.
 - `make smoke` — run the small default replay.
-- `make test` — run Python and available Silq regression tests; does not require `doom1.wad`.
-- `make verify` — require Silq and run the self-contained synthetic suite, including PNG previews.
+- `make test` — run the test suite, including PNG previews; does not require `doom1.wad`.
+- `make verify` — the same.
 - `make verify-real` — additionally generate, type-check, and smoke-run the user's real WAD.
 - `make preview-real` — render the test room with real STARTAN3/FLOOR1_1/CEIL3_5/PLAYPAL assets and write the original source wall texture for comparison.
 - `make clean` — remove generated source, Python caches, and test previews.
 
-`MAP`, `WAD`, `PYTHON`, `SILQ`, `RAW_CHUNK_SIZE`, and `PREVIEW_PALETTE` are configurable Make variables. `PREVIEW_PALETTE` accepts `color`, `grayscale`, or `both` (the default). Each selected mode is rendered separately inside Silq.
+`MAP`, `WAD`, `PYTHON`, `SLQ2D`, `RAW_CHUNK_SIZE`, and `PREVIEW_PALETTE` are configurable Make variables. `PREVIEW_PALETTE` accepts `color`, `grayscale`, or `both` (the default). Each selected mode is rendered separately inside Silq.
 
 ## WAD embedding modes
 
@@ -180,33 +185,20 @@ Doom finds what is visible by walking a BSP tree and keeping per-column clip ran
 
 Wall texture columns use sidedef offsets and edge lengths rounded to whole map units, as Doom's segs do, so a column can be one texel off along a wall whose length is not a whole number.
 
-## Reference executor (`slq2d` submodule)
+## Running through slq2d
 
-The Silq interpreter is the semantic reference, but it is far too slow to run this kernel at useful sizes: one 2×2 frame of E1M1 takes about 12 seconds. The `slq2d` submodule is a second way to run the *same* Silq source: it links Silq's own frontend and emits D from the type-checked, lowered tree. See `slq2d/README.md` for what it supports and its limits.
+slq2d is called like the Silq interpreter: it translates, compiles with the D compiler of the Silq checkout it was built with, runs the result, and prints what `silq --run` prints.
 
 ```sh
-git submodule update --init
-make slq2d                             # checks out the pinned Silq frontend and fetches its D compiler
 slq2d/build/slq2d --run='EXPRESSION' FILE.slq
 ```
 
-slq2d is called like `silq`: it translates, compiles with the D compiler of the Silq checkout it was built with, runs the result, and prints what `silq --run` prints. `make slq2d SILQ_SRC=/path/to/silq` builds it with another Silq source checkout instead.
-
-`tests/test_slq2d.py` runs 11 kernel entry points on the synthetic room through both the interpreter and the emitted D and requires equal results, up to an 8×6 frame. Separately, one 2×2 frame of the real E1M1 matched the interpreter. A 320×200 frame of E1M1 runs in about 16 ms, but there is no interpreter reference at that size, so that figure says nothing about correctness.
-
-The whole regression suite can also run through slq2d instead of the interpreter:
-
-```sh
-make silq-interpreter                  # once: the interpreter of the pinned Silq, for the comparisons
-make test EXECUTOR=slq2d
-```
-
-The tests' expected frames, states and digests are computed independently of either tool, so this checks slq2d against them directly, `gameStep` and the replay driver included. On the two-CPU machine this was last measured on it takes under three minutes instead of more than eight. The interpreter remains the reference: run without `EXECUTOR` before relying on a change.
+A 320×200 frame of E1M1 runs in about 16 ms with the renderer in `src/doom.slq` and in about 22.5 ms with the one in `src/render.slq` (one core of a two-CPU virtual machine). The Silq interpreter runs the same source but needs about 12 seconds for one 2×2 frame, so the tests do not use it. Their expected frames, states and digests are computed independently of slq2d, so they check both the port and slq2d; where the two disagree, `silq --run` on a small expression tells which is wrong.
 
 ## Tests
 
 ```sh
-make test SILQ=/path/to/silq
+make test
 ```
 
 The tests generate an 18,134-byte synthetic IWAD in a temporary directory, including a deliberately artificial 4×4 TESTWALL patch, two distinct 64×64 flats, and saturated synthetic PLAYPAL—not Doom artwork. A second 18,696-byte artificial fixture contains two sectors, eight one-sided walls, and one two-sided linedef emitted as two directed portals. A third 21,644-byte fixture adds an artificial TESTMID texture with alternating opaque and transparent blocks; a lower-unpegged variant exercises the reverse portal direction and bottom anchoring. A fourth 57,386-byte fixture adds an artificial 256×128 SKY1 patch and an F_SKY1 ceiling; its 57,948-byte portal variant places that sky in the front sector of the two-room map. A separate 40,154-byte animated-room fixture and its 40,356-byte portal variant contain only newly generated SLADRIP/BLODRIP/FIREBLU/WFALL texture frames and NUKAGE/FWATER flats. The latter exercise a group spanning TEXTURE1 into TEXTURE2, F_START/F_END flat ordering, non-base frame references, animated upper/lower/masked-middle textures, and both animated planes. These names select Doom's animation definitions; all associated pixels are artificial. An 18,370-byte sprite-room fixture adds artificial STIMA0/SOULA0 patches with transparent posts and signed offsets, three selected static Things, and deliberately excluded unavailable-rotating, multiplayer-only, easy-only, and player-start records. Its 21,850-byte masked-portal variant places Things in both sector heights and light levels, including an out-of-bounds Thing behind the rear wall to exercise nearest-segment fallback and occlusion. An 18,452-byte variant adds a ceiling-spawned GOR1 Thing. A separate 18,546-byte rotating fixture contains two POSS actors with different spawn angles and five artificial physical patches—POSSA1, POSSA2A8, POSSA3A7, POSSA4A6, and POSSA5—covering all eight rotations and three mirrored aliases. A standalone synthetic BSP checks the SEGS/SSECTORS/NODES sector-selection path. All sprite artwork is newly generated synthetic fixture data, not extracted Doom artwork.
@@ -270,19 +262,19 @@ The room images include a fullbright SOULA0 texel behind a transparent nearer ST
 
 `make preview-real WAD=/path/to/doom1.wad` additionally writes `original-startan3-texture.png` and `original-startan3-room-color.png`. These use real Doom wall, floor, ceiling, and palette data, unlike the self-contained synthetic previews.
 
-Use `make verify PREVIEW_PALETTE=color` or `make verify PREVIEW_PALETTE=grayscale` to emit only one mode for the four original-room previews. Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Selecting both modes performs four separate Silq renders so that each PNG serializes the actual output of its own mode; the host does not derive grayscale from the color frame. The portal, masked-middle, and sky regressions separately perform their exact color/grayscale renders in both configurations. Animated solid and portal frames are likewise rendered by Silq at explicit tics, with RGB and grayscale expectations derived independently from source bytes. The sky test additionally performs a shaded grayscale render to prove that sky pixels remain fullbright; its shaded frame is not written as a preview.
+Use `make verify PREVIEW_PALETTE=color` or `make verify PREVIEW_PALETTE=grayscale` to emit only one mode for the four original-room previews. Set `SILQ_DOOM_TEST_OUTPUT` to choose another output directory. Selecting both modes performs four separate renders so that each PNG serializes the actual output of its own mode; the host does not derive grayscale from the color frame. The portal, masked-middle, and sky regressions separately perform their exact color/grayscale renders in both configurations. Animated solid and portal frames are likewise rendered by Silq at explicit tics, with RGB and grayscale expectations derived independently from source bytes. The sky test additionally performs a shaded grayscale render to prove that sky pixels remain fullbright; its shaded frame is not written as a preview.
 
 To enable the additional real-WAD validation:
 
 ```sh
-DOOM1_WAD=/path/to/doom1.wad make test SILQ=/path/to/silq
+DOOM1_WAD=/path/to/doom1.wad make test
 ```
 
-Python-only tests still run if Silq is absent, while interpreter tests are skipped. `make verify` requires Silq. `make check`, `make smoke`, `make verify-real`, and `make preview-real` also require a real WAD supplied through `WAD`.
+Tests that run no Silq code still run if slq2d has not been built; the others are skipped. `make check`, `make smoke`, `make verify-real`, and `make preview-real` require a real WAD supplied through `WAD`.
 
 `tests/test_map_mesh.py` checks the triangulation on its own and on three synthetic maps described as sector outlines (`tests/map_fixtures.py`): triangles are counter-clockwise and tile each sector to its exact area, neighbour links are symmetric, point location agrees with an even-odd test against the outlines, including on lines and vertices, and rays cross the same sidedefs in the same order as a search over all lines.
 
-`tests/test_render.py` compares frames from `src/render.slq` with `tests/reference_view.py`, which works from the scene description alone with exact rationals: no mesh, no generated tables, no fixed point. The kernel rounds where the reference does not, so a pixel is compared only if its centre and four points a quarter of a pixel away give the same answer; every such pixel must match exactly, and at least half the pixels of a frame must be of that kind. Through slq2d this runs 29 views up to 128×80, with and without lighting, plus eleven views from eyes placed exactly on a line, on a vertex, or with a ray through a vertex, which must match the reference for an eye nudged by a tiny amount and leave no pixel undrawn. Through the interpreter, which needs seconds per pixel row, it runs two flat-coloured 12×8 views, the only kind the reference is sure about at that size. Either way the two executors must agree exactly on two more 10×6 frames, one lit and one with texture grids.
+`tests/test_render.py` compares frames from `src/render.slq` with `tests/reference_view.py`, which works from the scene description alone with exact rationals: no mesh, no generated tables, no fixed point. The kernel rounds where the reference does not, so a pixel is compared only if its centre and four points a quarter of a pixel away give the same answer; every such pixel must match exactly, and at least half the pixels of a frame must be of that kind. There are 29 views up to 128×80, with and without lighting, plus eleven views from eyes placed exactly on a line, on a vertex, or with a ray through a vertex, which must match the reference for an eye nudged by a tiny amount and leave no pixel undrawn.
 
 ## OpenQASM compiler integration boundary
 
@@ -290,7 +282,7 @@ Compile the generated `generated/doom1_assets.slq` together with `src/doom.slq`;
 
 A backend targeting this slice must handle fixed-width integer types, product types, lifted functions, loops, arrays whose promotable elements permit quantum indices, and measurement of output frames/events. Both palette selection and grayscale selection feed the `uint[8]` frame inside the generated circuit: color emits 24 bits per pixel and grayscale emits only 8. Only PNG serialization and actual sound playback remain outside it.
 
-The Silq interpreter is a correctness reference, not a real-time Doom runtime. Cost grows with wall and directed-portal count, pixel count, and tic count; fixed-width arithmetic, 64-bit intersection math, sorting, and division are particularly expensive. Start with 1×1 or 2×2 frames and short scripts. Larger interpreter configurations can take minutes.
+Cost grows with wall and directed-portal count, pixel count, and tic count; fixed-width arithmetic, 64-bit intersection math, sorting, and division are particularly expensive.
 
 ## Current fidelity and next milestones
 

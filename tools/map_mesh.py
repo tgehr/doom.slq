@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Triangle mesh of a Doom map, for ray walking and point location.
 
 The renderer and the movement code both need to answer "which sector is this

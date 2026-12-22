@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 """The map triangulation: validity, sector labels, point location, ray walks."""
 
 from __future__ import annotations

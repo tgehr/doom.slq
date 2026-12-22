@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Exact reference for the ray-walking renderer.
 
 This works straight from a ``Scene``: no triangle mesh, no generated tables and
