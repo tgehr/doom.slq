@@ -6,6 +6,7 @@ import src.fixed;
 import src.world;
 import src.state;
 import src.menu;
+import src.music;
 import src.game;
 import src.doom;
 
@@ -92,21 +93,28 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!uint[16
 	return steps;
 }
 
-// What is heard, to listen to (tools/preview.py): the samples of all steps.
-def soundsFrom[samples:!ℕ](const start:!DoomState,const script:!uint[16][]){
-	state:=dup(start):DoomState;
+// What is heard, to listen to (tools/preview.py): the samples of all steps, with
+// or without music.
+def soundsFrom[samples:!ℕ,music:!𝔹](const start:!DoomState,const script:!uint[16][]){
+	(state,card):=(dup(start),measure(newMusic())):!DoomState×!Music;
 	track:=[]:!int[16][][];
 	for index in 0..script.length{
-		(next,frame,heard):=soundStep[32,20,samples,false,false](state,script[index]);
-		track~=[measure(heard)];
-		old:=measure(state,frame);
-		state=next;
+		heard:=vector(2*samples,0:!int[16]);
+		if music{
+			(next,after,frame,samples16):=measure(musicStep[32,20,samples,false,false](state,card,script[index]));
+			(state,card)=(next,after);
+			for i in 0..2*samples{ heard[i]=samples16[i]; }
+		}else{
+			(next,frame,samples16):=measure(soundStep[32,20,samples,false,false](state,script[index]));
+			state=next;
+			for i in 0..2*samples{ heard[i]=samples16[i]; }
+		}
+		track~=[heard];
 	}
-	last:=measure(state);
 	return track;
 }
-def soundsOfReplay[samples:!ℕ](const script:!uint[16][]){ return soundsFrom[samples](measure(initialDoomState()),script); }
-def soundsOfProgram[samples:!ℕ](const script:!uint[16][]){ return soundsFrom[samples](measure(titleDoomState()),script); }
+def soundsOfReplay[samples:!ℕ,music:!𝔹](const script:!uint[16][]){ return soundsFrom[samples,music](measure(initialDoomState()),script); }
+def soundsOfProgram[samples:!ℕ,music:!𝔹](const script:!uint[16][]){ return soundsFrom[samples,music](measure(titleDoomState()),script); }
 
 // The frames after every so many steps, to look at (tools/preview.py).
 def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][],every:!ℕ){

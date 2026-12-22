@@ -78,9 +78,10 @@ def film(
     return [bytes(each) for each in evaluate(project, slq2d, f"{start}[{width},{height},{flags}]({words(keys)},{every})")]
 
 
-def record(path: Path, project: Path, slq2d: str, keys: Sequence[int], title: bool, rate: int) -> None:
+def record(path: Path, project: Path, slq2d: str, keys: Sequence[int], title: bool, rate: int, music: bool) -> None:
     """Write what is heard: 16 bits, two sides."""
-    track = evaluate(project, slq2d, f"soundsOf{'Program' if title else 'Replay'}[{rate // 35}]({words(keys)})")
+    start = "soundsOfProgram" if title else "soundsOfReplay"
+    track = evaluate(project, slq2d, f"{start}[{rate // 35},{str(music).lower()}]({words(keys)})")
     with wave.open(str(path), "wb") as file:
         file.setnchannels(2)
         file.setsampwidth(2)
@@ -98,6 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--title", action="store_true", help="start with the title instead of the first level")
     parser.add_argument("--sound", type=Path, help="write what is heard to this WAV file instead of the frames")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second of that (default: 44100)")
+    parser.add_argument("--no-music", action="store_true", help="only the sounds")
     parser.add_argument("--unshaded", action="store_true", help="without light diminishing")
     parser.add_argument("--gray", action="store_true", help="one luminance byte per pixel")
     parser.add_argument("--project", type=Path, default=ROOT, help="directory that holds src/ and generated/")
@@ -108,7 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     slq2d = str(Path(args.slq2d).resolve()) if "/" in args.slq2d else args.slq2d
     if args.sound:
         args.sound.parent.mkdir(parents=True, exist_ok=True)
-        record(args.sound, args.project, slq2d, args.keys, args.title, args.rate)
+        record(args.sound, args.project, slq2d, args.keys, args.title, args.rate, not args.no_music)
         print(args.sound)
         return 0
     every = args.every or len(args.keys)

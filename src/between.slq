@@ -133,7 +133,7 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 	p:=dup(pl);
 	n:=dup(g);
 	n[WI_TIC]+=1;
-	if n[WI_TIC]=1{ n[GA_MUSIC]=MUS_INTER:int[32]; }
+	if n[WI_TIC]=1{ n=songChanged(n,MUS_INTER); }
 	// WI_checkForAccelerate: fire and use go on.
 	fire:=(buttons&BT_ATTACK)≠0;
 	use:=(buttons&BT_USE)≠0;

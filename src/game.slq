@@ -54,8 +54,8 @@ def levelBegun(const g:Game,const pl:Player)lifted:Game{
 	n[GA_PAUSED]=0:int[32];
 	n[GA_SENDPAUSE]=0:int[32];
 	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }
-	n[GA_MUSIC]=levelSong(pl[PL_MAP]);
-	return barStarted(n,pl);
+	n[GA_SONGPAUSED]=0:int[32];
+	return barStarted(songChanged(n,levelSong(pl[PL_MAP])),pl);
 }
 def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
 	w:=enterLevel(entering(pl,map));
@@ -65,7 +65,7 @@ def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
 // G_InitNew.
 def gameStarted(const pl:Player,const g:Game,const map:int[32],const skill:int[32])lifted:DoomState{
 	p:=dup(pl);
-	n:=dup(g);
+	n:=if g[GA_PAUSED]≠0 then songPaused(g,0:int[32]) else dup(g);
 	p[PL_RANDOM]=0:int[32];
 	n[GA_RANDOM]=0:int[32];
 	p[PL_LIFE]=2:int[32];
@@ -89,7 +89,7 @@ def startGame(const map:int[32],const skill:int[32])lifted:DoomState{
 // for example whom the monsters are after; here nothing is lost.  The screen does
 // not melt, since the state has no picture of what was there before.
 def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
-	n:=dup(current[1]);
+	n:=if current[1][GA_PAUSED]≠0 then songPaused(current[1],0:int[32]) else dup(current[1]);
 	n[GA_ACTION]=saved[1][GA_ACTION];
 	n[GA_SECRETEXIT]=saved[1][GA_SECRETEXIT];
 	n[GA_ADVANCE]=0:int[32];
@@ -137,7 +137,7 @@ def titleAdvanced(const pl:Player,const g:Game)lifted:Player×Game{
 		n[GA_STATE]=ON_PAGE:int[32];
 		n[GA_PAGE]=if part=0 then PIC_TITLEPIC:int[32] else if part=2||assetRetail()=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
 		n[GA_PAGETICS]=if part=0 then 170:int[32] else 200:int[32];
-		if part=0{ n[GA_MUSIC]=MUS_INTRO:int[32]; }
+		if part=0{ n=songChanged(n,MUS_INTRO); }
 	}
 	return (p,n);
 }
@@ -289,7 +289,10 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 		}
 	}
 	buttons:=order[3];
-	if (buttons&BT_SPECIAL)≠0&&(buttons&3)=1{ g[GA_PAUSED]=1-g[GA_PAUSED]; }
+	if (buttons&BT_SPECIAL)≠0&&(buttons&3)=1{
+		g[GA_PAUSED]=1-g[GA_PAUSED];
+		g=songPaused(g,g[GA_PAUSED]);
+	}
 	if g[GA_STATE]=ON_LEVEL{
 		// A menu stops the player's own game, but not before its first tic.
 		if g[GA_PAUSED]=0&&!(g[GA_MENU]≠0&&g[GA_DEMO]=0&&w[0][PL_VIEWZ]≠1){

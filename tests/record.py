@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Record what the original game does in the scenarios: python3 -m tests.record
 
-DOOMGENERIC has to name a checkout of doomgeneric; with DOOM1_WAD, the demos of
-the shareware WAD are recorded too.
+DOOMGENERIC has to name a checkout of doomgeneric for that, and CHOCOLATE_DOOM one
+of Chocolate Doom for the music; without one of them, that part stays as it is.
+With DOOM1_WAD, the demos and songs of the shareware WAD are recorded too.
 """
 
 from __future__ import annotations
@@ -11,16 +12,22 @@ import os
 from pathlib import Path
 import sys
 
-from tests import reference, scenarios
+from tests import reference, scenarios, tunes
 from tests.test_original import DEMOS, read_demo
 from tools.embed_wad import Wad, emit_assets
 
 
-def main() -> int:
-    program = reference.program()
-    if program is None:
-        print("set DOOMGENERIC to a checkout of doomgeneric", file=sys.stderr)
-        return 2
+def record_music(program: Path) -> None:
+    wads = {"music": tunes.own_wad()}
+    if os.environ.get("DOOM1_WAD"):
+        wads["demos-music"] = Wad(Path(os.environ["DOOM1_WAD"]).read_bytes(), "doom1.wad")
+    for file, wad in wads.items():
+        chosen = tunes.tunes(sorted(tunes.playable(wad)))
+        tunes.write_golden(file, {name: tunes.original(program, wad, tune) for name, tune in chosen.items()})
+        print(f"recorded the music in {file}.txt")
+
+
+def record_game(program: Path) -> None:
     for wad_name in scenarios.SCENES:
         wad, markers = scenarios.scenario_wad(wad_name)
         metadata = emit_assets(Wad(wad, wad_name), markers)[1]
@@ -38,6 +45,17 @@ def main() -> int:
             entries[name] = reference.run(program, wad.data, metadata, marker, skill, commands), scenarios.SCREEN
         scenarios.write_golden("demos", entries)
         print("recorded the demos")
+
+
+def main() -> int:
+    game, music = reference.program(), reference.music_program()
+    if game is None and music is None:
+        print("set DOOMGENERIC to a checkout of doomgeneric, or CHOCOLATE_DOOM to one of Chocolate Doom", file=sys.stderr)
+        return 2
+    if game is not None:
+        record_game(game)
+    if music is not None:
+        record_music(music)
     return 0
 
 

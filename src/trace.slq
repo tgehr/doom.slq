@@ -12,6 +12,7 @@ import generated.doom1_assets;
 import src.fixed;
 import src.world;
 import src.sounds;
+import src.music;
 import src.state;
 import src.player;
 import src.render;
@@ -101,7 +102,7 @@ def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 		if level then pl[PL_SKILL]-1 else 0:!int[32],if level then pl[PL_TIC] else 0:!int[32],pl[PL_RANDOM],g[GA_RANDOM],
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
-		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
+		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],g[GA_MUSICPAUSED],g[GA_SONGPAUSED],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
 		if level then pl[PL_MESSAGE] else 0:!int[32],(samples as !𝔹^32) as !int[32]
 	]:!int[32][];
 	for k in 0..CHANNELS{
@@ -255,7 +256,7 @@ def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!
 		if tic<commands.length div 4{
 			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
 			((pl,th,se,li,od,bl),h):=measure(playGame(state,command)):!DoomState;
-			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,0:!int[32]))));
+			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,0:!int[32],vector(315,0:!int[32])))));
 			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,bl):!World;
 			state=(v,measure(displayed((v,h):!DoomState))):!DoomState;
 		}
@@ -279,7 +280,7 @@ def traceProgram(const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
 			if !over{
 				(screen,palette,next,done):=measure(shown[320,200,true,true,true](state,played,words[tic sub 1]));
 				digest=digestMore(digest,digestScreen(screen,palette));
-				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],state[1][GA_MELT]))));
+				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],state[1][GA_MELT],vector(315,0:!int[32])))));
 				state=next;
 				over=done;
 				picture=screen;
@@ -288,6 +289,30 @@ def traceProgram(const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
 		trace=tracedTic(trace,state,samples,digest,picture,first<=tic&&tic<=last,most);
 	}
 	return trace;
+}
+
+// Play music without a game, from a list of tics, song, volume (0 to 15) and
+// whether there is a pause, by fours: a digest of the samples of each tic, and the
+// samples of those from first up to last.
+def traceMusic[samples:!ℕ](const runs:!int[32][],first:!ℤ,last:!ℤ){
+	music:=measure(newMusic()):!Music;
+	game:=measure(newGame()):!Game;
+	digests:=[]:!uint[32][];
+	tracks:=[]:!int[32][][];
+	for i in 0..runs.length div 4{
+		game[GA_MUSIC]=runs[4*i+1];
+		game[GA_MUSICVOLUME]=runs[4*i+2];
+		game[GA_MUSICPAUSED]=runs[4*i+3];
+		for tic in 0..natural(runs[4*i]){
+			(next,heard):=measure(musicPlayed[samples](music,game));
+			music=next;
+			digest:=2166136261:!ℕ;
+			for index in 0..samples{ digest=(digest*257+(heard[index] as !ℤ)+1)%4294967296; }
+			if first<=digests.length&&digests.length<=last{ tracks~=[heard]; }
+			digests~=[digest as !uint[32]];
+		}
+	}
+	return (digests,tracks);
 }
 
 // A state with more to see in it: a key, the shotgun, and a long message.

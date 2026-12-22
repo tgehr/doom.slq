@@ -17,7 +17,7 @@ import src.pictures;
 def endingStarted(const g:Game)lifted:Game{
 	n:=dup(g);
 	n[GA_STATE]=ON_ENDING:int[32];
-	n[GA_MUSIC]=MUS_VICTOR:int[32];
+	n=songChanged(n,MUS_VICTOR);
 	n[FI_STAGE]=0:int[32];
 	n[FI_TICS]=0:int[32];
 	return n;
@@ -43,7 +43,7 @@ def endingTicked(const pl:Player,const g:Game)lifted:Player×Game{
 			n[FI_STAGE]=1:int[32];
 			n[FI_TICS]=0:int[32];
 			n[GA_SHOWN]=-(1:int[32]);
-			if assetEpisode()=3{ n[GA_MUSIC]=MUS_BUNNY:int[32]; }
+			if assetEpisode()=3{ n=songChanged(n,MUS_BUNNY); }
 		}
 	}
 	if assetEpisode()=3&&n[FI_STAGE]=1&&n[FI_TICS]>=1130{

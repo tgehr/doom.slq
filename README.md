@@ -2,13 +2,13 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state, a frame and the sound of a tic. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It plays a whole episode of Doom, from the title and its demos through the menus, the levels and what is between them to the text at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. What is not there yet is the music; see [What is missing](#what-is-missing).
+It plays a whole episode of Doom, from the title and its demos through the menus, the levels and what is between them to the text at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
 
-No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
+No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 ## Layout
 
-- `src/doom.slq` — `gameStep` and `soundStep`, the pure transition: one tic and one frame, and what is heard.
+- `src/doom.slq` — `gameStep`, `soundStep` and `musicStep`, the pure transition: one tic and one frame, and what is heard.
 - `src/display.slq` — what is on the screen after a tic: the view or what is there instead, and what goes over it.
 - `src/game.slq` — the game around the levels: keys, title sequence and demos, starting and leaving levels, saved games.
 - `src/menu.slq` — the menus.
@@ -30,6 +30,7 @@ No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enou
 - `src/harm.slq` — damage, death, and picking things up.
 - `src/level.slq` — entering a level.
 - `src/sounds.slq` — which sounds play, how loud and from which side, and mixing them.
+- `src/music.slq` — the music: the driver of the sound card, and the synthesizer on it.
 - `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
 - `src/world.slq` — the state of a level, and putting things into it.
 - `src/state.slq` — the whole state: a level, and what there is around it.
@@ -40,9 +41,9 @@ No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enou
 - `src/fixed.slq` — integer and 16.16 fixed-point arithmetic with C's results; angles.
 - `src/replay.slq` — callers of `gameStep`: run a script of inputs and measure the results; keep saved games.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
-- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos) and `tools/sounds.py` (samples). Python standard library only.
+- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples) and `tools/music.py` (songs and instruments). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
-- `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, a harness around the original game.
+- `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
 
 ## The transition
 
@@ -54,9 +55,13 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnable
 def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
     const state:DoomState,const input:uint[16]
 )lifted:DoomState×uint[8][]×int[16][]   // next state, frame, samples
+
+def musicStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
+    const state:DoomState,const music:Music,const input:uint[16]
+)lifted:DoomState×Music×uint[8][]×int[16][]   // the same with music
 ```
 
-The two differ only in what they say about sound. `gameStep` gives the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros, for a caller that plays them itself. `soundStep` gives what is heard while the frame shows, in 16 bits, left and right by turns. The state is the same, so a caller can change from one to the other at any time.
+They differ only in what they say about sound. `gameStep` gives the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros, for a caller that plays them itself. `soundStep` gives what is heard while the frame shows, in 16 bits, left and right by turns. `musicStep` adds the music, for which the sound card has a state of its own that starts as `newMusic()`. `DoomState` is the same for all of them, so a caller can change from one to another at any time.
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
@@ -117,6 +122,10 @@ As in `s_sound.c`, eight sounds can play at once. One that starts takes a free c
 
 The samples are those of the WAD, which are played at 11025 a second and come in 8 bits; a sound at another rate is converted when the module is generated. They are multiplied by the volumes of the two sides, which `i_sdlsound.c` computes from 0 to 255, added up and cut off at 16 bits. Other versions of Doom leave that to a sound card or to SDL, which rounds a little differently.
 
+The music is that of an AdLib card. Its driver takes the events of a song, 140 times a second, and distributes the notes over nine voices, some instruments taking two; when there are not enough, notes of the later channels go first. The chip is a Yamaha YM3812 (OPL2). Each voice has two sines, of which one shifts the phase of the other or is heard next to it, and each of those has an envelope, one of four waveforms, and possibly tremolo and vibrato. The chip makes 49,716 samples a second; a sample that comes out is the mean of what it does in that time. All of this is integer arithmetic on 400 numbers, plus a table of sines and one of powers of two with 256 entries each, as on the chip.
+
+The driver follows `i_oplmusic.c` of Chocolate Doom, which behaves like the DMX library in the original, and the chip follows Nuked OPL3 in the version that Chocolate Doom has, Tony Gies's Nuked-OPL3-fast. Differences: the events of a song are aligned to the tics of the game, four times in each; the driver writes all registers of the chip at once, where the original waits a few microseconds after each; and a voice that is taken away from one note for another always starts anew. Songs in MIDI format, which some other WADs have, stay silent.
+
 ## Assets
 
 `tools/embed_wad.py` takes one map (`--map E1M1`) or an episode (`--episode 1`) and writes typed global tables, with a JSON manifest next to them. The result depends only on the WAD.
@@ -127,9 +136,10 @@ The samples are those of the WAD, which are played at 11025 a second and come in
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps.
 - **Demos** of version 1.9 for one player, on maps that are embedded; others are passed over.
 - **Sounds** that can be heard in the embedded maps and the menus.
+- **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 11.3 MB of Silq source, E1M1 alone 5.2 MB.
+The nine maps of the shareware episode together take 12.0 MB of Silq source, E1M1 alone 5.4 MB.
 
 With a single map the program works, too: whatever would lead to a map that is not embedded leads to the first one that is. The original asks for an episode before a new game; one that is not embedded shows a notice.
 
@@ -160,7 +170,7 @@ slq2d/build/slq2d --run='runReplay[320,200,true,true,true]([1,1,17,64]:!uint[16]
 python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 ```
 
-`runReplay` calls `gameStep` once per input word, measures each frame and all sound events, and returns the final position, angle, health, tic and a digest of the whole state, then digests of the frames and sounds. The digests are for comparing runs, not cryptographic. `runProgram` does the same from the title on, and `tools/preview.py --title` shows it: `--title --keys '0*5,4096,0,64,0,64,0,64,0*80' --every 10` opens the menu, starts a new game and lets the screen melt. With `--sound FILE.wav` it writes what is heard instead.
+`runReplay` calls `gameStep` once per input word, measures each frame and all sound events, and returns the final position, angle, health, tic and a digest of the whole state, then digests of the frames and sounds. The digests are for comparing runs, not cryptographic. `runProgram` does the same from the title on, and `tools/preview.py --title` shows it: `--title --keys '0*5,4096,0,64,0,64,0,64,0*80' --every 10` opens the menu, starts a new game and lets the screen melt. With `--sound FILE.wav` it writes what is heard instead, music included unless there is `--no-music`.
 
 | Target | |
 |---|---|
@@ -169,14 +179,24 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make check`, `make check-raw` | generate, then type-check and translate without running |
 | `make smoke` | also run the small default replay |
 | `make test`, `make verify` | the test suite |
-| `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC` |
+| `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, and for the music `CHOCOLATE_DOOM` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make clean` | remove everything generated |
 
 Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
-A step with a 320×200 frame of E1M1 takes 10 to 13 ms, digests included (slq2d, one core of a 2.1 GHz Xeon virtual machine, averages over 200 to 350 steps of walking, standing, and looking at the automap). The tic itself takes 1.0 to 1.6 ms on average in the three demos. The title takes 5.5 ms per step, and a frame of the melting screen, which needs two others, 16 ms. Mixing eight sounds takes 0.03 ms per tic.
+How fast it is through slq2d, on one core of a 2.1 GHz Xeon virtual machine, with frames of 320×200 and the digests included:
+
+| | ms per step |
+|---|---|
+| the three demos of the shareware WAD (E1M5, E1M3, E1M7), 11,000 steps | 16 to 21 |
+| the same with sounds and music, 44,100 samples a second | 19 to 26 |
+| walking around in E1M1 from the start, or looking at its automap | 10 to 14 |
+| the title | 5 to 7 |
+| the melting screen, for which two frames are drawn | 16 to 24 |
+
+These are averages over a run, not the slowest steps; the ranges are those of three to nine runs. A tic lasts 28.6 ms. The rules of the game take little of it: about 1.5, 1.1 and 2.1 ms per tic in the three demos. Mixing eight sounds takes 0.03 ms per tic, and the music 1.4 to 2.1 ms.
 
 ## Tests
 
@@ -188,7 +208,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, and saving, loading and quitting.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
-- `test_original.py` compares the port with the original game, tic by tic; see below.
+- `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original
@@ -200,14 +220,17 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - Commands in a level, 52,634 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them.
 - Keys for the program from its title on, 16,121 tics, of which every frame is compared, also those of the melting screen: the title sequence with its demos, keys pressed at random in the menus and on the automap, and journeys through all levels of the second, the third and the fourth episode, with the secret ones and the endings.
 
+`tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, with changes of song and volume and with pauses, 5,084 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same.
+
 `tests/golden/` has digests of what the original does, one for every 25 tics that takes in all tics before, so `make test` needs neither the original nor a C compiler.
 
-With a checkout of doomgeneric, the tests also run the original again and name the fields that differ, and the digests can be recorded anew; with the shareware WAD, they play its demos, 10,996 tics in all:
+With checkouts of doomgeneric and Chocolate Doom, the tests also run those again and name the fields that differ, and the digests can be recorded anew; with the shareware WAD, they play its demos, 10,996 tics in all, and its songs:
 
 ```sh
-git clone https://github.com/ozkl/doomgeneric     # e257a095 was used
-DOOMGENERIC=doomgeneric make test
-DOOMGENERIC=doomgeneric make golden
+git clone https://github.com/ozkl/doomgeneric                      # e257a095 was used
+git clone https://github.com/chocolate-doom/chocolate-doom         # 10cf6aa was used
+DOOMGENERIC=doomgeneric CHOCOLATE_DOOM=chocolate-doom make test
+DOOMGENERIC=doomgeneric CHOCOLATE_DOOM=chocolate-doom make golden
 DOOM1_WAD=/path/to/doom1.wad make test
 ```
 
@@ -221,10 +244,6 @@ Known differences:
 - Cheats, the function keys, gamma correction, the text screen after quitting, and everything for more than one player are left out.
 - Doom II is not covered: its monsters, its shotgun and its specials are left out. The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode.
 
-## What is missing
-
-- Music: the state has the number of the song (`GA_MUSIC`), but nothing plays it.
-
 ## Licence
 
-GPL version 2 or later; see `LICENSE`. Files that follow the Doom source name the parts and their copyright holders.
+GPL version 2 or later; see `LICENSE`. Files that follow the source of Doom or of Chocolate Doom name the parts and their copyright holders. The emulator of the sound chip that `src/music.slq` follows is under the LGPL, version 2.1 or later, whose section 3 allows this.

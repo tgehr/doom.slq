@@ -10,7 +10,7 @@ from tests.map_fixtures import courtyard, episode_wad
 from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, OPEN, RUN, TURN_LEFT, UP, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
-from tests.sound_fixtures import sounds
+from tests.sound_fixtures import songs, sounds
 from tests.wad_fixtures import make_palette
 from tools.embed_wad import Wad, emit_assets, grayscale_palette
 
@@ -47,7 +47,7 @@ def words(script: list[int]) -> str:
 
 
 def track(start: str, script: list[int]) -> str:
-    return f"soundsFrom[315](measure({start}),{words(script)})"
+    return f"soundsFrom[315,false](measure({start}),{words(script)})"
 
 
 def replay(script: list[int]) -> str:
@@ -80,6 +80,8 @@ ASKED = {
     "offered": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
     "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[16]))",
     "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[16]))",
+    "musical step": f"measure(musicStep[{WIDTH},{HEIGHT},315,true,true]({START},newMusic(),{ESCAPE}:uint[16]))",
+    "music alone": "measure(musicPlayed[315](newMusic(),initialDoomState()[1]))",
     "menu sounds": track(START, [0, ESCAPE, 0, 0, DOWN] + [0] * 30),
     "melting sounds": track(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 30),
     "quit": session(TITLE, [0] + press(ESCAPE, UP, FIRE, OPEN, ESCAPE, FIRE, FIRE) + [0] * 5),
@@ -89,11 +91,11 @@ ASKED = {
 class GameStepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra=sounds())
+        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
         project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         try:
             values = project.evaluate(
-                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/doom.slq", "src/replay.slq"]
+                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/music.slq", "src/doom.slq", "src/replay.slq"]
             )
         finally:
             project.close()
@@ -195,6 +197,15 @@ class GameStepTests(unittest.TestCase):
         wanted = heard(("swtchx", 0))[:31]
         self.assertGreater(sum(map(any, wanted)), 2)
         self.assertEqual(track[8:39], wanted)
+
+    def test_music_is_added(self):
+        state, card, frame, samples = self.got["musical step"]
+        self.assertEqual([state, frame], [*self.got["same step"][:2]])
+        there, music = self.got["music alone"]
+        self.assertEqual(card, there)
+        self.assertGreater(len(set(music)), 50)
+        sound = self.got["menu sounds"][1]
+        self.assertEqual(samples, [max(-32768, min(32767, sound[place] + music[place // 2])) for place in range(630)])
 
     def test_games_are_saved_and_loaded_by_the_caller(self):
         steps = self.steps("saved and loaded")

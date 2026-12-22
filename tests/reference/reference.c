@@ -27,16 +27,12 @@
 // to LAST are written there, one byte per pixel.
 
 // The sound logic belongs to this file: what it does can be seen from here, and
-// starting a sound, a level or a song goes through the functions below first.
+// starting a sound or a level goes through the functions below first.
 #define S_Start original_S_Start
 #define S_StartSound original_S_StartSound
-#define S_StartMusic original_S_StartMusic
-#define S_ChangeMusic original_S_ChangeMusic
 #include "s_sound.c"
 #undef S_Start
 #undef S_StartSound
-#undef S_StartMusic
-#undef S_ChangeMusic
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -245,18 +241,24 @@ int __wrap_EV_BuildStairs(line_t *line, stair_e type)
     return built;
 }
 
-// Starting a level stops all sounds, also those that have just been started,
-// and starts its music.  A synthetic WAD has none, so the numbers of the songs
-// have to do.
-static int song;
-void S_ChangeMusic(int number, int looping) { (void)looping; song = number; }
-void S_StartMusic(int number) { song = number; }
+// Starting a level stops all sounds, also those that have just been started.
 void S_Start(void)
 {
-    static const int fourth[] = {mus_e3m4, mus_e3m2, mus_e3m3, mus_e1m5, mus_e2m7, mus_e2m4, mus_e2m6, mus_e2m5, mus_e1m9};
     sound_count = 0;
-    for (int i = 0; i < snd_channels; i++) if (channels[i].sfxinfo) S_StopChannel(i);
-    song = gameepisode < 4 ? mus_e1m1 + (gameepisode - 1) * 9 + gamemap - 1 : fourth[gamemap - 1];
+    original_S_Start();
+}
+
+// Songs are played by tests/reference/music.c; here it is enough to know which one
+// plays, and whether it waits.
+static boolean song_waits;
+void *__wrap_I_RegisterSong(void *data, int length) { (void)length; return data; }
+void __wrap_I_PlaySong(void *song, boolean looping) { (void)song; (void)looping; song_waits = false; }
+void __wrap_I_PauseSong(void) { song_waits = true; }
+void __wrap_I_ResumeSong(void) { song_waits = false; }
+static int song_number(void)
+{
+    int number = mus_playing ? mus_playing - S_music : 0;
+    return number == mus_introa ? mus_intro : number; // the title has a version for this kind of sound card
 }
 
 // Whoever has hurt the player in the last level is not there any more.
@@ -494,7 +496,7 @@ static void describe(void)
     put(prndindex); put(rndindex);
     put(menuactive); put(itemOn); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
     put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
-    put(song); put(quit);
+    put(song_number()); put(song_waits); put(mus_paused); put(quit);
     int number = 0;
     for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;
     put(message && !number ? -1 : number);

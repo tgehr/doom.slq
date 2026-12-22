@@ -48,6 +48,8 @@ GA_NEWSKILL:=30;    // for a new game, d_skill and d_map
 GA_NEWMAP:=31;
 GA_REQUEST:=32;     // what the caller is asked to do; see src/menu.slq
 GA_MUSIC:=33;       // the song that plays, or 0
+GA_MUSICPAUSED:=113; // whether it waits
+GA_SONGPAUSED:=114; // mus_paused, which can be left over from another song
 // The title sequence.
 GA_ADVANCE:=34;     // advancedemo: go on with the next part
 GA_SEQUENCE:=35;    // demosequence: which part this is
@@ -142,6 +144,25 @@ MUS_VICTOR:=31:!int[32];
 Game:=int[32]^GAME;
 Player:=int[32]^PL_SIZE;
 DoomState:=World×Game;
+
+// S_ChangeMusic: another song, which does not wait, unless it is the same.
+def songChanged(const g:Game,const song:int[32])lifted:Game{
+	n:=dup(g);
+	if n[GA_MUSIC]≠song{
+		n[GA_MUSIC]=song;
+		n[GA_MUSICPAUSED]=0:int[32];
+	}
+	return n;
+}
+// S_PauseSound and S_ResumeSound.
+def songPaused(const g:Game,const paused:int[32])lifted:Game{
+	n:=dup(g);
+	if n[GA_MUSIC]≠0&&n[GA_SONGPAUSED]≠paused{
+		n[GA_SONGPAUSED]=paused;
+		n[GA_MUSICPAUSED]=paused;
+	}
+	return n;
+}
 
 // What the program starts with.
 def newGame()lifted:Game{

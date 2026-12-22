@@ -49,9 +49,10 @@ test: require-slq2d
 	SLQ2D="$(SLQ2D)" $(PYTHON) -m unittest discover -s tests -t . -p 'test_*.py' -v
 
 # Record what the original game does in the scenarios of the tests. DOOMGENERIC
-# names a checkout of https://github.com/ozkl/doomgeneric.
+# names a checkout of https://github.com/ozkl/doomgeneric, and CHOCOLATE_DOOM one
+# of https://github.com/chocolate-doom/chocolate-doom for the music.
 golden:
-	DOOMGENERIC="$(DOOMGENERIC)" $(PYTHON) -m tests.record
+	DOOMGENERIC="$(DOOMGENERIC)" CHOCOLATE_DOOM="$(CHOCOLATE_DOOM)" $(PYTHON) -m tests.record
 
 # Self-contained: uses only the synthetic WADs created by the tests.
 verify: test

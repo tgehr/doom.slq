@@ -2,7 +2,9 @@
 """The original game as a reference: build it, run it, and name what it prints.
 
 ``DOOMGENERIC`` names a checkout of https://github.com/ozkl/doomgeneric; the
-results in tests/golden were made with commit e257a095.
+results in tests/golden were made with commit e257a095.  Its music is that of
+https://github.com/chocolate-doom/chocolate-doom, commit 10cf6aa, of which
+``CHOCOLATE_DOOM`` names a checkout.
 """
 
 from __future__ import annotations
@@ -27,10 +29,10 @@ w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
 WRAPPED = ("HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
-           "I_UpdateSoundParams")
+           "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong")
 
 HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item question paused usergame
-demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song quit message samples""".split() + [
+demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song musicpaused songpaused quit message samples""".split() + [
     f"channel{k}.{part}" for k in range(8) for part in ("sound", "volume", "side", "place")
 ]
 PLAYER = (
@@ -70,6 +72,62 @@ def build(source: Path, directory: Path) -> Path:
     program = directory / "reference"
     subprocess.run(["gcc", "-o", str(program), *objects, *(f"-Wl,--wrap={name}" for name in WRAPPED), "-lm"], check=True)
     return program
+
+
+MUSIC_FLAGS = "-O2 -w -fwrapv -std=gnu11".split()
+# What the headers of Chocolate Doom include, as far as the music needs it.
+MUSIC_HEADERS = {
+    "config.h": "", "SDL_endian.h": """#define SDL_LIL_ENDIAN 1234
+#define SDL_BIG_ENDIAN 4321
+#define SDL_BYTEORDER SDL_LIL_ENDIAN
+#define SDL_SwapLE16(x) (x)
+#define SDL_SwapLE32(x) (x)
+#define SDL_SwapBE16(x) __builtin_bswap16(x)
+#define SDL_SwapBE32(x) __builtin_bswap32(x)
+""",
+}
+
+
+def build_music(source: Path, directory: Path) -> Path:
+    """Compile the harness for the music with the driver and the chip of a checkout of Chocolate Doom."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in MUSIC_HEADERS.items():
+        (directory / name).write_text(text)
+    files = [HERE / "music.c", *(source / "src" / name for name in ("midifile.c", "mus2mid.c", "memio.c")), source / "opl" / "opl3.c"]
+    program = directory / "music"
+    subprocess.run(
+        ["gcc", *MUSIC_FLAGS, f"-I{directory}", f"-I{source / 'src'}", f"-I{source / 'opl'}", "-o", str(program), *map(str, files)],
+        check=True,
+    )
+    return program
+
+
+def play(program: Path, instruments: bytes, songs: dict[int, bytes], once: set[int], samples: int,
+         changes: list[tuple[int, int, int, int]]) -> list[int]:
+    """Digests of so many samples for each tic; ``changes`` has tics, song, volume (0 to 15) and pause, one after the other."""
+    commands, tic, song, volume, pause = [], 0, 0, -1, 0
+    files = list(songs)
+    for tics, *wanted in changes:
+        if wanted[1] != volume:
+            commands.append(f"{tic} volume {8 * wanted[1]}")
+        if wanted[0] != song:
+            commands.append(f"{tic} {'once' if wanted[0] in once else 'song'} {files.index(wanted[0])}")
+            pause = 0
+        if wanted[2] != pause:
+            commands.append(f"{tic} pause {wanted[2]}")
+        song, volume, pause = wanted
+        tic += tics
+    with tempfile.TemporaryDirectory() as name:
+        directory = Path(name)
+        (directory / "genmidi").write_bytes(instruments)
+        (directory / "commands").write_text("\n".join([*commands, f"{tic} end 0", ""]))
+        for number, data in songs.items():
+            (directory / str(number)).write_bytes(data)
+        ran = subprocess.run(
+            [program, directory / "genmidi", str(samples), directory / "commands", *(directory / str(number) for number in files)],
+            text=True, capture_output=True, env={**os.environ, "TEMPORARY": name}, check=True,
+        )
+    return [int(line) for line in ran.stdout.split()]
 
 
 def numbering(metadata: dict) -> str:
@@ -180,6 +238,14 @@ def differences(wanted: list[int], got: list[int], ignore=lambda name: False) ->
         f"{name}: original {a.get(name)}, port {b.get(name)}"
         for name in dict.fromkeys([*a, *b]) if a.get(name) != b.get(name) and not ignore(name)
     ]
+
+
+def music_program() -> Path | None:
+    """The reference for the music, built once per process if CHOCOLATE_DOOM names its source."""
+    source = os.environ.get("CHOCOLATE_DOOM")
+    if not source or not shutil.which("gcc"):
+        return None
+    return build_music(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-music")
 
 
 def program() -> Path | None:

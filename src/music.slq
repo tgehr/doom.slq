@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The music, as the original plays it on an AdLib card: a driver that makes the
+// notes of a song sound on nine voices, and the chip that they sound on.
+//
+// The driver follows i_oplmusic.c of Chocolate Doom (Copyright (C) 1993-1996 id
+// Software, Inc.; Copyright (C) 2005-2014 Simon Howard), which does what the DMX
+// library in the original does.  The chip is a Yamaha YM3812; it follows opl3.c
+// there (Nuked OPL3, Copyright (C) 2013-2020 Nuke.YKT, in the faster version by Tony
+// Gies, Copyright (C) 2026 Tony Gies, under the LGPL, version 2.1 or later) as far as
+// the driver uses it, which is without rhythm mode, deep tremolo and deep vibrato.
+//
+// Each voice has two operators.  An operator is a sine whose phase the output of
+// another one can shift; how loud it is follows an envelope with four stages.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.state;
+
+VOICES:=9;
+MUSICCHANNELS:=16;
+PERCUSSION:=15:!int[32];
+CHIPRATE:=49716;    // samples that the chip makes a second
+CHIPLIMIT:=360;     // more than it makes in a quarter of a tic
+CHIPPERIOD:=1720320; // after so many samples, everything that depends on time repeats
+
+// --- The state.
+MUSIC:=400;
+MU_SONG:=0;         // the song that plays, or 0
+MU_PLACE:=1;        // its next event
+MU_WAIT:=2;         // ticks of 1/140 s until then
+MU_OVER:=3;         // there is nothing more to play
+MU_PAUSED:=4;
+MU_VOLUME:=5;       // current_music_volume, 0 to 127
+MU_STARTVOLUME:=6;  // start_music_volume
+MU_TIME:=7;         // samples of the chip so far, modulo CHIPPERIOD
+MU_LEFT:=8;         // how much of the last one has not been heard (see musicPlayed)
+MU_LAST:=9;         // and what it was
+MU_FREE:=10;        // voice_free_num, and voice_free_list behind it
+MU_BUSY:=20;        // voice_alloced_num, and voice_alloced_list
+MU_CHANNELS:=32;    // 16 records of MC_ entries
+MU_VOICES:=96;      // 9 records of VO_ entries
+MU_OPERATORS:=208;  // 18 records of OP_ entries: for each voice the modulator, then the carrier
+
+MC:=4;
+MC_INSTRUMENT:=0;
+MC_VOLUME:=1;       // as limited by the volume of the music
+MC_BASE:=2;         // volume_base: as the song has it
+MC_BEND:=3;         // -64 to 63
+
+VO:=12;
+VO_INSTRUMENT:=0;   // current_instr, or -1
+VO_SECOND:=1;       // whether this is the second voice of that instrument
+VO_CHANNEL:=2;      // or -1
+VO_KEY:=3;
+VO_NOTE:=4;
+VO_FREQUENCY:=5;    // the registers for it: 10 bits, and the octave above
+VO_LOUDNESS:=6;     // note_volume
+VO_ON:=7;           // whether the key is down
+VO_FEEDBACK:=8;     // register: feedback, and whether both operators are heard
+
+OP:=10;
+OP_TREMOLO:=0;      // registers: tremolo, vibrato, sustain, rate scaling, multiple;
+OP_LEVEL:=1;        // level scaling, level;
+OP_ATTACK:=2;       // attack and decay rate;
+OP_SUSTAIN:=3;      // sustain level, release rate;
+OP_WAVE:=4;         // which part of the sine is used
+OP_PHASE:=5;
+OP_QUIET:=6;        // eg_rout: attenuation by the envelope, 0 to 511
+OP_STAGE:=7;        // eg_gen: 0 attack, 1 decay, 2 sustain, 3 release
+OP_OUT:=8;          // the last sample, and the one before
+OP_BEFORE:=9;
+
+Music:=int[32]^MUSIC;
+
+def channelRecord(const channel:int[32])lifted:int[32]{ return MU_CHANNELS+MC*channel; }
+def voiceRecord(const voice:int[32])lifted:int[32]{ return MU_VOICES+VO*voice; }
+def operatorRecord(const voice:int[32],const which:int[32])lifted:int[32]{ return MU_OPERATORS+OP*(2*voice+which); }
+
+// The card as it is when the program starts.
+def newMusic()lifted:Music{
+	m:=vector(MUSIC,0:int[32]);
+	m[MU_OVER]=1:int[32];
+	m[MU_TIME]=2:int[32]; // the first two samples are not like those two of later periods
+	m[MU_FREE]=VOICES as int[32];
+	for voice in 0..VOICES{
+		m[MU_FREE+1+voice]=voice as int[32];
+		v:=MU_VOICES+VO*voice;
+		m[v+VO_INSTRUMENT]=-(1:int[32]);
+		m[v+VO_CHANNEL]=-(1:int[32]);
+		for which in 0..2{
+			o:=MU_OPERATORS+OP*(2*voice+which);
+			m[o+OP_LEVEL]=63:int[32];
+			m[o+OP_QUIET]=511:int[32];
+			m[o+OP_STAGE]=3:int[32];
+		}
+	}
+	return m;
+}
+
+// --- The driver.
+
+// Where the generated table has an instrument, and one of its two voices: the
+// registers and the volume of the modulator, the feedback, the same as before for
+// the carrier, and what is added to its notes.
+IN_FLAGS:=0;        // 1: always the same note, 4: two voices
+IN_TUNING:=1;
+IN_NOTE:=2;
+IN_VOICES:=3;
+IV:=14;
+IV_FEEDBACK:=6;
+IV_CARRIER:=7;
+IV_OFFSET:=13;
+def instrumentVoice(const instrument:int[32],const second:int[32])lifted:int[32]{ return 32*instrument+IN_VOICES+IV*second; }
+
+// SetVoiceInstrument.
+def withInstrument(const m:Music,const voice:int[32],const instrument:int[32],const second:int[32])lifted:Music{
+	n:=dup(m);
+	v:=voiceRecord(voice);
+	if n[v+VO_INSTRUMENT]=instrument&&n[v+VO_SECOND]=second{ return n; }
+	n[v+VO_INSTRUMENT]=instrument;
+	n[v+VO_SECOND]=second;
+	data:=instrumentVoice(instrument,second);
+	n[v+VO_FEEDBACK]=assetInstruments[data+IV_FEEDBACK];
+	both:=(assetInstruments[data+IV_FEEDBACK]&1)≠0;
+	for which in 0..2{
+		o:=operatorRecord(voice,which as int[32]);
+		d:=data+IV_CARRIER*which;
+		n[o+OP_TREMOLO]=assetInstruments[d];
+		n[o+OP_ATTACK]=assetInstruments[d+1];
+		n[o+OP_SUSTAIN]=assetInstruments[d+2];
+		n[o+OP_WAVE]=assetInstruments[d+3];
+		// What is heard is silent until its volume is set.
+		n[o+OP_LEVEL]=assetInstruments[d+4]|(if which=1||both then 63:int[32] else assetInstruments[d+5]);
+	}
+	return n;
+}
+
+// SetVoiceVolume.
+def withLoudness(const m:Music,const voice:int[32],const loudness:int[32])lifted:Music{
+	n:=dup(m);
+	v:=voiceRecord(voice);
+	n[v+VO_LOUDNESS]=loudness;
+	limit:=2*(assetNoteVolume[n[channelRecord(n[v+VO_CHANNEL])+MC_VOLUME]]+1);
+	level:=63-(assetNoteVolume[loudness]*limit) div 512;
+	(modulator,carrier):=(operatorRecord(voice,0:int[32]),operatorRecord(voice,1:int[32]));
+	if level≠(n[carrier+OP_LEVEL]&63){
+		n[carrier+OP_LEVEL]=level|(n[carrier+OP_LEVEL]&192);
+		data:=instrumentVoice(n[v+VO_INSTRUMENT],n[v+VO_SECOND]);
+		if (assetInstruments[data+IV_FEEDBACK]&1)≠0&&assetInstruments[data+5]≠63{
+			n[modulator+OP_LEVEL]=larger(assetInstruments[data+5],level)|(n[modulator+OP_LEVEL]&192);
+		}
+	}
+	return n;
+}
+
+// FrequencyForVoice.
+def frequencyOf(const m:Music,const voice:int[32])lifted:int[32]{
+	v:=voiceRecord(voice);
+	(instrument,second):=(m[v+VO_INSTRUMENT],m[v+VO_SECOND]);
+	note:=m[v+VO_NOTE];
+	if (assetInstruments[32*instrument+IN_FLAGS]&1)=0{ note+=assetInstruments[instrumentVoice(instrument,second)+IV_OFFSET]; }
+	if note<0{ note=note%12; }
+	if note>95{ note=84+note%12; }
+	index:=64+32*note+m[channelRecord(m[v+VO_CHANNEL])+MC_BEND];
+	if second≠0{ index+=assetInstruments[32*instrument+IN_TUNING] div 2-64; }
+	if index<0{ index=0:int[32]; }
+	if index<284{ return assetNoteFrequency[index]; }
+	return assetNoteFrequency[284+(index-284)%384]+1024*smaller((index-284) div 384,7:int[32]);
+}
+
+// UpdateVoiceFrequency.  A key that goes down starts its note anew, even if it has
+// only just gone up.
+def tuned(const m:Music,const voice:int[32])lifted:Music{
+	n:=dup(m);
+	v:=voiceRecord(voice);
+	frequency:=frequencyOf(n,voice);
+	if frequency≠n[v+VO_FREQUENCY]{
+		n[v+VO_FREQUENCY]=frequency;
+		if n[v+VO_ON]=0{
+			n[v+VO_ON]=1:int[32];
+			for which in 0..2{ n[operatorRecord(voice,which as int[32])+OP_STAGE]=3:int[32]; }
+		}
+	}
+	return n;
+}
+
+// ReleaseVoice, for a place in the list of busy voices.
+def released(const m:Music,const place:int[32])lifted:Music{
+	n:=dup(m);
+	voice:=n[MU_BUSY+1+place];
+	v:=voiceRecord(voice);
+	n[v+VO_ON]=0:int[32];
+	n[v+VO_CHANNEL]=-(1:int[32]);
+	n[v+VO_NOTE]=0:int[32];
+	for k in 0..VOICES sub 1{
+		if k>=place{
+			next:=n[MU_BUSY+2+k];
+			n[MU_BUSY+1+k]=next;
+		}
+	}
+	n[MU_BUSY]-=1;
+	n[MU_FREE]+=1;
+	last:=MU_FREE+n[MU_FREE];
+	n[last]=voice;
+	return n;
+}
+
+// KeyOffEvent, or with key -1 AllNotesOff.
+def channelReleased(const m:Music,const channel:int[32],const key:int[32])lifted:Music{
+	n:=dup(m);
+	place:=0:int[32];
+	for k in 0..VOICES{
+		if place<n[MU_BUSY]{
+			v:=voiceRecord(n[MU_BUSY+1+place]);
+			if n[v+VO_CHANNEL]=channel&&(key<0||n[v+VO_KEY]=key){ n=released(n,place); }else{ place+=1; }
+		}
+	}
+	return n;
+}
+
+// ReplaceExistingVoice: when all voices are busy, a second voice of an
+// instrument has to go, or one of the last channel.
+def voiceTaken(const m:Music)lifted:Music{
+	place:=0:int[32];
+	for k in 0..VOICES{
+		if k<m[MU_BUSY]{
+			(v,w):=(voiceRecord(m[MU_BUSY+1+k]),voiceRecord(m[MU_BUSY+1+place]));
+			if m[v+VO_SECOND]≠0||m[v+VO_CHANNEL]>=m[w+VO_CHANNEL]{ place=k as int[32]; }
+		}
+	}
+	return released(m,place);
+}
+
+// VoiceKeyOn: the first free voice, if there is one.
+def voiceStarted(
+	const m:Music,const channel:int[32],const instrument:int[32],const second:int[32],const note:int[32],const key:int[32],const loudness:int[32]
+)lifted:Music{
+	n:=dup(m);
+	if n[MU_FREE]=0{ return n; }
+	voice:=n[MU_FREE+1];
+	for k in 0..VOICES sub 1{
+		next:=n[MU_FREE+2+k];
+		n[MU_FREE+1+k]=next;
+	}
+	n[MU_FREE]-=1;
+	n[MU_BUSY]+=1;
+	last:=MU_BUSY+n[MU_BUSY];
+	n[last]=voice;
+	v:=voiceRecord(voice);
+	n[v+VO_CHANNEL]=channel;
+	n[v+VO_KEY]=key;
+	n[v+VO_NOTE]=if (assetInstruments[32*instrument+IN_FLAGS]&1)≠0 then assetInstruments[32*instrument+IN_NOTE] else note;
+	n=withLoudness(withInstrument(n,voice,instrument,second),voice,loudness);
+	n[v+VO_FREQUENCY]=0:int[32];
+	return tuned(n,voice);
+}
+
+// KeyOnEvent.
+def noteStarted(const m:Music,const channel:int[32],const key:int[32],const loudness:int[32])lifted:Music{
+	instrument:=if channel=PERCUSSION then 128+key-35 else m[channelRecord(channel)+MC_INSTRUMENT];
+	note:=if channel=PERCUSSION then 60:int[32] else key;
+	n:=if m[MU_FREE]=0 then voiceTaken(m) else dup(m);
+	n=voiceStarted(n,channel,instrument,0:int[32],note,key,loudness);
+	if (assetInstruments[32*instrument+IN_FLAGS]&4)≠0{ n=voiceStarted(n,channel,instrument,1:int[32],note,key,loudness); }
+	return n;
+}
+
+// PitchBendEvent: the voices of the channel also move to the end of the list.
+def bent(const m:Music,const channel:int[32],const bend:int[32])lifted:Music{
+	n:=dup(m);
+	n[channelRecord(channel)+MC_BEND]=bend-64;
+	place:=MU_BUSY as int[32];
+	for mine in 0..2{
+		for k in 0..VOICES{
+			if k<m[MU_BUSY]{
+				voice:=m[MU_BUSY+1+k];
+				if (m[voiceRecord(voice)+VO_CHANNEL]=channel)=(mine=1){
+					place+=1;
+					n[place]=voice;
+					if mine=1{ n=tuned(n,voice); }
+				}
+			}
+		}
+	}
+	return n;
+}
+
+// SetChannelVolume.
+def channelVolume(const m:Music,const channel:int[32],const volume:int[32],const limited:𝔹)lifted:Music{
+	n:=dup(m);
+	c:=channelRecord(channel);
+	n[c+MC_BASE]=volume;
+	now:=smaller(volume,n[MU_VOLUME]);
+	if limited{ now=smaller(now,n[MU_STARTVOLUME]); }
+	n[c+MC_VOLUME]=now;
+	for voice in 0..VOICES{
+		v:=MU_VOICES+VO*voice;
+		if n[v+VO_CHANNEL]=channel{ n=withLoudness(n,voice as int[32],n[v+VO_LOUDNESS]); }
+	}
+	return n;
+}
+
+// From the first event on, with all channels as InitChannel leaves them.
+def fromTheTop(const m:Music)lifted:Music{
+	n:=dup(m);
+	n[MU_PLACE]=assetSongFirst[n[MU_SONG]];
+	n[MU_STARTVOLUME]=n[MU_VOLUME];
+	for channel in 0..MUSICCHANNELS{
+		c:=MU_CHANNELS+MC*channel;
+		n[c+MC_INSTRUMENT]=0:int[32];
+		n[c+MC_VOLUME]=smaller(n[MU_VOLUME],100:int[32]);
+		n[c+MC_BASE]=100:int[32];
+		n[c+MC_BEND]=0:int[32];
+	}
+	return n;
+}
+
+// I_OPL_StopSong and I_OPL_PlaySong.
+def songStarted(const m:Music,const song:int[32])lifted:Music{
+	n:=dup(m);
+	for channel in 0..MUSICCHANNELS{ n=channelReleased(n,channel as int[32],-(1:int[32])); }
+	n[MU_SONG]=song;
+	n=fromTheTop(n);
+	n[MU_WAIT]=0:int[32];
+	n[MU_OVER]=if n[MU_PLACE]<0 then 1:int[32] else 0:int[32];
+	n[MU_PAUSED]=0:int[32];
+	return n;
+}
+
+// Everything that is due in a tick of 1/140 s.
+EV_WAIT:=0;
+EV_OFF:=1;
+EV_ON:=2;
+EV_BEND:=3;
+EV_PROGRAM:=4;
+EV_VOLUME:=5;
+EV_SILENCE:=6;
+EV_END:=7;
+def musicTicked(const m:Music)lifted:Music{
+	n:=dup(m);
+	if n[MU_WAIT]>0{ n[MU_WAIT]-=1; }
+	for k in 0..assetSongBurst(){
+		if n[MU_OVER]=0&&n[MU_WAIT]=0{
+			event:=assetSongEvents[n[MU_PLACE]];
+			n[MU_PLACE]+=1;
+			(kind,channel,first,second):=(event&15,(event div 16)&15,(event div 256)&255,event div 65536);
+			if kind=EV_WAIT{ n[MU_WAIT]=event div 256; }
+			if kind=EV_OFF{ n=channelReleased(n,channel,first); }
+			if kind=EV_ON{ n=noteStarted(n,channel,first,second); }
+			if kind=EV_BEND{ n=bent(n,channel,first); }
+			if kind=EV_PROGRAM{ n[channelRecord(channel)+MC_INSTRUMENT]=first; }
+			if kind=EV_VOLUME{ n=channelVolume(n,channel,first,true:𝔹); }
+			if kind=EV_SILENCE{ n=channelReleased(n,channel,-(1:int[32])); }
+			if kind=EV_END{
+				if n[MU_SONG]=MUS_INTRO||n[MU_SONG]=MUS_BUNNY{
+					n[MU_OVER]=1:int[32];
+				}else{
+					n=fromTheTop(n);
+					n[MU_WAIT]=1:int[32];
+				}
+			}
+		}
+	}
+	return n;
+}
+
+// What the game has changed: the volume, the song, and whether there is a pause.
+def musicCommanded(const m:Music,const g:Game)lifted:Music{
+	n:=dup(m);
+	volume:=8*g[GA_MUSICVOLUME];
+	if volume≠n[MU_VOLUME]{
+		// I_OPL_SetMusicVolume.
+		n[MU_VOLUME]=volume;
+		for channel in 0..MUSICCHANNELS{
+			n=channelVolume(n,channel as int[32],if channel=15 then volume else n[MU_CHANNELS+MC*channel+MC_BASE],false:𝔹);
+		}
+	}
+	if g[GA_MUSIC]≠n[MU_SONG]{ n=songStarted(n,g[GA_MUSIC]); }
+	if g[GA_MUSICPAUSED]≠n[MU_PAUSED]{
+		n[MU_PAUSED]=g[GA_MUSICPAUSED];
+		if n[MU_PAUSED]≠0{
+			// I_OPL_PauseSong lets the percussion fade by itself.
+			for voice in 0..VOICES{
+				v:=MU_VOICES+VO*voice;
+				if n[v+VO_CHANNEL]>=0&&n[v+VO_INSTRUMENT]<128{ n[v+VO_ON]=0:int[32]; }
+			}
+		}
+	}
+	return n;
+}
+
+// --- The chip.
+
+// The number over a power of two with an exponent from 0 to 15, rounded down.
+def shiftedDown(const x:int[32],const by:int[32])lifted:int[32]{
+	y:=dup(x);
+	if (by&1)≠0{ y=y div 2; }
+	if (by&2)≠0{ y=y div 4; }
+	if (by&4)≠0{ y=y div 16; }
+	if (by&8)≠0{ y=y div 256; }
+	return y;
+}
+
+// OPL3_EnvelopeUpdateRate: a rate from 0 to 15 for the pitch of a note, in quarters
+// up to 63, or -1 if nothing moves.
+def paceOf(const rate:int[32],const scaling:int[32])lifted:int[32]{
+	if rate=0{ return -(1:int[32]); }
+	pace:=4*rate+scaling;
+	return if pace<64 then pace else 60+(pace&3);
+}
+
+// OPL3_PhaseUpdateInc: what a sample adds to the phase, for one of the eight
+// positions of the vibrato.
+MULTIPLES:=[1,2,4,6,8,10,12,14,16,18,20,20,24,24,30,30]:!int[32][]; // twice the number
+OCTAVES:=[1,2,4,8,16,32,64,128]:!int[32][];
+def phaseStep(const frequency:int[32],const tremolo:int[32],const vibrato:int[32])lifted:int[32]{
+	number:=frequency&1023;
+	if (tremolo&64)≠0&&(vibrato&3)≠0{
+		range:=(number div 128)&7;
+		range=if (vibrato&1)≠0 then range div 4 else range div 2;
+		number=if vibrato>=4 then number-range else number+range;
+	}
+	return ((number*OCTAVES[frequency div 1024]) div 2*MULTIPLES[tremolo&15]) div 2;
+}
+
+// How much quieter an operator is for its level, and for the pitch of the note
+// (OPL3_EnvelopeUpdateKSL).
+LEVELSCALING:=[0,32,40,45,48,51,53,55,56,58,59,60,61,62,63,64]:!int[32][];
+def levelOf(const frequency:int[32],const level:int[32])lifted:int[32]{
+	scaling:=larger(4*LEVELSCALING[(frequency&1023) div 64]-32*(8-frequency div 1024),0:int[32]);
+	kind:=level div 64;
+	return 4*(level&63)+(if kind=0 then 0:int[32] else if kind=1 then scaling div 2 else if kind=2 then scaling div 4 else scaling);
+}
+
+// How fast an envelope moves in a sample, 0 to 3, for its pace (OPL3_EnvelopeCalc).
+// A slow one only moves in every other sample (moving), and of those only when their
+// count is divisible by a power of two that is higher the slower it is: evenness is
+// one more than how often two divides it.  Fast ones move in every sample, and in
+// some of them faster, for which the last two bits of the count matter.
+def envelopeShift(const pace:int[32],const moving:int[32],const evenness:int[32],const count:int[32])lifted:int[32]{
+	if pace<0{ return 0:int[32]; }
+	(fast,rest):=(pace div 4,pace&3);
+	if fast<12{
+		if moving=0{ return 0:int[32]; }
+		sum:=fast+evenness;
+		return if sum=12 then 1:int[32] else if sum=13 then rest div 2 else if sum=14 then rest&1 else 0:int[32];
+	}
+	more:=if rest=1 then count=0 else if rest=2 then (count&1)=0 else if rest=3 then count≠3 else false:𝔹;
+	shift:=(fast&3)+(if more then 1:int[32] else 0:int[32]);
+	return if shift>3 then 3:int[32] else if shift=0 then moving else shift;
+}
+
+// The next attenuation and stage of an envelope.
+def envelopeMoved(
+	const quiet:int[32],const stage:int[32],const down:𝔹,const starts:𝔹,const pace:int[32],const shift:int[32],const sustain:int[32]
+)lifted:int[32]×int[32]{
+	off:=quiet>=504;
+	(next,after):=(dup(quiet),dup(stage));
+	instant:=pace>=60;
+	if starts&&instant{ next=0:int[32]; }
+	if stage≠0&&!starts&&off{ next=511:int[32]; }
+	if stage=0{
+		if quiet=0{
+			after=1:int[32];
+		}else if down&&shift>0&&!instant{
+			next+=shiftedDown(-1-quiet,4-shift);
+		}
+	}else if stage=1&&quiet div 16=sustain{
+		after=2:int[32];
+	}else if !off&&!starts&&shift>0{
+		next+=if shift=1 then 1:int[32] else if shift=2 then 2:int[32] else 4:int[32];
+	}
+	return (next&511,if !down then 3:int[32] else if starts then 0:int[32] else after);
+}
+
+// OPL3_SlotGenerate: a sample of an operator at a phase from 0 to 1023, with so much
+// attenuation.
+def waveAt(const wave:int[32],const phase:int[32],const quiet:int[32])lifted:int[32]{
+	(rising,negative):=((phase&256)=0,(phase&512)≠0);
+	sign:=wave=0&&negative;
+	silent:=(wave=1&&negative)||(wave=3&&!rising);
+	step:=if rising then phase&255 else 255-(phase&255);
+	attenuation:=(if silent then 4096:int[32] else assetLogSine[step])+8*quiet;
+	value:=if attenuation>=3072 then 0:int[32] else shiftedDown(assetPowerOfTwo[attenuation&255],attenuation div 256);
+	return if sign then -1-value else value;
+}
+
+// Everything about an operator that stays the same while no register changes.
+SE:=10;
+SE_STEP:=0;         // of the phase
+SE_NEXTSTEP:=1;     // and after the vibrato has moved
+SE_LEVEL:=2;
+SE_PACES:=3;        // 4: of the stages of the envelope
+SE_SUSTAIN:=7;      // the attenuation at which the second one ends, div 16
+SE_WAVE:=8;
+SE_TREMOLO:=9;      // whether it has any
+def settingOf(const m:Music,const o:int[32],const frequency:int[32],const vibrato:int[32])lifted:int[32]^SE{
+	s:=vector(SE,0:int[32]);
+	(tremolo,rates,ends):=(m[o+OP_TREMOLO],m[o+OP_ATTACK],m[o+OP_SUSTAIN]);
+	s[SE_STEP]=phaseStep(frequency,tremolo,vibrato);
+	s[SE_NEXTSTEP]=phaseStep(frequency,tremolo,(vibrato+1)&7);
+	s[SE_LEVEL]=levelOf(frequency,m[o+OP_LEVEL]);
+	// Higher notes have faster envelopes.
+	pitch:=2*(frequency div 1024)+((frequency div 256)&1);
+	scaling:=if (tremolo&16)≠0 then pitch else pitch div 4;
+	s[SE_PACES]=paceOf(rates div 16,scaling);
+	s[SE_PACES+1]=paceOf(rates&15,scaling);
+	s[SE_PACES+2]=if (tremolo&32)≠0 then -(1:int[32]) else paceOf(ends&15,scaling);
+	s[SE_PACES+3]=paceOf(ends&15,scaling);
+	s[SE_SUSTAIN]=if ends div 16=15 then 31:int[32] else ends div 16;
+	s[SE_WAVE]=m[o+OP_WAVE]&3;
+	s[SE_TREMOLO]=tremolo div 128;
+	return s;
+}
+
+// OPL3_ProcessSlot: phase, attenuation and stage of an operator after a sample, and
+// the sample.  The shift is what another operator adds to the phase.
+def operatorPlayed(
+	const s:int[32]^SE,const phase:int[32],const quiet:int[32],const stage:int[32],const down:𝔹,const shift:int[32],
+	const tremolo:int[32],const step:int[32],const moving:int[32],const evenness:int[32],const count:int[32]
+)lifted:int[32]^4{
+	starts:=down&&stage=3;
+	pace:=s[SE_PACES+(if starts then 0:int[32] else stage)];
+	attenuation:=quiet+s[SE_LEVEL]+(if s[SE_TREMOLO]≠0 then tremolo else 0:int[32]);
+	(next,after):=envelopeMoved(quiet,stage,down,starts,pace,envelopeShift(pace,moving,evenness,count),s[SE_SUSTAIN]);
+	return (
+		((if starts then 0:int[32] else phase)+step)&524287,next,after,waveAt(s[SE_WAVE],(phase div 512+shift)&1023,attenuation)
+	):int[32]^4;
+}
+
+// The next so many samples of the chip, with the registers as they are.
+def chipPlayed(const m:Music,const samples:int[32])lifted:Music×int[32]^CHIPLIMIT{
+	n:=dup(m);
+	sums:=vector(CHIPLIMIT,0:int[32]);
+	start:=n[MU_TIME];
+	// What depends on time only.
+	(evenness,tremolos):=(vector(CHIPLIMIT,0:int[32]),vector(CHIPLIMIT,0:int[32]));
+	for k in 0..CHIPLIMIT{
+		if k<samples{
+			time:=start+k;
+			count:=(time div 2+8191)&8191;
+			rest:=dup(count);
+			for bit in 0..13{ if evenness[k]=0&&(rest&2^bit)≠0{ evenness[k]=(bit+1) as int[32]; } }
+			position:=(time div 64)%210;
+			tremolos[k]=(if position<105 then position else 210-position) div 16;
+		}
+	}
+	vibrato:=(start div 1024)&7;
+	until:=1024-(start&1023); // the vibrato moves then
+	for voice in 0..VOICES{
+		v:=MU_VOICES+VO*voice;
+		o:=(MU_OPERATORS+2*OP*voice) as int[32];
+		(frequency,down,feedback):=(n[v+VO_FREQUENCY],n[v+VO_ON]≠0,n[v+VO_FEEDBACK]);
+		both:=(feedback&1)≠0;
+		back:=(feedback div 2)&7;
+		(modulator,carrier):=(settingOf(n,o,frequency,vibrato),settingOf(n,o+OP,frequency,vibrato));
+		(phaseA,quietA,stageA,out,before):=(n[o+OP_PHASE],n[o+OP_QUIET],n[o+OP_STAGE],n[o+OP_OUT],n[o+OP_BEFORE]);
+		(phaseB,quietB,stageB):=(n[o+OP+OP_PHASE],n[o+OP+OP_QUIET],n[o+OP+OP_STAGE]);
+		for k in 0..CHIPLIMIT{
+			if k<samples{
+				time:=start+k;
+				(moving,count):=(time&1,(time div 2+8191)&3);
+				(stepA,stepB):=if k<until then (modulator[SE_STEP],carrier[SE_STEP]) else (modulator[SE_NEXTSTEP],carrier[SE_NEXTSTEP]);
+				// The modulator's own output shifts its phase, and that of the carrier
+				// unless both are heard.
+				shift:=if back=0 then 0:int[32] else shiftedDown(before+out,9-back);
+				before=out;
+				(phaseA,quietA,stageA,out)=operatorPlayed(modulator,phaseA,quietA,stageA,down,shift,tremolos[k],stepA,moving,evenness[k],count);
+				sound:=0:int[32];
+				(phaseB,quietB,stageB,sound)=operatorPlayed(
+					carrier,phaseB,quietB,stageB,down,if both then 0:int[32] else out,tremolos[k],stepB,moving,evenness[k],count
+				);
+				sums[k]+=sound+(if both then out else 0:int[32]);
+			}
+		}
+		n[o+OP_PHASE]=phaseA;
+		n[o+OP_QUIET]=quietA;
+		n[o+OP_STAGE]=stageA;
+		n[o+OP_OUT]=out;
+		n[o+OP_BEFORE]=before;
+		n[o+OP+OP_PHASE]=phaseB;
+		n[o+OP+OP_QUIET]=quietB;
+		n[o+OP+OP_STAGE]=stageB;
+	}
+	for k in 0..CHIPLIMIT{
+		sum:=sums[k];
+		sums[k]=if sum>32767 then 32767:int[32] else if sum<-32768 then -(32768:int[32]) else sum;
+	}
+	n[MU_TIME]=(start+samples)%CHIPPERIOD;
+	return (n,sums);
+}
+
+// --- A tic of music: the card after it, and so many samples of what is heard,
+// the same on both sides.
+//
+// The music has four ticks in a tic of the game.  A sample that comes out is the
+// mean of what the chip does in its time.  In units of which the chip makes
+// CHIPRATE in the time of a sample that comes out, one of its own lasts 35*samples.
+def musicPlayed[samples:!ℕ](const m:Music,const g:Game)lifted:Music×int[32]^samples{
+	n:=musicCommanded(m,g);
+	heard:=vector(samples,0:int[32]);
+	(left,last):=(n[MU_LEFT],n[MU_LAST]);
+	for quarter in 0..4{
+		if n[MU_PAUSED]=0{ n=musicTicked(n); }
+		(first,end):=((quarter*samples+3) div 4,((quarter+1)*samples+3) div 4);
+		missing:=(((end sub first)*CHIPRATE) as int[32])-left;
+		made:=vector(CHIPLIMIT,0:int[32]);
+		(n,made)=chipPlayed(n,if missing>0 then (missing+35*samples-1) div (35*samples) else 0:int[32]);
+		next:=0:int[32];
+		for i in first..end{
+			(sum,need):=(0:int[32],CHIPRATE as int[32]);
+			for part in 0..CHIPRATE div (35*samples)+2{
+				if need>0{
+					if left=0{
+						last=made[next];
+						next+=1;
+						left=(35*samples) as int[32];
+					}
+					piece:=smaller(left,need);
+					sum+=last*piece;
+					left-=piece;
+					need-=piece;
+				}
+			}
+			heard[i]=sum div CHIPRATE;
+		}
+	}
+	n[MU_LEFT]=left;
+	n[MU_LAST]=last;
+	return (n,heard);
+}

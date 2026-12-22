@@ -144,10 +144,11 @@ def clipped16(const x:int[32])lifted:int[16]{
 	return bits[0..16] as int[16];
 }
 
-// What can be heard in the first tic from here on, or a later one: so many samples
-// for each side, left and right by turns.
-def mixed[samples:!ℕ](const pl:int[32]^PL_SIZE,const later:int[32])lifted:int[16]^(2*samples){
+// What can be heard in the first tic from here on, or a later one, together with
+// music: so many samples for each side, left and right by turns.
+def mixed[samples:!ℕ](const pl:int[32]^PL_SIZE,const later:int[32],const music:int[32]^samples)lifted:int[16]^(2*samples){
 	sums:=vector(2*samples,0:int[32]);
+	for i in 0..2*samples{ sums[i]=music[i div 2]; }
 	for k in 0..CHANNELS{
 		c:=PL_CHANNELS+CHANNEL*k;
 		sound:=pl[c+CH_SOUND];

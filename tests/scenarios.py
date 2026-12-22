@@ -17,7 +17,7 @@ import random
 from tests import reference
 from tests.map_fixtures import arena, courtyard, episode_wad, junction, obstacle_course, switchboard
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
-from tests.sound_fixtures import sounds
+from tests.sound_fixtures import songs, sounds
 from tools import doom_info, doom_screens
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
@@ -261,7 +261,7 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     demos = {lump: demo(skill, episode, number, commands) for lump, (skill, number, commands) in DEMOS.get(name, {}).items()}
     wad = episode_wad(
         list(SCENES[name].values()), name != "shareware", NUMBERS[name], episode, screen_art(episode), weapon_art(),
-        screen_flats(episode), {**demos, **sounds()},
+        screen_flats(episode), {**demos, **sounds(), **songs(episode)},
     )
     return wad, [f"E{episode}M{number}" for number in NUMBERS[name]]
 

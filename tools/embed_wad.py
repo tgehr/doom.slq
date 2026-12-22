@@ -20,7 +20,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import doom_info, doom_screens, screens, sounds
+from tools import doom_info, doom_screens, music, screens, sounds
 from tools.level import (
     Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables,
 )
@@ -576,8 +576,11 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tu
     ], statistics
 
 
-def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
-    """The generated module for one or more maps, and its manifest."""
+def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False) -> tuple[str, dict]:
+    """The generated module for one or more maps, and its manifest.
+
+    It has the songs that belong to the maps, or every song of the WAD.
+    """
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker) for marker in markers]
     palette = wad.bytes(wad.first("PLAYPAL"))
@@ -630,6 +633,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels))
     )
     embedded_sounds = sounds.compile_sounds(wad, wanted_sounds)
+    every_lump = {name for names in music.SONGS for name in names}
+    songs = music.compile_songs(wad, every_lump if every_song else music.song_lumps(episode, numbers))
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
@@ -668,6 +673,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
             ("FLAT_BORDER", flat_indices.get(doom_screens.BORDER_FLAT, MESH_NONE)),
         )),
         scalar("assetMotionCount", len(doom_screens.ANIMATIONS.get(episode, ()))),
+        scalar("assetSongBurst", max(1, *map(music.longest_burst, songs))),
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
@@ -691,6 +697,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         *screens.intermission_tables(episode, numbers, picture_numbers),
         *demo_tables,
         *sounds.sound_tables(embedded_sounds),
+        *music.music_tables(wad, songs),
         ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_flat(flat.pixels)]),
         ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
@@ -718,7 +725,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         ]
 
     metadata = {
-        "format": 14,
+        "format": 15,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -739,6 +746,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str]) -> tuple[str, dict]:
         "sprite_names": [sprite.name for sprite in sprites],
         **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
         "demos": [len(demo.commands) if demo.map >= 0 else None for demo in demos],
+        "songs": [names[0] for names, song in zip(music.SONGS, songs) if song],
+        "song_events": sum(map(len, songs)),
         "sounds": sum(bool(sound.samples) for sound in embedded_sounds),
         "sound_samples": sum(len(sound.samples) for sound in embedded_sounds),
         "missing_sounds": sorted(sound.name for sound in embedded_sounds if sound.name in wanted_sounds and not sound.samples),
