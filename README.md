@@ -147,7 +147,7 @@ With a single map the program works, too: whatever would lead to a map that is n
 
 ## Build and run
 
-The Silq code is type-checked and run by [slq2d](https://github.com/tgehr/slq2d), a submodule that links Silq's own frontend, emits D from the type-checked, lowered tree, and runs that. It pins a Silq commit as a submodule of its own; the first build checks that out and fetches its D compiler:
+The Silq code is type-checked and run by [slq2d](https://github.com/silq-lang/slq2d), a submodule that links Silq's own frontend, emits D from the type-checked, lowered tree, and runs that. It pins a Silq commit as a submodule of its own; the first build checks that out and fetches its D compiler:
 
 ```sh
 git submodule update --init --recursive
