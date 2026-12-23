@@ -171,7 +171,15 @@ def read_texture_order(wad: Wad) -> list[str]:
 
 
 def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
-    """Compose original TEXTURE1/2 patch posts into flat palette-index images."""
+    """Compose original TEXTURE1/2 patch posts into flat palette-index images.
+
+    This does with offsets what r_data.c does.  A column that only one patch covers
+    is that patch's as it is, wherever the patch should start (R_GetColumn), such as
+    the sky of the first episode.  Where patches overlap, a post that starts above
+    the texture loses its end instead of its beginning (R_DrawColumnInCache).  And
+    columns are counted modulo a power of two, so if the width is none, the columns
+    beyond the next lower one are never seen.
+    """
     pnames = read_pnames(wad)
     texture_lumps = [wad.first("TEXTURE1")]
     try:
@@ -209,21 +217,29 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
     textures = []
     for name in sorted(required_names):
         width, height, patches = definitions[name]
-        pixels = bytearray(width * height)
-        opaque = bytearray(width * height)
+        width = 1 << width.bit_length() - 1
+        placed = []
+        covered = [0] * width
         for origin_x, origin_y, patch_index, _, _ in patches:
             if patch_index < 0 or patch_index >= len(pnames):
                 raise WadError(f"texture {name} references invalid patch {patch_index}")
             patch_name = pnames[patch_index]
             _, _, columns = decode_patch(wad.bytes(wad.first(patch_name)), patch_name)
-            for patch_x, posts in enumerate(columns):
-                for top, values in posts:
-                    for row, value in enumerate(values):
-                        x, y = origin_x + patch_x, origin_y + top + row
-                        if 0 <= x < width and 0 <= y < height:
-                            offset = y * width + x
-                            pixels[offset] = value
-                            opaque[offset] = 1
+            for x, posts in enumerate(columns, origin_x):
+                if 0 <= x < width:
+                    covered[x] += 1
+                    placed.append((x, origin_y, posts))
+        pixels = bytearray(width * height)
+        opaque = bytearray(width * height)
+        for x, origin_y, posts in placed:
+            for top, values in posts:
+                start = top + (origin_y if covered[x] > 1 else 0)
+                shown = values[:len(values) + min(start, 0)] if len(values) + start > 0 else b""
+                for y, value in enumerate(shown, max(start, 0)):
+                    if y < height:
+                        offset = y * width + x
+                        pixels[offset] = value
+                        opaque[offset] = 1
         textures.append(Texture(name, width, height, bytes(pixels), bytes(opaque)))
     return textures
 

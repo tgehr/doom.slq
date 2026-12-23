@@ -279,19 +279,30 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(emit_assets(Wad(data, "two.wad"), "E2M1")[1]["skies"], ["SKY2"])
 
     def test_composes_textures_from_patches(self):
-        # Two overlapping patches: the later one wins, what sticks out is cut
-        # off, and a column that no patch covers stays transparent.
+        # Two overlapping patches: the later one wins, what sticks out below is cut
+        # off, and a column with nothing in it stays transparent.
         first = patch([[(0, bytes((1, 2, 3)))], [(1, bytes((4, 5)))]], 3)
         second = patch([[(0, bytes((6, 7)))], [], [(1, bytes((8,)))]], 2)
-        entry = struct.pack("<8sihhih", name("MIXED"), 0, 4, 3, 0, 2) + struct.pack("<hhhhh", 0, 0, 0, 1, 0) + struct.pack("<hhhhh", 1, 2, 1, 1, 0)
+        entries = [
+            struct.pack("<8sihhih", name(texture), 0, width, 3, 0, 2)
+            + struct.pack("<hhhhh", 0, rise, 0, 1, 0) + struct.pack("<hhhhh", 1, fall, 1, 1, 0)
+            for texture, width, rise, fall in (("LOWERED", 4, 0, 2), ("RAISED", 5, -1, -1))
+        ]
         wad = Wad(build_wad([
             ("ONE", first), ("TWO", second), ("PNAMES", struct.pack("<i", 2) + name("ONE") + name("TWO")),
-            ("TEXTURE1", struct.pack("<iI", 1, 8) + entry),
+            ("TEXTURE1", struct.pack("<iII", 2, 12, 12 + len(entries[0])) + b"".join(entries)),
         ]), "patches.wad")
-        texture = compile_textures(wad, {"MIXED"})[0]
-        self.assertEqual((texture.width, texture.height), (4, 3))
-        self.assertEqual(list(texture.pixels), [1, 0, 0, 0, 2, 4, 0, 0, 3, 6, 0, 0])
-        self.assertEqual(list(texture.opaque), [1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0])
+        lowered, raised = compile_textures(wad, {"LOWERED", "RAISED"})
+        self.assertEqual((lowered.width, lowered.height), (4, 3))
+        # The original ignores how high a patch is placed where it is the only one,
+        # which are the first and the last column here.
+        self.assertEqual(list(lowered.pixels), [1, 0, 0, 0, 2, 4, 0, 8, 3, 6, 0, 0])
+        self.assertEqual(list(lowered.opaque), [1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0])
+        # What starts above the texture loses its end, not its beginning, where
+        # there are others; and of five columns only four are ever seen.
+        self.assertEqual((raised.width, raised.height), (4, 3))
+        self.assertEqual(list(raised.pixels), [1, 6, 0, 0, 2, 5, 0, 8, 3, 0, 0, 0])
+        self.assertEqual(list(raised.opaque), [1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0])
         with self.assertRaisesRegex(WadError, "is missing: OTHER"):
             compile_textures(wad, {"OTHER"})
 
