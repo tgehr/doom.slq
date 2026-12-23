@@ -64,7 +64,6 @@ def newGameWanted(const g:Game,const skill:int[32])lifted:Game{
 	n:=dup(g);
 	n[GA_ACTION]=ACT_NEWGAME:int[32];
 	n[GA_NEWSKILL]=skill;
-	n[GA_NEWMAP]=assetMapOfNumber[1]:int[32];
 	n[GA_MENU]=0:int[32];
 	return n;
 }
@@ -85,7 +84,7 @@ REQUEST_LOAD:=32:!int[32];
 
 // What a saved game is called.  The original has the player type a name; here it
 // is that of the level.
-def slotName(const pl:Player)lifted:int[32]{ return TEXT_LEVEL1-1+assetMapNumber[pl[PL_MAP]]; }
+def slotName(const pl:Player)lifted:int[32]{ return TEXT_LEVEL1-1+assetMapLevel[pl[PL_MAP]]; }
 
 // The answer yes to a question.
 def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×Game{
@@ -110,7 +109,11 @@ def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×G
 def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32],const up:int[32])lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
-	if action=DO_NEWGAME{ return (p,menuShown(n,if assetCommercial=1 then MENU_SKILLS else MENU_EPISODES)); }
+	if action=DO_NEWGAME{
+		if assetCommercial=0{ return (p,menuShown(n,MENU_EPISODES)); }
+		n[GA_NEWMAP]=assetEpisodeMap[0];
+		return (p,menuShown(n,MENU_SKILLS));
+	}
 	if action=DO_OPTIONS{ return (p,menuShown(n,MENU_OPTIONS)); }
 	if action=DO_LOADGAME{ return (p,menuShown(n,MENU_LOAD)); }
 	if action=DO_SAVEGAME{
@@ -121,7 +124,10 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 	if action=DO_READTHIS{ return (p,menuShown(n,MENU_READ1)); }
 	if action=DO_QUIT{ return (p,asked(n,TEXT_QUIT0+n[GA_TIC]%8,DO_QUIT)); }
 	if action=DO_EPISODE{
-		if item+1=assetEpisode{ return (p,menuShown(n,MENU_SKILLS)); }
+		if assetEpisodeMap[item+1]>=0{
+			n[GA_NEWMAP]=assetEpisodeMap[item+1];
+			return (p,menuShown(n,MENU_SKILLS));
+		}
 		return (p,menuShown(asked(n,if assetShareware=1 then TEXT_SHAREWARE else TEXT_NOTHERE,0:int[32]),MENU_READ1));
 	}
 	if action=DO_SKILL{

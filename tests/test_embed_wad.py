@@ -12,7 +12,7 @@ import struct
 import tempfile
 import unittest
 
-from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, episode_wad, gallery, moving_pictures
+from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import sound_lump
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
@@ -22,7 +22,7 @@ from tools.embed_wad import (
     pack_bits, pack_bytes, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
-from tools.level import fine_sine, marker_of, spawn_angle
+from tools.level import fine_sine, marker_of, place_of, spawn_angle
 from tools.tables import packed, packed_list, silq_array
 
 NONE = 0xFFFF
@@ -52,7 +52,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 16)
+        self.assertEqual(metadata["format"], 17)
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -143,7 +143,7 @@ class MapTableTests(unittest.TestCase):
 
     def test_several_maps_share_one_numbering(self):
         first, second = courtyard(), courtyard(peopled=True)
-        wad = Wad(episode_wad([first, second]), "both.wad")
+        wad = Wad(game_wad([first, second]), "both.wad")
         source, metadata = emit_assets(wad, ["E1M1", "E1M2"])
         both = read_tables(source)
         alone = read_tables(emit_assets(wad, "E1M2")[0])
@@ -229,7 +229,7 @@ class ThingTableTests(unittest.TestCase):
         self.assertEqual([kind for *_, kind, _ in found], ["PLAYER", "POSSESSED"])
         scene = courtyard()
         scene.things = [*things, Thing(13, 23, 0, 89)]
-        source, metadata = emit_assets(Wad(episode_wad([scene, courtyard()], numbers=[3, 30], episode=DOOM_2), "two.wad"), ["MAP03", "MAP30"])
+        source, metadata = emit_assets(Wad(game_wad([scene, courtyard()], ["MAP03", "MAP30"]), "two.wad"), ["MAP03", "MAP30"])
         tables = read_tables(source)
         self.assertEqual([doom_info.TYPES[kind].name for kind in tables["spawnType"][:5]], ["PLAYER", "POSSESSED", "VILE", "TROOP", "BOSSSPIT"])
         first, last = metadata["maps"]
@@ -383,10 +383,10 @@ class ImageTests(unittest.TestCase):
     def test_pictures(self):
         art = screen_art()
         there = {lump: each for lump, each in art.items() if lump != "STKEYS4"}
-        source, metadata = emit_assets(Wad(episode_wad([gallery()], pictures=there), "pictures.wad"), "E1M1")
+        source, metadata = emit_assets(Wad(game_wad([gallery()], pictures=there), "pictures.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(metadata["missing_pictures"], ["STKEYS4"])
-        for number, lump in enumerate(doom_screens.pictures(1)):
+        for number, lump in enumerate(doom_screens.pictures([1])):
             self.assertEqual(tables[f"PIC_{lump}"], number)
             size = [tables[f"assetPicture{part}"][number] for part in ("Width", "Height", "LeftOffset", "TopOffset")]
             if lump == "STKEYS4":
@@ -421,18 +421,24 @@ class ImageTests(unittest.TestCase):
 class ScreenTableTests(unittest.TestCase):
     """What there is around the levels: texts, menus, the way from level to level, demos."""
 
-    def tables(self, episode: int, numbers: list[int], **extra: bytes) -> tuple[dict, dict]:
-        wad = episode_wad(
-            [gallery()] * len(numbers), numbers=numbers, episode=episode, pictures=screen_art(episode),
-            extra_flats=screen_flats(episode), extra=extra,
+    def tables(self, *maps: str, **extra: bytes) -> tuple[dict, dict]:
+        episodes = sorted({place_of(marker)[0] for marker in maps})
+        wad = game_wad(
+            [gallery()] * len(maps), list(maps), pictures=screen_art(*episodes), extra_flats=screen_flats(*episodes), extra=extra,
         )
-        source, metadata = emit_assets(Wad(wad, "around.wad"), [marker_of(episode, number) for number in numbers])
+        source, metadata = emit_assets(Wad(wad, "around.wad"), maps)
         return read_tables(source), metadata
 
     def test_texts(self):
-        for episode in (3, DOOM_2):
-            with self.subTest(episode=episode):
-                self.compare_texts(self.tables(episode, [1])[0], [*doom_info.MESSAGES, *doom_screens.texts(episode)])
+        for maps, episodes, last in ((["E3M1"], [3], "e4m9: fear"), (["E1M1", "E3M1"], [1, 3], "e4m9: fear"), (["MAP01"], [DOOM_2], "level 32: grosse")):
+            with self.subTest(maps=maps):
+                texts = doom_screens.texts(episodes)
+                self.assertEqual([text.lower() for name, text in texts if name.startswith("LEVEL")][-1], last)
+                self.assertEqual(
+                    [text for name, text in texts if name.startswith("ENDING")],
+                    [ending.text for episode in episodes for ending in doom_screens.ENDINGS[episode]],
+                )
+                self.compare_texts(self.tables(*maps)[0], [*doom_info.MESSAGES, *texts])
 
     def compare_texts(self, tables, texts):
         self.assertEqual(len(tables["assetTextLine"]), len(texts))
@@ -447,12 +453,12 @@ class ScreenTableTests(unittest.TestCase):
                 self.assertEqual(tables[f"TEXT_{key}"], number)
 
     def test_menus(self):
-        self.compare_menus(self.tables(1, [1])[0], doom_screens.menus())
+        self.compare_menus(self.tables("E1M1")[0], doom_screens.menus())
         # Doom II asks for no episode and has no help in its menu.
         menus = doom_screens.menus(commercial=True)
         self.assertEqual([item.action for item in menus[0].items], ["newgame", "options", "loadgame", "savegame", "quit"])
         self.assertEqual(next(menu.previous for menu in menus if menu.name == "SKILLS"), "MAIN")
-        tables, _ = self.tables(DOOM_2, [1])
+        tables, _ = self.tables("MAP01")
         self.compare_menus(tables, menus)
         self.assertEqual(tables["assetQuitSound"][2], tables["SFX_BOSCUB"])
 
@@ -474,53 +480,82 @@ class ScreenTableTests(unittest.TestCase):
                     ],
                 )
 
+    def by_level(self, tables: dict, name: str) -> dict[str, int]:
+        """What a table has for the levels, by their names."""
+        every = [marker_of(*place) for place in doom_screens.every_level(tables["assetCommercial"] == 1)]
+        first, *values = tables[f"assetLevel{name}"]
+        self.assertEqual((first, len(values)), (-1 if name == "Ending" else 0, len(every)))
+        return dict(zip(every, values))
+
     def test_from_level_to_level(self):
-        tables, _ = self.tables(2, [1, 2, 6, 9])
-        # By number: the place of a map among the embedded ones (0 if it is not there), and what comes after it.
-        self.assertEqual(tables["assetMapOfNumber"], [0, 0, 1, 0, 0, 0, 2, 0, 0, 3])
-        self.assertEqual(tables["assetMapAfter"], [0, 2, 3, 4, 5, 6, 7, 8, 9, 6])
-        self.assertEqual(tables["assetMapAfterSecret"], [0] + [9] * 9)
-        self.assertEqual(tables["assetMapEnding"], [-1] * 8 + [0, -1])
-        self.assertEqual(tables["assetParTime"], [0, 90, 90, 90, 120, 90, 360, 240, 30, 170])
-        self.assertEqual((tables["assetSpotX"][8], tables["assetSpotY"][8]), (235, 158))
-        first = [tables[f"PIC_WIA1{number:02d}00"] for number in (0, 1, 2, 3, 4, 5, 6, 7, 4)]
-        self.assertEqual(tables["assetMotionFirst"], first)
-        self.assertEqual(tables["assetMotionLevel"], [1, 2, 3, 4, 5, 6, 7, 8, 8])
+        maps = ["E2M1", "E2M2", "E2M6", "E2M9", "E4M3", "E4M7"]
+        tables, metadata = self.tables(*maps)
+        self.assertEqual([tables[f"assetMap{part}"][3:5] for part in ("Episode", "Number", "Level")], [[2, 4], [9, 3], [18, 30]])
+        # The place of a map among the embedded ones, or that of the first one of its episode, if there is one.
+        there = self.by_level(tables, "Map")
+        self.assertEqual([there[marker] for marker in maps], [0, 1, 2, 3, 4, 5])
+        self.assertEqual([there[marker] for marker in ("E1M3", "E2M3", "E3M1", "E4M1", "E4M9")], [0, 0, 0, 4, 4])
+        self.assertEqual(tables["assetEpisodeMap"], [-1, -1, 0, -1, 4])
+        after, secret = self.by_level(tables, "After"), self.by_level(tables, "AfterSecret")
+        self.assertEqual([after[marker] for marker in ("E1M1", "E1M9", "E2M4", "E2M9", "E3M9", "E4M9")], [2, 4, 14, 15, 25, 30])
+        self.assertEqual({secret[f"E{episode}M{number}"] - 9 * episode for episode in range(1, 5) for number in range(1, 10)}, {0})
+        # Only the embedded episodes have texts at their ends.
+        self.assertEqual({marker: text for marker, text in self.by_level(tables, "Ending").items() if text >= 0}, {"E2M8": 0, "E4M8": 1})
+        self.assertEqual([metadata["flat_names"][flat] for flat in tables["assetEndingFlat"]], ["SFLR6_1", "MFLR8_3"])
+        self.assertEqual(metadata["flat_names"][tables["FLAT_BORDER"]], "FLOOR7_2")
+        par, songs = self.by_level(tables, "Par"), self.by_level(tables, "Song")
+        self.assertEqual([par[marker] for marker in ("E1M1", "E2M7", "E3M9", "E4M9")], [30, 240, 135, 90])
+        self.assertEqual([songs[marker] for marker in ("E1M1", "E3M9", "E4M1", "E4M9")], [1, 27, 22, 9])
+        self.assertEqual((self.by_level(tables, "X")["E2M9"], self.by_level(tables, "Y")["E2M9"]), (235, 158))
+        names = self.by_level(tables, "Picture")
+        self.assertEqual([names[marker] for marker in ("E1M1", "E2M1", "E2M9", "E4M9")], [0, *(tables[f"PIC_WILV{place}"] for place in (10, 18, 38))])
+        self.assertEqual(tables["assetEpisodePicture"], [0, 0, tables["PIC_WIMAP1"], 0, tables["PIC_INTERPIC"]])
+        self.assertEqual(tables["assetEpisodeEnding"], [0, 0, tables["PIC_VICTORY2"], 0, tables["PIC_ENDPIC"]])
+
+    def test_moving_pictures_between_levels(self):
+        tables, _ = self.tables("E1M1", "E2M1", "E3M1")
+        self.assertEqual([tables["assetEpisodeMotions"], tables["assetEpisodeMotionFirst"]], [[0, 10, 9, 6, 0], [0, 0, 10, 19, 0]])
         self.assertEqual(
-            [tables[name] for name in ("PIC_LEVELS", "PIC_BETWEEN", "PIC_ENDING")],
-            [tables[name] for name in ("PIC_WILV10", "PIC_WIMAP1", "PIC_VICTORY2")],
+            tables["assetMotionFirst"][10:20], [tables[f"PIC_WIA{place}00"] for place in ("100", "101", "102", "103", "104", "105", "106", "107", "104", "200")],
         )
-        flats = self.tables(2, [1])[1]["flat_names"]
-        self.assertEqual([flats[tables["assetEndingFlat"][0]], flats[tables["FLAT_BORDER"]]], ["SFLR6_1", "FLOOR7_2"])
+        # Those of the second episode belong to the way to one level each, from E2M2 on.
+        self.assertEqual(tables["assetMotionLevel"], [0] * 10 + [11, 12, 13, 14, 15, 16, 17, 18, 18] + [0] * 6)
+        self.assertEqual([tables[f"assetMotion{part}"][24] for part in ("Tics", "Pictures", "X", "Y")], [8, 3, 40, 0])
 
     def test_from_level_to_level_in_doom_2(self):
-        tables, metadata = self.tables(DOOM_2, [1, 15, 30])
-        self.assertEqual((metadata["game"], tables["assetCommercial"], tables["assetEpisode"]), ("commercial", 1, 1))
+        tables, metadata = self.tables("MAP01", "MAP15", "MAP30")
+        self.assertEqual((metadata["game"], tables["assetCommercial"]), ("commercial", 1))
+        self.assertEqual([tables[f"assetMap{part}"] for part in ("Episode", "Number", "Level")], [[0] * 3, [1, 15, 30], [1, 15, 30]])
         self.assertEqual(tables["assetHasSecretMaps"], 0)  # without MAP31
-        self.assertEqual(self.tables(DOOM_2, [1, 31])[0]["assetHasSecretMaps"], 1)
-        self.assertEqual([tables["assetMapOfNumber"][number] for number in (1, 2, 15, 30, 32)], [0, 0, 1, 2, 0])
-        self.assertEqual([tables["assetMapAfter"][number] for number in (1, 15, 29, 31, 32)], [2, 16, 30, 16, 16])
-        self.assertEqual({number: after for number, after in enumerate(tables["assetMapAfterSecret"]) if after}, {15: 31, 31: 32})
+        self.assertEqual(self.tables("MAP01", "MAP31")[0]["assetHasSecretMaps"], 1)
+        there, after, secret = (self.by_level(tables, name) for name in ("Map", "After", "AfterSecret"))
+        self.assertEqual([there[marker] for marker in ("MAP01", "MAP02", "MAP15", "MAP30", "MAP32")], [0, 0, 1, 2, 0])
+        self.assertEqual([after[marker] for marker in ("MAP01", "MAP15", "MAP29", "MAP31", "MAP32")], [2, 16, 30, 16, 16])
+        self.assertEqual({marker: level for marker, level in secret.items() if level}, {"MAP15": 31, "MAP31": 32})
         self.assertEqual(
-            {number: text for number, text in enumerate(tables["assetMapEnding"]) if text >= 0}, {6: 0, 11: 1, 20: 2, 30: 3, 15: 4, 31: 5},
+            {marker: text for marker, text in self.by_level(tables, "Ending").items() if text >= 0},
+            {"MAP06": 0, "MAP11": 1, "MAP20": 2, "MAP30": 3, "MAP15": 4, "MAP31": 5},
         )
         flats = [metadata["flat_names"][flat] for flat in tables["assetEndingFlat"]]
         self.assertEqual((flats[0], flats[3], metadata["flat_names"][tables["FLAT_BORDER"]]), ("SLIME16", "RROCK17", "GRNROCK"))
-        self.assertEqual((tables["assetParTime"][1], tables["assetParTime"][32]), (30, 30))
-        self.assertEqual(
-            [tables[name] for name in ("PIC_LEVELS", "PIC_BETWEEN", "PIC_ENDING")],
-            [tables[name] for name in ("PIC_CWILV00", "PIC_INTERPIC", "PIC_BOSSBACK")],
-        )
+        par, songs, names = (self.by_level(tables, name) for name in ("Par", "Song", "Picture"))
+        self.assertEqual([each[marker] for each in (par, songs) for marker in ("MAP01", "MAP32")], [30, 30, 32, 63])
+        self.assertEqual([names["MAP01"], names["MAP32"]], [tables["PIC_CWILV00"], tables["PIC_CWILV31"]])
+        self.assertEqual([tables[f"assetEpisode{part}"][0] for part in ("Map", "Picture", "Ending", "Motions")], [0, tables["PIC_INTERPIC"], tables["PIC_BOSSBACK"], 0])
         self.assertEqual(tables["assetCastType"][0], tables["MT_POSSESSED"])
         self.assertEqual((len(tables["assetCastType"]), len(tables["assetCastState"])), (17, 26))
 
     def test_demos(self):
         commands = [(50, -40, -1280, 1), (-25, 24, 640, 0x3E), (0, 0, 0, 0)]
-        good = demo(4, 1, 2, commands)
-        tables, metadata = self.tables(1, [1, 2], DEMO1=good, DEMO2=demo(5, 1, 7, commands), DEMO3=b"\x6d\x01", DEMO4=b"\x68" + good[1:])
+        good = demo(4, "E1M2", commands)
+        tables, metadata = self.tables("E1M1", "E1M2", DEMO1=good, DEMO2=demo(5, "E1M7", commands), DEMO3=b"\x6d\x01", DEMO4=b"\x68" + good[1:])
         self.assertEqual(metadata["demos"], [3, None, None, None])
         self.assertEqual(tables["assetDemoMap"], [1, -1, -1, -1])
         self.assertEqual((tables["assetDemoSkill"][0], tables["assetDemoTics"], tables["assetDemoFirst"]), (4, [3, 0, 0, 0], [0, 3, 3, 3]))
+        # They can be of any episode that is there; those of Doom II say that it is the first.
+        for maps, expected in ((["E1M2", "E2M2", "E3M2"], [0, 2, 1, -1]), (["MAP01", "MAP02"], [1, -1, -1, -1])):
+            demos = {f"DEMO{number}": demo(4, marker, commands) for number, marker in enumerate(("E1M2", "E3M2", "E2M2", "E4M2"), 1)}
+            self.assertEqual(self.tables(*maps, **demos)[0]["assetDemoMap"], expected)
         read = [struct.unpack("<bbbB", word.to_bytes(4, "little")) for word in tables["assetDemoCommands"]]
         self.assertEqual(read, [(50, -40, -5, 1), (-25, 24, 2, 0x3E), (0, 0, 0, 0)])
 
@@ -541,7 +576,7 @@ class SoundTests(unittest.TestCase):
         scene = courtyard()
         scene.things = [Thing(10, 20, 0, 3004)]
         lumps = {"DSPISTOL": sound_lump(bytes(range(90))), "DSPOSIT2": sound_lump(bytes(range(50, 153))), "DSCYBSIT": sound_lump(bytes(99))}
-        source, metadata = emit_assets(Wad(episode_wad([scene], extra=lumps), "sounds.wad"), "E1M1")
+        source, metadata = emit_assets(Wad(game_wad([scene], extra=lumps), "sounds.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(metadata["sounds"], 2)  # no cyberdemon in this map
         packed = struct.pack(f"<{len(tables['assetSoundPacked'])}Q", *tables["assetSoundPacked"])
@@ -589,7 +624,7 @@ class FileTests(unittest.TestCase):
         self.assertIn(f"rawWadSize:={len(data)};", source)
 
     def test_command_line(self):
-        wad = Wad(episode_wad([courtyard(), courtyard(peopled=True)]), "both.wad")
+        wad = Wad(game_wad([courtyard(), courtyard(peopled=True)]), "both.wad")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "doom1.wad").write_bytes(wad.data)
@@ -603,12 +638,18 @@ class FileTests(unittest.TestCase):
             manifest = json.loads(output.with_suffix(".json").read_text())
             self.assertEqual([each["name"] for each in manifest["maps"]], ["E1M1", "E1M2"])
             self.assertEqual(main([str(root / "doom1.wad"), "--output", str(output), "--map", "E1M7"]), 2)
-            (root / "doom2.wad").write_bytes(episode_wad([courtyard()] * 3, numbers=[1, 9, 32], episode=DOOM_2))
-            for maps, names in (([], ["MAP01"]), (["--episode", "1"], ["MAP01", "MAP09", "MAP32"]), (["--map", "map09"], ["MAP09"])):
-                self.assertEqual(main([str(root / "doom2.wad"), "--output", str(output), *maps]), 0)
+            (root / "doom.wad").write_bytes(game_wad([courtyard()] * 4, ["E3M1", "E1M1", "E3M2", "E2M5"]))
+            (root / "doom2.wad").write_bytes(game_wad([courtyard()] * 3, ["MAP01", "MAP09", "MAP32"]))
+            for file, maps, names in (
+                ("doom.wad", ["--episode", "all"], ["E1M1", "E2M5", "E3M1", "E3M2"]), ("doom.wad", ["--episode", "3"], ["E3M1", "E3M2"]),
+                ("doom2.wad", [], ["MAP01"]), ("doom2.wad", ["--map", "map09"], ["MAP09"]),
+                *(("doom2.wad", ["--episode", every], ["MAP01", "MAP09", "MAP32"]) for every in ("1", "all")),
+            ):
+                self.assertEqual(main([str(root / file), "--output", str(output), *maps]), 0)
                 manifest = json.loads(output.with_suffix(".json").read_text())
                 self.assertEqual([each["name"] for each in manifest["maps"]], names)
-            self.assertEqual(main([str(root / "doom2.wad"), "--output", str(output), "--episode", "2"]), 2)
+            for file, episode in (("doom.wad", "4"), ("doom2.wad", "2")):
+                self.assertEqual(main([str(root / file), "--output", str(output), "--episode", episode]), 2)
 
     def test_malformed_inputs(self):
         data = gallery().wad()

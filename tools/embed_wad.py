@@ -563,12 +563,10 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     all_sectors = [sector for level in levels for sector in level.sectors]
     required_flats = {name for sector in all_sectors for name in (sector.floor_flat, sector.ceiling_flat)}
     commercial, retail = levels[0].commercial, levels[0].retail
-    if not 1 <= levels[0].episode <= 4 or any((level.commercial, level.episode) != (commercial, levels[0].episode) for level in levels):
-        raise WadError("the maps have to be of one episode, 1 to 4, or of Doom II")
-    episode = doom_screens.DOOM_2 if commercial else levels[0].episode
-    numbers = [level.number for level in levels]
-    if not all(1 <= number <= len(doom_screens.LEVEL_NAMES[episode]) for number in numbers):
-        raise WadError("the maps of Doom II are MAP01 to MAP32")
+    places = [(level.episode, level.number) for level in levels]
+    if not set(places) <= set(doom_screens.every_level(commercial)):
+        raise WadError("the maps have to be of episodes 1 to 4, or MAP01 to MAP32 of Doom II")
+    episodes = sorted({level.episode for level in levels})
     has_sky = "F_SKY1" in required_flats
     skies = {level.sky() for level in levels} if has_sky else set()
     required_textures = skies.union(*(level.texture_names() for level in levels))
@@ -580,8 +578,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
 
     flat_order = read_flat_order(wad)
-    ending_flats = [ending.flat for ending in doom_screens.ENDINGS[episode]]
-    border_flat = doom_screens.BORDER_FLATS[episode]
+    ending_flats = [ending.flat for ending in doom_screens.endings(episodes)]
+    border_flat = doom_screens.BORDER_FLATS[episodes[0]]
     required_flats.update({*ending_flats, border_flat} & set(flat_order))
     flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
     for group in flat_animations:
@@ -594,17 +592,17 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
     texture_images, texture_sizes = packed_images("Texture", textures)
     sprite_images, sprite_sizes = packed_images("Sprite", sprites)
-    pictures = compile_pictures(wad, doom_screens.pictures(episode))
+    pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
-    demo_tables, demos = screens.demo_tables(wad, levels[0].episode, numbers)
+    demo_tables, demos = screens.demo_tables(wad, places)
     wanted_sounds = sounds.audible(
         set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels)),
         commercial, any(level.cast() for level in levels),
     )
     embedded_sounds = sounds.compile_sounds(wad, wanted_sounds)
     every_lump = {name for names in music.SONGS for name in names}
-    songs = music.compile_songs(wad, every_lump if every_song else music.song_lumps(episode, numbers))
+    songs = music.compile_songs(wad, every_lump if every_song else music.song_lumps(places))
     texture_animation = animation_tables(
         [texture.name for texture in textures], texture_order, texture_indices, texture_animations
     )
@@ -632,20 +630,12 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
             ("assetHasFlatAnimation", int(bool(flat_animations))),
             # What the original finds under texture number 0, its "no texture".
             ("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
-            ("assetMotionCount", len(doom_screens.ANIMATIONS.get(episode, ()))),
             ("assetSongBurst", max(1, *map(music.longest_burst, songs))),
         )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
-        "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episode)),
-        "\n".join(f"{name}:={value}:!int[32];" for name, value in (
-            # The pictures and flats around the levels that depend on the episode.
-            ("PIC_LEVELS", picture_numbers["CWILV00" if commercial else f"WILV{episode - 1}0"]),
-            ("PIC_BETWEEN", picture_numbers["INTERPIC" if commercial or episode == 4 else f"WIMAP{episode - 1}"]),
-            # Behind the cast of Doom II, or after the text at the end of an episode.
-            ("PIC_ENDING", picture_numbers["BOSSBACK" if commercial else "CREDIT" if retail and episode == 1 else doom_screens.LAST_PICTURES[episode]]),
-            ("FLAT_BORDER", flat_indices.get(border_flat, MESH_NONE)),
-        )),
+        "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episodes)),
+        f"FLAT_BORDER:={flat_indices.get(border_flat, MESH_NONE)}:!int[32];",
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
@@ -664,9 +654,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         *picture_images,
         ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
-        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episode))]),
+        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episodes))]),
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
-        *screens.intermission_tables(episode, numbers, picture_numbers),
+        *screens.way_tables(places, picture_numbers, retail),
         ("assetEndingFlat", "int[32]", [flat_indices.get(flat, MESH_NONE) for flat in ending_flats]),
         *screens.cast_tables(),
         *demo_tables,
@@ -699,7 +689,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ]
 
     metadata = {
-        "format": 16,
+        "format": 17,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -783,7 +773,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("wad", type=Path, help="input doom1.wad or doom2.wad (or another Doom-format IWAD/PWAD)")
     parser.add_argument("--output", type=Path, default=Path("generated/doom1_assets.slq"))
     parser.add_argument("--map", help="map marker; without one, E1M1 or, in Doom II, MAP01")
-    parser.add_argument("--episode", type=int, choices=range(1, 10), help="embed every map of an episode instead; in Doom II, 1 is all of them")
+    parser.add_argument(
+        "--episode", choices=[*map(str, range(1, 10)), "all"], help="embed every map of an episode instead, or of all; in Doom II, 1 is all of them",
+    )
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
@@ -793,11 +785,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         data = args.wad.read_bytes()
         wad = Wad(data, str(args.wad))
         present = {lump.name for lump in wad.lumps}
-        first = doom_screens.DOOM_2 if "MAP01" in present else 1
-        markers = [args.map.upper() if args.map else marker_of(first, 1)]
+        commercial = "MAP01" in present
+        every = [marker_of(*place) for place in doom_screens.every_level(commercial)]
+        markers = [args.map.upper() if args.map else every[0]]
         if args.episode:
-            episode = first if args.episode == 1 else args.episode
-            markers = [marker for number in range(1, 33) if (marker := marker_of(episode, number)) in present]
+            whole = args.episode == "all" or commercial and args.episode == "1"
+            markers = [marker for marker in every if marker in present and (whole or marker[1] == args.episode)]
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
         source, metadata = emit_assets(wad, markers)

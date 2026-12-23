@@ -20,7 +20,7 @@ FI_SHOWING:=1:!int[32];
 FI_CASTING:=2:!int[32];
 CAST:=17;
 
-// F_StartFinale after the level with a number.
+// F_StartFinale after a level.
 def endingStarted(const g:Game,const last:int[32])lifted:Game{
 	n:=dup(g);
 	n[GA_ACTION]=0:int[32];
@@ -28,7 +28,7 @@ def endingStarted(const g:Game,const last:int[32])lifted:Game{
 	n=songChanged(n,if assetCommercial=1 then MUS_READ_M else MUS_VICTOR);
 	n[FI_STAGE]=FI_WRITING:int[32];
 	n[FI_TICS]=0:int[32];
-	n[FI_TEXT]=assetMapEnding[last];
+	n[FI_TEXT]=assetLevelEnding[last];
 	return n;
 }
 
@@ -131,16 +131,17 @@ def endingTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Playe
 		if n[FI_STAGE]=FI_CASTING{ return castTicked(p,n); }
 		return (p,n);
 	}
+	bunny:=assetMapEpisode[p[PL_MAP]]=3;
 	n[FI_TICS]+=1;
 	if n[FI_STAGE]=FI_WRITING{
 		if n[FI_TICS]>endingLength(TEXT_ENDING0+n[FI_TEXT])*3+250{
 			n[FI_STAGE]=FI_SHOWING:int[32];
 			n[FI_TICS]=0:int[32];
 			n[GA_SHOWN]=-(1:int[32]);
-			if assetEpisode=3{ n=songChanged(n,MUS_BUNNY); }
+			if bunny{ n=songChanged(n,MUS_BUNNY); }
 		}
 	}
-	if assetEpisode=3&&n[FI_STAGE]=FI_SHOWING&&n[FI_TICS]>=1130{
+	if bunny&&n[FI_STAGE]=FI_SHOWING&&n[FI_TICS]>=1130{
 		if n[FI_TICS]<1180{ n[FI_SHOT]=0:int[32]; }else{
 			shot:=smaller((n[FI_TICS]-1180) div 5,6:int[32]);
 			if shot>n[FI_SHOT]{
@@ -182,21 +183,22 @@ def endingText(const g:Game)lifted:Pictures{
 
 // F_ArtScreenDrawer; the third episode's picture scrolls into another one, on
 // which then something happens.
-def endingPictures(const g:Game)lifted:Pictures{
-	if assetEpisode≠3{ return placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]); }
+def endingPictures(const g:Game,const episode:int[32])lifted:Pictures{
+	first:=assetEpisodeEnding[episode];
+	if episode≠3{ return placed(noPictures(),first,0:int[32],0:int[32]); }
 	scrolled:=320-quotient(g[FI_TICS]-230,2:int[32]);
 	scrolled=larger(0:int[32],smaller(320:int[32],scrolled));
-	other:=PIC_ENDING+1;
+	other:=first+1;
 	list:=noPictures();
-	if scrolled<320{ list=partPlaced(list,PIC_ENDING,-scrolled,0:int[32],scrolled,0:int[32],320-scrolled,assetPictureHeight[PIC_ENDING]); }
+	if scrolled<320{ list=partPlaced(list,first,-scrolled,0:int[32],scrolled,0:int[32],320-scrolled,assetPictureHeight[first]); }
 	if scrolled>0{ list=partPlaced(list,other,320-scrolled,0:int[32],0:int[32],0:int[32],scrolled,assetPictureHeight[other]); }
 	if g[FI_TICS]<1130{ return list; }
 	shot:=if g[FI_TICS]<1180 then 0:int[32] else smaller((g[FI_TICS]-1180) div 5,6:int[32]);
-	return placed(list,PIC_ENDING+2+shot,108:int[32],68:int[32]);
+	return placed(list,first+2+shot,108:int[32],68:int[32]);
 }
 
 // F_CastDrawer without the one on the stage: the background and the name.
 def castPictures(const g:Game)lifted:Pictures{
 	line:=assetTextLine[TEXT_CAST0+g[CA_NUMBER]];
-	return written(placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32]);
+	return written(placed(noPictures(),assetEpisodeEnding[0],0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32]);
 }

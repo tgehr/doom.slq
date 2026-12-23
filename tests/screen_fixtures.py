@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from tests.map_fixtures import Pattern, SpriteArt
 from tools import doom_info, doom_screens
+from tools.level import place_of
 
 # What the original loads, but shows only in network games.
 UNUSED = [
@@ -52,10 +53,10 @@ def _size(lump: str, number: int) -> tuple[int, int, int, int]:
     return 40 + 11 * number % 60, 11 + number % 4, -(number % 2), -(number % 3 // 2)  # words
 
 
-def screen_art(episode: int = 1) -> dict[str, SpriteArt]:
-    """The pictures by name."""
+def screen_art(*episodes: int) -> dict[str, SpriteArt]:
+    """The pictures by name, for the first episode or the given ones."""
     found = {}
-    for number, lump in enumerate(doom_screens.pictures(episode) + UNUSED):
+    for number, lump in enumerate(doom_screens.pictures(episodes or (1,)) + UNUSED):
         width, height, left, top = _size(lump, number)
         pattern = Pattern(37 * number % 240, width, height, 8 if width > 60 else 3, holes=height < 32 and width < 320)
         found[lump] = SpriteArt(pattern, left, top)
@@ -77,17 +78,19 @@ def weapon_art(both: bool = False) -> dict[str, SpriteArt]:
     }
 
 
-def screen_flats(episode: int = 1) -> dict[str, Pattern]:
+def screen_flats(*episodes: int) -> dict[str, Pattern]:
     """What is behind the texts at the end, and around a small view."""
+    episodes = episodes or (1,)
     return {
-        **{ending.flat: Pattern(33 + 19 * number, block=16) for number, ending in enumerate(doom_screens.ENDINGS[episode])},
-        doom_screens.BORDER_FLATS[episode]: Pattern(97, block=8),
+        **{ending.flat: Pattern(33 + 19 * number, block=16) for number, ending in enumerate(doom_screens.endings(episodes))},
+        doom_screens.BORDER_FLATS[episodes[0]]: Pattern(97, block=8),
     }
 
 
-def demo(skill: int, episode: int, number: int, commands: list[tuple[int, int, int, int]]) -> bytes:
-    """A demo of version 1.9; turns are rounded to what fits into it."""
-    header = bytes((109, skill - 1, episode, number, 0, 0, 0, 0, 0, 1, 0, 0, 0))
+def demo(skill: int, marker: str, commands: list[tuple[int, int, int, int]]) -> bytes:
+    """A demo of version 1.9 on a map; turns are rounded to what fits into it."""
+    episode, number = place_of(marker)
+    header = bytes((109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, 0, 0, 0, 0, 0, 1, 0, 0, 0))
     return header + b"".join(
         bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for forward, side, turn, buttons in commands
     ) + b"\x80"

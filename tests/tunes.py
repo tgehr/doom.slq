@@ -8,7 +8,7 @@ from pathlib import Path
 import random
 
 from tests import reference
-from tests.map_fixtures import courtyard, episode_wad
+from tests.map_fixtures import courtyard, game_wad
 from tests.scenarios import GOLDEN
 from tests.sound_fixtures import midi_songs, song, songs
 from tools import music
@@ -53,7 +53,7 @@ def tunes(numbers: list[int]) -> dict[str, Tune]:
 
 
 def own_wad() -> Wad:
-    return Wad(episode_wad([courtyard()], numbers=[1], extra={**songs(), "D_DM2TTL": song("D_DM2TTL", 90), **midi_songs()}), "music.wad")
+    return Wad(game_wad([courtyard()], extra={**songs(), "D_DM2TTL": song("D_DM2TTL", 90), **midi_songs()}), "music.wad")
 
 
 def playable(wad: Wad) -> dict[int, bytes]:

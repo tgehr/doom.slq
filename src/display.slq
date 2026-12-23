@@ -102,6 +102,7 @@ def viewBorder(const g:Game)lifted:Pictures{
 // Everything that is drawn over the background.
 def overBackground(const state:DoomState)lifted:Pictures{
 	(pl,g):=(state[0][0],state[1]);
+	episode:=assetMapEpisode[pl[PL_MAP]];
 	list:=noPictures();
 	(x,y,width,height):=viewPlace(g);
 	if g[GA_STATE]=ON_LEVEL{
@@ -109,9 +110,9 @@ def overBackground(const state:DoomState)lifted:Pictures{
 		if g[GA_BORDERON]=0{ list=withMessage(list,g); }
 		if g[AM_ON]≠0{ list=withMapNotes(list,g,pl); }
 	}
-	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g); }
+	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g,episode); }
 	// The cast is painted before this.
-	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]≠FI_CASTING{ list=if g[FI_STAGE]=FI_WRITING then endingText(g) else endingPictures(g); }
+	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]≠FI_CASTING{ list=if g[FI_STAGE]=FI_WRITING then endingText(g) else endingPictures(g,episode); }
 	if g[GA_STATE]=ON_PAGE{ list=placed(list,g[GA_PAGE],0:int[32],0:int[32]); }
 	if g[GA_PAUSED]≠0{ list=placed(list,PIC_M_PAUSE,x+(width-68) div 2,if g[AM_ON]≠0 then 4:int[32] else y+4); }
 	return withMenu(list,g);

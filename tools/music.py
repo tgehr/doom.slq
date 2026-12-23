@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct
+from typing import Collection
 
 from tools import doom_screens
 from tools.tables import Table, packed_list
@@ -53,13 +54,26 @@ class Event:
         return self.kind | self.channel << 4 | self.first << 8 | self.second << 16
 
 
-def song_lumps(episode: int, numbers: list[int]) -> set[str]:
-    """What can be heard with these maps."""
+def level_lump(episode: int, number: int) -> str:
+    """The song of a level."""
     if episode == doom_screens.DOOM_2:
-        cast = {"D_EVIL"} if doom_screens.LAST_MAP in numbers else set()
-        return {_LEVELS[number - 1] for number in numbers} | {"D_READ_M", "D_DM2TTL", "D_DM2INT"} | cast
-    levels = {f"D_{FOURTH_EPISODE[number - 1]}" if episode == 4 else f"D_E{episode}M{number}" for number in numbers}
-    return levels | {"D_INTER", "D_INTRO", "D_INTROA", "D_VICTOR"} | ({"D_BUNNY"} if episode == 3 else set())
+        return _LEVELS[number - 1]
+    return f"D_{FOURTH_EPISODE[number - 1]}" if episode == 4 else f"D_E{episode}M{number}"
+
+
+def level_songs(commercial: bool) -> list[int]:
+    """For every level that the game can have, the number of its song."""
+    return [SONGS.index((level_lump(*place),)) for place in doom_screens.every_level(commercial)]
+
+
+def song_lumps(places: Collection[tuple[int, int]]) -> set[str]:
+    """What can be heard with these maps, of which episode and number are given."""
+    levels = {level_lump(*place) for place in places}
+    episodes = {episode for episode, _ in places}
+    if doom_screens.DOOM_2 in episodes:
+        cast = {"D_EVIL"} if (doom_screens.DOOM_2, doom_screens.LAST_MAP) in places else set()
+        return levels | {"D_READ_M", "D_DM2TTL", "D_DM2INT"} | cast
+    return levels | {"D_INTER", "D_INTRO", "D_INTROA", "D_VICTOR"} | ({"D_BUNNY"} if 3 in episodes else set())
 
 
 def read_song(data: bytes) -> list[Event]:

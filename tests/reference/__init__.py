@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 
 from tools import doom_info
+from tools.doom_screens import DOOM_2
 from tools.level import place_of
 
 HERE = Path(__file__).resolve().parent
@@ -157,6 +158,10 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
     The pictures are those of the tics from first to last, with a pattern in place
     of the view, or, with the view, those after every ``view`` tics.
     """
+    # To the original, Doom II is a first episode.  Episode 0 stands for the title.
+    episode, number = place_of(marker) if marker else (0, 0)
+    if marker and episode == DOOM_2:
+        episode = 1
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         (directory / "game.wad").write_bytes(wad)
@@ -166,7 +171,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             + "".join(("%d %d %d %d\n" if marker else "%d\n") % command for command in commands)
         )
         ran = subprocess.run(
-            [program, directory / "game.wad", directory / "numbering", *map(str, place_of(marker) if marker else (0, 0)), str(skill),
+            [program, directory / "game.wad", directory / "numbering", str(episode), str(number), str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
             env={**os.environ, "SCREENS": str(directory / "screens"), "VIEW": str(view)},
         )

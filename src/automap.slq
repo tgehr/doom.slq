@@ -376,6 +376,6 @@ def withMapNotes(const list:Pictures,const g:Game,const pl:Player)lifted:Picture
 			if x>=0&&x<=315&&y>=0&&y<=162{ l=placed(l,PIC_AMMNUM0+k,narrow(x),narrow(y)); }
 		}
 	}
-	name:=TEXT_LEVEL1-1+assetMapNumber[pl[PL_MAP]];
+	name:=TEXT_LEVEL1-1+assetMapLevel[pl[PL_MAP]];
 	return written(l,assetTextLine[name],0:int[32],167-assetPictureHeight[PIC_STCFN033]);
 }

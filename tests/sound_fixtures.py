@@ -169,9 +169,10 @@ def midi_songs() -> dict[str, bytes]:
     }
 
 
-def songs(episode: int = 1) -> dict[str, bytes]:
-    """Instruments and all songs that an episode plays, or Doom II, by lump."""
-    numbers = range(1, len(doom_screens.LEVEL_NAMES[episode]) + 1)
+def songs(*episodes: int) -> dict[str, bytes]:
+    """Instruments and all songs that the first episode plays, or the given ones, by lump."""
+    episodes = episodes or (1,)
+    places = [place for place in doom_screens.every_level(doom_screens.DOOM_2 in episodes) if place[0] in episodes]
     return {"GENMIDI": instruments(), **{
-        name: song(name, 70 + 10 * (number % 13)) for number, name in enumerate(sorted(music.song_lumps(episode, [*numbers])))
+        name: song(name, 70 + 10 * (number % 13)) for number, name in enumerate(sorted(music.song_lumps(places)))
     }}

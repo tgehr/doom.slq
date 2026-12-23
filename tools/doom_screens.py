@@ -11,10 +11,23 @@ have none.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Collection, Sequence
 
 # In the place of the number of an episode: Doom II, which has none, but 32 maps.
 DOOM_2 = 0
 LAST_MAP = 30  # of Doom II; the other two are secret ones
+
+
+def every_level(commercial: bool) -> list[tuple[int, int]]:
+    """Episode and number of all levels that Doom or Doom II can have, in the order in which they are counted."""
+    return [(DOOM_2, number) for number in range(1, 33)] if commercial else [
+        (episode, number) for episode in range(1, 5) for number in range(1, 10)
+    ]
+
+
+def level_of(episode: int, number: int) -> int:
+    """Which of all levels of the game this is, from 1 on."""
+    return number if episode == DOOM_2 else 9 * (episode - 1) + number
 
 
 def _faces() -> list[str]:
@@ -92,30 +105,39 @@ class Ending:
 
 
 BORDER_FLATS = {**dict.fromkeys(range(1, 5), "FLOOR7_2"), DOOM_2: "GRNROCK"}
-# What follows the text at the end of an episode.
-LAST_PICTURES = {1: "HELP2", 2: "VICTORY2", 3: "PFUB2", 4: "ENDPIC"}
+_LAST_PICTURES = {1: "HELP2", 2: "VICTORY2", 3: "PFUB2", 4: "ENDPIC", DOOM_2: "BOSSBACK"}
+
+
+def last_picture(episode: int, retail: bool) -> str:
+    """What follows the text at the end of an episode, or is behind the cast of Doom II."""
+    return "CREDIT" if retail and episode == 1 else _LAST_PICTURES[episode]
+
+
+def between_picture(episode: int) -> str:
+    """What is behind the numbers between two levels."""
+    return f"WIMAP{episode - 1}" if episode in PLACES else "INTERPIC"
 
 
 def episode_pictures(episode: int) -> list[str]:
     """Pictures that only one episode shows: its map, level names, and its end."""
     if episode == DOOM_2:
-        return [*(f"CWILV{level:02d}" for level in range(32)), "INTERPIC", "BOSSBACK"]
-    found = [f"WILV{episode - 1}{level}" for level in range(9)]
-    found.append(f"WIMAP{episode - 1}" if episode < 4 else "INTERPIC")
+        return [*(f"CWILV{level:02d}" for level in range(32)), between_picture(episode), last_picture(episode, False)]
+    found = [*(f"WILV{episode - 1}{level}" for level in range(9)), between_picture(episode)]
     for number, (_, _, pictures, _, _) in enumerate(ANIMATIONS.get(episode, ())):
         # The last one of the second episode is the fifth again.
         found += [f"WIA{episode - 1}{4 if (episode, number) == (2, 8) else number:02d}{picture:02d}" for picture in range(pictures)]
     if episode == 3:
         found += ["PFUB2", "PFUB1", *(f"END{stage}" for stage in range(7))]
     elif episode > 1:
-        found.append(LAST_PICTURES[episode])
+        found.append(last_picture(episode, False))
     return found
 
 
-def pictures(episode: int) -> list[str]:
-    """Every picture that a game with this episode can show, once each."""
+def pictures(episodes: Sequence[int]) -> list[str]:
+    """Every picture that a game with these episodes can show, once each."""
     return list(dict.fromkeys([
-        *STATUS_BAR, *FONT, *AUTOMAP, *BORDER, *MENU, *PAGES, *BETWEEN_LEVELS, *episode_pictures(episode),
+        *STATUS_BAR, *FONT, *AUTOMAP, *BORDER, *MENU, *PAGES, *BETWEEN_LEVELS,
+        *(name for episode in episodes for name in episode_pictures(episode)),
     ]))
 
 
@@ -317,10 +339,17 @@ CAST_SOUNDS = {
 }
 
 
-def texts(episode: int) -> list[tuple[str, str]]:
+def endings(episodes: Sequence[int]) -> list[Ending]:
+    """The texts after levels of these episodes."""
+    return [ending for episode in episodes for ending in ENDINGS[episode]]
+
+
+def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
     """Name and text of everything that is written on the screen, except the messages of tools/doom_info.py."""
+    commercial = DOOM_2 in episodes
+    levels = [LEVEL_NAMES[episode][number - 1] for episode, number in every_level(commercial)]
     return [
-        *((f"LEVEL{number}", name) for number, name in enumerate(LEVEL_NAMES[episode], 1)),
+        *((f"LEVEL{number}", name) for number, name in enumerate(levels, 1)),
         ("NIGHTMARE", "are you sure? this skill level\nisn't even remotely fair." + _YES),
         ("SHAREWARE", "this is the shareware version of doom.\n\nyou need to order the entire trilogy." + _KEY),
         # The original has no such text: it has all episodes, or is shareware.
@@ -328,8 +357,8 @@ def texts(episode: int) -> list[tuple[str, str]]:
         ("ENDGAME", "are you sure you want to end the game?" + _YES),
         ("NOGAME", "you can't save if you aren't playing!" + _KEY),
         ("EMPTY", "empty slot"),
-        *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if episode == DOOM_2 else _QUIT_1)),
-        *((f"ENDING{number}", ending.text) for number, ending in enumerate(ENDINGS[episode])),
+        *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
+        *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),
         *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
     ]
 

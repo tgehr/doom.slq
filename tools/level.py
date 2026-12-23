@@ -93,8 +93,8 @@ class Spawn:
 
 
 def place_of(marker: str) -> tuple[int, int]:
-    """Episode and number of a map.  All of Doom II, whose maps are MAP01 to MAP32, is one episode."""
-    return 1 if marker.startswith("MAP") else int(marker[1]), int(marker[3:])
+    """Episode and number of a map; in Doom II, whose maps are MAP01 to MAP32, there is DOOM_2 in the place of an episode."""
+    return doom_screens.DOOM_2 if marker.startswith("MAP") else int(marker[1]), int(marker[3:])
 
 
 def marker_of(episode: int, number: int) -> str:
@@ -113,7 +113,7 @@ class Level:
     def __init__(self, wad: Wad, marker: str):
         self.marker = marker
         self.episode, self.number = place_of(marker)
-        self.commercial = marker.startswith("MAP")  # what the original calls Doom II
+        self.commercial = self.episode == doom_screens.DOOM_2  # as the original calls it
         lumps = wad.map(marker)
 
         def read(name: str, size: int, fmt: str) -> list[tuple]:
@@ -338,7 +338,6 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
-        ("assetEpisode", levels[0].episode),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
         ("assetCommercial", int(levels[0].commercial)),
@@ -396,7 +395,8 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             return -1 - subsector_base - (value & ~SUBSECTOR) if value & SUBSECTOR else node_base + value
 
         add(
-            map_number=[level.number], map_root=[child(len(nodes) - 1 if nodes else SUBSECTOR)],
+            map_episode=[level.episode], map_number=[level.number], map_level=[doom_screens.level_of(level.episode, level.number)],
+            map_root=[child(len(nodes) - 1 if nodes else SUBSECTOR)],
             map_line_first=[line_base], map_lines=[len(lines)], map_sector_first=[sector_base], map_sectors=[len(sectors)],
             map_block_first=[count("block_lines")], map_block_x=[level.block_x * FIXED], map_block_y=[level.block_y * FIXED],
             map_block_width=[level.block_width], map_block_height=[level.block_height],

@@ -7,7 +7,7 @@ from fractions import Fraction
 import random
 import unittest
 
-from tests.map_fixtures import cell, courtyard, episode_wad, gallery
+from tests.map_fixtures import cell, courtyard, game_wad, gallery
 from tests.wad_fixtures import read_tables
 from tools.embed_wad import NO_TRIANGLE, Wad, emit_assets, mesh_tables
 from tools.level import Level
@@ -209,7 +209,7 @@ class MapMeshTests(unittest.TestCase):
                 self.assertEqual(tables["edgeSide"][place], 2 * line + which)
 
     def test_numbers_run_through_all_maps(self):
-        wad = Wad(episode_wad([cell(), courtyard()]), "both.wad")
+        wad = Wad(game_wad([cell(), courtyard()]), "both.wad")
         levels = [Level(wad, "E1M1"), Level(wad, "E1M2")]
         both, alone = (
             read_tables("\n".join(silq_array(name, values, kind) for name, kind, values in mesh_tables(chosen)[1]))

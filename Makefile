@@ -1,8 +1,8 @@
 PYTHON ?= python3
 WAD ?= doom1.wad
-# One map to embed, such as MAP=E1M3 or MAP=MAP07, or EPISODE=1 for all maps of an
-# episode; in Doom II, that is all of them.  Without either, it is the first map,
-# and for `make play` the first episode.
+# One map to embed, such as MAP=E1M3 or MAP=MAP07, or EPISODE=2 for all maps of an
+# episode, or EPISODE=all for those of the whole game.  Without either, it is the first
+# map, and for `make play` all of them.
 MAP ?=
 EPISODE ?=
 MAPS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP)))

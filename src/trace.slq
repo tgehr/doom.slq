@@ -99,7 +99,7 @@ def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(pl,g):=(state[0][0],state[1]);
 	level:=g[GA_STATE]=ON_LEVEL;
 	// Doom II has no episodes, but skies that are not always those of their maps.
-	episode:=if assetCommercial=1 then pl[PL_SKY] else assetEpisode as !int[32];
+	episode:=if assetCommercial=1 then pl[PL_SKY] else assetMapEpisode[pl[PL_MAP]];
 	list:=[
 		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
 		if level then pl[PL_SKILL]-1 else 0:!int[32],if level then pl[PL_TIC] else 0:!int[32],pl[PL_RANDOM],g[GA_RANDOM],

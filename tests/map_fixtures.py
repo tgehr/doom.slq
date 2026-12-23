@@ -22,7 +22,7 @@ from tests.map_build import build_blockmap, build_reject, build_tree
 from tests.wad_fixtures import build_wad, make_palette, name
 from tools import doom_info
 from tools.doom_screens import CAST, DOOM_2
-from tools.level import marker_of
+from tools.level import place_of
 
 BLOCKING = 1
 TWO_SIDED = 4
@@ -311,17 +311,15 @@ class Scene:
 
     def wad(self) -> bytes:
         """A complete one-map WAD: geometry, nodes, generated artwork, palette."""
-        return episode_wad([self])
+        return game_wad([self])
 
 
-def episode_wad(
-    scenes: list[Scene], registered: bool = False, numbers: list[int] | None = None, episode: int = 1,
+def game_wad(
+    scenes: list[Scene], maps: list[str] | None = None, registered: bool = False,
     pictures: dict[str, SpriteArt] | None = None, weapons: dict[str, SpriteArt] | None = None,
     extra_flats: dict[str, Pattern] | None = None, extra: dict[str, bytes] | None = None,
 ) -> bytes:
-    """The scenes as E1M1, E1M2 and so on, or the given maps, with the artwork of all of them.
-
-    In the place of an episode there can be DOOM_2, for MAP01, MAP02 and so on.
+    """The scenes as the given maps, or as E1M1, E1M2 and so on, with the artwork of all of them.
 
     ``pictures`` and ``weapons`` are what is drawn in front of the view, and
     ``extra`` are further lumps.
@@ -333,7 +331,9 @@ def episode_wad(
     textures: dict[str, Pattern] = {}
     flats: dict[str, Pattern] = dict(extra_flats or {})
     sprites: dict[str, SpriteArt] = {}
-    skies = [f"SKY{number}" for number in ((1, 2, 3) if episode == DOOM_2 else (episode,))]
+    maps = maps or [f"E1M{number}" for number in range(1, len(scenes) + 1)]
+    episodes = {place_of(marker)[0] for marker in maps}
+    skies = [f"SKY{number}" for number in ((1, 2, 3) if DOOM_2 in episodes else sorted(episodes))]
     for scene in scenes:
         for texture, pattern in {**{sky: Pattern(240, 256, 128) for sky in skies}, **scene.textures}.items():
             known = textures.setdefault(texture, pattern)
@@ -356,8 +356,7 @@ def episode_wad(
     for entry in entries:
         offsets.append(position)
         position += len(entry)
-    numbers = numbers or list(range(1, len(scenes) + 1))
-    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(marker_of(episode, number))]
+    lumps = [lump for marker, scene in zip(maps, scenes, strict=True) for lump in scene.map_lumps(marker)]
     if registered and "E3M1" not in (name for name, _ in lumps):  # tells the registered game, which has all weapons
         lumps.append(("E3M1", b""))
     lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]

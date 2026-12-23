@@ -24,16 +24,6 @@ import src.tic;
 
 // --- Starting levels.
 
-// S_Start: the song of a level.  Those of the fourth episode are borrowed.
-def levelSong(const map:int[32])lifted:int[32]{
-	number:=assetMapNumber[map];
-	if assetCommercial=1{ return MUS_RUNNIN-1+number; }
-	if assetEpisode<4{ return (assetEpisode sub 1)*9+number; }
-	return if number=1 then 22:int[32] else if number=2 then 20:int[32] else if number=3 then 21:int[32]
-		else if number=4 then 5:int[32] else if number=5 then 16:int[32] else if number=6 then 13:int[32]
-		else if number=7 then 15:int[32] else if number=8 then 14:int[32] else 9:int[32];
-}
-
 // Who enters a level: whoever is dead has nothing any more, and nobody
 // remembers the things of the last level.
 def entering(const pl:Player,const map:int[32])lifted:Player{
@@ -60,7 +50,7 @@ def levelBegun(const g:Game,const pl:Player)lifted:Game{
 	n[GA_SENDPAUSE]=0:int[32];
 	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }
 	n[GA_SONGPAUSED]=0:int[32];
-	return barStarted(songChanged(n,levelSong(pl[PL_MAP])),pl);
+	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[PL_MAP]]]),pl); // S_Start
 }
 def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
 	w:=enterLevel(entering(pl,map));
@@ -281,12 +271,12 @@ def completed(const pl:Player,const g:Game)lifted:Player×Game{
 	p[PL_BONUS]=0:int[32];
 	n:=dup(g);
 	n[AM_ON]=0:int[32];
-	last:=assetMapNumber[p[PL_MAP]];
+	last:=assetMapLevel[p[PL_MAP]];
 	if assetCommercial=0{
-		if last=8{ return (p,endingStarted(n,last)); }
-		if last=9{ p[PL_DIDSECRET]=1:int[32]; }
+		if assetMapNumber[p[PL_MAP]]=8{ return (p,endingStarted(n,last)); }
+		if assetMapNumber[p[PL_MAP]]=9{ p[PL_DIDSECRET]=1:int[32]; }
 	}
-	next:=if n[GA_SECRETEXIT]≠0 then assetMapAfterSecret[last] else assetMapAfter[last];
+	next:=if n[GA_SECRETEXIT]≠0 then assetLevelAfterSecret[last] else assetLevelAfter[last];
 	// Doom II has only two secret exits; from others the original goes on to where the
 	// last level has led.
 	if next=0{ next=larger(n[WI_NEXT],1:int[32]); }
@@ -297,7 +287,7 @@ def completed(const pl:Player,const g:Game)lifted:Player×Game{
 def acted(const w:World,const g:Game,const action:int[32])lifted:DoomState{
 	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],g,w[0][PL_MAP]); }
 	if action=ACT_NEWGAME{ return gameStarted(w[0],g,g[GA_NEWMAP],g[GA_NEWSKILL]); }
-	if action=ACT_WORLDDONE{ return levelLoaded(w[0],g,assetMapOfNumber[g[WI_NEXT]]); }
+	if action=ACT_WORLDDONE{ return levelLoaded(w[0],g,assetLevelMap[g[WI_NEXT]]); }
 	if action=ACT_PLAYDEMO{
 		// G_DoPlayDemo; a demo of a map that is not embedded ends at once.
 		demo:=if g[GA_SEQUENCE]=6 then 3:int[32] else g[GA_SEQUENCE] div 2;

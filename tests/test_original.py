@@ -81,14 +81,11 @@ class OriginalTests(unittest.TestCase):
     def test_registered_scenarios(self):
         self.play("registered")
 
-    def test_second_episode(self):
-        self.play("second")
+    def test_three_episodes(self):
+        self.play("episodes")
 
-    def test_third_episode(self):
-        self.play("third")
-
-    def test_fourth_episode(self):
-        self.play("fourth")
+    def test_four_episodes(self):
+        self.play("ultimate")
 
     def test_doom_2(self):
         self.play("doom2")

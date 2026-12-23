@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import NamedTuple
 import unittest
 
-from tests.map_fixtures import courtyard, episode_wad
+from tests.map_fixtures import courtyard, game_wad
 from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, OPEN, RUN, TURN_LEFT, UP, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
@@ -95,7 +95,7 @@ ASKED = {
 class GameStepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
+        wad = game_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
         project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         try:
             values = project.evaluate(

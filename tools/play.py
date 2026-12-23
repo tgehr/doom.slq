@@ -142,8 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("wad", type=Path, nargs="?", help="a Doom WAD such as doom1.wad")
-    parser.add_argument("--episode", type=int, default=1, help="the episode to embed (default: 1)")
-    parser.add_argument("--map", help="only this map instead, which is quicker to build")
+    parser.add_argument("--episode", default="all", help="only this episode instead of all, which is quicker to build")
+    parser.add_argument("--map", help="only this map")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
@@ -168,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
-        maps = ["--map", args.map] if args.map else ["--episode", str(args.episode)]
+        maps = ["--map", args.map] if args.map else ["--episode", args.episode]
         flags = builds.safe(args.dflags)
         program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:

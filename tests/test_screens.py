@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 
-from tests.map_fixtures import SpriteArt, courtyard, episode_wad
+from tests.map_fixtures import SpriteArt, courtyard, game_wad
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tools import doom_info, doom_screens
@@ -59,8 +59,8 @@ class ScreenTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         art = screen_art()
-        cls.art = [art[lump] for lump in doom_screens.pictures(1)]
-        wad = episode_wad([courtyard()], pictures=art, weapons=weapon_art())
+        cls.art = [art[lump] for lump in doom_screens.pictures([1])]
+        wad = game_wad([courtyard()], pictures=art, weapons=weapon_art())
         # A card and the shotgun, a message that is too long for a line, and part of a picture.
         state = "furnished(initialDoomState())"
         pictures = f"partPlaced(overBackground({state}),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"

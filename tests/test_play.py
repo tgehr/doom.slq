@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.map_fixtures import courtyard, episode_wad
+from tests.map_fixtures import courtyard, game_wad
 from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, RUN, STRAFE, TURN_LEFT, UP, moved, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
@@ -42,7 +42,7 @@ def digest(values: list[int]) -> int:
 class PlayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = episode_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
+        wad = game_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
         cls.project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         cls.compiler = play.compiler_of(cls.project.slq2d)
         if shutil.which(cls.compiler) is None:
@@ -197,7 +197,7 @@ class StateTests(unittest.TestCase):
             project = Path(directory)
             (project / "generated").mkdir()
             (project / "src").mkdir()
-            source, _ = emit_assets(Wad(episode_wad([courtyard(peopled=peopled)]), wad), "E1M1")
+            source, _ = emit_assets(Wad(game_wad([courtyard(peopled=peopled)]), wad), "E1M1")
             (project / "generated" / play.ASSETS).write_text(source, encoding="utf-8")
             for name in ("world.slq", "state.slq"):
                 (project / "src" / name).write_text((ROOT / "src" / name).read_text(encoding="utf-8") + more, encoding="utf-8")

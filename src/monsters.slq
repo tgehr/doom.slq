@@ -428,11 +428,11 @@ def survived(const th:int[32]^thingEntries,const od:int[32]^orderEntries,const s
 def bossDeath(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	kind:=th[THING*slot+MO_TYPE];
-	map:=assetMapNumber[pl[PL_MAP]];
-	matters:=map=8&&(kind≠MT_BRUISER||assetEpisode=1);
+	(episode,map):=(assetMapEpisode[pl[PL_MAP]],assetMapNumber[pl[PL_MAP]]);
+	matters:=map=8&&(kind≠MT_BRUISER||episode=1);
 	if assetRetail≠0{
-		matters=if assetEpisode=1 then map=8&&kind=MT_BRUISER else if assetEpisode=2 then map=8&&kind=MT_CYBORG
-			else if assetEpisode=3 then map=8&&kind=MT_SPIDER else (map=6&&kind=MT_CYBORG)||(map=8&&kind=MT_SPIDER);
+		matters=if episode=1 then map=8&&kind=MT_BRUISER else if episode=2 then map=8&&kind=MT_CYBORG
+			else if episode=3 then map=8&&kind=MT_SPIDER else (map=6&&kind=MT_CYBORG)||(map=8&&kind=MT_SPIDER);
 	}
 	if assetCommercial=1{ matters=map=7&&(kind=MT_FATSO||kind=MT_BABY); }
 	if !matters||pl[PL_HEALTH]<=0||survived(th,od,slot){ return (pl,th,se,li,od,bl); }
@@ -443,10 +443,10 @@ def bossDeath(const w:World,const slot:int[32])lifted:World{
 			if kind=MT_FATSO then FLOOR_LOWERTOLOWEST else FLOOR_RAISETOTEXTURE,0:int[32],0:int[32]
 		)[0];
 	}
-	if assetEpisode=1||(assetEpisode=4&&map=8){
+	if episode=1||(episode=4&&map=8){
 		return affectTag(n,666:int[32],EFFECT_FLOOR,FLOOR_LOWERTOLOWEST,0:int[32],0:int[32])[0];
 	}
-	if assetEpisode=4&&map=6{ return affectTag(n,666:int[32],EFFECT_DOOR,DOOR_BLAZEOPEN,0:int[32],0:int[32])[0]; }
+	if episode=4&&map=6{ return affectTag(n,666:int[32],EFFECT_DOOR,DOOR_BLAZEOPEN,0:int[32],0:int[32])[0]; }
 	pl[PL_EXIT]=1:int[32];
 	return (pl,th,se,li,od,bl);
 }

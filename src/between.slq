@@ -23,16 +23,17 @@ WI_LEAVING:=2:!int[32];
 MOTIONS:=10;
 
 // WI_initAnimatedBack.
-def motionsStarted(const g:Game)lifted:Game{
+def motionsStarted(const g:Game,const episode:int[32])lifted:Game{
 	n:=dup(g);
 	for k in 0..MOTIONS{
 		n[WI_PICTURE+k]=-(1:int[32]);
-		if k<assetMotionCount{
+		if k<assetEpisodeMotions[episode]{
+			motion:=assetEpisodeMotionFirst[episode]+k;
 			n[WI_TURN+k]=n[WI_TIC]+1;
-			if assetMotionLevel[k]<0{
+			if assetMotionLevel[motion]=0{
 				chance:=0:int[32];
 				(n,chance)=drawnRandom(n);
-				n[WI_TURN+k]+=chance%assetMotionTics[k];
+				n[WI_TURN+k]+=chance%assetMotionTics[motion];
 			}
 		}
 	}
@@ -40,23 +41,24 @@ def motionsStarted(const g:Game)lifted:Game{
 }
 
 // WI_updateAnimatedBack.
-def motionsTicked(const g:Game)lifted:Game{
+def motionsTicked(const g:Game,const episode:int[32])lifted:Game{
 	n:=dup(g);
 	for k in 0..MOTIONS{
-		if k<assetMotionCount&&n[WI_TURN+k]=n[WI_TIC]{
-			if assetMotionLevel[k]<0{
-				n[WI_PICTURE+k]=(n[WI_PICTURE+k]+1)%assetMotionPictures[k];
-				n[WI_TURN+k]=n[WI_TIC]+assetMotionTics[k];
-			}else if assetMotionLevel[k]=n[WI_NEXT]-1&&!(n[WI_STAGE]=WI_COUNTING&&k=7){
-				n[WI_PICTURE+k]=smaller(n[WI_PICTURE+k]+1,assetMotionPictures[k]-1);
-				n[WI_TURN+k]=n[WI_TIC]+assetMotionTics[k];
+		if k<assetEpisodeMotions[episode]&&n[WI_TURN+k]=n[WI_TIC]{
+			motion:=assetEpisodeMotionFirst[episode]+k;
+			if assetMotionLevel[motion]=0{
+				n[WI_PICTURE+k]=(n[WI_PICTURE+k]+1)%assetMotionPictures[motion];
+				n[WI_TURN+k]=n[WI_TIC]+assetMotionTics[motion];
+			}else if assetMotionLevel[motion]=n[WI_NEXT]&&!(n[WI_STAGE]=WI_COUNTING&&k=7){
+				n[WI_PICTURE+k]=smaller(n[WI_PICTURE+k]+1,assetMotionPictures[motion]-1);
+				n[WI_TURN+k]=n[WI_TIC]+assetMotionTics[motion];
 			}
 		}
 	}
 	return n;
 }
 
-// WI_Start: the level with this number is over, and the next one is known.
+// WI_Start: a level is over, and the next one is known.
 def betweenStarted(const g:Game,const pl:Player,const last:int[32],const next:int[32])lifted:Game{
 	n:=dup(g);
 	n[GA_STATE]=ON_INTERMISSION:int[32];
@@ -68,7 +70,7 @@ def betweenStarted(const g:Game,const pl:Player,const last:int[32],const next:in
 		n[WI_FINAL+k]=pl[PL_KILLS+k]*100 div (if total=0 then 1:int[32] else total);
 	}
 	n[WI_FINAL+3]=pl[PL_TIC] div 35;
-	n[WI_FINAL+4]=assetParTime[last];
+	n[WI_FINAL+4]=assetLevelPar[last];
 	for k in 0..5{ n[WI_SHOWN+k]=-(1:int[32]); }
 	n[WI_STAGE]=WI_COUNTING:int[32];
 	n[WI_STEP]=1:int[32];
@@ -76,7 +78,7 @@ def betweenStarted(const g:Game,const pl:Player,const last:int[32],const next:in
 	n[WI_COUNT]=0:int[32];
 	n[WI_TIC]=0:int[32];
 	n[WI_HURRY]=0:int[32];
-	return motionsStarted(n);
+	return motionsStarted(n,assetMapEpisode[pl[PL_MAP]]);
 }
 
 // WI_initNoState, and what WI_drawNoState does.
@@ -92,7 +94,7 @@ def leaving(const g:Game)lifted:Game{
 // WI_updateStats: one number after the other goes up.
 def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
 	p:=dup(pl);
-	n:=motionsTicked(g);
+	n:=motionsTicked(g,assetMapEpisode[pl[PL_MAP]]);
 	if n[WI_HURRY]≠0&&n[WI_STEP]≠10{
 		n[WI_HURRY]=0:int[32];
 		for k in 0..5{ n[WI_SHOWN+k]=n[WI_FINAL+k]; }
@@ -108,7 +110,7 @@ def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
 			n[WI_STAGE]=WI_TRAVELLING:int[32];
 			n[WI_HURRY]=0:int[32];
 			n[WI_COUNT]=140:int[32];
-			n=motionsStarted(n);
+			n=motionsStarted(n,assetMapEpisode[pl[PL_MAP]]);
 		}
 		return (p,n);
 	}
@@ -153,7 +155,7 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 	p[PL_ATTACKDOWN]=if fire then 1:int[32] else 0:int[32];
 	p[PL_USEDOWN]=if use then 1:int[32] else 0:int[32];
 	if n[WI_STAGE]=WI_COUNTING{ return statsTicked(p,n); }
-	n=motionsTicked(n);
+	n=motionsTicked(n,assetMapEpisode[pl[PL_MAP]]);
 	n[WI_COUNT]-=1;
 	if n[WI_STAGE]=WI_TRAVELLING{
 		if n[WI_COUNT]=0||n[WI_HURRY]≠0{
@@ -169,7 +171,7 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 		n[GA_ACTION]=ACT_WORLDDONE:int[32];
 		if n[GA_SECRETEXIT]≠0{ p[PL_DIDSECRET]=1:int[32]; }
 		last:=n[WI_LAST];
-		if assetCommercial=1&&assetMapEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); }
+		if assetCommercial=1&&assetLevelEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); }
 	}
 	return (p,n);
 }
@@ -207,14 +209,14 @@ def withTime(const list:Pictures,const x:int[32],const y:int[32],const seconds:i
 // WI_drawOnLnode: a picture at the place of a level, if all of it is on the
 // screen, else another one, if there is one.
 def fitsAt(const level:int[32],const picture:int[32])lifted:𝔹{
-	left:=assetSpotX[level]-assetPictureLeftOffset[picture];
-	top:=assetSpotY[level]-assetPictureTopOffset[picture];
+	left:=assetLevelX[level]-assetPictureLeftOffset[picture];
+	top:=assetLevelY[level]-assetPictureTopOffset[picture];
 	return left>=0&&left+assetPictureWidth[picture]<320&&top>=0&&top+assetPictureHeight[picture]<200;
 }
 def withSpot(const list:Pictures,const level:int[32],const picture:int[32],const other:int[32])lifted:Pictures{
-	if fitsAt(level,picture){ return placed(list,picture,assetSpotX[level],assetSpotY[level]); }
+	if fitsAt(level,picture){ return placed(list,picture,assetLevelX[level],assetLevelY[level]); }
 	if other>=0{
-		if fitsAt(level,other){ return placed(list,other,assetSpotX[level],assetSpotY[level]); }
+		if fitsAt(level,other){ return placed(list,other,assetLevelX[level],assetLevelY[level]); }
 	}
 	return list;
 }
@@ -223,35 +225,37 @@ def centred(const list:Pictures,const picture:int[32],const y:int[32])lifted:Pic
 	return placed(list,picture,quotient(320-assetPictureWidth[picture],2:int[32]),y);
 }
 
-// WI_Drawer.
-def betweenPictures(const g:Game)lifted:Pictures{
-	l:=placed(noPictures(),PIC_BETWEEN,0:int[32],0:int[32]);
+// WI_Drawer, in an episode.  Only the first three have a map to show.
+def betweenPictures(const g:Game,const episode:int[32])lifted:Pictures{
+	l:=placed(noPictures(),assetEpisodePicture[episode],0:int[32],0:int[32]);
 	for k in 0..MOTIONS{
-		if k<assetMotionCount&&g[WI_PICTURE+k]>=0{
-			l=placed(l,assetMotionFirst[k]+g[WI_PICTURE+k],assetMotionX[k],assetMotionY[k]);
+		if k<assetEpisodeMotions[episode]&&g[WI_PICTURE+k]>=0{
+			motion:=assetEpisodeMotionFirst[episode]+k;
+			l=placed(l,assetMotionFirst[motion]+g[WI_PICTURE+k],assetMotionX[motion],assetMotionY[motion]);
 		}
 	}
 	if g[WI_STAGE]=WI_COUNTING{
 		// WI_drawLF and WI_drawStats.
-		name:=PIC_LEVELS+g[WI_LAST]-1;
+		name:=assetLevelPicture[g[WI_LAST]];
 		l=centred(centred(l,name,2:int[32]),PIC_WIF,2+5*assetPictureHeight[name] div 4);
 		step:=3*assetPictureHeight[PIC_WINUM0] div 2;
 		l=withPercent(placed(l,PIC_WIOSTK,50:int[32],50:int[32]),270:int[32],50:int[32],g[WI_SHOWN]);
 		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_SHOWN+1]);
 		l=withPercent(placed(l,PIC_WISCRT2,50:int[32],50+2*step),270:int[32],50+2*step,g[WI_SHOWN+2]);
 		l=withTime(placed(l,PIC_WITIME,16:int[32],168:int[32]),144:int[32],168:int[32],g[WI_SHOWN+3]);
-		if assetEpisode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+4]); }
+		if episode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+4]); }
 		return l;
 	}
 	// WI_drawShowNextLoc.
-	next:=g[WI_NEXT]-1;
-	if assetCommercial=1&&next=30{ return l; } // after the last level
-	if assetEpisode<4&&assetCommercial=0{
-		done:=if g[WI_LAST]=9 then next-1 else g[WI_LAST]-1;
-		for k in 0..9{ if k<=done{ l=withSpot(l,k as int[32],PIC_WISPLAT,-(1:int[32])); } }
-		if g[WI_DIDSECRET]≠0{ l=withSpot(l,8:int[32],PIC_WISPLAT,-(1:int[32])); }
+	next:=g[WI_NEXT];
+	if assetCommercial=1&&next=31{ return l; } // after the last level
+	if episode<4&&assetCommercial=0{
+		before:=9*(episode-1); // levels before this episode
+		done:=if g[WI_LAST]=before+9 then next-1 else g[WI_LAST];
+		for k in 1..10{ if before+k<=done{ l=withSpot(l,before+k,PIC_WISPLAT,-(1:int[32])); } }
+		if g[WI_DIDSECRET]≠0{ l=withSpot(l,before+9,PIC_WISPLAT,-(1:int[32])); }
 		if g[WI_POINTER]≠0{ l=withSpot(l,next,PIC_WIURH0,PIC_WIURH1); }
 	}
-	name:=PIC_LEVELS+next;
+	name:=assetLevelPicture[next];
 	return centred(centred(l,PIC_WIENTER,2:int[32]),name,2+5*assetPictureHeight[name] div 4);
 }
