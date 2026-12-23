@@ -99,9 +99,7 @@ def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×G
 	}
 	if action=DO_QUIT{
 		// M_QuitResponse.
-		k:=(n[GA_TIC] div 4)&7;
-		p=sounded(p,if k=0 then SFX_PLDETH else if k=1 then SFX_DMPAIN else if k=2 then SFX_POPAIN else if k=3 then SFX_SLOP
-			else if k=4 then SFX_TELEPT else if k=5 then SFX_POSIT1 else if k=6 then SFX_POSIT3 else SFX_SGTATK);
+		p=sounded(p,assetQuitSound[(n[GA_TIC] div 4)&7]);
 		n[GA_REQUEST]=REQUEST_QUIT:int[32];
 	}
 	return (p,n);
@@ -111,7 +109,7 @@ def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×G
 def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32],const up:int[32])lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
-	if action=DO_NEWGAME{ return (p,menuShown(n,MENU_EPISODES)); }
+	if action=DO_NEWGAME{ return (p,menuShown(n,if assetCommercial=1 then MENU_SKILLS else MENU_EPISODES)); }
 	if action=DO_OPTIONS{ return (p,menuShown(n,MENU_OPTIONS)); }
 	if action=DO_LOADGAME{ return (p,menuShown(n,MENU_LOAD)); }
 	if action=DO_SAVEGAME{

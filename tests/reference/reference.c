@@ -10,6 +10,8 @@
 //
 // Usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]
 //
+// All of Doom II, whose maps are called MAP01 and so on, is episode 1.
+//
 // COMMANDS has "forward side turn buttons" per line.  It can start with lines
 // "special LINE NUMBER", which change the special of a line before the first
 // tic.  If EPISODE is 0, the program starts with its title instead of a level,
@@ -76,6 +78,7 @@ extern void D_Display(void);
 extern void R_SetupFrame(player_t *player);
 extern void R_DrawPlayerSprites(void);
 extern gamestate_t wipegamestate;
+extern int skytexture;
 extern void D_StartTitle(void);
 extern void D_DoAdvanceDemo(void);
 extern void M_Ticker(void);
@@ -84,7 +87,7 @@ extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMess
 extern short itemOn;
 extern int saveStringEnter, saveSlot;
 extern char *savegamedir;
-extern char *mapnames[];
+extern char *mapnames[], *mapnames_commercial[];
 extern char *P_SaveGameFile(int slot);
 
 // --- What doomgeneric asks of a platform.
@@ -259,7 +262,8 @@ void __wrap_I_ResumeSong(void) { song_waits = false; }
 static int song_number(void)
 {
     int number = mus_playing ? mus_playing - S_music : 0;
-    return number == mus_introa ? mus_intro : number; // the title has a version for this kind of sound card
+    // The title of Doom has a version for this kind of sound card, which has no number of its own.
+    return number == mus_introa ? mus_intro : number > mus_introa ? number - 1 : number;
 }
 
 // Whoever has hurt the player in the last level is not there any more.
@@ -415,6 +419,8 @@ static void describe_thinker(thinker_t *thinker)
         put(mobj->reactiontime); put(mobj->threshold); put(mobj->lastlook);
         put(sector_number(mobj->subsector->sector));
         put((mobj->flags & MF_NOBLOCKMAP) ? 0 : place(mobj->bnext));
+        // Few have one.  An arch-vile keeps the address of its last fire, where something else can be by now.
+        if (mobj->tracer && mobj->type != MT_VILE) put(place(mobj->tracer));
     }
     else if (run == (actionf_v)T_VerticalDoor)
     {
@@ -497,7 +503,8 @@ static void describe(void)
     boolean level = gamestate == GS_LEVEL;
     length = 0;
     put(gamestate); put(gameaction);
-    put(level ? gameepisode : 0); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
+    // Doom II has no episodes, but skies that are not always those of their maps.
+    put(!level ? 0 : gamemode == commercial ? texture_number[skytexture] : gameepisode); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
     put(prndindex); put(rndindex);
     put(menuactive); put(itemOn); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
     put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
@@ -566,7 +573,7 @@ static uint32_t digest(void)
 // synthetic ones have few.  Keep those that exist, in their order.
 static void keep_known_switches(void)
 {
-    int episode = gamemode == shareware ? 1 : 2, kept = 0, i;
+    int episode = gamemode == shareware ? 1 : gamemode == commercial ? 3 : 2, kept = 0, i;
     for (i = 0; alphSwitchList[i].episode; i++)
     {
         if (alphSwitchList[i].episode <= episode && R_CheckTextureNumForName(alphSwitchList[i].name1) >= 0
@@ -610,7 +617,7 @@ static void finish_saving(void)
 {
     if (!saveStringEnter) return;
     char name[24] = {0};
-    strncpy(name, mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
+    strncpy(name, gamemode == commercial ? mapnames_commercial[gamemap - 1] : mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
     FILE *file = fopen(P_SaveGameFile(saveSlot), "wb");
     fwrite(name, 1, sizeof(name), file);
     fclose(file);
@@ -666,8 +673,9 @@ int main(int argc, char **argv)
     V_Init();
     if (!W_AddFile(argv[1])) I_Error("cannot read %s", argv[1]);
     W_GenerateHashTable();
-    gamemission = doom;
-    gamemode = W_CheckNumForName("E4M1") >= 0 ? retail : W_CheckNumForName("E3M1") >= 0 ? registered : shareware;
+    gamemission = W_CheckNumForName("MAP01") >= 0 ? doom2 : doom;
+    gamemode = gamemission == doom2 ? commercial
+        : W_CheckNumForName("E4M1") >= 0 ? retail : W_CheckNumForName("E3M1") >= 0 ? registered : shareware;
     gameversion = gamemode == retail ? exe_ultimate : exe_doom_1_9;
     I_VideoBuffer = Z_Malloc(SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);
     V_RestoreBuffer();

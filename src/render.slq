@@ -804,7 +804,7 @@ def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
 	lines:=dup(w[3]);
 	map:=w[0][PL_MAP];
 	start:=locateTriangle(map,eye[0],eye[1]);
-	sky:=narrow16(assetMapSky[map]);
+	sky:=narrow16(w[0][PL_SKY]);
 	(visible,list):=projectThings(columns,w[1],w[2],w[4],eye[0],eye[1],wide(sine(eye[3])),wide(cosine(eye[3])));
 	for column in 0..width{
 		if column<columns&&!(low&&column%2=1){

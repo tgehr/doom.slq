@@ -354,7 +354,7 @@ def musicTicked(const m:Music)lifted:Music{
 			if kind=EV_VOLUME{ n=channelVolume(n,channel,first,true:𝔹); }
 			if kind=EV_SILENCE{ n=channelReleased(n,channel,-(1:int[32])); }
 			if kind=EV_END{
-				if n[MU_SONG]=MUS_INTRO||n[MU_SONG]=MUS_BUNNY{
+				if n[MU_SONG]=MUS_INTRO||n[MU_SONG]=MUS_BUNNY||n[MU_SONG]=MUS_DM2TTL{
 					n[MU_OVER]=1:int[32];
 				}else{
 					// It says how many events to go back.

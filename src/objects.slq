@@ -18,6 +18,7 @@ import src.harm;
 import src.things;
 import src.monsters;
 import src.shots;
+import src.doom2;
 
 // P_SetMobjState: a new state with its action, and those after it that take no
 // time or that the action asks for.
@@ -37,10 +38,12 @@ def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World
 			n=blast(n,slot,slotOf(n[1],n[1][t+MO_TARGET]),128:int[32]);
 		}else if action=A_BFGSPRAY{
 			n=spray(n,slot);
-		}else if action=A_POSATTACK||action=A_SPOSATTACK||action=A_TROOPATTACK||action=A_SARGATTACK||action=A_HEADATTACK||action=A_BRUISATTACK||action=A_SKULLATTACK||action=A_CYBERATTACK{
+		}else if attacks(action){
 			n=attack(n,slot,action);
+		}else if assetCommercial=1&&isSpecial(action){
+			n=special(n,slot,action);
 		}else if action≠0{
-			(n,wanted)=quietAction(n,slot,action);
+			(n,wanted)=quietAction[SOULS](n,slot,action);
 		}
 		if wanted≠SAME{
 			s=wanted;
@@ -51,17 +54,6 @@ def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World
 		}
 	}
 	return n;
-}
-
-// A lost soul that has hit something, or stopped, comes to its senses.
-def recover(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	th[t+MO_FLAGS]&=~MF_SKULLFLY;
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
-	th[t+MO_MOMZ]=0:int[32];
-	return enterState((pl,th,se,li,od,bl):World,slot,assetTypeSpawnState[th[t+MO_TYPE]]);
 }
 
 def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
@@ -75,7 +67,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
-	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover((pl,th,se,li,od,bl):World,slot); }
+	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover[SOULS]((pl,th,se,li,od,bl):World,slot); }
 	th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
 	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
 	xmove:=th[t+MO_MOMX];
@@ -111,7 +103,7 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 	hit:=found[FO_HIT]-1;
 	n:=dup(w);
 	if isPlayer{ return slideMove(n,slot); }
-	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull(n,slot,hit); }
+	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull[SOULS](startTrying(n,slot),slot,hit); }
 	if (n[1][t+MO_FLAGS]&MF_MISSILE)≠0{
 		line:=found[FO_CEILINGLINE];
 		if hit>=0{
@@ -136,17 +128,6 @@ def startTrying(const w:World,const slot:int[32])lifted:World{
 	pl[PL_LASTLINE]=0:int[32];
 	return (pl,th,se,li,od,bl);
 }
-// PIT_CheckThing for a lost soul: it hurts what it hits, and stops.  If the
-// victim wakes up and tries to move, the original mistakes it for the lost soul
-// and stops that instead.
-def strikeWithSkull(const w:World,const skull:int[32],const target:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=startTrying(w,skull);
-	(position,times):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
-	n:=damage((pl,th,se,li,od,bl):World,target,skull,skull,(times%8+1)*assetTypeDamage[th[THING*skull+MO_TYPE]]);
-	return recover(n,n[0][PL_LASTTRY]-1);
-}
-
 // P_ZMovement.
 def moveUpDown(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
@@ -197,12 +178,15 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_NightmareRespawn: a dead monster comes back where it was at first.
+// P_NightmareRespawn: a dead monster comes back where it was at first.  That is the
+// origin of the map for those that have come with a cube.
 def respawn(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
-	index:=th[t+MO_SPAWN];
-	(x,y,kind):=(spawnX(index),spawnY(index),th[t+MO_TYPE]);
+	placed:=th[t+MO_SPAWN]≠0;
+	index:=larger(th[t+MO_SPAWN]-1,0:int[32]);
+	kind:=th[t+MO_TYPE];
+	(x,y):=(if placed then spawnX(index) else 0:int[32],if placed then spawnY(index) else 0:int[32]);
 	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,x,y);
 	if !free{ return (pl,th,se,li,od,bl); }
 	(n,fog):=spawn((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],ONFLOOR,MT_TFOG);
@@ -214,9 +198,11 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	(k,again):=spawn((pl,th,se,li,od,bl):World,x,y,if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
 	(pl,th,se,li,od,bl)=k;
 	a:=THING*again;
-	th[a+MO_SPAWN]=index;
-	th[a+MO_ANGLE]=spawnAngle(index);
-	if (spawnOptions(index)&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }
+	th[a+MO_SPAWN]=th[t+MO_SPAWN];
+	if placed{
+		th[a+MO_ANGLE]=spawnAngle(index);
+		if (spawnOptions(index)&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }
+	}
 	th[a+MO_REACTION]=18:int[32];
 	return removed((pl,th,se,li,od,bl):World,slot);
 }

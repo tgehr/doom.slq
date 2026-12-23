@@ -18,6 +18,7 @@ UNUSED = [
 ]
 FULL = {
     "TITLEPIC", "CREDIT", "HELP1", "HELP2", "WIMAP0", "WIMAP1", "WIMAP2", "INTERPIC", "VICTORY2", "PFUB1", "PFUB2", "ENDPIC",
+    "BOSSBACK",
 }
 # Width, height and origin by the beginning of the name; the first that fits counts.
 _SIZES = (
@@ -46,7 +47,7 @@ def _size(lump: str, number: int) -> tuple[int, int, int, int]:
         return 24 + number % 3, 29 + number % 2, -(3 + number % 3), -(number % 3)
     if lump.startswith("WIA"):  # something that moves
         return 16 + number % 9, 12 + number % 7, 0, -(number % 2)
-    if lump.startswith("WILV"):
+    if lump.startswith(("WILV", "CWILV")):
         return 90 + 7 * number % 60, 12 + number % 6, 0, 0
     return 40 + 11 * number % 60, 11 + number % 4, -(number % 2), -(number % 3 // 2)  # words
 
@@ -61,10 +62,10 @@ def screen_art(episode: int = 1) -> dict[str, SpriteArt]:
     return found
 
 
-def weapon_art() -> dict[str, SpriteArt]:
-    """The weapons in the player's hands, and their flashes."""
+def weapon_art(both: bool = False) -> dict[str, SpriteArt]:
+    """The weapons in the player's hands, and their flashes, with the second shotgun if there is one."""
     frames = sorted({
-        (state.sprite, state.frame) for number, weapon in enumerate(doom_info.WEAPONS) if number != 8
+        (state.sprite, state.frame) for number, weapon in enumerate(doom_info.WEAPONS) if number != 8 or both
         for name in doom_info.weapon_states(weapon) for state in [doom_info.STATES[doom_info.STATE_NUMBER[name]]]
     })
     return {
@@ -77,8 +78,11 @@ def weapon_art() -> dict[str, SpriteArt]:
 
 
 def screen_flats(episode: int = 1) -> dict[str, Pattern]:
-    """What is behind the text at the end, and around a small view."""
-    return {doom_screens.ENDINGS[episode][0]: Pattern(33, block=16), doom_screens.BORDER_FLAT: Pattern(97, block=8)}
+    """What is behind the texts at the end, and around a small view."""
+    return {
+        **{ending.flat: Pattern(33 + 19 * number, block=16) for number, ending in enumerate(doom_screens.ENDINGS[episode])},
+        doom_screens.BORDER_FLATS[episode]: Pattern(97, block=8),
+    }
 
 
 def demo(skill: int, episode: int, number: int, commands: list[tuple[int, int, int, int]]) -> bytes:

@@ -90,6 +90,9 @@ class OriginalTests(unittest.TestCase):
     def test_fourth_episode(self):
         self.play("fourth")
 
+    def test_doom_2(self):
+        self.play("doom2")
+
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}

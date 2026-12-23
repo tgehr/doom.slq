@@ -1,9 +1,11 @@
 PYTHON ?= python3
 WAD ?= doom1.wad
-MAP ?= E1M1
-# Set EPISODE=1 to embed all maps of an episode instead of one.
+# One map to embed, such as MAP=E1M3 or MAP=MAP07, or EPISODE=1 for all maps of an
+# episode; in Doom II, that is all of them.  Without either, it is the first map,
+# and for `make play` the first episode.
+MAP ?=
 EPISODE ?=
-MAPS = $(if $(EPISODE),--episode $(EPISODE),--map $(MAP))
+MAPS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP)))
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20
@@ -66,13 +68,13 @@ verify-real: test check smoke
 
 # Play KEYS on the user's real WAD and write frames to test-output/.
 preview-real: require-slq2d generate
-	$(PYTHON) tools/preview.py --slq2d "$(SLQ2D)" --keys "$(KEYS)" --size "$(SIZE)" --every 38 --output test-output/$(or $(EPISODE:%=E%),$(MAP)).png
+	$(PYTHON) tools/preview.py --slq2d "$(SLQ2D)" --keys "$(KEYS)" --size "$(SIZE)" --every 38 --output test-output/$(or $(EPISODE:%=E%),$(MAP),preview).png
 
 # Build the game as a program with a window (play/), unless that build is still
-# there, and start it.  It has episode 1, unless EPISODE or MAP is given.
+# there, and start it.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(if $(EPISODE),--episode $(EPISODE),$(if $(filter file,$(origin MAP)),,--map $(MAP))) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
+	$(PYTHON) tools/play.py "$(WAD)" $(MAPS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq

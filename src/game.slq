@@ -27,6 +27,7 @@ import src.tic;
 // S_Start: the song of a level.  Those of the fourth episode are borrowed.
 def levelSong(const map:int[32])lifted:int[32]{
 	number:=assetMapNumber[map];
+	if assetCommercial=1{ return MUS_RUNNIN-1+number; }
 	if assetEpisode<4{ return (assetEpisode sub 1)*9+number; }
 	return if number=1 then 22:int[32] else if number=2 then 20:int[32] else if number=3 then 21:int[32]
 		else if number=4 then 5:int[32] else if number=5 then 16:int[32] else if number=6 then 13:int[32]
@@ -41,6 +42,10 @@ def entering(const pl:Player,const map:int[32])lifted:Player{
 	p[PL_VOLUME]=pl[PL_VOLUME];
 	p[PL_RANDOM]=pl[PL_RANDOM];
 	p[PL_ONGROUND]=pl[PL_ONGROUND];
+	p[PL_SKY]=pl[PL_SKY];
+	p[PL_BRAINTARGET]=pl[PL_BRAINTARGET];
+	p[PL_BRAINEASY]=pl[PL_BRAINEASY];
+	p[PL_PUNCHED]=pl[PL_PUNCHED];
 	p[PL_ATTACKER]=0:int[32];
 	p[PL_LASTTRY]=0:int[32];
 	p[PL_LASTLINE]=0:int[32];
@@ -62,7 +67,7 @@ def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
 	return (w,levelBegun(g,w[0]));
 }
 
-// G_InitNew.
+// G_InitNew.  Only here the sky is chosen.
 def gameStarted(const pl:Player,const g:Game,const map:int[32],const skill:int[32])lifted:DoomState{
 	p:=dup(pl);
 	n:=if g[GA_PAUSED]≠0 then songPaused(g,0:int[32]) else dup(g);
@@ -70,6 +75,7 @@ def gameStarted(const pl:Player,const g:Game,const map:int[32],const skill:int[3
 	n[GA_RANDOM]=0:int[32];
 	p[PL_LIFE]=2:int[32];
 	p[PL_SKILL]=skill;
+	p[PL_SKY]=assetMapSky[map];
 	n[GA_PLAYING]=1:int[32];
 	n[GA_DEMO]=0:int[32];
 	n[AM_ON]=0:int[32];
@@ -104,7 +110,8 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 	n[GA_MELTINPUT]=0:int[32];
 	n=levelBegun(n,saved[0][0]);
 	n[GA_SHOWN]=ON_LEVEL:int[32];
-	(pl,th,se,li,od,bl):=saved[0];
+	(pl,th,se,li,od,bl):=dup(saved[0]);
+	pl[PL_SKY]=assetMapSky[pl[PL_MAP]];
 	return ((allSilenced(pl),th,se,li,od,bl):World,n);
 }
 
@@ -112,6 +119,7 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 def startProgram()lifted:DoomState{
 	p:=newPlayer(0:int[32],3:int[32]);
 	p[PL_LIFE]=0:int[32];
+	p[PL_SKY]=0:int[32];
 	g:=titleWanted(newGame()):Game;
 	g[GA_STATE]=ON_PAGE:int[32];
 	g[GA_SHOWN]=ON_PAGE:int[32];
@@ -135,9 +143,10 @@ def titleAdvanced(const pl:Player,const g:Game)lifted:Player×Game{
 		n[GA_ACTION]=ACT_PLAYDEMO:int[32];
 	}else{
 		n[GA_STATE]=ON_PAGE:int[32];
-		n[GA_PAGE]=if part=0 then PIC_TITLEPIC:int[32] else if part=2||assetRetail=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
-		n[GA_PAGETICS]=if part=0 then 170:int[32] else 200:int[32];
-		if part=0{ n=songChanged(n,MUS_INTRO); }
+		title:=part=0||(assetCommercial=1&&part=4);
+		n[GA_PAGE]=if title then PIC_TITLEPIC:int[32] else if part=2||assetRetail=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
+		n[GA_PAGETICS]=if !title then 200:int[32] else if assetCommercial=1 then 385:int[32] else 170:int[32];
+		if title{ n=songChanged(n,if assetCommercial=1 then MUS_DM2TTL else MUS_INTRO); }
 	}
 	return (p,n);
 }
@@ -177,6 +186,8 @@ def keyChanged(
 		(p,n,used)=mapKey(p,th,n,key,down,special);
 		if used{ return (p,n); }
 	}
+	// Any key kills whoever is on the stage.
+	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2&&down{ return castKilled(p,n); }
 	if down{
 		if key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }else{ n[GA_KEYS]=n[GA_KEYS]|bits; }
 	}
@@ -237,11 +248,15 @@ def completed(const pl:Player,const g:Game)lifted:Player×Game{
 	n:=dup(g);
 	n[AM_ON]=0:int[32];
 	last:=assetMapNumber[p[PL_MAP]];
-	if last=8{ return (p,endingStarted(n)); }
-	if last=9{ p[PL_DIDSECRET]=1:int[32]; }
-	// A map that has not been embedded gives way to the first one that has.
-	next:=if n[GA_SECRETEXIT]≠0 then 9:int[32] else assetMapAfter[last];
-	return (p,betweenStarted(n,p,last,assetMapNumber[assetMapOfNumber[next]]));
+	if assetCommercial=0{
+		if last=8{ return (p,endingStarted(n,last)); }
+		if last=9{ p[PL_DIDSECRET]=1:int[32]; }
+	}
+	next:=if n[GA_SECRETEXIT]≠0 then assetMapAfterSecret[last] else assetMapAfter[last];
+	// Doom II has only two secret exits; from others the original goes on to where the
+	// last level has led.
+	if next=0{ next=larger(n[WI_NEXT],1:int[32]); }
+	return (p,betweenStarted(n,p,last,next));
 }
 
 // The actions that a tic can begin with.
@@ -296,10 +311,10 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 	if g[GA_STATE]=ON_LEVEL{
 		// A menu stops the player's own game, but not before its first tic.
 		if g[GA_PAUSED]=0&&!(g[GA_MENU]≠0&&g[GA_DEMO]=0&&w[0][PL_VIEWZ]≠1){
-			(pl,th,se,li,od,bl):=playTic(w,order);
+			(pl,th,se,li,od,bl):=playTic(w,order,g[GA_TIC]);
 			if pl[PL_EXIT]≠0{
 				g[GA_ACTION]=ACT_COMPLETED:int[32];
-				g[GA_SECRETEXIT]=pl[PL_EXIT]-1;
+				g[GA_SECRETEXIT]=if assetHasSecretMaps=1 then pl[PL_EXIT]-1 else 0:int[32];
 				pl[PL_EXIT]=0:int[32];
 			}
 			w=(pl,th,se,li,od,bl):World;
@@ -308,9 +323,11 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 		return (w,g);
 	}
 	(pl,th,se,li,od,bl):=w;
-	if g[GA_STATE]=ON_INTERMISSION{ (pl,g)=betweenTicked(pl,g,buttons); }
-	if g[GA_STATE]=ON_ENDING{ (pl,g)=endingTicked(pl,g); }
-	if g[GA_STATE]=ON_PAGE{
+	// The intermission can lead to a text, which starts with the next tic.
+	what:=g[GA_STATE];
+	if what=ON_INTERMISSION{ (pl,g)=betweenTicked(pl,g,buttons); }
+	if what=ON_ENDING{ (pl,g)=endingTicked(pl,g,buttons); }
+	if what=ON_PAGE{
 		// D_PageTicker.
 		g[GA_PAGETICS]-=1;
 		if g[GA_PAGETICS]<0{ g[GA_ADVANCE]=1:int[32]; }

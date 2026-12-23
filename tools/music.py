@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import math
 import struct
 
+from tools import doom_screens
 from tools.tables import Table, packed_list
 from tools.wad import Wad
 
@@ -23,10 +24,15 @@ PERCUSSION = 15  # the channel for it
 DRUMS = range(35, 82)  # the keys that it has instruments for
 
 _EPISODES = tuple(f"D_E{episode}M{number}" for episode in range(1, 4) for number in range(1, 10))
+# Those of the levels of Doom II.
+_LEVELS = tuple(f"D_{name.upper()}" for name in """runnin stalks countd betwee doom the_da shawn ddtblu in_cit dead stlks2 theda2
+doom2 ddtbl2 runni2 dead2 stlks3 romero shawn2 messag count2 ddtbl3 ampie theda3 adrian messg2 romer2 tense shawn3 openin
+evil ultima""".split())
 # By the numbers of src/state.slq: the lumps, of which the first counts that is there.
-# The title has a version of its own for this kind of sound card.
+# The title of Doom has a version of its own for this kind of sound card.
 SONGS: tuple[tuple[str, ...], ...] = (
     (), *((name,) for name in _EPISODES), ("D_INTER",), ("D_INTROA", "D_INTRO"), ("D_BUNNY",), ("D_VICTOR",),
+    *((name,) for name in _LEVELS), ("D_READ_M",), ("D_DM2TTL",), ("D_DM2INT",),
 )
 # The levels of the fourth episode borrow theirs.
 FOURTH_EPISODE = ("E3M4", "E3M2", "E3M3", "E1M5", "E2M7", "E2M4", "E2M6", "E2M5", "E1M9")
@@ -49,6 +55,9 @@ class Event:
 
 def song_lumps(episode: int, numbers: list[int]) -> set[str]:
     """What can be heard with these maps."""
+    if episode == doom_screens.DOOM_2:
+        cast = {"D_EVIL"} if doom_screens.LAST_MAP in numbers else set()
+        return {_LEVELS[number - 1] for number in numbers} | {"D_READ_M", "D_DM2TTL", "D_DM2INT"} | cast
     levels = {f"D_{FOURTH_EPISODE[number - 1]}" if episode == 4 else f"D_E{episode}M{number}" for number in numbers}
     return levels | {"D_INTER", "D_INTRO", "D_INTROA", "D_VICTOR"} | ({"D_BUNNY"} if episode == 3 else set())
 

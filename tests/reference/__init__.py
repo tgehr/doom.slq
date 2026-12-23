@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 
 from tools import doom_info
+from tools.level import place_of
 
 HERE = Path(__file__).resolve().parent
 COMMIT = "e257a095"
@@ -31,6 +32,7 @@ WRAPPED = ("HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong")
 
+# In Doom II the episode is the number of the texture that is the sky.
 HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item question paused usergame
 demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song musicpaused songpaused quit message samples""".split() + [
     f"channel{k}.{part}" for k in range(8) for part in ("sound", "volume", "side", "place")
@@ -44,7 +46,7 @@ PLAYER = (
 )
 THING = {
     1: """type x y z angle momx momy momz floorz ceilingz radius height state tics flags health movedir movecount
-target reaction threshold lastlook sector next""".split(),
+target reaction threshold lastlook sector next tracer""".split(),
     2: "sector type top speed direction wait countdown".split(),
     3: "sector type crush direction destination speed newspecial newflat".split(),
     4: "sector type crush direction bottom top speed tag".split(),
@@ -164,7 +166,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             + "".join(("%d %d %d %d\n" if marker else "%d\n") % command for command in commands)
         )
         ran = subprocess.run(
-            [program, directory / "game.wad", directory / "numbering", marker[1:2] or "0", marker[3:4] or "0", str(skill),
+            [program, directory / "game.wad", directory / "numbering", *map(str, place_of(marker) if marker else (0, 0)), str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
             env={**os.environ, "SCREENS": str(directory / "screens"), "VIEW": str(view)},
         )

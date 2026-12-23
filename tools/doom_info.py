@@ -1328,11 +1328,15 @@ MARKEDSPOT6 Marked Spot 6
 MARKEDSPOT7 Marked Spot 7
 MARKEDSPOT8 Marked Spot 8
 MARKEDSPOT9 Marked Spot 9
+GOTMSPHERE MegaSphere!
+GOTSHOTGUN2 You got the super shotgun!
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the
 # class, which one, how much, and the message.
-PICKUP_CLASSES = ("", "armor", "bonus", "armorbonus", "sphere", "card", "body", "power", "ammo", "backpack", "weapon")
+PICKUP_CLASSES = (
+    "", "armor", "bonus", "armorbonus", "sphere", "card", "body", "power", "ammo", "backpack", "weapon", "megasphere",
+)
 _PICKUPS = """
 ARM1 armor 1 0 GOTARMOR; ARM2 armor 2 0 GOTMEGA; BON1 bonus 0 1 GOTHTHBONUS; BON2 armorbonus 0 1 GOTARMBONUS
 SOUL sphere 0 100 GOTSUPER; BKEY card 0 0 GOTBLUECARD; YKEY card 1 0 GOTYELWCARD; RKEY card 2 0 GOTREDCARD
@@ -1342,7 +1346,8 @@ PINS power 2 2100 GOTINVIS; SUIT power 3 2100 GOTSUIT; PMAP power 4 1 GOTMAP; PV
 CLIP ammo 0 1 GOTCLIP; AMMO ammo 0 5 GOTCLIPBOX; ROCK ammo 3 1 GOTROCKET; BROK ammo 3 5 GOTROCKBOX
 CELL ammo 2 1 GOTCELL; CELP ammo 2 5 GOTCELLBOX; SHEL ammo 1 1 GOTSHELLS; SBOX ammo 1 5 GOTSHELLBOX
 BPAK backpack 0 1 GOTBACKPACK; BFUG weapon 6 0 GOTBFG9000; MGUN weapon 3 0 GOTCHAINGUN; CSAW weapon 7 0 GOTCHAINSAW
-LAUN weapon 4 0 GOTLAUNCHER; PLAS weapon 5 0 GOTPLASMA; SHOT weapon 2 0 GOTSHOTGUN
+LAUN weapon 4 0 GOTLAUNCHER; PLAS weapon 5 0 GOTPLASMA; SHOT weapon 2 0 GOTSHOTGUN; SGN2 weapon 8 0 GOTSHOTGUN2
+MEGA megasphere 0 200 GOTMSPHERE
 """
 
 
@@ -1513,7 +1518,8 @@ _FIRED_BY_ACTION = {
     "Tracer": ("PUFF", "SMOKE"), "FatAttack1": ("FATSHOT",), "FatAttack2": ("FATSHOT",),
     "FatAttack3": ("FATSHOT",), "VileTarget": ("FIRE",), "PainAttack": ("SKULL",), "PainDie": ("SKULL",),
     "FireMissile": ("ROCKET",), "FirePlasma": ("PLASMA",), "FireBFG": ("BFG",), "BFGSpray": ("EXTRABFG",),
-    "BrainSpit": ("SPAWNSHOT",), "SpawnFly": ("SPAWNFIRE",),
+    "BrainSpit": ("SPAWNSHOT",), "BrainScream": ("ROCKET",), "BrainExplode": ("ROCKET",),
+    "SpawnFly": ("SPAWNFIRE", "TROOP", "SERGEANT", "SHADOWS", "PAIN", "HEAD", "VILE", "UNDEAD", "BABY", "FATSO", "KNIGHT", "BRUISER"),
 }
 _DROPPED_BY_TYPE = {
     "POSSESSED": "CLIP", "WOLFSS": "CLIP", "SHOTGUY": "SHOTGUN", "CHAINGUY": "CHAINGUN",
@@ -1552,9 +1558,11 @@ def reachable_from(name: str) -> set[str]:
 
 def object_states(kind: ObjectType) -> set[str]:
     """Every state that an object of this type can be in."""
-    names = {kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib}
+    names = {kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib, kind.raised}
     if kind.name == "PLAYER":
         names |= {"PLAY_ATK1", "PLAY_ATK2"}
+    if kind.name == "ROCKET":  # the fires around the brain at the end of Doom II are rockets
+        names.add("BRAINEXPLODE1")
     if kind.name == "BLOOD":
         names |= {"BLOOD2", "BLOOD3"}
     if kind.flags & FLAGS["SHOOTABLE"]:

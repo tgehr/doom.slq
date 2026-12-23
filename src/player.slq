@@ -240,6 +240,8 @@ def chosen(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
 	weapon:=(p[PL_BUTTONS] div 8)&7;
 	// The fist's key takes the chain saw, unless both are wanted.
 	if weapon=FIST&&p[PL_OWNED+7]≠0&&!(p[PL_READY]=CHAINSAW&&p[PL_POWERS+1]≠0){ weapon=CHAINSAW; }
+	// And the shotgun's key takes the bigger one first.
+	if assetCommercial=1&&weapon=SHOTGUN&&p[PL_OWNED+8]≠0&&p[PL_READY]≠SUPERSHOTGUN{ weapon=SUPERSHOTGUN; }
 	if p[PL_OWNED+weapon]≠0&&weapon≠p[PL_READY]&&(assetShareware=0||(weapon≠PLASMA&&weapon≠BFG)){ p[PL_PENDING]=weapon; }
 	return p;
 }

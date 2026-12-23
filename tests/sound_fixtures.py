@@ -12,7 +12,7 @@ from __future__ import annotations
 import random
 import struct
 
-from tools import doom_info, music
+from tools import doom_info, doom_screens, music
 
 MISSING = "noway"
 RATES = {"itmbk": 22050, "getpow": 8000}  # samples a second; 11025 is usual
@@ -170,7 +170,8 @@ def midi_songs() -> dict[str, bytes]:
 
 
 def songs(episode: int = 1) -> dict[str, bytes]:
-    """Instruments and all songs that an episode plays, by lump."""
+    """Instruments and all songs that an episode plays, or Doom II, by lump."""
+    numbers = range(1, len(doom_screens.LEVEL_NAMES[episode]) + 1)
     return {"GENMIDI": instruments(), **{
-        name: song(name, 70 + 10 * number) for number, name in enumerate(sorted(music.song_lumps(episode, list(range(1, 10)))))
+        name: song(name, 70 + 10 * (number % 13)) for number, name in enumerate(sorted(music.song_lumps(episode, [*numbers])))
     }}

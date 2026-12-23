@@ -15,6 +15,7 @@ import src.player;
 import src.weapons;
 import src.pictures;
 import src.status;
+import src.ending;
 
 WI_COUNTING:=0:!int[32];
 WI_TRAVELLING:=1:!int[32];
@@ -78,6 +79,16 @@ def betweenStarted(const g:Game,const pl:Player,const last:int[32],const next:in
 	return motionsStarted(n);
 }
 
+// WI_initNoState, and what WI_drawNoState does.
+def leaving(const g:Game)lifted:Game{
+	n:=dup(g);
+	n[WI_STAGE]=WI_LEAVING:int[32];
+	n[WI_HURRY]=0:int[32];
+	n[WI_COUNT]=10:int[32];
+	n[WI_POINTER]=1:int[32];
+	return n;
+}
+
 // WI_updateStats: one number after the other goes up.
 def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
 	p:=dup(pl);
@@ -92,6 +103,7 @@ def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
 	if step=10{
 		if n[WI_HURRY]≠0{
 			p=sounded(p,SFX_SGCOCK);
+			if assetCommercial=1{ return (p,leaving(n)); }
 			// WI_initShowNextLoc.
 			n[WI_STAGE]=WI_TRAVELLING:int[32];
 			n[WI_HURRY]=0:int[32];
@@ -133,7 +145,7 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 	p:=dup(pl);
 	n:=dup(g);
 	n[WI_TIC]+=1;
-	if n[WI_TIC]=1{ n=songChanged(n,MUS_INTER); }
+	if n[WI_TIC]=1{ n=songChanged(n,if assetCommercial=1 then MUS_DM2INT else MUS_INTER); }
 	// WI_checkForAccelerate: fire and use go on.
 	fire:=(buttons&BT_ATTACK)≠0;
 	use:=(buttons&BT_USE)≠0;
@@ -145,20 +157,19 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 	n[WI_COUNT]-=1;
 	if n[WI_STAGE]=WI_TRAVELLING{
 		if n[WI_COUNT]=0||n[WI_HURRY]≠0{
-			// WI_initNoState, and what WI_drawNoState does.
-			n[WI_STAGE]=WI_LEAVING:int[32];
-			n[WI_HURRY]=0:int[32];
-			n[WI_COUNT]=10:int[32];
-			n[WI_POINTER]=1:int[32];
+			n=leaving(n);
 		}else{
 			n[WI_POINTER]=if (n[WI_COUNT]&31)<20 then 1:int[32] else 0:int[32];
 		}
 		return (p,n);
 	}
 	if n[WI_COUNT]=0{
-		// G_WorldDone.
+		// G_WorldDone.  In Doom II there is a text after some levels, after two of them
+		// only on the way to a secret one.
 		n[GA_ACTION]=ACT_WORLDDONE:int[32];
 		if n[GA_SECRETEXIT]≠0{ p[PL_DIDSECRET]=1:int[32]; }
+		last:=n[WI_LAST];
+		if assetCommercial=1&&assetMapEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); }
 	}
 	return (p,n);
 }
@@ -234,7 +245,8 @@ def betweenPictures(const g:Game)lifted:Pictures{
 	}
 	// WI_drawShowNextLoc.
 	next:=g[WI_NEXT]-1;
-	if assetEpisode<4{
+	if assetCommercial=1&&next=30{ return l; } // after the last level
+	if assetEpisode<4&&assetCommercial=0{
 		done:=if g[WI_LAST]=9 then next-1 else g[WI_LAST]-1;
 		for k in 0..9{ if k<=done{ l=withSpot(l,k as int[32],PIC_WISPLAT,-(1:int[32])); } }
 		if g[WI_DIDSECRET]≠0{ l=withSpot(l,8:int[32],PIC_WISPLAT,-(1:int[32])); }

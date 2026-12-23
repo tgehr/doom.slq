@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import struct
 
-from tools import doom_info
+from tools import doom_info, doom_screens
 from tools.tables import Table
 from tools.wad import Wad
 
@@ -19,8 +19,13 @@ RATE = 11025  # samples a second: 315 a tic
 # What can sound whatever there is in the maps: menus, the player, doors, switches.
 _ALWAYS = """pistol sgcock pstart pstop doropn dorcls stnmov swtchn swtchx plpain dmpain popain slop itemup wpnup oof
 telept posit1 posit3 sgtatk pldeth pdiehi noway barexp punch bdopn bdcls itmbk getpow""".split()
-_BY_WEAPON = {2: ("shotgn",), 6: ("bfg",), 7: ("sawup", "sawidl", "sawful", "sawhit")}
-_BY_TYPE = {"SHOTGUY": ("shotgn",), "TROOP": ("claw",), "CYBORG": ("hoof", "metal"), "SPIDER": ("shotgn", "metal")}
+_BY_WEAPON = {2: ("shotgn",), 6: ("bfg",), 7: ("sawup", "sawidl", "sawful", "sawhit"), 8: ("dshtgn", "dbopn", "dbcls", "dbload")}
+_BY_TYPE = {
+    "SHOTGUY": ("shotgn",), "TROOP": ("claw",), "CYBORG": ("hoof", "metal"), "SPIDER": ("shotgn", "metal"),
+    "BRUISER": ("claw",), "KNIGHT": ("claw",), "CHAINGUY": ("shotgn",), "WOLFSS": ("shotgn",), "VILE": ("vilatk",),
+    "FIRE": ("flamst", "flame"), "UNDEAD": ("skeswg", "skepch"), "FATSO": ("manatk",), "BABY": ("bspwlk",),
+    "BOSSSPIT": ("bossit", "bospit"), "SPAWNSHOT": ("boscub",),
+}
 # Monsters pick one of these by chance.
 _VARIANTS = (("posit1", "posit2", "posit3"), ("bgsit1", "bgsit2"), ("podth1", "podth2", "podth3"), ("bgdth1", "bgdth2"))
 
@@ -31,9 +36,12 @@ class Sound:
     samples: bytes  # unsigned; empty if the WAD does not have it, or nothing that can be played
 
 
-def audible(kinds: set[str], weapons: set[int]) -> set[str]:
-    """The sounds that can be heard where there are these types of objects and weapons."""
-    found = set(_ALWAYS)
+def audible(kinds: set[str], weapons: set[int], commercial: bool = False, cast: bool = False) -> set[str]:
+    """The sounds that can be heard where there are these types of objects and weapons, in Doom II or with its cast."""
+    found = {*_ALWAYS, *(doom_screens.QUIT_SOUNDS_2 if commercial else doom_screens.QUIT_SOUNDS_1)}
+    if cast:
+        kinds = kinds | {kind for _, kind in doom_screens.CAST}
+        found.update(doom_screens.CAST_SOUNDS.values())
     for weapon in weapons:
         found.update(_BY_WEAPON.get(weapon, ()))
     for name in kinds:

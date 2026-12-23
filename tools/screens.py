@@ -28,8 +28,7 @@ def text_tables(texts: list[str]) -> list[Table]:
     ]
 
 
-def menu_tables(picture: dict[str, int], retail: bool) -> list[Table]:
-    menus = doom_screens.menus(retail)
+def menu_tables(picture: dict[str, int], menus: tuple[doom_screens.Menu, ...], commercial: bool) -> list[Table]:
     every = [item for menu in menus for item in menu.items]
     names = [menu.name for menu in menus]
     i32 = "int[32]"
@@ -44,12 +43,17 @@ def menu_tables(picture: dict[str, int], retail: bool) -> list[Table]:
         ("assetItemAction", i32, [doom_screens.ITEM_ACTIONS.index(item.action) for item in every]),
         ("assetItemSlider", i32, [int(item.slider) for item in every]),
         ("assetItemKey", i32, [item.key for item in every]),
+        ("assetQuitSound", i32, [
+            doom_info.SOUND_NUMBER[name] for name in (doom_screens.QUIT_SOUNDS_2 if commercial else doom_screens.QUIT_SOUNDS_1)
+        ]),
     ]
 
 
 def intermission_tables(episode: int, numbers: list[int], picture: dict[str, int]) -> list[Table]:
     """The way from level to level.  ``numbers`` are those of the embedded maps, in their order."""
-    after = [NONE, *range(2, 10), doom_screens.AFTER_SECRET_LEVEL[episode]]
+    every = range(1, len(doom_screens.LEVEL_NAMES[episode]) + 1)
+    after, secret = doom_screens.AFTER_LEVEL[episode], doom_screens.SECRET_EXITS[episode]
+    endings = [ending.level for ending in doom_screens.ENDINGS[episode]]
     place = {number: index for index, number in enumerate(numbers)}
     pictures = doom_screens.episode_pictures(episode)
     first = 10  # after the names of the levels and the map
@@ -62,9 +66,12 @@ def intermission_tables(episode: int, numbers: list[int], picture: dict[str, int
     i32 = "int[32]"
     return [
         # By a map's number: its place among the embedded ones, or the first of
-        # those, and the number of the map that comes after it.
-        ("assetMapOfNumber", i32, [place.get(number, 0) for number in range(10)]),
-        ("assetMapAfter", i32, after),
+        # those; the numbers of the maps to which its exit and its secret exit lead, 0
+        # where the original does not say; and which text comes after it, or -1.
+        ("assetMapOfNumber", i32, [place.get(number, 0) for number in (0, *every)]),
+        ("assetMapAfter", i32, [0, *(after.get(number, number + 1) for number in every)]),
+        ("assetMapAfterSecret", i32, [0, *(secret.get(number, 0) for number in every)]),
+        ("assetMapEnding", i32, [-1, *(endings.index(number) if number in endings else -1 for number in every)]),
         ("assetParTime", i32, [0, *doom_screens.PAR_TIMES[episode]]),
         ("assetSpotX", i32, [x for x, _ in spots]),
         ("assetSpotY", i32, [y for _, y in spots]),
@@ -72,6 +79,16 @@ def intermission_tables(episode: int, numbers: list[int], picture: dict[str, int
             (f"assetMotion{name}", i32, [each[index] for each in animations] or [0])
             for index, name in enumerate(("Level", "Tics", "Pictures", "X", "Y", "First"))
         ),
+    ]
+
+
+def cast_tables() -> list[Table]:
+    """Who is shown at the end of Doom II, and the sounds of their attacks."""
+    i32 = "int[32]"
+    return [
+        ("assetCastType", i32, [doom_info.TYPE_NUMBER[kind] for _, kind in doom_screens.CAST]),
+        ("assetCastState", i32, [doom_info.STATE_NUMBER[state] for state in doom_screens.CAST_SOUNDS]),
+        ("assetCastSound", i32, [doom_info.SOUND_NUMBER[sound] for sound in doom_screens.CAST_SOUNDS.values()]),
     ]
 
 
@@ -117,6 +134,6 @@ def constants(episode: int) -> list[tuple[str, int]]:
     first = len(doom_info.MESSAGES)
     return [
         *((f"TEXT_{name}", first + number) for number, (name, _) in enumerate(doom_screens.texts(episode))),
-        *((f"MENU_{menu.name}", number) for number, menu in enumerate(doom_screens.menus(False))),
+        *((f"MENU_{menu.name}", number) for number, menu in enumerate(doom_screens.menus())),
         *((f"DO_{name.upper()}", number) for number, name in enumerate(doom_screens.ITEM_ACTIONS) if name),
     ]

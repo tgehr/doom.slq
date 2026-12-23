@@ -58,10 +58,11 @@ def loaded(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE×𝔹{
 	p:=dup(pl);
 	kind:=assetWeaponAmmo[p[PL_READY]];
 	if kind>=4{ return (p,true); }
-	if p[PL_AMMO+kind]>=(if p[PL_READY]=BFG then 40:int[32] else 1:int[32]){ return (p,true); }
+	if p[PL_AMMO+kind]>=(if p[PL_READY]=BFG then 40:int[32] else if p[PL_READY]=SUPERSHOTGUN then 2:int[32] else 1:int[32]){ return (p,true); }
 	paid:=assetShareware=0;
 	best:=FIST:int[32];
 	if p[PL_OWNED+5]≠0&&p[PL_AMMO+2]≠0&&paid{ best=PLASMA:int[32]; }
+	else if p[PL_OWNED+8]≠0&&p[PL_AMMO+1]>2&&assetCommercial=1{ best=SUPERSHOTGUN:int[32]; }
 	else if p[PL_OWNED+3]≠0&&p[PL_AMMO]≠0{ best=CHAINGUN:int[32]; }
 	else if p[PL_OWNED+2]≠0&&p[PL_AMMO+1]≠0{ best=SHOTGUN:int[32]; }
 	else if p[PL_AMMO]≠0{ best=PISTOL:int[32]; }
@@ -162,9 +163,31 @@ def fireGun(const w:World,const action:int[32])lifted:World{
 	return gunShot(n,slope,pl[PL_REFIRE]=0);
 }
 
+// A_FireShotgun2: twenty pellets, which go astray up and down as well.
+def fireBothBarrels(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	ready:=pl[PL_READY];
+	body:=pl[PL_THING];
+	pl=heardFrom(pl,SFX_DSHTGN,th,body);
+	pl[PL_AMMO+assetWeaponAmmo[ready]]-=2;
+	pl=setFlash(pl,assetWeaponFlash[ready]:int[32]);
+	n:=posed((pl,th,se,li,od,bl):World,S_PLAY_ATK2);
+	(slope,target,ahead):=seek(n,body);
+	for pellet in 0..20{
+		(pl,th,se,li,od,bl)=n;
+		(first,strength):=random(pl[PL_RANDOM]);
+		(second,aside):=randomDifference(first);
+		(third,rise):=randomDifference(second);
+		pl[PL_RANDOM]=third;
+		angle:=th[THING*body+MO_ANGLE]+aside*524288;
+		n=shoot((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope+rise*32,5*(strength%3+1));
+	}
+	return n;
+}
+
 // A_FireMissile, A_FireBFG and A_FirePlasma, with P_SpawnPlayerMissile.
 def fireMissile(const w:World,const action:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,bl):=reaching(w,AIMRANGE);
 	ready:=pl[PL_READY];
 	pl[PL_AMMO+assetWeaponAmmo[ready]]-=(if action=A_FIREBFG then 40:int[32] else 1:int[32]);
 	if action=A_FIREPLASMA{
@@ -176,8 +199,8 @@ def fireMissile(const w:World,const action:int[32])lifted:World{
 	body:=pl[PL_THING];
 	kind:=if action=A_FIREMISSILE then MT_ROCKET else if action=A_FIREBFG then MT_BFG else MT_PLASMA;
 	(slope,target,angle):=seek(n,body);
-	if target<0{ return launch(n,body,kind,th[THING*body+MO_ANGLE],0:int[32],NOBODY); }
-	return launch(n,body,kind,angle,fixedMul(assetTypeSpeed[kind],slope),NOBODY);
+	if target<0{ return launch(n,body,kind,th[THING*body+MO_ANGLE],0:int[32],NOBODY)[0]; }
+	return launch(n,body,kind,angle,fixedMul(assetTypeSpeed[kind],slope),NOBODY)[0];
 }
 
 // A_Punch and A_Saw.
@@ -221,19 +244,23 @@ def gunAction(const w:World,const action:int[32])lifted:World×int[32]{
 	if action=A_WEAPONREADY{ return beReady(w); }
 	if action=A_FIREPISTOL||action=A_FIRESHOTGUN||action=A_FIRECGUN{ return (fireGun(w,action),SAME); }
 	if action=A_FIREMISSILE||action=A_FIREBFG||action=A_FIREPLASMA{ return (fireMissile(w,action),SAME); }
+	if assetCommercial=1&&action=A_FIRESHOTGUN2{ return (fireBothBarrels(w),SAME); }
 	if action=A_PUNCH||action=A_SAW{ return (strikeByHand(w,action=A_SAW),SAME); }
 	if action=A_BFGSOUND{ return (heardFromPlayer(w,SFX_BFG),SAME); }
-	(pl,th,se,li,od,bl):=dup(w);
+	if action=A_OPENSHOTGUN2{ return (heardFromPlayer(w,SFX_DBOPN),SAME); }
+	if action=A_LOADSHOTGUN2{ return (heardFromPlayer(w,SFX_DBLOAD),SAME); }
+	(pl,th,se,li,od,bl):=if action=A_CLOSESHOTGUN2 then heardFromPlayer(w,SFX_DBCLS) else dup(w);
 	ready:=pl[PL_READY];
+	again:=action=A_REFIRE||action=A_CLOSESHOTGUN2;
 	if action=A_GUNFLASH{
 		return (posed((setFlash(pl,assetWeaponFlash[ready]:int[32]),th,se,li,od,bl):World,S_PLAY_ATK2),SAME);
 	}
-	if action=A_REFIRE&&(pl[PL_BUTTONS]&BT_ATTACK)≠0&&pl[PL_PENDING]=-1&&pl[PL_HEALTH]≠0{
+	if again&&(pl[PL_BUTTONS]&BT_ATTACK)≠0&&pl[PL_PENDING]=-1&&pl[PL_HEALTH]≠0{
 		pl[PL_REFIRE]+=1;
 		return fire((pl,th,se,li,od,bl):World);
 	}
-	if action=A_REFIRE||action=A_CHECKRELOAD{
-		if action=A_REFIRE{ pl[PL_REFIRE]=0:int[32]; }
+	if again||action=A_CHECKRELOAD{
+		if again{ pl[PL_REFIRE]=0:int[32]; }
 		(p,able):=loaded(pl);
 		return ((p,th,se,li,od,bl):World,if able then SAME else assetWeaponDown[ready]);
 	}

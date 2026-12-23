@@ -57,12 +57,19 @@ PL_DIDSECRET:=33;  // whether the secret level has been played
 PL_TOTALKILLS:=34; // what there is in the level
 PL_TOTALITEMS:=35;
 PL_TOTALSECRETS:=36;
+PL_SKY:=37;        // skytexture; in Doom II it stays that of the map with which the game has begun
 PL_EXIT:=38;       // how the level has ended: 1 by an exit, 2 by a secret one
-// Two of the original's global variables show through: who tried last to move
-// (tmthing), as slot+1, and the line that lowered the ceiling there (ceilingline),
-// plus 1.  See strikeWithSkull and blocked in src/objects.slq.
+PL_GAMETIC:=39;    // gametic: tics since the program has started, in Doom II
+// Some of the original's global variables show through: who tried last to move
+// (tmthing), as slot+1, the line that lowered the ceiling there (ceilingline),
+// plus 1, the floor and the ceiling (tmfloorz, tmceilingz), and whether only the
+// height was wrong (floatok).  See strikeWithSkull and flownInto in src/monsters.slq,
+// and blocked in src/objects.slq.
 PL_LASTTRY:=92;
 PL_LASTLINE:=93;
+PL_LASTFLOOR:=83;
+PL_LASTCEILING:=84;
+PL_LASTFLOATS:=85;
 PL_POWERS:=40;     // 6: invulnerability, strength, invisibility, suit, map, light
 PL_CARDS:=46;      // 6: blue, yellow, red card, then skulls
 PL_OWNED:=52;      // 9 weapons
@@ -70,6 +77,10 @@ PL_AMMO:=64;       // 4: bullets, shells, cells, rockets
 PL_MAXAMMO:=68;    // 4
 PL_GUN:=72;        // the weapon's sprite: state, tics, sx, sy
 PL_FLASH:=76;      // its flash: the same
+// Three more global variables, which nothing resets when a level starts.
+PL_BRAINTARGET:=80; // braintargeton: where the brain at the end of Doom II sends its next monster
+PL_BRAINEASY:=81;  // whether it lets this chance pass in an easy game
+PL_PUNCHED:=82;    // whether attackrange is that of a punch, which decides what smoke looks like
 PL_EVENTS:=95;     // number of sounds started in this tic
 PL_EVENTLIST:=96;  // sound, x and y of each
 EVENTLIMIT:=64;
@@ -113,7 +124,8 @@ MO_LASTLOOK:=23;
 MO_SECTOR:=24;
 MO_BNEXT:=25;      // chain of the things in a block: slot+1, or 0
 MO_BPREV:=26;
-MO_SPAWN:=27;      // number of the entry in the generated list that it comes from
+MO_SPAWN:=27;      // number of the entry in the generated list that it comes from, plus 1
+MO_TRACER:=28;     // a reference: whom a missile follows, or the fire that belongs to an attack
 
 KIND_OBJECT:=1:!int[32];
 KIND_DOOR:=2:!int[32];
@@ -196,6 +208,7 @@ def newPlayer(const map:int[32],const skill:int[32])lifted:int[32]^PL_SIZE{
 	pl:=vector(PL_SIZE,0:int[32]);
 	pl[PL_MAP]=map;
 	pl[PL_SKILL]=skill;
+	pl[PL_SKY]=assetMapSky[map];
 	pl[PL_HEALTH]=100:int[32];
 	pl[PL_LIFE]=2:int[32];
 	// Nothing is done at once if the keys are held.
@@ -432,7 +445,7 @@ def spawnFromMap(const w:World,const index:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=n;
 	t:=THING*slot;
 	th[t+MO_ANGLE]=spawnAngle(index);
-	th[t+MO_SPAWN]=index;
+	th[t+MO_SPAWN]=index+1;
 	if kind=MT_PLAYER{
 		pl[PL_THING]=slot;
 		th[t+MO_HEALTH]=pl[PL_HEALTH];

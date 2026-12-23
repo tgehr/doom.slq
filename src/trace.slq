@@ -20,7 +20,7 @@ import src.menu;
 import src.display;
 import src.game;
 
-TRACELIMIT:=192+28*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
+TRACELIMIT:=192+29*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
@@ -71,6 +71,8 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 			th[t+MO_HEALTH],th[t+MO_MOVEDIR],th[t+MO_MOVECOUNT],placeOf(w,places,th[t+MO_TARGET]),th[t+MO_REACTION],
 			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(w,th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
 		]:!int[32][];
+		// Few things have one.  The original does not know when the fire of an arch-vile has gone out.
+		if th[t+MO_TRACER]≠0&&th[t+MO_TYPE]≠MT_VILE{ list~=[placeOf(w,places,th[t+MO_TRACER])]; }
 	}
 	sector:=sectorPlace(w,th[t+MV_SECTOR]);
 	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
@@ -90,14 +92,16 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 // The number of a sector within its map.
 def sectorPlace(const w:!World,sector:!int[32]):!int[32]{ return sector-assetMapSectorFirst[w[0][PL_MAP]]; }
 
-// What there is around the level, headed by gamestate, gameaction, episode, map,
+// What there is around the level, headed by gamestate, gameaction, episode or sky, map,
 // skill, leveltime, prndindex and rndindex, and followed by the message of the
 // tic, a digest of its samples, the sounds that play, and those that have started.
 def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(pl,g):=(state[0][0],state[1]);
 	level:=g[GA_STATE]=ON_LEVEL;
+	// Doom II has no episodes, but skies that are not always those of their maps.
+	episode:=if assetCommercial=1 then pl[PL_SKY] else assetEpisode as !int[32];
 	list:=[
-		g[GA_STATE],g[GA_ACTION],if level then assetEpisode as !int[32] else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
+		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
 		if level then pl[PL_SKILL]-1 else 0:!int[32],if level then pl[PL_TIC] else 0:!int[32],pl[PL_RANDOM],g[GA_RANDOM],
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],

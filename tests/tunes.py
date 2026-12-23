@@ -10,12 +10,12 @@ import random
 from tests import reference
 from tests.map_fixtures import courtyard, episode_wad
 from tests.scenarios import GOLDEN
-from tests.sound_fixtures import midi_songs, songs
+from tests.sound_fixtures import midi_songs, song, songs
 from tools import music
 from tools.embed_wad import Wad, emit_assets
 
 INTER, INTRO, BUNNY, VICTOR = range(28, 32)
-ONCE = {INTRO, BUNNY}  # what is not repeated
+ONCE = {INTRO, BUNNY, music.SONGS.index(("D_DM2TTL",))}  # what is not repeated
 SAMPLE = 25  # tics between two recorded digests
 Changes = list[tuple[int, int, int, int]]  # tics, song, volume from 0 to 15, whether there is a pause
 
@@ -53,7 +53,7 @@ def tunes(numbers: list[int]) -> dict[str, Tune]:
 
 
 def own_wad() -> Wad:
-    return Wad(episode_wad([courtyard()], numbers=[1], extra={**songs(), **midi_songs()}), "music.wad")
+    return Wad(episode_wad([courtyard()], numbers=[1], extra={**songs(), "D_DM2TTL": song("D_DM2TTL", 90), **midi_songs()}), "music.wad")
 
 
 def playable(wad: Wad) -> dict[int, bytes]:

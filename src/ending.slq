@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The end of an episode: a text, then a picture.
+// The end of an episode: a text, then a picture.  Doom II has texts between some of its
+// levels, and after the last one it shows everybody who has been in it.
 //
 // These follow f_finale.c of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
@@ -11,42 +12,135 @@ import src.fixed;
 import src.world;
 import src.sounds;
 import src.state;
+import src.harm;
 import src.pictures;
 
-// F_StartFinale.
-def endingStarted(const g:Game)lifted:Game{
+FI_WRITING:=0:!int[32];
+FI_SHOWING:=1:!int[32];
+FI_CASTING:=2:!int[32];
+CAST:=17;
+
+// F_StartFinale after the level with a number.
+def endingStarted(const g:Game,const last:int[32])lifted:Game{
 	n:=dup(g);
+	n[GA_ACTION]=0:int[32];
 	n[GA_STATE]=ON_ENDING:int[32];
-	n=songChanged(n,MUS_VICTOR);
-	n[FI_STAGE]=0:int[32];
+	n=songChanged(n,if assetCommercial=1 then MUS_READ_M else MUS_VICTOR);
+	n[FI_STAGE]=FI_WRITING:int[32];
 	n[FI_TICS]=0:int[32];
+	n[FI_TEXT]=assetMapEnding[last];
 	return n;
 }
 
 // The characters of the text, with the ends of its lines.
 ENDINGLINES:=32;
-def endingLength()lifted:int[32]{
-	size:=assetTextLines[TEXT_ENDING]-1;
+def endingLength(const text:int[32])lifted:int[32]{
+	size:=assetTextLines[text]-1;
 	for k in 0..ENDINGLINES{
-		if k<assetTextLines[TEXT_ENDING]{ size+=assetLineLength[assetTextLine[TEXT_ENDING]+k]; }
+		if k<assetTextLines[text]{ size+=assetLineLength[assetTextLine[text]+k]; }
 	}
 	return size;
 }
 
-// F_Ticker, and the shots of F_BunnyScroll.
-def endingTicked(const pl:Player,const g:Game)lifted:Player×Game{
+// --- The cast.
+
+// Who is on the stage.
+def castType(const g:Game)lifted:int[32]{ return assetCastType[g[CA_NUMBER]]; }
+// F_StartCast.
+def castStarted(const g:Game,const skill:int[32])lifted:Game{
+	n:=dup(g);
+	n[GA_SHOWN]=-(1:int[32]);
+	n[CA_NUMBER]=0:int[32];
+	n[CA_STATE]=assetTypeSeeState[castType(n)];
+	n[CA_TICS]=ticsOf(skill,n[CA_STATE]);
+	n[CA_DYING]=0:int[32];
+	n[CA_FRAMES]=0:int[32];
+	n[CA_MELEE]=0:int[32];
+	n[CA_ATTACKING]=0:int[32];
+	n[FI_STAGE]=FI_CASTING:int[32];
+	return songChanged(n,MUS_EVIL);
+}
+// F_CastResponder: the one on the stage dies, unless that is what it does already.
+def castKilled(const pl:Player,const g:Game)lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
+	if n[CA_DYING]≠0{ return (p,n); }
+	n[CA_DYING]=1:int[32];
+	n[CA_STATE]=assetTypeDeathState[castType(n)];
+	n[CA_TICS]=ticsOf(p[PL_SKILL],n[CA_STATE]);
+	n[CA_FRAMES]=0:int[32];
+	n[CA_ATTACKING]=0:int[32];
+	return (sounded(p,assetTypeDeathSound[castType(n)]),n);
+}
+// The attack that it is to begin with: by turns that from near and that from afar.
+def castAttack(const g:Game,const melee:𝔹)lifted:int[32]{
+	return if melee then assetTypeMeleeState[castType(g)] else assetTypeMissileState[castType(g)];
+}
+
+// F_CastTicker: they walk, attack after twelve states, and go when they are dead.
+def castTicked(const pl:Player,const g:Game)lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	n[CA_TICS]-=1;
+	if n[CA_TICS]>0{ return (p,n); }
+	state:=n[CA_STATE];
+	rest:=state=S_PLAY_ATK1; // the player's attack ends without more ado
+	if assetStateTics[state]=-1||assetStateNext[state]=S_NULL{
+		rest=false:𝔹;
+		n[CA_NUMBER]=(n[CA_NUMBER]+1)%CAST;
+		n[CA_DYING]=0:int[32];
+		n[CA_FRAMES]=0:int[32];
+		p=sounded(p,assetTypeSeeSound[castType(n)]);
+		n[CA_STATE]=assetTypeSeeState[castType(n)];
+	}else if !rest{
+		state=assetStateNext[state];
+		n[CA_STATE]=state;
+		n[CA_FRAMES]+=1;
+		sound:=SFX_NONE:int[32];
+		for k in 0..assetCastState.length{ if assetCastState[k]=state{ sound=assetCastSound[k]; } }
+		p=sounded(p,sound);
+	}
+	if !rest&&n[CA_FRAMES]=12{
+		n[CA_ATTACKING]=1:int[32];
+		n[CA_STATE]=castAttack(n,n[CA_MELEE]≠0);
+		n[CA_MELEE]=1-n[CA_MELEE];
+		if n[CA_STATE]=S_NULL{ n[CA_STATE]=castAttack(n,n[CA_MELEE]≠0); }
+	}
+	if rest||(n[CA_ATTACKING]≠0&&(n[CA_FRAMES]=24||n[CA_STATE]=assetTypeSeeState[castType(n)])){
+		n[CA_ATTACKING]=0:int[32];
+		n[CA_FRAMES]=0:int[32];
+		n[CA_STATE]=assetTypeSeeState[castType(n)];
+	}
+	n[CA_TICS]=ticsOf(p[PL_SKILL],n[CA_STATE]);
+	if n[CA_TICS]=-1{ n[CA_TICS]=15:int[32]; }
+	return (p,n);
+}
+
+// --- Both.
+
+// F_Ticker with the buttons that the player holds, and the shots of F_BunnyScroll.
+def endingTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Player×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	if assetCommercial=1{
+		// Any button goes on to the next level, or to the cast, and starts that again.
+		if n[FI_TICS]>50&&buttons≠0{
+			if assetMapNumber[p[PL_MAP]]=30{ n=castStarted(n,p[PL_SKILL]); }else{ n[GA_ACTION]=ACT_WORLDDONE:int[32]; }
+		}
+		n[FI_TICS]+=1;
+		if n[FI_STAGE]=FI_CASTING{ return castTicked(p,n); }
+		return (p,n);
+	}
 	n[FI_TICS]+=1;
-	if n[FI_STAGE]=0{
-		if n[FI_TICS]>endingLength()*3+250{
-			n[FI_STAGE]=1:int[32];
+	if n[FI_STAGE]=FI_WRITING{
+		if n[FI_TICS]>endingLength(TEXT_ENDING0+n[FI_TEXT])*3+250{
+			n[FI_STAGE]=FI_SHOWING:int[32];
 			n[FI_TICS]=0:int[32];
 			n[GA_SHOWN]=-(1:int[32]);
 			if assetEpisode=3{ n=songChanged(n,MUS_BUNNY); }
 		}
 	}
-	if assetEpisode=3&&n[FI_STAGE]=1&&n[FI_TICS]>=1130{
+	if assetEpisode=3&&n[FI_STAGE]=FI_SHOWING&&n[FI_TICS]>=1130{
 		if n[FI_TICS]<1180{ n[FI_SHOT]=0:int[32]; }else{
 			shot:=smaller((n[FI_TICS]-1180) div 5,6:int[32]);
 			if shot>n[FI_SHOT]{
@@ -61,10 +155,11 @@ def endingTicked(const pl:Player,const g:Game)lifted:Player×Game{
 // F_TextWrite: the text as far as it has come.
 def endingText(const g:Game)lifted:Pictures{
 	list:=noPictures();
+	text:=TEXT_ENDING0+g[FI_TEXT];
 	left:=larger(quotient(g[FI_TICS]-10,3:int[32]),0:int[32]);
 	for row in 0..ENDINGLINES{
-		if row<assetTextLines[TEXT_ENDING]&&left>0{
-			line:=assetTextLine[TEXT_ENDING]+row;
+		if row<assetTextLines[text]&&left>0{
+			line:=assetTextLine[text]+row;
 			at:=10:int[32];
 			for k in 0..80{
 				if k<assetLineLength[line]&&k<left&&at<320{
@@ -98,4 +193,10 @@ def endingPictures(const g:Game)lifted:Pictures{
 	if g[FI_TICS]<1130{ return list; }
 	shot:=if g[FI_TICS]<1180 then 0:int[32] else smaller((g[FI_TICS]-1180) div 5,6:int[32]);
 	return placed(list,PIC_ENDING+2+shot,108:int[32],68:int[32]);
+}
+
+// F_CastDrawer without the one on the stage: the background and the name.
+def castPictures(const g:Game)lifted:Pictures{
+	line:=assetTextLine[TEXT_CAST0+g[CA_NUMBER]];
+	return written(placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32]);
 }

@@ -23,6 +23,7 @@ MISSILE:=4:!int[32];
 PLASMA:=5:!int[32];
 BFG:=6:!int[32];
 CHAINSAW:=7:!int[32];
+SUPERSHOTGUN:=8:!int[32];
 
 // The tics of a state.  Demons are twice as fast on the highest skill level.
 def ticsOf(const skill:int[32],const state:int[32])lifted:int[32]{
@@ -137,6 +138,9 @@ def taken(const pl:int[32]^PL_SIZE,const kind:int[32],const dropped:𝔹)lifted:
 		useful=true:𝔹;
 	}else if class=PICKUP_WEAPON{
 		(p,useful)=giveWeapon(p,what,dropped);
+	}else if class=PICKUP_MEGASPHERE&&assetCommercial=1{
+		p[PL_HEALTH]=amount;
+		p=giveArmor(p,2:int[32])[0];
 	}else{
 		return (p,false); // nothing in this version of the game
 	}
@@ -156,20 +160,52 @@ def touch(const w:World,const slot:int[32],const toucher:int[32])lifted:World{
 	if !useful{ return (pl,th,se,li,od,bl); }
 	body:=THING*p[PL_THING];
 	class:=assetPickupKind[kind];
-	if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&assetPickupWhat[kind]=1){
+	if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&assetPickupWhat[kind]=1){
 		th[body+MO_HEALTH]=p[PL_HEALTH];
 	}
 	if class=PICKUP_POWER&&assetPickupWhat[kind]=2{ th[body+MO_FLAGS]=th[body+MO_FLAGS]|MF_SHADOW; }
 	if (th[o+MO_FLAGS]&MF_COUNTITEM)≠0{ p[PL_ITEMS]+=1; }
 	p[PL_BONUS]+=BONUSADD;
-	sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
+	sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
 	return removed((sounded(p,sound),th,se,li,od,bl):World,slot);
 }
 
 // --- Damage.
 
-// P_KillMobj.  The state that a thing dies into has no action that changes
-// anything; only the spider demon screams at once.
+// The two big bosses are heard everywhere.
+def voiced(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const slot:int[32])lifted:int[32]^PL_SIZE{
+	kind:=th[THING*slot+MO_TYPE];
+	if kind=MT_SPIDER||kind=MT_CYBORG{ return sounded(pl,sound); }
+	return heardFrom(pl,sound,th,slot);
+}
+
+// One of the explosions around the brain at the end of Doom II: a rocket that goes up.
+def flame(const w:World,const x:int[32],const y:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,height):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	(n,slot):=spawn((pl,th,se,li,od,bl):World,x,y,128+height*2*65536,MT_ROCKET);
+	(pl,th,se,li,od,bl)=n;
+	t:=THING*slot;
+	(next,rise):=random(pl[PL_RANDOM]);
+	(last,early):=random(next);
+	pl[PL_RANDOM]=last;
+	th[t+MO_MOMZ]=rise*512;
+	th[t+MO_STATE]=S_BRAINEXPLODE1;
+	th[t+MO_TICS]=larger(assetStateTics[S_BRAINEXPLODE1]-(early&7),1:int[32]);
+	return (pl,th,se,li,od,bl);
+}
+// A_BrainScream.
+def brainScream(const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	(x,y):=(w[1][THING*slot+MO_X],w[1][THING*slot+MO_Y]);
+	for k in 0..65{ n=flame(n,x+(8*k as int[32])*65536-196*65536,y-320*65536); }
+	(pl,th,se,li,od,bl):=n;
+	return (sounded(pl,SFX_BOSDTH),th,se,li,od,bl);
+}
+
+// P_KillMobj.  Of the states that a thing dies into, few have an action: the biggest
+// spiders and the brain scream at once.
 def killed(const w:World,const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*target;
@@ -193,7 +229,8 @@ def killed(const w:World,const target:int[32])lifted:World{
 	state:=if torn then assetTypeGibState[kind] else assetTypeDeathState[kind];
 	if state=S_NULL{ return removed((pl,th,se,li,od,bl):World,target); }
 	th[t+MO_STATE]=state;
-	if assetStateAction[state]=A_SCREAM{ pl=sounded(pl,assetTypeDeathSound[kind]); }
+	if assetStateAction[state]=A_SCREAM{ pl=voiced(pl,assetTypeDeathSound[kind],th,target); }
+	if assetCommercial=1&&assetStateAction[state]=A_BRAINSCREAM{ (pl,th,se,li,od,bl)=brainScream((pl,th,se,li,od,bl):World,target); }
 	(position,early):=random(pl[PL_RANDOM]);
 	pl[PL_RANDOM]=position;
 	th[t+MO_TICS]=larger(assetStateTics[state]-(early&3),1:int[32]);
@@ -277,10 +314,14 @@ def hurt(const w:World,const target:int[32],const inflictor:int[32],const source
 		th[t+MO_STATE]=pain;
 		th[t+MO_TICS]=ticsOf(pl[PL_SKILL],pain);
 		if assetStateAction[pain]=A_PAIN{ pl=heardFrom(pl,assetTypePainSound[kind],th,target); }
+		if assetStateAction[pain]=A_BRAINPAIN{ pl=sounded(pl,SFX_BOSPN); }
 	}
 	th[t+MO_REACTION]=0:int[32]; // awake now
 	wakes:=false:𝔹;
-	if th[t+MO_THRESHOLD]=0&&source>=0&&source≠target{
+	// Nobody fights back against an arch-vile, which does so against everyone.
+	blamed:=source>=0&&source≠target;
+	if blamed{ blamed=th[THING*source+MO_TYPE]≠MT_VILE; }
+	if (th[t+MO_THRESHOLD]=0||kind=MT_VILE)&&blamed{
 		th[t+MO_TARGET]=referenceTo(th,source);
 		th[t+MO_THRESHOLD]=100:int[32];
 		wakes=th[t+MO_STATE]=assetTypeSpawnState[kind]&&assetTypeSeeState[kind]≠S_NULL;

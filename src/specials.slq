@@ -193,13 +193,13 @@ def popButtons(const w:World)lifted:World{
 // --- Teleports.
 
 // P_TeleportMove: put a thing somewhere else.  A player kills what stands
-// there; for others that is an obstacle.
+// there; for others that is an obstacle, except on the last map of Doom II.
 def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×𝔹{
 	n:=dup(w);
 	map:=w[0][PL_MAP];
 	t:=THING*slot;
 	radius:=w[1][t+MO_RADIUS];
-	isPlayer:=w[1][t+MO_TYPE]=MT_PLAYER;
+	kills:=w[1][t+MO_TYPE]=MT_PLAYER||assetMapNumber[map]=30;
 	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
 	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
 	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
@@ -218,7 +218,7 @@ def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32
 				o:=THING*(next-1);
 				reach:=n[1][o+MO_RADIUS]+radius;
 				if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(n[1][o+MO_X]-x)<reach&&absolute(n[1][o+MO_Y]-y)<reach&&next≠slot+1{
-					if !isPlayer{ return (n,false); }
+					if !kills{ return (n,false); }
 					n=hurt(n,next-1,slot,slot,10000:int[32])[0];
 				}
 				next=n[1][o+MO_BNEXT];

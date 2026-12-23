@@ -97,10 +97,19 @@ WI_NEXT:=88;
 WI_DIDSECRET:=89;
 WI_PICTURE:=90;     // 10: picture of each animation, or -1
 WI_TURN:=100;       // 10: when it moves on
-// The end of an episode (f_finale.c).
-FI_STAGE:=110;      // 0 text, 1 picture
+// The end of an episode, or a text between two levels of Doom II (f_finale.c).
+FI_STAGE:=110;      // 0 text, 1 picture, 2 the cast
 FI_TICS:=111;
 FI_SHOT:=112;       // laststage of F_BunnyScroll
+FI_TEXT:=116;       // which text
+// The cast at the end of Doom II.
+CA_NUMBER:=172;     // castnum: who is on the stage
+CA_STATE:=173;      // caststate, casttics: a state, and for how long
+CA_TICS:=174;
+CA_DYING:=175;      // castdeath
+CA_FRAMES:=176;     // castframes: states since the last attack or since it has come
+CA_MELEE:=177;      // castonmelee: by turns, how it attacks next
+CA_ATTACKING:=178;  // castattacking
 
 // The automap (am_map.c), in the original's units: places in 16.16, and scales
 // for a map that is 320 pixels wide and 168 high.
@@ -136,11 +145,17 @@ ACT_NEWGAME:=2:!int[32];
 ACT_PLAYDEMO:=5:!int[32];
 ACT_COMPLETED:=6:!int[32];
 ACT_WORLDDONE:=8:!int[32];
-// Songs: those of the levels are numbered from 1 by episode and map.
+// Songs: those of the levels are numbered from 1 by episode and map, and those of
+// Doom II from 32.
 MUS_INTER:=28:!int[32];
 MUS_INTRO:=29:!int[32];
 MUS_BUNNY:=30:!int[32];
 MUS_VICTOR:=31:!int[32];
+MUS_RUNNIN:=32:!int[32];
+MUS_EVIL:=62:!int[32];
+MUS_READ_M:=64:!int[32];
+MUS_DM2TTL:=65:!int[32];
+MUS_DM2INT:=66:!int[32];
 
 Game:=int[32]^GAME;
 Player:=int[32]^PL_SIZE;

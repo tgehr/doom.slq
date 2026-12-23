@@ -82,6 +82,7 @@ FO_CEILINGLINE:=3;  // the line that lowered the ceiling last, plus 1
 FO_HIT:=4;          // what a flying missile or skull hits, as slot+1
 FO_TOUCHED:=5;      // number of pickups touched
 FO_CROSSED:=6;      // number of special lines touched
+FO_FLOATS:=7;       // floatok, which src/monsters.slq keeps here
 FO_TOUCHLIST:=8;    // their slots
 FO_CROSSLIST:=32;   // the lines
 LISTLIMIT:=24;

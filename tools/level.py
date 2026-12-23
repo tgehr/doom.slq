@@ -3,10 +3,10 @@
 
 The records and what is derived from them (line lists and block boxes of the
 sectors, sound origins, which sector a subsector belongs to) follow p_setup.c,
-the choice of things follows P_LoadThings and P_SpawnMapThing of p_mobj.c, and
-the switch and scrolling effects follow p_switch.c and p_spec.c of the Doom
-source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software,
-Inc.; Copyright (C) 2005-2014 Simon Howard).
+the choice of things follows P_LoadThings and P_SpawnMapThing of p_mobj.c, the
+switch and scrolling effects follow p_switch.c and p_spec.c, and the skies
+G_InitNew of g_game.c of the Doom source as distributed with doomgeneric
+(Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
 
 One generated module can hold several maps.  Everything is numbered through
 all of them, so that a line, a sector or a node is the same number wherever it
@@ -24,10 +24,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import re
 import struct
 from typing import Sequence
 
-from tools import doom_info
+from tools import doom_info, doom_screens
 from tools.tables import Table, packed, packed_list, starts
 from tools.wad import Wad, WadError, name_bytes, records
 
@@ -43,10 +44,12 @@ AMBUSH = 8
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 _TELEPORTS = {39, 97, 125, 126}
 # Pairs of switch textures, in the order in which P_ChangeSwitchTexture tries
-# them; the second table exists in the registered game only.
+# them; the shareware game has only the first table, and only Doom II the third.
 _SWITCHES = """BRCOM BRN1 BRN2 BRNGN BROWN COMM COMP DIRT EXIT GRAY GRAY1 METAL PIPE SLAD STARG STON1 STON2
 STONE STRTN""".split()
 _REGISTERED_SWITCHES = "BLUE CMT GARG GSTON HOT LION SATYR SKIN VINE WOOD".split()
+_DOOM_2_SWITCHES = "PANEL ROCK MET2 WDMET BRIK MOD1 ZIM STON6 TEK MARB SKULL".split()
+MARKER = re.compile(r"E[0-9]M[0-9]|MAP[0-9]{2}")
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,16 @@ class Spawn:
     options: int  # bits 0 to 2: present in easy, medium, hard games; bit 3: deaf
 
 
+def place_of(marker: str) -> tuple[int, int]:
+    """Episode and number of a map.  All of Doom II, whose maps are MAP01 to MAP32, is one episode."""
+    return 1 if marker.startswith("MAP") else int(marker[1]), int(marker[3:])
+
+
+def marker_of(episode: int, number: int) -> str:
+    """What a map is called, in one of the episodes or in Doom II."""
+    return f"MAP{number:02d}" if episode == doom_screens.DOOM_2 else f"E{episode}M{number}"
+
+
 def spawn_angle(raw: int) -> int:
     """ANG45 * (mthing->angle / 45), with C's truncating division."""
     angle = raw - 0x10000 if raw & 0x8000 else raw
@@ -99,6 +112,8 @@ def spawn_angle(raw: int) -> int:
 class Level:
     def __init__(self, wad: Wad, marker: str):
         self.marker = marker
+        self.episode, self.number = place_of(marker)
+        self.commercial = marker.startswith("MAP")  # what the original calls Doom II
         lumps = wad.map(marker)
 
         def read(name: str, size: int, fmt: str) -> list[tuple]:
@@ -107,8 +122,10 @@ class Level:
             return list(records(wad.bytes(lumps[name]), f"{marker}/{name}", size, fmt))
 
         maps = {lump.name for lump in wad.lumps}
-        self.retail = "E4M1" in maps
-        self.shareware = not self.retail and "E3M1" not in maps
+        self.retail = not self.commercial and "E4M1" in maps
+        self.shareware = not self.commercial and not self.retail and "E3M1" not in maps
+        # The secret maps of Doom II have been left out in Germany.
+        self.secrets = not self.commercial or "MAP31" in maps
         self.vertices = read("VERTEXES", 4, "<hh")
         self.sectors = [
             SectorDef(floor, ceiling, name_bytes(low), name_bytes(high), light, special, tag)
@@ -173,7 +190,7 @@ class Level:
         """What P_LoadThings puts into single-player games of some skill, in order."""
         chosen = []
         for x, y, angle, number, options in things:
-            if number in _DOOM_2_ONLY:
+            if number in _DOOM_2_ONLY and not self.commercial:
                 break
             if number == 1:
                 chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_NUMBER["PLAYER"], 7))
@@ -238,7 +255,13 @@ class Level:
 
     def switch_names(self) -> list[tuple[str, str]]:
         names = _SWITCHES if self.shareware else _SWITCHES + _REGISTERED_SWITCHES
-        return [(f"SW1{name}", f"SW2{name}") for name in names]
+        return [(f"SW1{name}", f"SW2{name}") for name in (names + _DOOM_2_SWITCHES if self.commercial else names)]
+
+    def sky(self) -> str:
+        """The texture behind the sky of a game that starts with this map."""
+        if self.commercial:
+            return "SKY1" if self.number < 12 else "SKY2" if self.number < 21 else "SKY3"
+        return f"SKY{self.episode}"
 
     def texture_names(self) -> set[str]:
         """Textures on the sides of the map, with the other face of every switch."""
@@ -256,7 +279,8 @@ class Level:
         """Weapons of this version of the game, and whatever else lies around in the level."""
         weapon = doom_info.PICKUP_CLASSES.index("weapon")
         around = {pickup.what for spawn in self.spawns for pickup in [doom_info.PICKUPS[spawn.kind]] if pickup.kind == weapon}
-        return around | ({0, 1, 2, 3, 4, 7} if self.shareware else {0, 1, 2, 3, 4, 5, 6, 7})
+        missing = {5, 6, 8} if self.shareware else set() if self.commercial else {8}
+        return around | set(range(9)) - missing
 
     def object_types(self) -> set[str]:
         """Every type of object that can be in this level at some time."""
@@ -265,8 +289,12 @@ class Level:
             names.add("TFOG")
         return doom_info.companions(names, self.weapons())
 
+    def cast(self) -> set[str]:
+        """Who is shown at the end of Doom II, if that comes after this map."""
+        return {kind for _, kind in doom_screens.CAST} if self.commercial and self.number == doom_screens.LAST_MAP else set()
+
     def states(self) -> set[str]:
-        """Every state that can be on screen in this level.
+        """Every state that can be on screen in this level or after it.
 
         The player's own body only counts if a second start puts one there.
         """
@@ -274,20 +302,23 @@ class Level:
         for weapon in self.weapons():
             states |= doom_info.weapon_states(doom_info.WEAPONS[weapon])
         bodies = sum(spawn.kind == 0 for spawn in self.spawns)
-        for name in self.object_types():
-            if name != "PLAYER" or bodies > 1:
-                states |= doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[name]])
+        for name in (self.object_types() if bodies > 1 else self.object_types() - {"PLAYER"}) | self.cast():
+            states |= doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[name]])
         return states
 
     def thing_limit(self) -> int:
         """Slots for things: what the map starts with, and room for what comes later.
 
         A sector has at most one light effect and hardly ever more than one
-        mover; shots, puffs and dropped items share the fixed part.
+        mover; shots, puffs and dropped items share the fixed part.  Pain
+        elementals stop at 21 lost souls, but the brain at the end of Doom II goes
+        on putting monsters into its level.
         """
         busy = sum(sector.special != 0 or sector.tag != 0 for sector in self.sectors)
         most = max(sum(bool(spawn.options & bit) for spawn in self.spawns) for bit in (1, 2, 4))
-        return (most + 2 * busy + 128 + 31) // 32 * 32
+        kinds = self.object_types()
+        more = 256 if "BOSSSPIT" in kinds else 32 if "PAIN" in kinds else 0
+        return (most + 2 * busy + 128 + more + 31) // 32 * 32
 
 
 def frames(levels: list[Level]) -> list[tuple[str, str]]:
@@ -307,9 +338,11 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
-        ("assetEpisode", int(levels[0].marker[1])),
+        ("assetEpisode", levels[0].episode),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
+        ("assetCommercial", int(levels[0].commercial)),
+        ("assetHasSecretMaps", int(levels[0].secrets)),
         # The most that a map has, and the records in the state, a power of two.
         ("assetLineLimit", lines),
         ("assetLinePlaces", _power_of_two(16, lines)),
@@ -363,12 +396,12 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             return -1 - subsector_base - (value & ~SUBSECTOR) if value & SUBSECTOR else node_base + value
 
         add(
-            map_number=[int(level.marker[3])], map_root=[child(len(nodes) - 1 if nodes else SUBSECTOR)],
+            map_number=[level.number], map_root=[child(len(nodes) - 1 if nodes else SUBSECTOR)],
             map_line_first=[line_base], map_lines=[len(lines)], map_sector_first=[sector_base], map_sectors=[len(sectors)],
             map_block_first=[count("block_lines")], map_block_x=[level.block_x * FIXED], map_block_y=[level.block_y * FIXED],
             map_block_width=[level.block_width], map_block_height=[level.block_height],
             map_spawn_first=[count("spawn_x")], map_spawns=[len(level.spawns)], map_reject_first=[count("reject")],
-            map_sky=[textures.get(f"SKY{level.marker[1]}", NONE)],
+            map_sky=[textures.get(level.sky(), NONE)],
             **{f"map_{name}": [value] for name, value in zip(("min_x", "max_x", "min_y", "max_y"), level.bounds())},
         )
         add(
@@ -487,7 +520,7 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
         tables.append((f"assetType{name}", i32, [getattr(kind, attribute) for kind in types]))
     for name, attribute in (
         ("Spawn", "spawn"), ("See", "see"), ("Pain", "pain"), ("Melee", "melee"), ("Missile", "missile"),
-        ("Death", "death"), ("Gib", "gib"),
+        ("Death", "death"), ("Gib", "gib"), ("Raise", "raised"),
     ):
         tables.append((f"assetType{name}State", i32, [state[getattr(kind, attribute)] for kind in types]))
     for name in ("see", "attack", "pain", "death", "active"):

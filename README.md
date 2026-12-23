@@ -2,7 +2,7 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state, a frame and the sound of a tic. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It plays a whole episode of Doom, from the title and its demos through the menus, the levels and what is between them to the text at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
+It plays a whole episode of Doom or all of Doom II, from the title and its demos through the menus, the levels and what is between them to the text at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
 
 No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
@@ -16,7 +16,7 @@ To play it in a window, see [Playing](#playing).
 - `src/menu.slq` — the menus.
 - `src/automap.slq` — the automap.
 - `src/between.slq` — between two levels: what the player has achieved, and the way to the next one.
-- `src/ending.slq` — the end of an episode.
+- `src/ending.slq` — the end of an episode; in Doom II, the texts between its parts, and everyone who has appeared in it.
 - `src/melt.slq` — the melting screen.
 - `src/tic.slq` — one tic of a level: the player, then everything that runs, in order.
 - `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
@@ -24,7 +24,8 @@ To play it in a window, see [Playing](#playing).
 - `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
 - `src/objects.slq` — what every object does each tic: momentum, gravity, states.
 - `src/shots.slq` — shots, bites, missiles, explosions.
-- `src/monsters.slq` — what monsters decide: looking, chasing, turning.
+- `src/monsters.slq` — what monsters decide: looking, chasing, turning, raising the dead.
+- `src/doom2.slq` — what only monsters of Doom II do: missiles that follow their target, fire, spitting out others.
 - `src/sight.slq` — lines of sight, and how far noise carries.
 - `src/things.slq` — moving a thing: attempts, sliding along walls, friction.
 - `src/specials.slq` — lines that do something when crossed, used or shot; switches; teleports.
@@ -135,18 +136,18 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 ## Assets
 
-`tools/embed_wad.py` takes one map (`--map E1M1`) or an episode (`--episode 1`) and writes typed global tables, with a JSON manifest next to them. The result depends only on the WAD.
+`tools/embed_wad.py` takes one map (`--map E1M1`) or an episode (`--episode 1`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and `--episode 1` means all of them. The result depends only on the WAD.
 
 - **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, and the things that single-player games have. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is about a kilobyte for each entry.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending. What a WAD does not have is not drawn.
-- **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps.
+- **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
 - **Demos** of version 1.9 for one player, on maps that are embedded; others are passed over.
 - **Sounds** that can be heard in the embedded maps and the menus.
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 11.1 MB of Silq source, E1M1 alone 5.3 MB.
+The nine maps of the shareware episode together take 11.1 MB of Silq source, E1M1 alone 5.3 MB, and all 32 maps of Freedoom's game for Doom II 60.9 MB.
 
 With a single map the program works, too: whatever would lead to a map that is not embedded leads to the first one that is. The original asks for an episode before a new game; one that is not embedded shows a notice.
 
@@ -193,17 +194,18 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead; in Doom II, 1 is all of them), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
 ## Playing
 
 ### Getting a WAD
 
-What is needed is an IWAD of Doom 1, the WAD file of a whole game, whose maps are called `E1M1` and so on:
+What is needed is an IWAD, the WAD file of a whole game. One for Doom has maps that are called `E1M1` and so on, one for Doom II has `MAP01` to `MAP32`:
 
-- `doom1.wad` of the shareware version, which has the first episode. Debian and Ubuntu have it as the package `doom-wad-shareware`, in `non-free` and in `multiverse`.
+- `doom1.wad` of the shareware version of Doom, which has the first episode. Debian and Ubuntu have it as the package `doom-wad-shareware`, in `non-free` and in `multiverse`.
 - `doom.wad` of the registered version, with three episodes, or of The Ultimate Doom, with four.
-- `freedoom1.wad` of [Freedoom: Phase 1](https://freedoom.github.io/download.html), a free game with four episodes. It is in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
+- `doom2.wad` of Doom II. It has not been tried here, for lack of one; what has been is the next one.
+- `freedoom1.wad` and `freedoom2.wad` of [Freedoom](https://freedoom.github.io/download.html), two free games: Phase 1 is for Doom and has four episodes, and Phase 2 is for Doom II. They are in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
 - `lt1.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), a free game made from Freedoom, from its "Main build"; the "Demo build" is smaller and has a single episode. Neither has been tried here yet.
 
 The packages put these files into `/usr/share/games/doom`. A WAD can have any name:
@@ -211,9 +213,11 @@ The packages put these files into `/usr/share/games/doom`. A WAD can have any na
 ```sh
 make play WAD=/usr/share/games/doom/freedoom1.wad
 make play WAD=/usr/share/games/doom/freedoom1.wad EPISODE=2
+make play WAD=/usr/share/games/doom/freedoom2.wad
+make play WAD=/usr/share/games/doom/freedoom2.wad MAP=MAP07
 ```
 
-WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+The two WADs of Final Doom would be taken for Doom II, with its texts, its names of levels and its rules, which differ a little when something teleports; they have not been tried, and neither has FreeDM, which is for several players. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
 
 ### Starting the game
 
@@ -221,9 +225,9 @@ WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Fre
 make play WAD=/path/to/doom1.wad
 ```
 
-builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+builds a program and starts it. It has all of the first episode, or all of Doom II; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
 
-A build takes a minute or two and up to 4 GB of memory, but it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 40 to 100 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+A build takes about a minute and one to two gigabytes of memory, for all of Freedoom's Phase 2 two minutes and 4.7 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -233,7 +237,7 @@ A build takes a minute or two and up to 4 GB of memory, but it is kept, so going
 | Ctrl | fire |
 | Space, E | use |
 | Shift | run |
-| 1 to 7 | weapons; places for saved games |
+| 1 to 7 | weapons, where 3 goes back and forth between the two shotguns of Doom II; places for saved games |
 | Tab | automap, and on it: F follow the player or not, G grid, M mark a place, C clear the marks, + and − (or the two keys before Backspace) closer and farther, 0 all of the level |
 | Escape | menu; there Enter chooses, Backspace goes back, and Y and N answer questions |
 | P, Pause | pause |
@@ -251,16 +255,17 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
-One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in four or five runs each:
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole episode or all of Doom II, frames of 320×200, music, and 44,100 samples a second, in four runs each:
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 9 to 12 ms | 16 to 20 ms | 25 to 28 ms |
-| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 11 to 17 ms | 14 to 19 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 7 to 10 ms | 13 to 17 ms | 14 to 23 ms |
-| the title of Freedoom and its first demo, on E1M6, 2,500 steps | 13 to 18 ms | 25 to 30 ms | 30 to 43 ms |
+| the title sequence with its three demos, 11,700 steps | 8 to 12 ms | 15 to 18 ms | 21 to 22 ms |
+| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 10 to 13 ms | 13 to 16 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 6 to 7 ms | 10 to 13 ms | 11 to 17 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 14 to 15 ms | 25 to 26 ms | 31 to 36 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 13 to 15 ms | 23 to 31 ms | 29 to 34 ms |
 
-In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. On the largest maps of Freedoom, such as E4M7, the screen melts more slowly than it should, in steps of 30 to 56 ms, because each of them computes the start of the level again.
+In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. On the largest maps of Freedoom, such as E4M7, the screen melts more slowly than it should, in steps of 50 to 80 ms, because each of them computes the start of the level again.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
@@ -285,10 +290,10 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 
 `tests/scenarios.py` has two kinds of scenarios:
 
-- Commands in a level, 52,634 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them.
-- Keys for the program from its title on, 16,458 tics, of which every frame is compared, also those of the melting screen: the title sequence with its demos, keys pressed at random in the menus and on the automap, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode, with the secret ones and the endings.
+- Commands in a level, 69,477 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom and of Doom II. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
+- Keys for the program from its title on, 27,088 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode and of Doom II, with the secret ones, the texts and the endings.
 
-`tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 5,911 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
+`tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 6,141 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
 `tests/golden/` has digests of what the original does, one for every 25 tics that takes in all tics before, so `make test` needs neither the original nor a C compiler.
 
@@ -304,18 +309,19 @@ DOOM1_WAD=/path/to/doom1.wad make test
 
 With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
 
-Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps, 1,500 tics of random commands lead to the same states and screens as in the original, and so does the one of its demos that has a single player. The views after every 100 of these tics differ by 0.23 % on average, and by 4.9 % at most.
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do the three of its demos that have a single player, which are 12,524 tics. The views after every 100 of these tics differ by 0.22 % on average, and by 6.7 % at most. With other commands, one map (MAP11) showed the first of the differences below.
 
 Known differences:
 
-- The original reads and writes outside its arrays in some situations: more than 8 special lines touched at once, more than 128 crossings on one path, stairs and "donuts" next to walls without a back. Here the lists are longer and what is over is dropped, and walls without a back are passed over. The harness sees a few fields that the original leaves uninitialized as 0, and rising stairs hurt what is stuck, as Chocolate Doom has found out.
-- There is a limit on things (`assetThingLimit`: what a map starts with, and room for 128 more plus two for each sector that can move or blink). Beyond it, new things do not appear.
+- The original reads and writes outside its arrays in some situations: more than 8 special lines touched at once, more than 128 crossings on one path, stairs and "donuts" next to walls without a back. Here the lists are longer and what is over is dropped, and walls without a back are passed over. A list of 24 also holds the items that somebody touches with one step, for which the original needs none. The harness sees a few fields that the original leaves uninitialized as 0, and rising stairs hurt what is stuck, as Chocolate Doom has found out.
+- There is a limit on things (`assetThingLimit`: what a map starts with, two for each sector that can move or blink, and room for 128 more, or 160 with pain elementals and 384 with the brain at the end of Doom II). Beyond it, new things do not appear.
+- A lost soul that a pain elemental has spat out takes steps while it flies, and if one of them hits another one of its kind, that can do the same at once, and so on. Here this ends after two.
 - In a view that is smaller or has low detail, the weapon is scaled by this port's own rule; the tests leave it out there, and wherever it is blurred.
 - Keys that are held when a level starts go on counting. The original forgets them, and then the keyboard repeats the one that was pressed last.
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
 - Cheats, the function keys, gamma correction, the text screen after quitting, and everything for more than one player are left out.
-- Doom II is not covered: its monsters, its shotgun and its specials are left out. The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode.
+- The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence
 

@@ -17,6 +17,7 @@ import src.map;
 import src.harm;
 import src.sectors;
 import src.things;
+import src.monsters;
 import src.objects;
 
 // --- Everything near a sector whose height has changed.
@@ -29,7 +30,10 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
 	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
 	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
-		(pl,th,se,li,od,bl)=strikeWithSkull((pl,th,se,li,od,bl):World,slot,found[FO_HIT]-1);
+		// Whoever moves because of this leaves other heights behind.
+		(pl,th,se,li,od,bl)=strikeWithSkull[SOULS](noted((pl,th,se,li,od,bl):World,slot,found),slot,found[FO_HIT]-1);
+		found[FO_FLOOR]=pl[PL_LASTFLOOR];
+		found[FO_CEILING]=pl[PL_LASTCEILING];
 	}
 	th[t+MO_FLOORZ]=found[FO_FLOOR];
 	th[t+MO_CEILINGZ]=found[FO_CEILING];

@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+# In the place of the number of an episode: Doom II, which has none, but 32 maps.
+DOOM_2 = 0
+LAST_MAP = 30  # of Doom II; the other two are secret ones
+
 
 def _faces() -> list[str]:
     """The player's face: for five degrees of health what it can look like, then two more."""
@@ -63,19 +67,39 @@ PLACES = {
     2: ((254, 25), (97, 50), (188, 64), (128, 78), (214, 92), (133, 130), (208, 136), (148, 140), (235, 158)),
     3: ((156, 168), (48, 154), (174, 95), (265, 75), (130, 48), (279, 23), (198, 48), (140, 25), (281, 136)),
 }
-# The times to beat, in seconds; those of the fourth episode are Doom II's.
+# The times to beat, in seconds; those of the fourth episode are those of Doom II from its
+# second map on.
 PAR_TIMES = {
     1: (30, 75, 120, 90, 165, 180, 180, 30, 165), 2: (90, 90, 90, 120, 90, 360, 240, 30, 170),
     3: (90, 45, 90, 150, 90, 90, 165, 30, 135), 4: (90, 120, 120, 90, 150, 120, 120, 270, 90),
+    DOOM_2: (
+        30, 90, 120, 120, 90, 150, 120, 120, 270, 90, 210, 150, 150, 150, 210, 150, 420, 150, 210, 150, 240, 150, 180, 150,
+        150, 300, 330, 420, 300, 180, 120, 30,
+    ),
 }
-AFTER_SECRET_LEVEL = {1: 4, 2: 6, 3: 7, 4: 3}
-# What the text at the end of an episode is written on, and what follows it.
-ENDINGS = {1: ("FLOOR4_8", "HELP2"), 2: ("SFLR6_1", "VICTORY2"), 3: ("MFLR8_4", "PFUB2"), 4: ("MFLR8_3", "ENDPIC")}
-BORDER_FLAT = "FLOOR7_2"
+# By the number of a map: where its exits lead, if that is not the next one.
+AFTER_LEVEL = {1: {9: 4}, 2: {9: 6}, 3: {9: 7}, 4: {9: 3}, DOOM_2: {31: 16, 32: 16}}
+SECRET_EXITS = {**{episode: {number: 9 for number in range(1, 10)} for episode in range(1, 5)}, DOOM_2: {15: 31, 31: 32}}
+
+
+@dataclass(frozen=True)
+class Ending:
+    """A text after a level."""
+
+    level: int
+    flat: str  # what it is written on
+    text: str
+
+
+BORDER_FLATS = {**dict.fromkeys(range(1, 5), "FLOOR7_2"), DOOM_2: "GRNROCK"}
+# What follows the text at the end of an episode.
+LAST_PICTURES = {1: "HELP2", 2: "VICTORY2", 3: "PFUB2", 4: "ENDPIC"}
 
 
 def episode_pictures(episode: int) -> list[str]:
     """Pictures that only one episode shows: its map, level names, and its end."""
+    if episode == DOOM_2:
+        return [*(f"CWILV{level:02d}" for level in range(32)), "INTERPIC", "BOSSBACK"]
     found = [f"WILV{episode - 1}{level}" for level in range(9)]
     found.append(f"WIMAP{episode - 1}" if episode < 4 else "INTERPIC")
     for number, (_, _, pictures, _, _) in enumerate(ANIMATIONS.get(episode, ())):
@@ -84,7 +108,7 @@ def episode_pictures(episode: int) -> list[str]:
     if episode == 3:
         found += ["PFUB2", "PFUB1", *(f"END{stage}" for stage in range(7))]
     elif episode > 1:
-        found.append(ENDINGS[episode][1])
+        found.append(LAST_PICTURES[episode])
     return found
 
 
@@ -106,17 +130,36 @@ E3M1: Hell Keep|E3M2: Slough of Despair|E3M3: Pandemonium|E3M4: House of Pain|E3
 E3M6: Mt. Erebus|E3M7: Limbo|E3M8: Dis|E3M9: Warrens
 E4M1: Hell Beneath|E4M2: Perfect Hatred|E4M3: Sever The Wicked|E4M4: Unruly Evil|E4M5: They Will Repent
 E4M6: Against Thee Wickedly|E4M7: And Hell Followed|E4M8: Unto The Cruel|E4M9: Fear"""
-LEVEL_NAMES = {name[:4]: name for line in _LEVELS.splitlines() for name in line.split("|")}
+_DOOM_2_LEVELS = """entryway|underhalls|the gantlet|the focus|the waste tunnels|the crusher|dead simple|tricks and traps
+the pit|refueling base|'o' of destruction!|the factory|downtown|the inmost dens|industrial zone|suburbs|tenements
+the courtyard|the citadel|gotcha!|nirvana|the catacombs|barrels o' fun|the chasm|bloodfalls|the abandoned mines|monster condo
+the spirit world|the living end|icon of sin|wolfenstein|grosse"""
+_NAMES = [line.split("|") for line in _LEVELS.splitlines()]
+# By episode, in the order of the maps.
+LEVEL_NAMES = {
+    **{episode: [name for names in _NAMES for name in names if name.startswith(f"E{episode}")] for episode in range(1, 5)},
+    DOOM_2: [f"level {number}: {name}" for number, name in enumerate("|".join(_DOOM_2_LEVELS.splitlines()).split("|"), 1)],
+}
 
 _LEAVE = "\n\n(press y to quit to dos.)"
 _KEY, _YES = "\n\npress a key.", "\n\npress y or n."
-_QUIT = (
+_QUIT_1 = (
     "are you sure you want to\nquit this great game?", "please don't leave, there's more\ndemons to toast!",
     "let's beat it -- this is turning\ninto a bloodbath!", "i wouldn't leave if i were you.\ndos is much worse.",
     "you're trying to say you like dos\nbetter than me, right?", "don't leave yet -- there's a\ndemon around that corner!",
     "ya know, next time you come in here\ni'm gonna toast ya.", "go ahead and leave. see if i care.",
 )
-ENDING_TEXTS = {
+_QUIT_2 = (
+    "are you sure you want to\nquit this great game?", "you want to quit?\nthen, thou hast lost an eighth!",
+    "don't go now, there's a \ndimensional shambler waiting\nat the dos prompt!",
+    "get outta here and go back\nto your boring programs.", "if i were your boss, i'd \n deathmatch ya in a minute!",
+    "look, bud. you leave now\nand you forfeit your body count!", "just leave. when you come\nback, i'll be waiting with a bat.",
+    "you're lucky i don't smack\nyou for thinking about leaving.",
+)
+# What is heard then, by turns.
+QUIT_SOUNDS_1 = "pldeth dmpain popain slop telept posit1 posit3 sgtatk".split()
+QUIT_SOUNDS_2 = "vilact getpow boscub slop skeswg kntdth bspact sgtatk".split()
+_EPISODE_ENDS = {
     1: """Once you beat the big badasses and
 clean out the moon base you're supposed
 to win, aren't you? Aren't you? Where's
@@ -184,12 +227,100 @@ of demons run amok among our cities.
 
 next stop, hell on earth!""",
 }
+# The texts: one at the end of an episode, and several on the way through Doom II.
+ENDINGS = {
+    1: (Ending(8, "FLOOR4_8", _EPISODE_ENDS[1]),), 2: (Ending(8, "SFLR6_1", _EPISODE_ENDS[2]),),
+    3: (Ending(8, "MFLR8_4", _EPISODE_ENDS[3]),), 4: (Ending(8, "MFLR8_3", _EPISODE_ENDS[4]),),
+    DOOM_2: (
+        Ending(6, "SLIME16", """YOU HAVE ENTERED DEEPLY INTO THE INFESTED
+STARPORT. BUT SOMETHING IS WRONG. THE
+MONSTERS HAVE BROUGHT THEIR OWN REALITY
+WITH THEM, AND THE STARPORT'S TECHNOLOGY
+IS BEING SUBVERTED BY THEIR PRESENCE.
+
+AHEAD, YOU SEE AN OUTPOST OF HELL, A
+FORTIFIED ZONE. IF YOU CAN GET PAST IT,
+YOU CAN PENETRATE INTO THE HAUNTED HEART
+OF THE STARBASE AND FIND THE CONTROLLING
+SWITCH WHICH HOLDS EARTH'S POPULATION
+HOSTAGE."""),
+        Ending(11, "RROCK14", """YOU HAVE WON! YOUR VICTORY HAS ENABLED
+HUMANKIND TO EVACUATE EARTH AND ESCAPE
+THE NIGHTMARE.  NOW YOU ARE THE ONLY
+HUMAN LEFT ON THE FACE OF THE PLANET.
+CANNIBAL MUTATIONS, CARNIVOROUS ALIENS,
+AND EVIL SPIRITS ARE YOUR ONLY NEIGHBORS.
+YOU SIT BACK AND WAIT FOR DEATH, CONTENT
+THAT YOU HAVE SAVED YOUR SPECIES.
+
+BUT THEN, EARTH CONTROL BEAMS DOWN A
+MESSAGE FROM SPACE: "SENSORS HAVE LOCATED
+THE SOURCE OF THE ALIEN INVASION. IF YOU
+GO THERE, YOU MAY BE ABLE TO BLOCK THEIR
+ENTRY.  THE ALIEN BASE IS IN THE HEART OF
+YOUR OWN HOME CITY, NOT FAR FROM THE
+STARPORT." SLOWLY AND PAINFULLY YOU GET
+UP AND RETURN TO THE FRAY."""),
+        Ending(20, "RROCK07", """YOU ARE AT THE CORRUPT HEART OF THE CITY,
+SURROUNDED BY THE CORPSES OF YOUR ENEMIES.
+YOU SEE NO WAY TO DESTROY THE CREATURES'
+ENTRYWAY ON THIS SIDE, SO YOU CLENCH YOUR
+TEETH AND PLUNGE THROUGH IT.
+
+THERE MUST BE A WAY TO CLOSE IT ON THE
+OTHER SIDE. WHAT DO YOU CARE IF YOU'VE
+GOT TO GO THROUGH HELL TO GET TO IT?"""),
+        Ending(LAST_MAP, "RROCK17", """THE HORRENDOUS VISAGE OF THE BIGGEST
+DEMON YOU'VE EVER SEEN CRUMBLES BEFORE
+YOU, AFTER YOU PUMP YOUR ROCKETS INTO
+HIS EXPOSED BRAIN. THE MONSTER SHRIVELS
+UP AND DIES, ITS THRASHING LIMBS
+DEVASTATING UNTOLD MILES OF HELL'S
+SURFACE.
+
+YOU'VE DONE IT. THE INVASION IS OVER.
+EARTH IS SAVED. HELL IS A WRECK. YOU
+WONDER WHERE BAD FOLKS WILL GO WHEN THEY
+DIE, NOW. WIPING THE SWEAT FROM YOUR
+FOREHEAD YOU BEGIN THE LONG TREK BACK
+HOME. REBUILDING EARTH OUGHT TO BE A
+LOT MORE FUN THAN RUINING IT WAS.
+"""),
+        # These two only after a secret exit.
+        Ending(15, "RROCK13", """CONGRATULATIONS, YOU'VE FOUND THE SECRET
+LEVEL! LOOKS LIKE IT'S BEEN BUILT BY
+HUMANS, RATHER THAN DEMONS. YOU WONDER
+WHO THE INMATES OF THIS CORNER OF HELL
+WILL BE."""),
+        Ending(31, "RROCK19", """CONGRATULATIONS, YOU'VE FOUND THE
+SUPER SECRET LEVEL!  YOU'D BETTER
+BLAZE THROUGH THIS ONE!
+"""),
+    ),
+}
+# At the end of Doom II all monsters are shown, and last the player.
+CAST = (
+    ("ZOMBIEMAN", "POSSESSED"), ("SHOTGUN GUY", "SHOTGUY"), ("HEAVY WEAPON DUDE", "CHAINGUY"), ("IMP", "TROOP"),
+    ("DEMON", "SERGEANT"), ("LOST SOUL", "SKULL"), ("CACODEMON", "HEAD"), ("HELL KNIGHT", "KNIGHT"),
+    ("BARON OF HELL", "BRUISER"), ("ARACHNOTRON", "BABY"), ("PAIN ELEMENTAL", "PAIN"), ("REVENANT", "UNDEAD"),
+    ("MANCUBUS", "FATSO"), ("ARCH-VILE", "VILE"), ("THE SPIDER MASTERMIND", "SPIDER"), ("THE CYBERDEMON", "CYBORG"),
+    ("OUR HERO", "PLAYER"),
+)
+# The sounds of their attacks, by the state that they start with.
+CAST_SOUNDS = {
+    "PLAY_ATK1": "dshtgn", "POSS_ATK2": "pistol", "SPOS_ATK2": "shotgn", "VILE_ATK2": "vilatk", "SKEL_FIST2": "skeswg",
+    "SKEL_FIST4": "skepch", "SKEL_MISS2": "skeatk", "FATT_ATK8": "firsht", "FATT_ATK5": "firsht", "FATT_ATK2": "firsht",
+    "CPOS_ATK2": "shotgn", "CPOS_ATK3": "shotgn", "CPOS_ATK4": "shotgn", "TROO_ATK3": "claw", "SARG_ATK2": "sgtatk",
+    "BOSS_ATK2": "firsht", "BOS2_ATK2": "firsht", "HEAD_ATK2": "firsht", "SKULL_ATK2": "sklatk", "SPID_ATK2": "shotgn",
+    "SPID_ATK3": "shotgn", "BSPI_ATK2": "plasma", "CYBER_ATK2": "rlaunc", "CYBER_ATK4": "rlaunc", "CYBER_ATK6": "rlaunc",
+    "PAIN_ATK3": "sklatk",
+}
 
 
 def texts(episode: int) -> list[tuple[str, str]]:
     """Name and text of everything that is written on the screen, except the messages of tools/doom_info.py."""
     return [
-        *((f"LEVEL{number}", LEVEL_NAMES[f"E{episode}M{number}"]) for number in range(1, 10)),
+        *((f"LEVEL{number}", name) for number, name in enumerate(LEVEL_NAMES[episode], 1)),
         ("NIGHTMARE", "are you sure? this skill level\nisn't even remotely fair." + _YES),
         ("SHAREWARE", "this is the shareware version of doom.\n\nyou need to order the entire trilogy." + _KEY),
         # The original has no such text: it has all episodes, or is shareware.
@@ -197,8 +328,9 @@ def texts(episode: int) -> list[tuple[str, str]]:
         ("ENDGAME", "are you sure you want to end the game?" + _YES),
         ("NOGAME", "you can't save if you aren't playing!" + _KEY),
         ("EMPTY", "empty slot"),
-        *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT)),
-        ("ENDING", ENDING_TEXTS[episode]),
+        *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if episode == DOOM_2 else _QUIT_1)),
+        *((f"ENDING{number}", ending.text) for number, ending in enumerate(ENDINGS[episode])),
+        *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
     ]
 
 
@@ -252,8 +384,19 @@ _MENUS = (
 ITEM_ACTIONS = ("", *dict.fromkeys(item.action for menu in _MENUS for item in menu.items if item.action))
 
 
-def menus(ultimate: bool) -> tuple[Menu, ...]:
-    """The menus, which are not quite the same in The Ultimate Doom: it has a fourth episode and one page of help."""
+def menus(ultimate: bool = False, commercial: bool = False) -> tuple[Menu, ...]:
+    """The menus, which are not the same in all versions of the game.
+
+    The Ultimate Doom has a fourth episode and one page of help, Doom II neither
+    episodes nor help.
+    """
+    without = {"M_EPI4"}
+    changes: dict[str, dict] = {}
     if ultimate:
-        return tuple(replace(menu, x=330, y=175) if menu.name == "READ1" else menu for menu in _MENUS)
-    return tuple(replace(menu, items=tuple(item for item in menu.items if item.picture != "M_EPI4")) for menu in _MENUS)
+        without, changes = set(), {"READ1": {"x": 330, "y": 175}}
+    if commercial:
+        without, changes = {"M_EPI4", "M_RDTHIS"}, {"MAIN": {"y": 72}, "SKILLS": {"previous": "MAIN"}}
+    return tuple(
+        replace(menu, items=tuple(item for item in menu.items if item.picture not in without), **changes.get(menu.name, {}))
+        for menu in _MENUS
+    )

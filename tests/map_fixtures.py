@@ -21,6 +21,8 @@ import struct
 from tests.map_build import build_blockmap, build_reject, build_tree
 from tests.wad_fixtures import build_wad, make_palette, name
 from tools import doom_info
+from tools.doom_screens import CAST, DOOM_2
+from tools.level import marker_of
 
 BLOCKING = 1
 TWO_SIDED = 4
@@ -230,6 +232,8 @@ class Scene:
             doom_info.TYPES[doom_info.TYPE_OF_THING[thing.kind]].name
             for thing in self.things if thing.kind in doom_info.TYPE_OF_THING
         }
+        if "BOSSBRAIN" in kinds:  # after its death all monsters are shown
+            kinds |= {kind for _, kind in CAST}
         frames = set()
         for kind in doom_info.companions(kinds | {"PUFF", "BLOOD"}, set()):
             for state in doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[kind]]):
@@ -242,8 +246,15 @@ class Scene:
             sides = ["0"]
             if sprite in ("POSS", "SPOS", "TROO", "SARG", "PLAY") and frame <= "F":
                 sides = ["1", "28", "37", "46", "5"]
+            if sprite == "BSPI" and frame <= "F":
+                # The other three frames of these are the first three in a mirror, as in the
+                # game, so one of each pair is mirrored from in front.
+                if frame > "C":
+                    continue
+                other = chr(ord(frame) + 3)
+                sides = [f"{digit}{other}{(9 - digit) % 8 + 1 if digit > 1 else 1}" for digit in range(1, 9)]
             for turn, side in enumerate(sides):
-                suffix = "".join(frame + digit for digit in side)
+                suffix = frame + side if len(side) == 3 else "".join(frame + digit for digit in side)
                 pattern = Pattern((40 + 24 * number + 7 * turn) % 224, 32, 48, 8, True)
                 art[f"{sprite}{suffix}"] = SpriteArt(pattern, 16 + turn, 44)
                 if sprite.startswith("GOR"):  # what hangs from the ceiling reaches up to it
@@ -310,6 +321,8 @@ def episode_wad(
 ) -> bytes:
     """The scenes as E1M1, E1M2 and so on, or the given maps, with the artwork of all of them.
 
+    In the place of an episode there can be DOOM_2, for MAP01, MAP02 and so on.
+
     ``pictures`` and ``weapons`` are what is drawn in front of the view, and
     ``extra`` are further lumps.
 
@@ -320,8 +333,9 @@ def episode_wad(
     textures: dict[str, Pattern] = {}
     flats: dict[str, Pattern] = dict(extra_flats or {})
     sprites: dict[str, SpriteArt] = {}
+    skies = [f"SKY{number}" for number in ((1, 2, 3) if episode == DOOM_2 else (episode,))]
     for scene in scenes:
-        for texture, pattern in {f"SKY{episode}": Pattern(240, 256, 128), **scene.textures}.items():
+        for texture, pattern in {**{sky: Pattern(240, 256, 128) for sky in skies}, **scene.textures}.items():
             known = textures.setdefault(texture, pattern)
             if (known.width, known.height) != (pattern.width, pattern.height):
                 raise ValueError(f"the scenes have {texture} in different sizes")
@@ -343,7 +357,7 @@ def episode_wad(
         offsets.append(position)
         position += len(entry)
     numbers = numbers or list(range(1, len(scenes) + 1))
-    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(f"E{episode}M{number}")]
+    lumps = [lump for number, scene in zip(numbers, scenes) for lump in scene.map_lumps(marker_of(episode, number))]
     if registered and "E3M1" not in (name for name, _ in lumps):  # tells the registered game, which has all weapons
         lumps.append(("E3M1", b""))
     lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
@@ -768,6 +782,52 @@ def junction(guests: list[int] | None = None, at_hand: tuple[int, ...] = (), hal
     scene.things = [Thing(*scene.place(*place), 270, kind) for kind, *place in (
         (2014, 3.5, 1.5), (2015, 2.5, 0.5), (2015, 4.5, 0.5), *([] if guests else [(2035, 3.5, 2.6)]),
         *((kind, 3.5 + place - middle, 5.5) for place, kind in enumerate(guests or ())), *((kind, 3.5, 1.2) for kind in at_hand),
+    )]
+    return scene
+
+
+def battlefield(guests: list[int], at_hand: tuple[int, ...] = (), targets: bool = False) -> TileScene:
+    """The small room of ``junction``, and a hall ahead where the monsters of Doom II have room to fight.
+
+    The ``guests`` stand in rows with their backs to the room, from the middle of the
+    far end on.  Behind them are a door (or a floor) with tag 666 and a floor with tag
+    667, which their deaths change.  Who goes through the hall starts a ceiling that
+    crushes, next to walls that nothing passes.  ``targets`` are places to which the
+    brain sends its monsters.
+    """
+    rows = [
+        "ttttthhhhhhhuuuuu",
+        "hhhhhhhhhhhhhhhhh",
+        "hhhhhhhhhhhhhhhhh",
+        "hhh hhhhhhhhh hhh",
+        "hhhhhhhhhhhhhhhhh",
+        "qqqqhhhhhhhhhpppp",
+        "qqqqhhhhhhhhhpppp",
+        "qqqqhhhhhhhhhpppp",
+        "hhh hhhhhhhhh hhh",
+        "hhhhhhhhhhhhhhhhh",
+        "hhhhhhhhhhhhhhhhh",
+        "     eaabaas     ",
+        "     eaaaaas     ",
+        "     eaacaas     ",
+    ]
+    textures = {"WALL": Pattern(16), "UPPER": Pattern(32), "RISE": Pattern(48, 64, 72)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112)}
+    sectors = [Sector([], floor, ceiling, "FLOOR", "CEIL", light, lower="RISE", special=special, tag=tag) for floor, ceiling, light, special, tag in (
+        (0, 128, 160, 0, 0), (0, 128, 192, 0, 0), (0, 128, 144, 9, 0), (0, 128, 128, 0, 0), (0, 128, 128, 0, 0),
+        (0, 192, 176, 0, 0), (32, 32 if 72 in guests else 160, 144, 0, 666), (-72, 160, 144, 0, 667), (-24, 192, 128, 7, 0), (0, 144, 200, 0, 5),
+    )]
+    sectors[5].ceiling_flat = SKY_FLAT
+    scene = TileScene(
+        [], sectors, textures, flats, rows=rows, keys="abceshtupq", cell=64,
+        borders={("a", "e"): {"special": 52}, ("a", "s"): {"special": 124}, ("h", "q"): {"special": 73, "tag": 5}},
+    )
+    scene.start = (*scene.place(8.5, 0.5), 90)
+    spots = [(column, row) for row in (12.3, 9.5, 7, 4.5) for column in (8.5, 5.5, 11.5, 2, 15)]
+    scene.things = [Thing(*scene.place(*place), angle, kind) for kind, angle, *place in (
+        *((kind, 90, *place) for kind, place in zip(guests, spots, strict=False)),
+        *((87, 0, *place) for place in ((3, 5), (13.5, 12), (8.5, 6), (14, 4), (8.5, 0.5)) if targets),
+        *((kind, 0, 8.5, 1.2) for kind in at_hand),
     )]
     return scene
 

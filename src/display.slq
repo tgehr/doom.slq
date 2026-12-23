@@ -110,7 +110,8 @@ def overBackground(const state:DoomState)lifted:Pictures{
 		if g[AM_ON]≠0{ list=withMapNotes(list,g,pl); }
 	}
 	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g); }
-	if g[GA_STATE]=ON_ENDING{ list=if g[FI_STAGE]=0 then endingText(g) else endingPictures(g); }
+	// The cast is painted before this.
+	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]≠FI_CASTING{ list=if g[FI_STAGE]=FI_WRITING then endingText(g) else endingPictures(g); }
 	if g[GA_STATE]=ON_PAGE{ list=placed(list,g[GA_PAGE],0:int[32],0:int[32]); }
 	if g[GA_PAUSED]≠0{ list=placed(list,PIC_M_PAUSE,x+(width-68) div 2,if g[AM_ON]≠0 then 4:int[32] else y+4); }
 	return withMenu(list,g);
@@ -119,7 +120,7 @@ def overBackground(const state:DoomState)lifted:Pictures{
 // The flat behind everything else, or -1: that of the text at the end of an
 // episode, or of the border of a small view.
 def backgroundFlat(const g:Game)lifted:int[32]{
-	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=0{ return if FLAT_ENDING=NONE then -(1:int[32]) else FLAT_ENDING; }
+	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_WRITING{ return if assetEndingFlat[g[FI_TEXT]]=NONE then -(1:int[32]) else assetEndingFlat[g[FI_TEXT]]; }
 	if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0&&g[GA_BLOCKS]<10{ return if FLAT_BORDER=NONE then -(1:int[32]) else FLAT_BORDER; }
 	return -(1:int[32]);
 }
@@ -152,6 +153,9 @@ def screenAround[width:!ℕ,height:!ℕ](const view:uint[8]^(width*height),const
 				}
 			}
 		}
+	}
+	if assetCommercial=1&&g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_CASTING{
+		base=figurePainted[width,height](painted[width,height](base,castPictures(g)),g[CA_STATE],160:int[32],170:int[32]);
 	}
 	return painted[width,height](base,overBackground(state));
 }

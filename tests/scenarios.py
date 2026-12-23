@@ -15,10 +15,12 @@ from pathlib import Path
 import random
 
 from tests import reference
-from tests.map_fixtures import arena, courtyard, episode_wad, junction, obstacle_course, switchboard
+from tests.map_fixtures import arena, battlefield, courtyard, episode_wad, junction, obstacle_course, switchboard
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
 from tools import doom_info, doom_screens
+from tools.doom_screens import DOOM_2
+from tools.level import marker_of
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 SAMPLE = 25  # tics between two recorded digests
@@ -152,6 +154,35 @@ def travel(episode: int, route: str, seed: int, after: int) -> list[int]:
     return found + [0] * after
 
 
+def journey(route: str, seed: int) -> list[int]:
+    """A new game of Doom II, through the exits of a route and the texts after some levels (t).
+
+    On the last level there is a brain to kill (k), and after that everyone who is shown.
+    """
+    chance = random.Random(seed)
+    found = [0] * 5 + press(ESCAPE, FIRE, FIRE)
+    texts = 0
+    for way in route:
+        if way == "t":
+            # A button that comes too early does nothing, and one that is held starts the cast again and again.
+            texts += 1
+            found += [0] * 20 + [FIRE] * 2 + [0] * (500 if texts == 3 else chance.randint(32, 60)) + [FIRE] * 3 + [0] * 14
+            continue
+        if way == "k":
+            found += [UP] * 14 + press(5 * WEAPON) + [0] * 30 + [FIRE] * 60 + [0] * 160
+        else:
+            found += [RUN | (LEFT if way == "n" else RIGHT)] * 22
+        for wait in (chance.randint(1, 60), chance.randint(1, 40)):
+            found += [0] * wait + [FIRE]
+        found += [0] * 14
+    # They walk and attack, by turns from near and from afar, until a key kills them.  One
+    # that they have used does nothing else, however long it is held.
+    for _ in range(18):
+        key = chance.choice((UP, FIRE, OPEN, 3 * WEAPON, MAP, PAUSE))
+        found += [0] * chance.choice((chance.randint(20, 100), chance.randint(20, 100), 250)) + [key] * chance.randint(1, 9) + [0] * 60
+    return found
+
+
 @dataclass(frozen=True)
 class Program:
     """Input words for the program, from its title on."""
@@ -171,8 +202,25 @@ class Scenario:
 
 ZOMBIE, SERGEANT, IMP, DEMON, SPECTRE, BARON = 3004, 9, 3001, 3002, 58, 3003
 CACODEMON, SOUL, CYBERDEMON, SPIDER, BARREL = 3005, 3006, 16, 7, 2035
+# Of Doom II.
+GUNNER, REVENANT, KNIGHT, MANCUBUS, ARACHNOTRON, PAIN, VILE, SOLDIER, KEEN, BRAIN, SPITTER = 65, 66, 69, 67, 68, 71, 64, 84, 72, 88, 89
 # Rocket launcher, plasma gun, BFG, ammunition, and spheres to live longer.
 HEAVY = (2003, 2004, 2006, 8, 8, 17, 17, 17, 2046, 2046, 2046, 2022, 2019, 2013, 2023)
+# With the second shotgun and the megasphere of Doom II.
+HEAVIER = (82, 2003, 2004, 2006, 8, 8, 17, 17, 2046, 2046, 2049, 2049, 2022, 83)
+
+# Who waits in the levels of Doom II, what lies there, and whether the brain can send others.
+HALLS = {
+    2: ([GUNNER, REVENANT, VILE, REVENANT, GUNNER, KNIGHT, IMP, SERGEANT, ZOMBIE, SERGEANT], HEAVIER),
+    3: ([VILE, PAIN, PAIN, SOUL, PAIN, KNIGHT, CACODEMON, BARON], HEAVIER),
+    4: ([VILE, DEMON, SPECTRE, VILE, ZOMBIE, ZOMBIE, IMP, SERGEANT, ZOMBIE, DEMON, IMP, ZOMBIE], HEAVIER),
+    7: ([MANCUBUS, ARACHNOTRON, ARACHNOTRON, MANCUBUS, VILE], HEAVIER),
+    8: ([IMP, DEMON], (82, 2001)),  # two shotguns that share a few shells
+    16: ([PAIN] * 5 + [SOUL] * 14, HEAVIER),
+    30: ([BRAIN, SPITTER], HEAVY, True),
+    31: ([SOLDIER, SOLDIER, SOLDIER, SOLDIER, VILE, SOLDIER], HEAVIER),
+    32: ([KEEN] * 4, HEAVIER),
+}
 
 # By WAD and name: the scenes, in the order of their maps.
 SCENES = {
@@ -203,22 +251,42 @@ SCENES = {
             "fourth": {6: ([CYBERDEMON], HEAVY), 7: ([SOUL] * 4, HEAVY, 80), 8: ([SPIDER], HEAVY)},
         }.items()
     },
+    "doom2": {
+        f"level-{number}": battlefield(*HALLS[number]) if number in HALLS else junction() for number in range(1, 33)
+    },
 }
-EPISODES = {"shareware": 1, "registered": 1, "second": 2, "third": 3, "fourth": 4}
+EPISODES = {"shareware": 1, "registered": 1, "second": 2, "third": 3, "fourth": 4, "doom2": DOOM_2}
 # The maps that these are: E1M1, E1M2 and so on, except that something happens
 # when the barons die on the eighth.
-NUMBERS = {name: list(range(1, 10)) for name in EPISODES} | {"registered": [1, 2, 3, 4, 8]}
+NUMBERS = {name: list(range(1, 10)) for name in EPISODES} | {"registered": [1, 2, 3, 4, 8], "doom2": list(range(1, 33))}
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
 # after 331, and the second baron after 1318.
 KILL = (6, 6, 5, 4, 6)
+# Fights in Doom II: level, skill, seed, tics, and the weapons to choose from.  Seeds with
+# which between them all kinds of monsters fight, die and are brought back.
+BATTLES = (
+    (2, 1, 746, 1392, (2, 2, 2, 5, 5, 4, 3)), (2, 2, 305, 460, (0,)), (2, 4, 784, 1386, (4, 5, 6, 6)),
+    (3, 2, 400, 980, KILL), (3, 4, 418, 1070, (4, 5, 6, 6)), (4, 5, 575, 1259, KILL),
+    (7, 2, 941, 400, KILL), (7, 3, 472, 1466, (2, 4, 5)), (7, 4, 119, 900, (4, 5, 6, 6)),
+    (8, 3, 401, 800, (2,)), (16, 4, 220, 1200, (4, 4, 2)),
+    (30, 1, 410, 1400, (2, 2, 2, 5, 5, 4, 3)), (30, 3, 296, 331, (0, 1, 2, 7)), (30, 5, 530, 1100, (4, 5, 6, 6)),
+    (31, 2, 640, 1499, (2, 2, 2, 5, 5, 4, 3)), (31, 3, 266, 500, (0,)), (32, 4, 297, 700, KILL),
+)
 
 
 # What the title sequences play: skill, map and commands.
 DEMOS = {
     "shareware": {"DEMO1": (3, 1, wander(21, 150)), "DEMO2": (4, 7, fight(22, 200)), "DEMO3": (2, 2, wander(23, 120))},
     "fourth": {f"DEMO{number}": (number, number, wander(number, 30)) for number in range(1, 5)},
+    # The rockets of revenants in the second go by the time since the start of the program.
+    "doom2": {"DEMO1": (3, 12, wander(31, 102)), "DEMO2": (4, 2, fight(6, 150)), "DEMO3": (2, 31, fight(33, 120))},
 }
+
+
+def closed(wad: str, scene: str) -> dict[int, int]:
+    """Changes that take the exits away."""
+    return {line: 0 for line, each in enumerate(SCENES[wad][scene].lines) if each.special in (52, 124)}
 
 
 def scenarios() -> dict[str, Scenario | Program]:
@@ -255,16 +323,27 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["hold-on"] = Program("shareware", hold_on())
     # Through all levels; then the text, and in the third episode what follows it.
     found["second-episode"] = Program("second", travel(2, "nnnnsnnnk", 1, 300))
-    found["third-episode"] = Program("third", travel(3, "nnnnnsnnk", 2, 3 * len(doom_screens.ENDING_TEXTS[3]) + 250 + 1300))
+    found["third-episode"] = Program("third", travel(3, "nnnnnsnnk", 2, 3 * len(doom_screens.ENDINGS[3][0].text) + 250 + 1300))
     # The Ultimate Doom has other pages of help and another title sequence.
-    found["fourth-episode"] = Program("fourth", travel(4, "nsnnnnnnn", 3, 3 * len(doom_screens.ENDING_TEXTS[4]) + 300))
+    found["fourth-episode"] = Program("fourth", travel(4, "nsnnnnnnn", 3, 3 * len(doom_screens.ENDINGS[4][0].text) + 300))
     # And lost souls bounce off the floor in it, which one of these does six times,
     # and other bosses open the way out: they die after 221 and 132 tics.
     straight = [(0, 0, 0, CHANGE | 6 << 3)] + [(0, 0, 0, 0)] * 30 + [(0, 0, 0, ATTACK)] * 200 + [(0, 0, 0, 0)] * 100
     for number, commands in ((6, fight(27, 330, KILL, 0.3)), (7, straight), (8, straight)):
-        exits = {line: 0 for line, each in enumerate(SCENES["fourth"][f"junction-{number}"].lines) if each.special}
-        found[f"ultimate-guests-{number}"] = Scenario("fourth", f"junction-{number}", [(25, 0, 0, 0)] * 14 + commands, 2, exits)
+        found[f"ultimate-guests-{number}"] = Scenario(
+            "fourth", f"junction-{number}", [(25, 0, 0, 0)] * 14 + commands, 2, closed("fourth", f"junction-{number}")
+        )
     found["ultimate-title"] = Program("fourth", [0] * 180 + press(ESCAPE, UP, UP, FIRE, FIRE, FIRE, ESCAPE) + [0] * 700)
+    for level, skill, seed, tics, weapons in BATTLES:
+        found[f"doom2-{level}-skill-{skill}"] = Scenario(
+            "doom2", f"level-{level}", [(25, 0, 0, 0)] * 14 + fight(seed, tics - 14, weapons, 0.3 if level in (3, 8, 32) else 0.5), skill,
+            closed("doom2", f"level-{level}"),
+        )
+    # The levels of Doom II from the first one on, with the secret ones, and all of what
+    # comes between them and at the end.  The secret exit of the fifth leads back to it.
+    found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
+    found["doom2-title"] = Program("doom2", [0] * 1500)
+    found["doom2-hammer"] = Program("doom2", hammer(4, 900))
     return found
 
 
@@ -274,12 +353,16 @@ SCENARIOS = scenarios()
 def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     """One of the WADs, and the markers of its maps in the order of SCENES."""
     episode = EPISODES[name]
-    demos = {lump: demo(skill, episode, number, commands) for lump, (skill, number, commands) in DEMOS.get(name, {}).items()}
+    commercial = episode == DOOM_2
+    demos = {
+        lump: demo(skill, 1 if commercial else episode, number, commands)
+        for lump, (skill, number, commands) in DEMOS.get(name, {}).items()
+    }
     wad = episode_wad(
-        list(SCENES[name].values()), name != "shareware", NUMBERS[name], episode, screen_art(episode), weapon_art(),
-        screen_flats(episode), {**demos, **sounds(), **songs(episode)},
+        list(SCENES[name].values()), name != "shareware" and not commercial, NUMBERS[name], episode, screen_art(episode),
+        weapon_art(commercial), screen_flats(episode), {**demos, **sounds(), **songs(episode)},
     )
-    return wad, [f"E{episode}M{number}" for number in NUMBERS[name]]
+    return wad, [marker_of(episode, number) for number in NUMBERS[name]]
 
 
 def map_of(scenario: Scenario) -> int:
@@ -328,6 +411,6 @@ def original(
     """What the original does, with the states of some tics."""
     if isinstance(scenario, Program):
         return reference.run(program, wad, metadata, "", 0, scenario.words[:last] if last >= first else scenario.words, first, last)
-    marker = f"E{EPISODES[scenario.wad]}M{NUMBERS[scenario.wad][map_of(scenario)]}"
+    marker = marker_of(EPISODES[scenario.wad], NUMBERS[scenario.wad][map_of(scenario)])
     commands = scenario.commands[:last] if last >= first else scenario.commands
     return reference.run(program, wad, metadata, marker, scenario.skill, commands, first, last, specials=scenario.specials)
