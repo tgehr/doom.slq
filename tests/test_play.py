@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from tests.map_fixtures import courtyard, episode_wad
@@ -84,10 +85,16 @@ class PlayTests(unittest.TestCase):
         first = self.program.resolve()
         self.assertEqual(first.parents[1], self.path / "cache")
         built = first.stat().st_mtime_ns
+        saved, _ = self.digests(FIRST, "--saves", "common")
         try:
             other = self.start("--size", "16x10", "--build-only")
             self.assertEqual((other.returncode, other.stderr), (0, ""), other.stdout)
             self.assertNotEqual(self.program.resolve(), first)
+            # The size of a frame does not matter to a saved game, only to the lines that
+            # are seen from there on.
+            level = saved[-len(WALK) - 1][0]
+            self.assertIn(level, [step[0] for step in self.digests(SECOND, "--saves", "common")[0]])
+            self.assertNotIn(level, [step[0] for step in self.digests(SECOND)[0]])
         finally:
             back = self.start("--build-only")
         self.assertEqual((back.stdout, self.program.resolve(), first.stat().st_mtime_ns), (f"{self.program}\n", first, built))
@@ -125,7 +132,8 @@ class PlayTests(unittest.TestCase):
 
     def test_saved_games_outlast_the_program(self):
         first, _ = self.digests(FIRST, "--saves", "saves")
-        self.assertEqual([file.name for file in (self.path / "saves").iterdir()], ["doom1.save"])
+        own = self.path / "saves" / (self.path / "play" / "identity").read_text()
+        self.assertEqual([*(self.path / "saves").rglob("*.save")], [own / "doom1.save"])
         second, complaint = self.digests(SECOND, "--saves", "saves")
         self.assertNotIn("another build", complaint)
         # From where the game is loaded, the level goes the same way.
@@ -136,13 +144,24 @@ class PlayTests(unittest.TestCase):
         self.assertGreater(len(set(walks[0])), 25)
         # The last keys quit, and what comes after that is not played any more.
         self.assertEqual(len(second), len(SECOND) - 10)
-        # Without them there is nothing to load, and those of another build are no use.
-        self.assertNotEqual([step[0] for step in self.digests(SECOND)[0]], [step[0] for step in second])
-        save = self.path / "saves" / "doom1.save"
-        save.write_bytes(save.read_bytes().replace((self.path / "play" / "identity").read_bytes(), b"0" * 40))
+
+        # Without them there is nothing to load.  Neither is there if they belong to a
+        # build that does not fit, and saving a game leaves them as they are.
+        nothing, _ = self.digests(SECOND)
+        self.assertNotEqual([step[0] for step in nothing], [step[0] for step in second])
+        other = own.with_name("0" * 40)
+        own.rename(other)
+        saved = (other / "doom1.save").read_bytes()
+        self.assertEqual(self.digests(SECOND, "--saves", "saves")[0], nothing)
+        self.digests(FIRST, "--saves", "saves")
+        self.assertEqual((own / "doom1.save").read_bytes(), saved)
+        self.assertEqual((other / "doom1.save").read_bytes(), saved)
+
+        # One that has got into the wrong directory is no use.
+        (own / "doom1.save").write_bytes(saved.replace(own.name.encode(), other.name.encode()))
         third, complaint = self.digests(SECOND, "--saves", "saves")
         self.assertIn("another build", complaint)
-        self.assertEqual(third, self.digests(SECOND)[0])
+        self.assertEqual(third, nothing)
 
     def test_the_window(self):
         if not ctypes.util.find_library("SDL2-2.0") and not ctypes.util.find_library("SDL2"):
@@ -168,6 +187,27 @@ class PlayTests(unittest.TestCase):
         ran = subprocess.run([tests], text=True, capture_output=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         self.assertIn("passed unittests", ran.stdout + ran.stderr)
+
+
+class StateTests(unittest.TestCase):
+    """For which builds the same saved games are used."""
+
+    def state(self, wad: str, peopled: bool = True, more: str = "") -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "generated").mkdir()
+            (project / "src").mkdir()
+            source, _ = emit_assets(Wad(episode_wad([courtyard(peopled=peopled)]), wad), "E1M1")
+            (project / "generated" / play.ASSETS).write_text(source, encoding="utf-8")
+            for name in ("world.slq", "state.slq"):
+                (project / "src" / name).write_text((ROOT / "src" / name).read_text(encoding="utf-8") + more, encoding="utf-8")
+            return play.state_of(project)
+
+    def test_only_what_gives_a_state_its_meaning_counts(self):
+        state = self.state("here/doom.wad")
+        self.assertEqual(self.state("there/doom.wad", more="\n\n// Something to read.\n"), state)
+        self.assertNotEqual(self.state("here/doom.wad", peopled=False), state)
+        self.assertNotEqual(self.state("here/doom.wad", more="PL_NEW:=1;\n"), state)
 
 
 if __name__ == "__main__":

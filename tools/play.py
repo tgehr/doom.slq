@@ -53,6 +53,17 @@ def run(command: list, directory: Path) -> None:
         raise RuntimeError(f"{command[0]} failed:\n{done.stdout[-4000:]}")
 
 
+def state_of(project: Path) -> str:
+    """A hash of what a saved game means: the maps, and what is where in the state.
+
+    Builds for which it is the same can go on from each other's saved games, whatever
+    else is different.  Comments do not count; one of them says where the WAD was.
+    """
+    sources = [project / "generated" / ASSETS, *(project / "src" / f"{name}.slq" for name in ("world", "state"))]
+    lines = ((line.partition("//")[0].rstrip() for line in source.read_text(encoding="utf-8").splitlines()) for source in sources)
+    return builds.digest(*("\n".join(filter(None, each)) for each in lines))
+
+
 def translate(project: Path, slq2d: str, width: int, height: int, samples: int) -> None:
     """Write slqmain.d: the functions of src/play.slq, for frames of a size and so many samples a tic."""
     source = project / "src" / "play.slq"
@@ -64,9 +75,7 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
     source.write_text(text, encoding="utf-8")
     roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
     run([slq2d, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
-    # A saved game fits as long as the state has the same layout and the same maps.
-    parts = [project / "generated" / "doom1_assets.slq", *(project / "src" / f"{name}.slq" for name in ("world", "state"))]
-    (project / "identity").write_text(builds.digest(*parts))
+    (project / "identity").write_text(state_of(project))
 
 
 def shared(file: Path, copy: Path) -> None:

@@ -11,7 +11,7 @@ import std.algorithm, std.array, std.conv, std.exception, std.format, std.getopt
 import std.file: exists, FileException, mkdirRecurse, read, readText, write;
 
 enum tic=nsecs(1_000_000_000/35);
-/// Differs between builds whose states are not the same thing (tools/play.py).
+/// A hash that differs between builds whose states are not the same thing (tools/play.py).
 enum identity=import("identity");
 
 struct Options{
@@ -20,14 +20,16 @@ struct Options{
 }
 
 /// The saved games. A copy of a state is all that it takes to keep one; if there is a
-/// directory for them, they are written there for the next time.
+/// directory for them, they are written there for the next time. In it, those that fit
+/// this build have one of their own, so that others, such as those with another WAD,
+/// keep theirs.
 struct Slots{
 	private enum header="A saved game of Doom in Silq "~identity~"\n";
 	private State[slotCount] kept;
 	private string directory;
 
 	this(ref Game game,string directory){
-		this.directory=directory;
+		if(directory.length) this.directory=buildPath(directory,identity);
 		if(directory.length) foreach(slot;0..slotCount) if(exists(file(slot))){
 			auto data=cast(const(ubyte)[])read(file(slot));
 			const size=numbers(game.state).length*int.sizeof;
@@ -138,7 +140,7 @@ int main(string[] arguments){
 		auto help=arguments.getopt(
 			"fullscreen","fill the screen from the start (Alt+Enter changes it)",&options.fullscreen,
 			"no-sound","keep quiet",&options.silent,
-			"saves","directory for saved games (default: saves, or none with a recording)",&options.saves,
+			"saves","directory for the saved games of all builds (default: saves, or none with a recording)",&options.saves,
 			"record","write the input words to this file",&options.record,
 			"replay","take the input words from this file instead of the keyboard",&options.replay,
 			"digests","with --replay: open no window, and print digests of what each step gives",&options.digests,

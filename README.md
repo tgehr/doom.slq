@@ -245,7 +245,7 @@ A build takes about a minute and one to two gigabytes of memory, for all of Free
 
 There is no mouse, because an input word has no place for how far it has moved.
 
-Saved games are states, written to `saves/` (`--saves DIR`); another build can go on from them as long as the generated assets, `src/world.slq` and `src/state.slq` are the same.
+Saved games are states, written to a directory in `saves/` (`--saves DIR`) that is named by a hash of what gives them their meaning: the generated assets, `src/world.slq` and `src/state.slq`, without comments. So builds that differ in something else, such as the size of a frame, go on from each other's saved games, and all others, such as those with another WAD, have their own and leave these alone.
 
 `--record FILE` writes the input words of a run, and `--replay FILE` takes them from there instead of the keyboard. Together with `--digests` it opens no window and does not wait, but prints digests of the level, the state, the frame and the samples of every step. So one can play for a while and then have another build repeat it, for example one whose code has gone through another compiler, and compare:
 
