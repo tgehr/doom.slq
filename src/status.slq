@@ -126,8 +126,9 @@ def barStarted(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
 	return n;
 }
 
-// ST_Ticker, then HU_Ticker: what the bar and the messages do after a tic.
-def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries)lifted:Game{
+// ST_Ticker, then HU_Ticker: what the bar and the messages do after a tic, and whether
+// the player's message is shown now, which takes it from him.
+def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries)lifted:Game×𝔹{
 	(n,chance):=drawnRandom(g);
 	n=faceTicked(n,pl,th,chance);
 	n[GA_OLDHEALTH]=pl[PL_HEALTH];
@@ -138,14 +139,15 @@ def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntrie
 			n[GA_MESSAGEKEPT]=0:int[32];
 		}
 	}
-	if pl[PL_MESSAGE]≠0&&(n[GA_MESSAGEFORCED]≠0||(n[GA_SHOWMESSAGES]≠0&&n[GA_MESSAGEKEPT]=0)){
+	shows:=pl[PL_MESSAGE]≠0&&(n[GA_MESSAGEFORCED]≠0||(n[GA_SHOWMESSAGES]≠0&&n[GA_MESSAGEKEPT]=0));
+	if shows{
 		n[GA_MESSAGE]=pl[PL_MESSAGE];
 		n[GA_MESSAGEON]=1:int[32];
 		n[GA_MESSAGETICS]=140:int[32];
 		n[GA_MESSAGEKEPT]=n[GA_MESSAGEFORCED];
 		n[GA_MESSAGEFORCED]=0:int[32];
 	}
-	return n;
+	return (n,shows);
 }
 
 // The original draws only what changes.  Before it draws the number of a weapon

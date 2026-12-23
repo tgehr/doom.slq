@@ -283,14 +283,13 @@ void __wrap_NetUpdate(void) {}
 static int quit;
 void __wrap_I_Quit(void) { quit = 1; }
 
-// --- The message of a tic: HU_Ticker takes it away.
+// --- The message of a tic: HU_Ticker takes it away when it shows it.
 static const char *message;
 void __real_HU_Ticker(void);
 void __wrap_HU_Ticker(void)
 {
     message = players[0].message;
     __real_HU_Ticker();
-    players[0].message = NULL;
 }
 
 // --- The screen.

@@ -106,7 +106,7 @@ def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
 		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],g[GA_MUSICPAUSED],g[GA_SONGPAUSED],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
-		if level then pl[PL_MESSAGE] else 0:!int[32],(samples as !𝔹^32) as !int[32]
+		if level then messageOf(pl,g) else 0:!int[32],(samples as !𝔹^32) as !int[32]
 	]:!int[32][];
 	for k in 0..CHANNELS{
 		c:=PL_CHANNELS+CHANNEL*k;
@@ -118,6 +118,11 @@ def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 		for k in 0..3{ list~=[pl[PL_EVENTLIST+3*i+k]]; }
 	}
 	return list;
+}
+
+// The message that a tic had, whether it is shown now or has to wait.
+def messageOf(const pl:!int[32]^PL_SIZE,const g:!Game):!int[32]{
+	return if pl[PL_MESSAGE]≠0 then pl[PL_MESSAGE] else if g[GA_MESSAGETICS]=140 then g[GA_MESSAGE] else 0:!int[32];
 }
 
 // The whole state.

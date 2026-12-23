@@ -102,6 +102,7 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 	n[GA_SHOWN]=ON_LEVEL:int[32];
 	(pl,th,se,li,od,bl):=dup(saved[0]);
 	pl[PL_SKY]=assetMapSky[pl[PL_MAP]];
+	pl[PL_MESSAGE]=0:int[32];
 	return ((allSilenced(pl),th,se,li,od,bl):World,n);
 }
 
@@ -345,8 +346,9 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 			}
 			w=(pl,th,se,li,od,bl):World;
 		}
-		g=barTicked(mapTicked(w[0],w[1],g),w[0],w[1]);
-		return (w,g);
+		(n,read):=barTicked(mapTicked(w[0],w[1],g),w[0],w[1]);
+		if read{ w[0][PL_MESSAGE]=0:int[32]; }
+		return (w,n);
 	}
 	(pl,th,se,li,od,bl):=w;
 	// The intermission can lead to a text, which starts with the next tic.
@@ -361,12 +363,11 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 	return ((pl,th,se,li,od,bl):World,g);
 }
 
-// What is left over from the last tic goes: its list of sounds, message and request.
+// What is left over from the last tic goes: its list of sounds, and its request.
 def freshTic(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),g):=dup(state);
 	pl[PL_EVENTS]=0:int[32];
 	pl[PL_VOLUME]=8*g[GA_SOUNDVOLUME];
-	pl[PL_MESSAGE]=0:int[32];
 	g[GA_REQUEST]=0:int[32];
 	g[GA_MELT]=0:int[32];
 	g[GA_MELTINPUT]=0:int[32];

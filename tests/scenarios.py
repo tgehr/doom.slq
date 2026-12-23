@@ -168,6 +168,15 @@ def hold_on() -> list[int]:
     return found + press(MAP) + [knife] * 2 + [knife | MAP] * 2 + [WEAPON] * 30 + [0] * 3 + [WEAPON] * 3 + [0] * 40
 
 
+def read_on() -> list[int]:
+    """Messages that come while others are switched off, or while one is there that has to be read."""
+    follow, options = MAP_KEYS | WEAPON, press(ESCAPE, FIRE, FIRE, ESCAPE)
+    found = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 5 + press(ESCAPE, DOWN, FIRE, DOWN, FIRE, ESCAPE)
+    # Off, with two that nobody sees, then on, with one that waits until the other is over.
+    found += press(MAP, follow) + [0] * 160 + press(follow) + [0] * 10
+    return found + options + press(follow) + [0] * 160 + press(follow, MAP) + [0] * 10
+
+
 def travel(episode: int, route: str, seed: int, after: int, before: int = 1) -> list[int]:
     """A new game of an episode of junctions, through the exits (n) and secret exits (s) of a route.
 
@@ -368,6 +377,7 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
+    found["read-on"] = Program("shareware", read_on())
     # Whoever dies in front of the automap sees it, but can look at the map again.
     found["die-on-the-map"] = Program("shareware", [0] * 5 + press(ESCAPE, FIRE, FIRE, DOWN, FIRE) + [0] * 5 + press(MAP) + [0] * 800 + press(MAP, MAP))
     # Through all levels; then the text, and in the third episode what follows it.
