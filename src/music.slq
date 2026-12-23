@@ -342,7 +342,8 @@ def musicTicked(const m:Music)lifted:Music{
 	if n[MU_WAIT]>0{ n[MU_WAIT]-=1; }
 	for k in 0..assetSongBurst{
 		if n[MU_OVER]=0&&n[MU_WAIT]=0{
-			event:=assetSongEvents[n[MU_PLACE]];
+			events:=assetSongEvents[n[MU_PLACE] div 2] as 𝔹^64;
+			event:=(if (n[MU_PLACE]&1)=0 then events[0..32] else events[32..64]) as int[32];
 			n[MU_PLACE]+=1;
 			(kind,channel,first,second):=(event&15,(event div 16)&15,(event div 256)&255,event div 65536);
 			if kind=EV_WAIT{ n[MU_WAIT]=event div 256; }

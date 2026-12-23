@@ -10,6 +10,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.map;
@@ -69,16 +70,13 @@ def heightsChanged(const w:World,const sector:int[32],const crush:𝔹)lifted:Wo
 	n:=dup(w);
 	map:=w[0][PL_MAP];
 	stuck:=false:𝔹;
-	bx:=assetSectorBlocks[4*sector]:int[32];
-	right:=assetSectorBlocks[4*sector+1];
-	bottom:=assetSectorBlocks[4*sector+2];
-	top:=assetSectorBlocks[4*sector+3];
-	by:=bottom:int[32];
+	(bx,right,bottom,top):=sectorBlocks(sector);
+	by:=dup(bottom);
 	next:=if bx<=right&&by<=top then blockFirst(map,n[5],bx,by) else 0:int[32];
-	for step in 0..assetThingLimit+assetBlockStride{
+	for step in 0..assetThingLimit+assetBlockLimit{
 		if next=0{
 			by+=1;
-			if by>top{ by=bottom:int[32]; bx+=1; }
+			if by>top{ by=dup(bottom); bx+=1; }
 			if bx>right{ return (n,stuck); }
 			next=blockFirst(map,n[5],bx,by);
 		}else{

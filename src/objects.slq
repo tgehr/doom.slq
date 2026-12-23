@@ -10,6 +10,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.map;
@@ -201,7 +202,7 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	index:=th[t+MO_SPAWN];
-	(x,y,kind):=(assetSpawnX[index]:int[32],assetSpawnY[index]:int[32],th[t+MO_TYPE]);
+	(x,y,kind):=(spawnX(index),spawnY(index),th[t+MO_TYPE]);
 	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,x,y);
 	if !free{ return (pl,th,se,li,od,bl); }
 	(n,fog):=spawn((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],ONFLOOR,MT_TFOG);
@@ -214,8 +215,8 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl)=k;
 	a:=THING*again;
 	th[a+MO_SPAWN]=index;
-	th[a+MO_ANGLE]=assetSpawnAngle[index];
-	if (assetSpawnOptions[index]&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }
+	th[a+MO_ANGLE]=spawnAngle(index);
+	if (spawnOptions(index)&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }
 	th[a+MO_REACTION]=18:int[32];
 	return removed((pl,th,se,li,od,bl):World,slot);
 }

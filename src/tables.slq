@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Reading the generated tables of the maps.
+//
+// Numbers that belong together share an entry of 64 bits (tools/level.py), so that
+// a table has fewer entries to select from.  Most of them have 16 bits, as in the
+// WAD: coordinates and heights are whole units there, and 16.16 from here on.
+//
+// Lines, sides, sectors, nodes and so on are numbered through all embedded maps.
+
+import generated.doom1_assets;
+import src.fixed;
+
+NONE:=65535:!int[32]; // no sector, texture or frame
+
+// The number that some bits of an entry make, without or with a sign.
+def counted(const bits:𝔹^16)lifted:int[32]{ return (bits~vector(16,0:𝔹)) as int[32]; }
+def signed(const bits:𝔹^16)lifted:int[32]{ return (bits~vector(16,bits[15])) as int[32]; }
+
+// Where a line starts, and how far it goes in both directions (divline_t).
+Divline:=int[32]^4;
+def divline(const entry:uint[64])lifted:Divline{
+	bits:=entry as 𝔹^64;
+	return (signed(bits[0..16])*65536,signed(bits[16..32])*65536,signed(bits[32..48])*65536,signed(bits[48..64])*65536);
+}
+
+// --- Lines: where they are, what they do, and what is on their sides.
+def lineDivline(const line:int[32])lifted:Divline{ return divline(assetLinePlace[line]); }
+def lineFlags(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[0..16]); }
+def lineSpecial(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[16..32]); }
+def lineTag(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[32..48]); }
+// 0 for a wall from east to west, 2 for one from north to south, else 1.
+def lineContrast(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[48..64]); }
+
+// Side 2*line is the right one, in front of the line, and 2*line+1 the left one.
+def sideSector(const side:int[32])lifted:int[32]{ return counted((assetSide[side] as 𝔹^64)[0..16]); }
+def upperTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[16..32]) as uint[16]; }
+def lowerTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[32..48]) as uint[16]; }
+def middleTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[48..64]) as uint[16]; }
+// How far its textures are moved, in texels.
+def sideOffsets(const side:int[32])lifted:int[32]×int[32]{
+	offsets:=assetLineOffsets[side div 2] as 𝔹^64;
+	if (side&1)=0{ return (signed(offsets[0..16]),signed(offsets[16..32])); }
+	return (signed(offsets[32..48]),signed(offsets[48..64]));
+}
+
+def frontSector(const line:int[32])lifted:int[32]{ return sideSector(2*line); }
+def backSector(const line:int[32])lifted:int[32]{ return sideSector(2*line+1); } // or NONE
+
+// --- Sectors, as they are when a level starts.
+def sectorFloor(const sector:int[32])lifted:int[32]{ return signed((assetSectorPlace[sector] as 𝔹^64)[0..16])*65536; }
+def sectorCeiling(const sector:int[32])lifted:int[32]{ return signed((assetSectorPlace[sector] as 𝔹^64)[16..32])*65536; }
+def floorFlat(const sector:int[32])lifted:uint[16]{ return ((assetSectorPlace[sector] as 𝔹^64)[32..48]) as uint[16]; }
+def ceilingFlat(const sector:int[32])lifted:uint[16]{ return ((assetSectorPlace[sector] as 𝔹^64)[48..64]) as uint[16]; }
+def sectorLight(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[0..16]); }
+def sectorSpecial(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[16..32]); }
+def sectorTag(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[32..48]); }
+// Where its sounds come from.
+def sectorCentre(const sector:int[32])lifted:int[32]×int[32]{
+	centre:=assetSectorCentre[sector] as 𝔹^64;
+	return (centre[0..32] as int[32],centre[32..64] as int[32]);
+}
+// The blocks of the map that it can have to do with: left, right, bottom and top.
+def sectorBlocks(const sector:int[32])lifted:int[32]^4{
+	blocks:=assetSectorBlocks[sector] as 𝔹^64;
+	return (signed(blocks[0..16]),signed(blocks[16..32]),signed(blocks[32..48]),signed(blocks[48..64]));
+}
+// Whether the map says that nothing in one sector can be seen from another one.
+def outOfSight(const map:int[32],const from:int[32],const to:int[32])lifted:𝔹{
+	first:=assetMapSectorFirst[map];
+	place:=(from-first)*assetMapSectors[map]+to-first;
+	return assetReject[assetMapRejectFirst[map]+place div 64][place&63];
+}
+
+// --- Lists of lines: those of a sector, a block or a subsector.
+def listedLine(const place:int[32])lifted:int[32]{
+	lines:=assetListedLines[place div 2] as 𝔹^64;
+	return (if (place&1)=0 then lines[0..32] else lines[32..64]) as int[32];
+}
+// Where the lines around a sector are listed, and how many there are.
+def linesAround(const sector:int[32])lifted:int[32]×int[32]{
+	return ((assetSectorLines[sector] as 𝔹^32) as int[32],counted((assetSectorKind[sector] as 𝔹^64)[48..64]));
+}
+// The same for the lines in a block; blocks off the map are empty.
+def linesInBlock(const map:int[32],const bx:int[32],const by:int[32])lifted:int[32]×int[32]{
+	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return (0:int[32],0:int[32]); }
+	block:=assetBlock[assetMapBlockFirst[map]+by*assetMapBlockWidth[map]+bx] as 𝔹^64;
+	return (block[0..32] as int[32],block[32..64] as int[32]);
+}
+
+// --- The BSP tree.
+def nodeDivline(const node:int[32])lifted:Divline{ return divline(assetNodePlace[node]); }
+// What is on a side of a node: another node, or a subsector as -1-subsector.
+def nodeChild(const node:int[32],const side:int[32])lifted:int[32]{
+	children:=assetNodeChildren[node] as 𝔹^64;
+	return (if side=0 then children[0..32] else children[32..64]) as int[32];
+}
+def subsectorSector(const subsector:int[32])lifted:int[32]{ return counted((assetSubsector[subsector] as 𝔹^64)[0..16]); }
+// Where its lines are listed, and how many there are.
+def linesOfSubsector(const subsector:int[32])lifted:int[32]×int[32]{
+	lines:=assetSubsector[subsector] as 𝔹^64;
+	return (lines[32..64] as int[32],counted(lines[16..32]));
+}
+
+// --- What there is when a level starts.
+def spawnX(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[0..16])*65536; }
+def spawnY(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[16..32])*65536; }
+def spawnType(const index:int[32])lifted:int[32]{ return counted((assetSpawn[index] as 𝔹^64)[32..48]); }
+// Bits 0 to 2: in easy, medium and hard games; bit 3: deaf.
+def spawnOptions(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[48..56]~vector(24,0:𝔹)) as int[32]; }
+def spawnAngle(const index:int[32])lifted:int[32]{ return ANG45*(((assetSpawn[index] as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32]); }

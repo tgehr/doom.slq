@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import struct
 
 from tools import doom_info
+from tools.tables import Table
 from tools.wad import Wad
 
 RATE = 11025  # samples a second: 315 a tic
@@ -74,7 +75,7 @@ def compile_sounds(wad: Wad, wanted: set[str]) -> list[Sound]:
     return found
 
 
-def sound_tables(sounds: list[Sound]) -> list[tuple[str, str, list[int]]]:
+def sound_tables(sounds: list[Sound]) -> list[Table]:
     lengths = [len(sound.samples) for sound in sounds]
     samples = b"".join(sound.samples for sound in sounds) or bytes(8)
     samples += bytes(-len(samples) % 8)

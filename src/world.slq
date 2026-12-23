@@ -16,8 +16,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
-
-NONE:=65535:!int[32]; // no sector, texture or frame
+import src.tables;
 
 // --- The player, and what there is once per level.
 PL_SIZE:=384;
@@ -169,7 +168,7 @@ BU_LINE:=0;
 BU_PART:=1;        // 1, 2 or 4, as in LI_SWITCHED
 BU_SAVED:=2;       // the bit as it was
 BU_TIMER:=3;       // tics that are left; 0: not in use
-buttonStart:=LINE*assetLineLimit;
+buttonStart:=LINE*assetLinePlaces;
 
 // --- Order: the slots of the things in the order in which they run (the
 // original's thinker list), then a queue of the slots that are not in use.
@@ -183,10 +182,10 @@ queueStart:=OD_LIST+2*assetThingLimit;
 
 // Table sizes.
 thingEntries:=THING*(assetThingLimit+1);
-sectorEntries:=SECTOR*assetSectorLimit;
+sectorEntries:=SECTOR*assetSectorPlaces;
 lineEntries:=buttonStart+BUTTON*BUTTONS;
 orderEntries:=OD_LIST+3*assetThingLimit;
-blockEntries:=assetBlockStride;
+blockEntries:=assetBlockLimit;
 
 // player, things, sectors, lines, order, blocks
 World:=int[32]^PL_SIZE×int[32]^thingEntries×int[32]^sectorEntries×
@@ -215,9 +214,10 @@ def newPlayer(const map:int[32],const skill:int[32])lifted:int[32]^PL_SIZE{
 }
 
 // The record of a sector or a line, whose numbers run through all embedded
-// maps, in the state of the level that is being played.
-def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorStride-1)); }
-def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLineStride-1)); }
+// maps, in the state of the level that is being played.  Those of one map follow
+// each other, and there are at least as many records, so no two have the same.
+def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorPlaces-1)); }
+def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLinePlaces-1)); }
 
 // Height arguments of spawn that stand for the floor and the ceiling there.
 ONFLOOR:=(-2147483648):!int[32];
@@ -225,18 +225,17 @@ ONCEILING:=2147483647:!int[32];
 
 // R_PointOnSide: 0 in front of the partition, 1 behind it.
 def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{
-	ndx:=assetNodeDX[node];
-	ndy:=assetNodeDY[node];
+	(nx,ny,ndx,ndy):=nodeDivline(node);
 	if ndx=0{
-		if x<=assetNodeX[node]{ return (ndy>0) as int[32]; }
+		if x<=nx{ return (ndy>0) as int[32]; }
 		return (ndy<0) as int[32];
 	}
 	if ndy=0{
-		if y<=assetNodeY[node]{ return (ndx<0) as int[32]; }
+		if y<=ny{ return (ndx<0) as int[32]; }
 		return (ndx>0) as int[32];
 	}
-	dx:=x-assetNodeX[node];
-	dy:=y-assetNodeY[node];
+	dx:=x-nx;
+	dy:=y-ny;
 	// The original first compares sign bits, which matters where products round to 0.
 	if ((ndy<0)≠(ndx<0))≠((dx<0)≠(dy<0)){ return ((ndy<0)≠(dx<0)) as int[32]; }
 	left:=fixedMul(ndy div 65536,dx);
@@ -248,12 +247,12 @@ def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{
 def subsectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
 	node:=assetMapRoot[map]:int[32];
 	for depth in 0..assetNodeDepth{
-		if node<32768{ node=assetNodeChild[2*node+nodeSide(x,y,node)]; }
+		if node>=0{ node=nodeChild(node,nodeSide(x,y,node)); }
 	}
-	return node-32768;
+	return -1-node;
 }
 def sectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
-	return assetSubsectorSector[subsectorAt(map,x,y)];
+	return subsectorSector(subsectorAt(map,x,y));
 }
 
 // The place in the table of blocks of the block that holds a point, or -1
@@ -427,12 +426,12 @@ def removed(const w:World,const slot:int[32])lifted:World{
 // P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which
 // leaves out what no single-player game has.
 def spawnFromMap(const w:World,const index:int[32])lifted:World{
-	kind:=assetSpawnType[index];
-	(n,slot):=spawn(w,assetSpawnX[index],assetSpawnY[index],
+	kind:=spawnType(index);
+	(n,slot):=spawn(w,spawnX(index),spawnY(index),
 		if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
 	(pl,th,se,li,od,bl):=n;
 	t:=THING*slot;
-	th[t+MO_ANGLE]=assetSpawnAngle[index];
+	th[t+MO_ANGLE]=spawnAngle(index);
 	th[t+MO_SPAWN]=index;
 	if kind=MT_PLAYER{
 		pl[PL_THING]=slot;
@@ -453,7 +452,7 @@ def spawnFromMap(const w:World,const index:int[32])lifted:World{
 		}
 		if (assetTypeFlags[kind]&MF_COUNTKILL)≠0{ pl[PL_TOTALKILLS]+=1; }
 		if (assetTypeFlags[kind]&MF_COUNTITEM)≠0{ pl[PL_TOTALITEMS]+=1; }
-		if (assetSpawnOptions[index]&8)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_AMBUSH; }
+		if (spawnOptions(index)&8)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_AMBUSH; }
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -474,17 +473,21 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 	se:=vector(sectorEntries,0:int[32]);
 	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			s:=map*assetSectorStride+i;
-			se[SECTOR*i+SE_FLOOR]=assetSectorFloor[s];
-			se[SECTOR*i+SE_CEILING]=assetSectorCeiling[s];
-			se[SECTOR*i+SE_LIGHT]=assetSectorLight[s];
-			se[SECTOR*i+SE_FLOORFLAT]=int16(assetSectorFloorFlat[s]);
-			se[SECTOR*i+SE_SPECIAL]=assetSectorSpecial[s];
+			sector:=assetMapSectorFirst[map]+i;
+			s:=sectorRecord(sector);
+			se[s+SE_FLOOR]=sectorFloor(sector);
+			se[s+SE_CEILING]=sectorCeiling(sector);
+			se[s+SE_LIGHT]=sectorLight(sector);
+			se[s+SE_FLOORFLAT]=int16(floorFlat(sector));
+			se[s+SE_SPECIAL]=sectorSpecial(sector);
 		}
 	}
 	li:=vector(lineEntries,0:int[32]);
 	for i in 0..assetLineLimit{
-		if i<assetMapLines[map]{ li[LINE*i+LI_SPECIAL]=assetLineSpecial[map*assetLineStride+i]; }
+		if i<assetMapLines[map]{
+			line:=assetMapLineFirst[map]+i;
+			li[lineRecord(line)+LI_SPECIAL]=lineSpecial(line);
+		}
 	}
 	od:=vector(orderEntries,0:int[32]);
 	od[OD_FREE]=assetThingLimit as int[32];
@@ -503,7 +506,7 @@ def furnishedLevel(const player:int[32]^PL_SIZE)lifted:World{
 	for i in 0..assetSpawnLimit{
 		if i<assetMapSpawns[map]{
 			index:=assetMapSpawnFirst[map]+i;
-			if (assetSpawnOptions[index]&present)≠0{ w=spawnFromMap(w,index); }
+			if (spawnOptions(index)&present)≠0{ w=spawnFromMap(w,index); }
 		}
 	}
 	return w;

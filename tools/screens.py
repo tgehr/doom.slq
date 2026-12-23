@@ -11,13 +11,8 @@ from dataclasses import dataclass
 
 from tools import doom_info, doom_screens
 from tools.level import NONE
+from tools.tables import Table, starts
 from tools.wad import Wad
-
-Table = tuple[str, str, list[int]]
-
-
-def _starts(sizes: list[int]) -> list[int]:
-    return [sum(sizes[:number]) for number in range(len(sizes))]
 
 
 def text_tables(texts: list[str]) -> list[Table]:
@@ -26,9 +21,9 @@ def text_tables(texts: list[str]) -> list[Table]:
     every = [line for each in lines for line in each]
     return [
         ("assetText", "uint[8]", [code for line in every for code in line]),
-        ("assetLineFirst", "int[32]", _starts([len(line) for line in every])),
+        ("assetLineFirst", "int[32]", starts([len(line) for line in every])),
         ("assetLineLength", "int[32]", [len(line) for line in every]),
-        ("assetTextLine", "int[32]", _starts([len(each) for each in lines])),
+        ("assetTextLine", "int[32]", starts([len(each) for each in lines])),
         ("assetTextLines", "int[32]", [len(each) for each in lines]),
     ]
 
@@ -39,7 +34,7 @@ def menu_tables(picture: dict[str, int], retail: bool) -> list[Table]:
     names = [menu.name for menu in menus]
     i32 = "int[32]"
     return [
-        ("assetMenuFirst", i32, _starts([len(menu.items) for menu in menus])),
+        ("assetMenuFirst", i32, starts([len(menu.items) for menu in menus])),
         ("assetMenuItems", i32, [len(menu.items) for menu in menus]),
         ("assetMenuPrevious", i32, [names.index(menu.previous) if menu.previous else -1 for menu in menus]),
         ("assetMenuX", i32, [menu.x for menu in menus]),
@@ -111,7 +106,7 @@ def demo_tables(wad: Wad, episode: int, numbers: list[int]) -> tuple[list[Table]
     return [
         ("assetDemoMap", i32, [demo.map for demo in demos]),
         ("assetDemoSkill", i32, [demo.skill for demo in demos]),
-        ("assetDemoFirst", i32, _starts([len(demo.commands) for demo in demos])),
+        ("assetDemoFirst", i32, starts([len(demo.commands) for demo in demos])),
         ("assetDemoTics", i32, [len(demo.commands) for demo in demos]),
         ("assetDemoCommands", "uint[32]", [command for demo in demos for command in demo.commands] or [0]),
     ], demos

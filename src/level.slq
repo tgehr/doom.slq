@@ -8,6 +8,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sectors;
 import src.weapons;
@@ -18,7 +19,8 @@ def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
 	map:=player[PL_MAP];
 	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			if w[2][SECTOR*i+SE_SPECIAL]≠0{ w=startSector(w,map*assetSectorStride+i); }
+			sector:=assetMapSectorFirst[map]+i;
+			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
 		}
 	}
 	return drawWeapon(w);

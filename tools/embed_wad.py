@@ -16,7 +16,7 @@ import struct
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -25,10 +25,12 @@ from tools.level import (
     Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables,
 )
 from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
+from tools.tables import Table, packed, packed_list, scalars, silq_array, starts
 from tools.wad import Wad, WadError, checked_slice, name_bytes
 
 PALETTES = 14
 MAP_MARKER = re.compile(r"E[0-9]M[0-9]")
+NO_TRIANGLE = (1 << 29) - 1
 ANIMATION_SPEED = 8
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
 # includes every original directory/WAD entry between its endpoints.
@@ -421,55 +423,18 @@ def animation_tables(
     return offsets, originals, counts, speeds, frames
 
 
-def pack_texture_pixels(pixels: bytes) -> list[int]:
-    """Pack eight adjacent palette bytes into each little-endian uint64 word."""
+def pack_bytes(values: bytes) -> list[int]:
+    """Eight bytes in each word, and zeros after the last."""
+    return [int.from_bytes(values[start : start + 8], "little") for start in range(0, len(values), 8)]
+
+
+def pack_bits(values: bytes) -> list[int]:
+    """64 bits in each word; the last one is only filled if the bits fill it."""
+    if any(value not in (0, 1) for value in values):
+        raise ValueError("bits must be zero or one")
     return [
-        int.from_bytes(pixels[start : start + 8], "little")
-        for start in range(0, len(pixels), 8)
+        sum(value << bit for bit, value in enumerate(values[start : start + 64])) for start in range(0, len(values), 64)
     ]
-
-
-def pack_flat(pixels: bytes) -> list[int]:
-    """Validate and pack one original 64x64 flat without losing source bytes."""
-    if len(pixels) != 64 * 64:
-        raise ValueError(f"flat has {len(pixels)} bytes, expected 4096")
-    return pack_texture_pixels(pixels)
-
-
-def pack_texture_opacity(opaque: bytes) -> list[int]:
-    """Pack 64 opacity bits per uint64, padding only the texture's last word."""
-    if any(value not in (0, 1) for value in opaque):
-        raise ValueError("texture opacity must contain only zero or one")
-    return [
-        sum(value << bit for bit, value in enumerate(opaque[start : start + 64]))
-        for start in range(0, len(opaque), 64)
-    ]
-
-
-def check_range(name: str, values: Sequence[int], silq_type: str) -> None:
-    """Silq would take the low bits of a number that does not fit."""
-    kind, bits = re.fullmatch(r"(u?int)\[(\d+)\]", silq_type).groups()
-    least = 0 if kind == "uint" else -(1 << int(bits) - 1)
-    if values and not least <= min(values) <= max(values) < least + (1 << int(bits)):
-        raise WadError(f"{name} has numbers from {min(values)} to {max(values)}, which do not fit {silq_type}")
-
-
-def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
-    """Emit a global classical array, avoiding reconstruction at every lookup."""
-    check_range(name, values, silq_type)
-    if not values:
-        return f"{name}:=[]:!{silq_type}[];"
-    lines = [f"{name}:=(["]
-    for start in range(0, len(values), 16):
-        chunk = ",".join(str(value) for value in values[start : start + 16])
-        lines.append(f"\t{chunk},")
-    lines.append(f"]:!{silq_type}[]);")
-    return "\n".join(lines)
-
-
-def scalars(values: Iterable[tuple[str, int]]) -> str:
-    """Natural numbers as global constants, which can also be part of a type."""
-    return "\n".join(f"{name}:={value};" for name, value in values)
 
 
 def tangent_angle_table() -> list[int]:
@@ -486,9 +451,7 @@ def tangent_angle_table() -> list[int]:
     return values
 
 
-def frame_tables(
-    wad: Wad, wanted: Sequence[tuple[str, str]],
-) -> tuple[list[tuple[str, str]], list[Sprite], list[tuple[str, str, list[int]]]]:
+def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[Sprite], list[Table]]:
     """Artwork for the wanted (sprite, frame) pairs that the WAD has."""
     order = read_sprite_order(wad)
     found = []
@@ -507,35 +470,32 @@ def frame_tables(
     ]
 
 
-def packed_images(kind: str, images: Sequence[Texture | Sprite]) -> tuple[list[tuple[str, str, list[int]]], dict]:
-    """Pixel and opacity tables of textures, sprites or pictures, one after the other."""
-    offsets, words, opaque_offsets, opaque_words = [], [], [], []
-    for image in images:
-        offsets.append(len(words))
-        words.extend(pack_texture_pixels(image.pixels))
-        opaque_offsets.append(len(opaque_words))
-        opaque_words.extend(pack_texture_opacity(image.opaque))
+def packed_images(kind: str, images: Sequence[Texture | Sprite]) -> tuple[list[Table], dict]:
+    """The pixels of textures, sprites or pictures, one after the other, and which of them there are.
+
+    Where an image has all of its pixels, that is not said for each of them.
+    """
+    pixels = [pack_bytes(image.pixels) for image in images]
+    masks = [[] if all(image.opaque) else pack_bits(image.opaque) for image in images]
     return [
         (f"asset{kind}Width", "int[32]", [image.width for image in images]),
         (f"asset{kind}Height", "int[32]", [image.height for image in images]),
-        (f"asset{kind}PackedOffset", "int[32]", offsets),
-        (f"asset{kind}Packed", "uint[64]", words),
-        (f"asset{kind}OpaqueOffset", "int[32]", opaque_offsets),
-        (f"asset{kind}OpaquePacked", "uint[64]", opaque_words),
+        (f"asset{kind}First", "int[32]", starts(map(len, pixels))),
+        (f"asset{kind}Pixels", "uint[64]", [word for each in pixels for word in each]),
+        (f"asset{kind}MaskFirst", "int[32]", [first if mask else -1 for first, mask in zip(starts(map(len, masks)), masks)]),
+        (f"asset{kind}Masks", "uint[64]", [word for each in masks for word in each]),
     ], {
         "pixels": sum(len(image.pixels) for image in images),
-        "packed_words": len(words),
-        "opacity_packed_words": len(opaque_words),
+        "words": sum(map(len, pixels)) + sum(map(len, masks)),
     }
 
 
-def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tuple[str, str, list[int]]], list[dict]]:
+def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[Table], list[dict]]:
     """The triangle meshes of the maps, one after the other: loop bounds, tables, statistics."""
-    line_stride = dict(level_scalars(levels))["assetLineStride"]
-    sector_stride = dict(level_scalars(levels))["assetSectorStride"]
-    first, count, x, y, links, sides, offsets, lengths, sectors = ([] for _ in range(9))
+    first, count, x, y, edges, lined, others, sides, offsets, lengths, sectors = ([] for _ in range(11))
     statistics = []
-    for number, level in enumerate(levels):
+    first_lines, first_sectors = starts(len(level.lines) for level in levels), starts(len(level.sectors) for level in levels)
+    for level, first_line, first_sector in zip(levels, first_lines, first_sectors):
         try:
             mesh = build_map_mesh(level.vertices, [
                 (
@@ -555,21 +515,18 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tu
         count.append(mesh.count)
         x += mesh.x
         y += mesh.y
-        links += [
-            4 * MESH_NONE if other == MESH_NONE else 4 * (base + other) + edge
-            for other, edge in zip(mesh.neighbor, mesh.neighbor_edge)
-        ]
-        names = [2 * (line_stride * number + line) + which for line, which in mesh.sides]
-        sides += [-1 if side == MESH_NONE else names[side] for side in mesh.edge_side]
+        edges += mesh.neighbor_edge
+        lined += [int(side != MESH_NONE) for side in mesh.edge_side]
+        others += [NO_TRIANGLE if other == MESH_NONE else base + other for other in mesh.neighbor]
+        names = [2 * (first_line + line) + which for line, which in mesh.sides]
+        sides += [0 if side == MESH_NONE else names[side] for side in mesh.edge_side]
         offsets += mesh.edge_offset
         lengths += mesh.edge_length
-        sectors += [sector_stride * number + sector for sector in mesh.sector]
+        sectors += [first_sector + sector for sector in mesh.sector]
         statistics.append({
             **mesh.stats, "ray_steps": min(mesh.count, 2 * steps + 16),
             "ray_sides": min(len(mesh.sides), 2 * crossed + 8),
         })
-    if len(sectors) >= MESH_NONE:
-        raise WadError("the maps have too many triangles for 16-bit numbers")
     return [
         ("assetTriangleLimit", max(count)),
         ("assetRaySteps", max(each["ray_steps"] for each in statistics)),
@@ -577,13 +534,11 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tu
     ], [
         ("assetMapTriangleFirst", "int[32]", first),
         ("assetMapTriangles", "int[32]", count),
-        ("assetTriX", "int[32]", x),
-        ("assetTriY", "int[32]", y),
-        ("assetTriLink", "int[32]", links),
-        ("assetTriEdgeSide", "int[32]", sides),
-        ("assetTriEdgeOffset", "int[32]", offsets),
-        ("assetTriEdgeLength", "int[32]", lengths),
-        ("assetTriSector", "uint[16]", sectors),
+        # The corner where an edge starts, which edge of which triangle is on its other
+        # side, and in between, whether it lies on a line.
+        packed("assetTriCorner", ("int[16]", x), ("int[16]", y), ("uint[2]", edges), ("uint[1]", lined), ("uint[29]", others)),
+        packed("assetTriEdge", ("uint[16]", offsets), ("uint[16]", lengths), ("uint[32]", sides)),
+        packed_list("assetTriSector", "uint[16]", sectors),
     ], statistics
 
 
@@ -600,6 +555,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     # The palettes for pain, items and the radiation suit follow the first one.
     palettes = [palette[768 * number : 768 * (number + 1)] for number in range(PALETTES)]
     palettes = [each if len(each) == 768 else palettes[0] for each in palettes]
+    colors = [each[place : place + 3] for each in palettes for place in range(0, 768, 3)]
     colormap = wad.bytes(wad.first("COLORMAP"))
     if len(colormap) < 32 * 256 or len(colormap) % 256:
         raise WadError("COLORMAP has fewer than 32 maps or a partial one")
@@ -711,14 +667,14 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         *demo_tables,
         *sounds.sound_tables(embedded_sounds),
         *music.music_tables(wad, songs),
-        ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_flat(flat.pixels)]),
+        ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_bytes(flat.pixels)]),
         ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
         ("assetFlatAnimationIndex", "uint[32]", flat_animation[1]),
         ("assetFlatAnimationCount", "uint[32]", flat_animation[2]),
         ("assetFlatAnimationSpeed", "uint[32]", flat_animation[3]),
         ("assetFlatAnimationFrames", "uint[16]", flat_animation[4]),
-        ("assetPalettes", "uint[8]", [value for each in palettes for value in each]),
+        packed("assetPalettes", *(("uint[8]", [each[place] for each in colors]) for place in range(3))),
         ("assetGrayscales", "uint[8]", [value for each in palettes for value in grayscale_palette(each)]),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
@@ -738,7 +694,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ]
 
     metadata = {
-        "format": 15,
+        "format": 16,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),

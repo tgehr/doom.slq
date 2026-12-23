@@ -8,6 +8,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.map;
 import src.harm;
@@ -107,7 +108,7 @@ def slidePath(
 		if k>=count{ return (fraction,line); }
 		each:=what[k];
 		blocks:=true:𝔹;
-		if (assetLineFlags[each]&TWOSIDED)=0{
+		if (lineFlags(each)&TWOSIDED)=0{
 			blocks=lineSide(th[t+MO_X],th[t+MO_Y],each)=0; // its back does not stop anyone
 		}else if backSector(each)≠NONE{
 			(top,bottom,low):=lineOpening(se,each);
@@ -123,9 +124,10 @@ def slidePath(
 
 // P_HitSlideLine: the part of a move that runs along a wall.
 def alongLine(const x:int[32],const y:int[32],const line:int[32],const dx:int[32],const dy:int[32])lifted:int[32]×int[32]{
-	if assetLineDY[line]=0{ return (dx,0:int[32]); }
-	if assetLineDX[line]=0{ return (0:int[32],dy); }
-	direction:=angleOf(assetLineDX[line],assetLineDY[line]);
+	(lx,ly,ldx,ldy):=lineDivline(line);
+	if ldy=0{ return (dx,0:int[32]); }
+	if ldx=0{ return (0:int[32],dy); }
+	direction:=angleOf(ldx,ldy);
 	if lineSide(x,y,line)=1{ direction+=ANG180; }
 	difference:=angleOf(dx,dy)-direction;
 	if unsigned(difference)>2147483648{ difference+=ANG180; }

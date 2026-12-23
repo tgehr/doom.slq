@@ -38,8 +38,33 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
     return header + body + directory
 
 
+# What an entry of the tables with several numbers in it consists of, from the lowest
+# bits on: how many bits, fewer than 0 for numbers with a sign, and what to call them.
+PARTS = {
+    "assetLinePlace": ((-16, "lineX"), (-16, "lineY"), (-16, "lineDX"), (-16, "lineDY")),
+    "assetLineKind": ((16, "lineFlags"), (-16, "lineSpecial"), (-16, "lineTag"), (16, "lineContrast")),
+    "assetLineOffsets": ((-16, "rightX"), (-16, "rightY"), (-16, "leftX"), (-16, "leftY")),
+    "assetSide": ((16, "sideSector"), (16, "sideUpper"), (16, "sideLower"), (16, "sideMiddle")),
+    "assetSectorPlace": ((-16, "sectorFloor"), (-16, "sectorCeiling"), (16, "sectorFloorFlat"), (16, "sectorCeilingFlat")),
+    "assetSectorKind": ((-16, "sectorLight"), (-16, "sectorSpecial"), (-16, "sectorTag"), (16, "sectorLineCount")),
+    "assetSectorCentre": ((-32, "sectorCentreX"), (-32, "sectorCentreY")),
+    "assetSectorBlocks": ((-16, "sectorLeft"), (-16, "sectorRight"), (-16, "sectorBottom"), (-16, "sectorTop")),
+    "assetNodePlace": ((-16, "nodeX"), (-16, "nodeY"), (-16, "nodeDX"), (-16, "nodeDY")),
+    "assetNodeChildren": ((-32, "nodeRight"), (-32, "nodeLeft")),
+    "assetSubsector": ((16, "subsectorSector"), (16, "subsectorLineCount"), (32, "subsectorLines")),
+    "assetBlock": ((32, "blockLines"), (32, "blockLineCount")),
+    "assetListedLines": ((32, "listedLines"), (32, "listedLines")),
+    "assetSpawn": ((-16, "spawnX"), (-16, "spawnY"), (16, "spawnType"), (8, "spawnOptions"), (8, "spawnOctant")),
+    "assetTriCorner": ((-16, "cornerX"), (-16, "cornerY"), (2, "nextEdge"), (1, "edgeHasSide"), (29, "nextTriangle")),
+    "assetTriEdge": ((16, "edgeOffset"), (16, "edgeLength"), (32, "edgeSide")),
+    "assetTriSector": ((16, "triangleSector"),) * 4,
+    "assetSongEvents": ((-32, "songEvents"), (-32, "songEvents")),
+    "assetPalettes": ((8, "palettes"),) * 3,
+}
+
+
 def read_tables(source: str) -> dict[str, int | list[int]]:
-    """Everything a generated module defines, by name."""
+    """Everything a generated module defines, by name, and the parts of its entries."""
     found: dict[str, int | list[int]] = {
         match[1]: int(match[2]) for match in re.finditer(r"^(\w+):=(\d+);", source, re.M)
     }
@@ -47,4 +72,10 @@ def read_tables(source: str) -> dict[str, int | list[int]]:
         found[match[1]] = [int(value) for value in re.findall(r"-?\d+", match[2])]
     for match in re.finditer(r"^(\w+):=(-?\d+):!int\[32\];", source, re.M):
         found[match[1]] = int(match[2])
+    for table, parts in PARTS.items():
+        for entry in found.get(table, ()):
+            for bits, part in parts:
+                value = entry & (1 << abs(bits)) - 1
+                found.setdefault(part, []).append(value - (1 << -bits) if bits < 0 and value >> -bits - 1 else value)
+                entry >>= abs(bits)
     return found

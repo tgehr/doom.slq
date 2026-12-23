@@ -10,6 +10,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.map;
 
@@ -44,13 +45,13 @@ def throughSubsector(
 )lifted:𝔹×int[32]×int[32]{
 	top:=dup(top0);
 	bottom:=dup(bottom0);
-	first:=assetSubsectorFirst[subsector];
+	(first,count):=linesOfSubsector(subsector);
 	for i in 0..assetSubsectorSegsMax{
-		if i>=assetSubsectorSegs[subsector]{ return (true,top,bottom); }
-		line:=assetSegLine[first+i];
-		(lx,ly,ldx,ldy):=(assetLineX[line]:int[32],assetLineY[line]:int[32],assetLineDX[line]:int[32],assetLineDY[line]:int[32]);
+		if i>=count{ return (true,top,bottom); }
+		line:=listedLine(first+i);
+		(lx,ly,ldx,ldy):=lineDivline(line);
 		if sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
-			if backSector(line)=NONE||(assetLineFlags[line]&TWOSIDED)=0{ return (false,top,bottom); }
+			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (false,top,bottom); }
 			f:=sectorRecord(frontSector(line));
 			b:=sectorRecord(backSector(line));
 			steps:=se[f+SE_FLOOR]≠se[b+SE_FLOOR];
@@ -72,9 +73,7 @@ def throughSubsector(
 def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
 	a:=THING*looker;
 	b:=THING*target;
-	from:=th[a+MO_SECTOR];
-	to:=th[b+MO_SECTOR]&(assetSectorStride-1);
-	if assetReject[from*(assetSectorStride div 64)+to div 64][to&63]{ return false; }
+	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return false; }
 	(x,y):=(th[a+MO_X],th[a+MO_Y]);
 	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
 	dx:=th[b+MO_X]-x;
@@ -88,19 +87,19 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 		if depth=0{ return true; }
 		depth-=1;
 		node:=stack[depth];
-		if node>=32768{
+		if node<0{
 			free:=true:𝔹;
-			(free,top,bottom)=throughSubsector(se,node-32768,x,y,z,dx,dy,top,bottom);
+			(free,top,bottom)=throughSubsector(se,-1-node,x,y,z,dx,dy,top,bottom);
 			if !free{ return false; }
 		}else{
-			(nx,ny,ndx,ndy):=(assetNodeX[node],assetNodeY[node],assetNodeDX[node],assetNodeDY[node]);
+			(nx,ny,ndx,ndy):=nodeDivline(node);
 			side:=sightSide(x,y,nx,ny,ndx,ndy);
 			if side=2{ side=0:int[32]; }
 			if sightSide(x+dx,y+dy,nx,ny,ndx,ndy)≠side{
-				stack[depth]=assetNodeChild[2*node+1-side];
+				stack[depth]=nodeChild(node,1-side);
 				depth+=1;
 			}
-			stack[depth]=assetNodeChild[2*node+side];
+			stack[depth]=nodeChild(node,side);
 			depth+=1;
 		}
 	}
@@ -111,8 +110,7 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 // it.  It passes one line that blocks sound, but not two.
 def noise(const w:World,const maker:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	map:=pl[PL_MAP];
-	base:=map*assetSectorStride;
+	base:=assetMapSectorFirst[pl[PL_MAP]];
 	who:=referenceTo(th,maker);
 	start:=th[THING*maker+MO_SECTOR]-base;
 	// 1: reached without passing such a line, 2: behind one.
@@ -125,15 +123,15 @@ def noise(const w:World,const maker:int[32])lifted:World{
 		if turn>=count{ return (pl,th,se,li,od,bl); }
 		here:=queue[turn];
 		behind:=level[here];
-		se[SECTOR*here+SE_HEARD]=who;
-		first:=assetSectorLineFirst[base+here];
+		se[sectorRecord(base+here)+SE_HEARD]=who;
+		(first,lines):=linesAround(base+here);
 		for i in 0..assetSectorLinesMax{
-			if i<assetSectorLineCount[base+here]{
-				line:=assetSectorLines[first+i];
-				if (assetLineFlags[line]&TWOSIDED)≠0&&backSector(line)≠NONE{
+			if i<lines{
+				line:=listedLine(first+i);
+				if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
 					(top,bottom,low):=lineOpening(se,line);
 					other:=(if frontSector(line)=base+here then backSector(line) else frontSector(line))-base;
-					blocks:=(assetLineFlags[line]&SOUNDBLOCK)≠0;
+					blocks:=(lineFlags(line)&SOUNDBLOCK)≠0;
 					next:=if blocks then behind+1 else behind;
 					if top>bottom&&next<=2&&(level[other]=0||level[other]>next){
 						level[other]=next;

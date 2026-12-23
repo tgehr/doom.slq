@@ -10,12 +10,14 @@ Inc.; Copyright (C) 2005-2014 Simon Howard).
 
 One generated module can hold several maps.  Everything is numbered through
 all of them, so that a line, a sector or a node is the same number wherever it
-is mentioned.  Lines, sectors and blocks, which have changing state, start at
-multiples of a power of two in each map: the low bits of their number are
-their place in the state of the level that is being played.
+is mentioned.  There is changing state for the lines and the sectors of the level
+that is being played: as many records as the next power of two after the most that
+a map has, and the low bits of a number say which one is its own.
 
 The sides of the lines are numbered 2 * line for the right (front) side and
 2 * line + 1 for the left one, not by their place in SIDEDEFS.
+
+What each entry of these tables consists of is in src/tables.slq.
 """
 
 from __future__ import annotations
@@ -23,8 +25,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct
+from typing import Sequence
 
 from tools import doom_info
+from tools.tables import Table, packed, packed_list, starts
 from tools.wad import Wad, WadError, name_bytes, records
 
 NONE = 0xFFFF
@@ -293,25 +297,25 @@ def frames(levels: list[Level]) -> list[tuple[str, str]]:
     return sorted({(state.sprite, state.frame) for state in entries})
 
 
-def _stride(counts: list[int], least: int) -> int:
-    size = least
-    while size < max(counts):
-        size *= 2
-    return size
+def _power_of_two(least: int, count: int) -> int:
+    while least < count:
+        least *= 2
+    return least
 
 
 def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
+    lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
         ("assetEpisode", int(levels[0].marker[1])),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
-        # Places per map, a power of two, and the most that a map uses of them.
-        ("assetLineStride", _stride([len(level.lines) for level in levels], 16)),
-        ("assetLineLimit", max(len(level.lines) for level in levels)),
-        ("assetSectorStride", _stride([len(level.sectors) for level in levels], 64)),
-        ("assetSectorLimit", max(len(level.sectors) for level in levels)),
-        ("assetBlockStride", _stride([len(level.block_lists) for level in levels], 32)),
+        # The most that a map has, and the records in the state, a power of two.
+        ("assetLineLimit", lines),
+        ("assetLinePlaces", _power_of_two(16, lines)),
+        ("assetSectorLimit", sectors),
+        ("assetSectorPlaces", _power_of_two(64, sectors)),
+        ("assetBlockLimit", max(len(level.block_lists) for level in levels)),
         ("assetSpawnLimit", max(len(level.spawns) for level in levels)),
         ("assetThingLimit", max(level.thing_limit() for level in levels)),
         # Loop bounds.
@@ -323,143 +327,106 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     ]
 
 
-class _Table:
-    """A table that grows map by map."""
+def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str, int]) -> list[Table]:
+    """The tables of the maps; textures and flats are numbered by the caller."""
+    columns: dict[str, list[int]] = {}
 
-    def __init__(self, kind: str):
-        self.kind = kind
-        self.values: list[int] = []
+    def add(**values: Sequence[int]) -> None:
+        for name, each in values.items():
+            columns.setdefault(name, []).extend(each)
 
-    def pad(self, size: int, value: int = 0) -> None:
-        self.values.extend([value] * (size - len(self.values)))
+    def count(name: str) -> int:
+        return len(columns.get(name, ()))
 
-
-def level_tables(
-    levels: list[Level], textures: dict[str, int], flats: dict[str, int],
-) -> list[tuple[str, str, list[int]]]:
-    """(name, element type, values); textures and flats are numbered by the caller."""
-    sizes = dict(level_scalars(levels))
-    line_stride, sector_stride, block_stride = (sizes[f"asset{name}Stride"] for name in ("Line", "Sector", "Block"))
-    tables: dict[str, _Table] = {}
-
-    def add(name: str, kind: str, values: list[int], stride: int = 0) -> None:
-        """Append one map's values; those of maps before it are padded to the stride."""
-        table = tables.setdefault(name, _Table(kind))
-        table.pad(stride * number)
-        table.values.extend(values)
-
-    def length(name: str) -> int:
-        return len(tables[name].values) if name in tables else 0
+    def listed(lists: list[list[int]]) -> list[int]:
+        """Put these lines into the table of lists, and say where each list starts."""
+        first = count("listed")
+        add(listed=[line for each in lists for line in each])
+        return [first + start for start in starts(map(len, lists))]
 
     def texture(side: SideDef | None, part: str) -> int:
         return NONE if side is None else textures.get(getattr(side, part), NONE)
 
-    i32, u16, u8 = "int[32]", "uint[16]", "uint[8]"
-    for number, level in enumerate(levels):
-        vertices, lines, sectors = level.vertices, level.lines, level.sectors
-        line_base, sector_base, block_base = line_stride * number, sector_stride * number, block_stride * number
-        node_base, subsector_base, seg_base = length("assetNodeX"), length("assetSubsectorSector"), length("assetSegLine")
-        ends = [(vertices[line.v1], vertices[line.v2]) for line in lines]
-        halves = [level.side(line, which) for line in range(len(lines)) for which in (0, 1)]
+    def wrapped(distance: int) -> int:
+        """What is left of it in the original, which subtracts numbers of 16.16 bits."""
+        return (distance + (1 << 15) & 0xFFFF) - (1 << 15)
+
+    for level in levels:
+        lines, sectors, nodes = level.lines, level.sectors, level.nodes
+        line_base, sector_base = count("line_x"), count("sector_floor")
+        node_base, subsector_base = count("node_x"), count("subsector_sector")
+        ends = [(level.vertices[line.v1], level.vertices[line.v2]) for line in lines]
+        sides = [[level.side(line, which) for line in range(len(lines))] for which in (0, 1)]
 
         def child(value: int) -> int:
-            if value & SUBSECTOR:
-                return SUBSECTOR + subsector_base + (value & ~SUBSECTOR)
-            return node_base + value
+            """Nodes from 0 on, and subsectors from -1 down."""
+            return -1 - subsector_base - (value & ~SUBSECTOR) if value & SUBSECTOR else node_base + value
 
-        for name, value in (
-            ("Number", int(level.marker[3])),
-            ("Root", child(len(level.nodes) - 1) if level.nodes else SUBSECTOR + subsector_base),
-            ("Lines", len(lines)), ("Sectors", len(sectors)),
-            ("BlockX", level.block_x * FIXED), ("BlockY", level.block_y * FIXED),
-            ("BlockWidth", level.block_width), ("BlockHeight", level.block_height),
-            ("SpawnFirst", length("assetSpawnX")), ("Spawns", len(level.spawns)),
-            ("Sky", textures.get(f"SKY{level.marker[1]}", NONE)),
-            *zip(("MinX", "MaxX", "MinY", "MaxY"), level.bounds()),
-        ):
-            add(f"assetMap{name}", i32, [value])
-
-        for name, kind, values in (
-            ("X", i32, [a[0] * FIXED for a, _ in ends]),
-            ("Y", i32, [a[1] * FIXED for a, _ in ends]),
-            ("DX", i32, [(b[0] - a[0]) * FIXED for a, b in ends]),
-            ("DY", i32, [(b[1] - a[1]) * FIXED for a, b in ends]),
-            ("Flags", i32, [line.flags for line in lines]),
-            ("Special", i32, [line.special for line in lines]),
-            ("Tag", i32, [line.tag for line in lines]),
+        add(
+            map_number=[int(level.marker[3])], map_root=[child(len(nodes) - 1 if nodes else SUBSECTOR)],
+            map_line_first=[line_base], map_lines=[len(lines)], map_sector_first=[sector_base], map_sectors=[len(sectors)],
+            map_block_first=[count("block_lines")], map_block_x=[level.block_x * FIXED], map_block_y=[level.block_y * FIXED],
+            map_block_width=[level.block_width], map_block_height=[level.block_height],
+            map_spawn_first=[count("spawn_x")], map_spawns=[len(level.spawns)], map_reject_first=[count("reject")],
+            map_sky=[textures.get(f"SKY{level.marker[1]}", NONE)],
+            **{f"map_{name}": [value] for name, value in zip(("min_x", "max_x", "min_y", "max_y"), level.bounds())},
+        )
+        add(
+            line_x=[a[0] for a, _ in ends], line_y=[a[1] for a, _ in ends],
+            line_dx=[wrapped(b[0] - a[0]) for a, b in ends], line_dy=[wrapped(b[1] - a[1]) for a, b in ends],
+            line_flags=[line.flags for line in lines], line_special=[line.special for line in lines], line_tag=[line.tag for line in lines],
             # Doom darkens walls that run east-west and brightens north-south ones.
-            ("Contrast", u8, [0 if a[1] == b[1] else 2 if a[0] == b[0] else 1 for a, b in ends]),
-        ):
-            add(f"assetLine{name}", kind, values, line_stride)
-        for name, kind, values in (
-            ("Sector", i32, [NONE if side is None else sector_base + side.sector for side in halves]),
-            ("Upper", u16, [texture(side, "upper") for side in halves]),
-            ("Lower", u16, [texture(side, "lower") for side in halves]),
-            ("Middle", u16, [texture(side, "middle") for side in halves]),
-            ("XOffset", i32, [0 if side is None else side.x_offset for side in halves]),
-            ("YOffset", i32, [0 if side is None else side.y_offset for side in halves]),
-        ):
-            add(f"assetSide{name}", kind, values, 2 * line_stride)
-
+            line_contrast=[0 if a[1] == b[1] else 2 if a[0] == b[0] else 1 for a, b in ends],
+            offset_x0=[0 if side is None else side.x_offset for side in sides[0]],
+            offset_y0=[0 if side is None else side.y_offset for side in sides[0]],
+            offset_x1=[0 if side is None else side.x_offset for side in sides[1]],
+            offset_y1=[0 if side is None else side.y_offset for side in sides[1]],
+        )
+        halves = [side for pair in zip(*sides) for side in pair]
+        add(
+            side_sector=[NONE if side is None else sector_base + side.sector for side in halves],
+            side_upper=[texture(side, "upper") for side in halves],
+            side_lower=[texture(side, "lower") for side in halves],
+            side_middle=[texture(side, "middle") for side in halves],
+        )
         around = [[line_base + line for line in each] for each in level.sector_lines]
-        first = length("assetSectorLines")
-        add("assetSectorLines", i32, [line for each in around for line in each])
-        for name, kind, values in (
-            ("Floor", i32, [sector.floor * FIXED for sector in sectors]),
-            ("Ceiling", i32, [sector.ceiling * FIXED for sector in sectors]),
-            ("FloorFlat", u16, [flats[sector.floor_flat] for sector in sectors]),
-            ("CeilingFlat", u16, [flats[sector.ceiling_flat] for sector in sectors]),
-            ("Light", i32, [sector.light for sector in sectors]),
-            ("Special", i32, [sector.special for sector in sectors]),
-            ("Tag", i32, [sector.tag for sector in sectors]),
-            ("LineFirst", i32, [first + sum(map(len, around[:index])) for index in range(len(sectors))]),
-            ("LineCount", i32, [len(each) for each in around]),
-            ("CentreX", i32, [x for x, _ in level.sound_origins]),
-            ("CentreY", i32, [y for _, y in level.sound_origins]),
-        ):
-            add(f"assetSector{name}", kind, values, sector_stride)
-        add("assetSectorBlocks", i32, [value for box in level.block_boxes for value in box], 4 * sector_stride)
-        # One row of bits per looking sector, as wide as the stride.
-        rows = []
-        for looker in range(len(sectors)):
-            row = 0
-            for target in range(len(sectors)):
-                bit = looker * len(sectors) + target
-                row |= (level.reject[bit >> 3] >> (bit & 7) & 1) << target
-            rows.extend(row >> shift & (1 << 64) - 1 for shift in range(0, sector_stride, 64))
-        add("assetReject", "uint[64]", rows, sector_stride * sector_stride // 64)
+        add(
+            sector_floor=[sector.floor for sector in sectors], sector_ceiling=[sector.ceiling for sector in sectors],
+            sector_floor_flat=[flats[sector.floor_flat] for sector in sectors],
+            sector_ceiling_flat=[flats[sector.ceiling_flat] for sector in sectors],
+            sector_light=[sector.light for sector in sectors], sector_special=[sector.special for sector in sectors],
+            sector_tag=[sector.tag for sector in sectors],
+            sector_line_first=listed(around), sector_lines=[len(each) for each in around],
+            sector_centre_x=[x for x, _ in level.sound_origins], sector_centre_y=[y for _, y in level.sound_origins],
+            **{f"sector_{name}": [box[place] for box in level.block_boxes] for place, name in enumerate(("left", "right", "bottom", "top"))},
+        )
+        # One bit for each looking sector and each that it could see.
+        bits = int.from_bytes(level.reject, "little") & (1 << len(sectors) ** 2) - 1
+        add(reject=[bits >> place & (1 << 64) - 1 for place in range(0, len(sectors) ** 2, 64)])
 
-        for name, values in (
-            ("X", [node[0] * FIXED for node in level.nodes]),
-            ("Y", [node[1] * FIXED for node in level.nodes]),
-            ("DX", [node[2] * FIXED for node in level.nodes]),
-            ("DY", [node[3] * FIXED for node in level.nodes]),
-            ("Child", [child(value) for node in level.nodes for value in node[12:14]]),
-        ):
-            add(f"assetNode{name}", i32, values)
-        segs_of = [level.segs[start] for _, start in level.subsectors]
-        add("assetSubsectorSector", i32, [sector_base + level.side_sector(seg[3], seg[4]) for seg in segs_of])
-        add("assetSubsectorFirst", i32, [seg_base + start for _, start in level.subsectors])
-        add("assetSubsectorSegs", i32, [count for count, _ in level.subsectors])
-        add("assetSegLine", i32, [line_base + seg[3] for seg in level.segs])
+        add(
+            node_x=[node[0] for node in nodes], node_y=[node[1] for node in nodes],
+            node_dx=[node[2] for node in nodes], node_dy=[node[3] for node in nodes],
+            node_right=[child(node[12]) for node in nodes], node_left=[child(node[13]) for node in nodes],
+        )
+        segs = [level.segs[start:start + count] for count, start in level.subsectors]
+        add(
+            subsector_sector=[sector_base + level.side_sector(each[0][3], each[0][4]) for each in segs],
+            subsector_segs=[len(each) for each in segs],
+            subsector_first=listed([[line_base + seg[3] for seg in each] for each in segs]),
+        )
+        add(
+            block_lines=[len(each) for each in level.block_lists],
+            block_first=listed([[line_base + line for line in each] for each in level.block_lists]),
+        )
+        add(
+            spawn_x=[spawn.x for spawn in level.spawns], spawn_y=[spawn.y for spawn in level.spawns],
+            spawn_type=[spawn.kind for spawn in level.spawns], spawn_options=[spawn.options for spawn in level.spawns],
+            spawn_octant=[spawn.angle // ANG45 for spawn in level.spawns],
+        )
 
-        first = length("assetBlockLines")
-        add("assetBlockLines", i32, [line_base + line for each in level.block_lists for line in each])
-        starts = []
-        for each in level.block_lists:
-            starts.append(first)
-            first += len(each)
-        add("assetBlockFirst", i32, starts, block_stride)
-        add("assetBlockCount", i32, [len(each) for each in level.block_lists], block_stride)
-
-        for name, values in (
-            ("X", [spawn.x * FIXED for spawn in level.spawns]),
-            ("Y", [spawn.y * FIXED for spawn in level.spawns]),
-            ("Angle", [spawn.angle - (1 << 32) * (spawn.angle >> 31) for spawn in level.spawns]),
-            ("Type", [spawn.kind for spawn in level.spawns]),
-            ("Options", [spawn.options for spawn in level.spawns]),
-        ):
-            add(f"assetSpawn{name}", i32, values)
+    def records(name: str, *fields: tuple[str, str]) -> Table:
+        return packed(name, *((silq_type, columns[column]) for silq_type, column in fields))
 
     # The two faces of every switch, and which switch is tried first.
     order = [NONE] * len(textures)
@@ -468,14 +435,36 @@ def level_tables(
         if off in textures and on in textures:
             order[textures[off]], order[textures[on]] = 2 * place, 2 * place + 1
             other[textures[off]], other[textures[on]] = textures[on], textures[off]
+    i16, u16, i32, u32 = "int[16]", "uint[16]", "int[32]", "uint[32]"
     return [
-        *((name, table.kind, table.values) for name, table in tables.items()),
+        *(
+            ("asset" + "".join(map(str.capitalize, name.split("_"))), i32, values)
+            for name, values in columns.items() if name.startswith("map_")
+        ),
+        records("assetLinePlace", (i16, "line_x"), (i16, "line_y"), (i16, "line_dx"), (i16, "line_dy")),
+        records("assetLineKind", (u16, "line_flags"), (i16, "line_special"), (i16, "line_tag"), (u16, "line_contrast")),
+        records("assetLineOffsets", (i16, "offset_x0"), (i16, "offset_y0"), (i16, "offset_x1"), (i16, "offset_y1")),
+        records("assetSide", (u16, "side_sector"), (u16, "side_upper"), (u16, "side_lower"), (u16, "side_middle")),
+        records(
+            "assetSectorPlace", (i16, "sector_floor"), (i16, "sector_ceiling"), (u16, "sector_floor_flat"), (u16, "sector_ceiling_flat"),
+        ),
+        records("assetSectorKind", (i16, "sector_light"), (i16, "sector_special"), (i16, "sector_tag"), (u16, "sector_lines")),
+        ("assetSectorLines", u32, columns["sector_line_first"]),
+        records("assetSectorCentre", (i32, "sector_centre_x"), (i32, "sector_centre_y")),
+        records("assetSectorBlocks", (i16, "sector_left"), (i16, "sector_right"), (i16, "sector_bottom"), (i16, "sector_top")),
+        ("assetReject", "uint[64]", columns["reject"]),
+        records("assetNodePlace", (i16, "node_x"), (i16, "node_y"), (i16, "node_dx"), (i16, "node_dy")),
+        records("assetNodeChildren", (i32, "node_right"), (i32, "node_left")),
+        records("assetSubsector", (u16, "subsector_sector"), (u16, "subsector_segs"), (u32, "subsector_first")),
+        records("assetBlock", (u32, "block_first"), (u32, "block_lines")),
+        packed_list("assetListedLines", u32, columns["listed"]),
+        records("assetSpawn", (i16, "spawn_x"), (i16, "spawn_y"), (u16, "spawn_type"), ("uint[8]", "spawn_options"), ("uint[8]", "spawn_octant")),
         ("assetSwitchOrder", i32, order),
         ("assetSwitchOther", u16, other),
     ]
 
 
-def info_tables(embedded: list[tuple[str, str]]) -> list[tuple[str, str, list[int]]]:
+def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
     """Doom's own tables; a state whose sprite is not embedded has frame NONE."""
     number = {frame: index for index, frame in enumerate(embedded)}
     states, types = doom_info.STATES, doom_info.TYPES

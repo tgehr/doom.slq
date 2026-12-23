@@ -8,6 +8,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.map;

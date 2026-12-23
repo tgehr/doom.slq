@@ -13,6 +13,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.state;
 import src.menu;
@@ -292,18 +293,19 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		// AM_drawWalls.
 		i:=n sub GRIDLINES;
 		if i>=assetMapLines[map]{ return (nothing,none); }
-		line:=map*assetLineStride+i;
-		flags:=assetLineFlags[line];
+		line:=assetMapLineFirst[map]+i;
+		flags:=lineFlags(line);
 		if (flags&128)≠0{ return (nothing,none); }
-		ends:=(assetLineX[line],assetLineY[line],assetLineX[line]+assetLineDX[line],assetLineY[line]+assetLineDY[line]):int[32]^4;
-		if (flags&256)=0&&(w[3][LINE*i+LI_SWITCHED]&8)=0{
+		(x,y,dx,dy):=lineDivline(line);
+		ends:=(x,y,x+dx,y+dy):int[32]^4;
+		if (flags&256)=0&&(w[3][lineRecord(line)+LI_SWITCHED]&8)=0{
 			return (ends,if w[0][PL_POWERS+4]≠0 then 99:int[32] else none);
 		}
-		back:=assetSideSector[2*line+1];
+		back:=backSector(line);
 		if back=NONE{ return (ends,176:int[32]); }
-		if w[3][LINE*i+LI_SPECIAL]=39{ return (ends,184:int[32]); }
+		if w[3][lineRecord(line)+LI_SPECIAL]=39{ return (ends,184:int[32]); }
 		if (flags&32)≠0{ return (ends,176:int[32]); }
-		front:=assetSideSector[2*line];
+		front:=frontSector(line);
 		if w[2][sectorRecord(back)+SE_FLOOR]≠w[2][sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
 		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
 		return (ends,none);

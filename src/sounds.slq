@@ -13,6 +13,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
+import src.tables;
 import src.world;
 
 TICSAMPLES:=315; // what a tic takes of a sound, at 11025 samples a second
@@ -91,7 +92,8 @@ def heardFrom(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],co
 	return heard(pl,sound,th,slot+1,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
 }
 def heardIn(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const sector:int[32])lifted:int[32]^PL_SIZE{
-	return heard(pl,sound,th,-(sector+1),assetSectorCentreX[sector],assetSectorCentreY[sector]);
+	(x,y):=sectorCentre(sector);
+	return heard(pl,sound,th,-(sector+1),x,y);
 }
 
 // S_UpdateSounds, at the end of a tic: sounds that are over leave their channels,
@@ -110,8 +112,7 @@ def soundsMoved(const pl:int[32]^PL_SIZE,const th:int[32][])lifted:int[32]^PL_SI
 					x=th[THING*(origin-1)+MO_X];
 					y=th[THING*(origin-1)+MO_Y];
 				}else if origin>NOWHERE{
-					x=assetSectorCentreX[-origin-1];
-					y=assetSectorCentreY[-origin-1];
+					(x,y)=sectorCentre(-origin-1);
 				}
 				(volume,side):=heardAt(p,th,x,y);
 				if volume<=0{

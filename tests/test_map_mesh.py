@@ -6,13 +6,13 @@ from __future__ import annotations
 from fractions import Fraction
 import random
 import unittest
-from unittest.mock import patch
 
 from tests.map_fixtures import cell, courtyard, episode_wad, gallery
 from tests.wad_fixtures import read_tables
-from tools.embed_wad import Wad, emit_assets, mesh_tables, silq_array
+from tools.embed_wad import NO_TRIANGLE, Wad, emit_assets, mesh_tables
 from tools.level import Level
 from tools.map_mesh import NONE, MeshError, Triangulation, build_map_mesh, orient
+from tools.tables import silq_array
 
 SCENES = {"courtyard": courtyard, "gallery": gallery, "cell": cell}
 
@@ -195,25 +195,41 @@ class MapMeshTests(unittest.TestCase):
         self.assertLessEqual(statistics["ray_steps"], mesh.count)
         tables = read_tables(source)
         self.assertEqual((tables["assetMapTriangleFirst"], tables["assetMapTriangles"]), ([0], [mesh.count]))
-        self.assertEqual((tables["assetTriX"], tables["assetTriY"]), (mesh.x, mesh.y))
-        self.assertEqual(tables["assetTriSector"], mesh.sector)
-        for place, link in enumerate(tables["assetTriLink"]):
-            self.assertEqual(link // 4, mesh.neighbor[place])
-            if mesh.neighbor[place] != NONE:
-                self.assertEqual(link % 4, mesh.neighbor_edge[place])
-            line, which = (None, 0) if mesh.edge_side[place] == NONE else mesh.sides[mesh.edge_side[place]]
-            self.assertEqual(tables["assetTriEdgeSide"][place], -1 if line is None else 2 * line + which)
+        self.assertEqual((tables["cornerX"], tables["cornerY"]), (mesh.x, mesh.y))
+        self.assertEqual((tables["edgeOffset"], tables["edgeLength"]), (mesh.edge_offset, mesh.edge_length))
+        self.assertEqual(tables["triangleSector"][:mesh.count], mesh.sector)
+        for place, side in enumerate(mesh.edge_side):
+            there = mesh.neighbor[place] != NONE
+            self.assertEqual(tables["nextTriangle"][place], mesh.neighbor[place] if there else NO_TRIANGLE)
+            if there:
+                self.assertEqual(tables["nextEdge"][place], mesh.neighbor_edge[place])
+            self.assertEqual(tables["edgeHasSide"][place], side != NONE)
+            if side != NONE:
+                line, which = mesh.sides[side]
+                self.assertEqual(tables["edgeSide"][place], 2 * line + which)
 
-    def test_sides_of_large_maps_need_more_than_sixteen_bits(self):
-        # Lines are numbered through all maps, each of which has as many places as the largest needs.
-        wad = Wad(episode_wad([cell(), cell()]), "cells.wad")
-        with patch("tools.embed_wad.level_scalars", return_value=[("assetLineStride", 1 << 15), ("assetSectorStride", 64)]):
-            tables = {name: (kind, values) for name, kind, values in mesh_tables([Level(wad, "E1M1"), Level(wad, "E1M2")])[1]}
-        kind, sides = tables["assetTriEdgeSide"]
-        first, second = sides[:len(sides) // 2], sides[len(sides) // 2:]
-        self.assertEqual(second, [side if side < 0 else side + 65536 for side in first])
-        self.assertTrue(-1 in first and max(first) > 0)
-        self.assertEqual(read_tables(silq_array("sides", sides, kind))["sides"], sides)
+    def test_numbers_run_through_all_maps(self):
+        wad = Wad(episode_wad([cell(), courtyard()]), "both.wad")
+        levels = [Level(wad, "E1M1"), Level(wad, "E1M2")]
+        both, alone = (
+            read_tables("\n".join(silq_array(name, values, kind) for name, kind, values in mesh_tables(chosen)[1]))
+            for chosen in (levels, levels[1:])
+        )
+        triangles = both["assetMapTriangleFirst"][1]
+        self.assertEqual(triangles, both["assetMapTriangles"][0])
+        self.assertEqual(both["cornerX"][3 * triangles:], alone["cornerX"])
+        self.assertEqual(
+            both["nextTriangle"][3 * triangles:],
+            [each if each == NO_TRIANGLE else triangles + each for each in alone["nextTriangle"]],
+        )
+        self.assertEqual(both["edgeSide"][3 * triangles:], [
+            2 * len(levels[0].lines) * lined + side for lined, side in zip(alone["edgeHasSide"], alone["edgeSide"])
+        ])
+        count = alone["assetMapTriangles"][0]
+        self.assertEqual(
+            both["triangleSector"][triangles:triangles + count],
+            [len(levels[0].sectors) + sector for sector in alone["triangleSector"][:count]],
+        )
 
 
 if __name__ == "__main__":

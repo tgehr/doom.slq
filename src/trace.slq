@@ -69,10 +69,10 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 			kind,th[t+MO_TYPE],th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],th[t+MO_MOMX],th[t+MO_MOMY],th[t+MO_MOMZ],
 			th[t+MO_FLOORZ],th[t+MO_CEILINGZ],th[t+MO_RADIUS],th[t+MO_HEIGHT],th[t+MO_STATE],th[t+MO_TICS],th[t+MO_FLAGS],
 			th[t+MO_HEALTH],th[t+MO_MOVEDIR],th[t+MO_MOVECOUNT],placeOf(w,places,th[t+MO_TARGET]),th[t+MO_REACTION],
-			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
+			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(w,th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
 		]:!int[32][];
 	}
-	sector:=sectorPlace(th[t+MV_SECTOR]);
+	sector:=sectorPlace(w,th[t+MV_SECTOR]);
 	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
 	(low,high,wait,count,crush):=(th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_WAIT],th[t+MV_COUNT],th[t+MV_CRUSH]);
 	if kind=KIND_DOOR{ list=[kind,sector,type,high,speed,direction,wait,count]:!int[32][]; }
@@ -88,8 +88,7 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 }
 
 // The number of a sector within its map.
-def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride; }
-def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride; }
+def sectorPlace(const w:!World,sector:!int[32]):!int[32]{ return sector-assetMapSectorFirst[w[0][PL_MAP]]; }
 
 // What there is around the level, headed by gamestate, gameaction, episode, map,
 // skill, leveltime, prndindex and rndindex, and followed by the message of the
@@ -136,7 +135,7 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	list[n]=sectors as !int[32];
 	n+=1;
 	for i in 0..sectors{
-		s:=SECTOR*i;
+		s:=sectorRecord(assetMapSectorFirst[pl[PL_MAP]]+i);
 		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],if se[s+SE_MOVER]=0 then 0:!int[32] else places[se[s+SE_MOVER]-1],placeOf(w,places,se[s+SE_HEARD])]:!int[32][];
 		for k in 0..7{ list[n+k]=more[k]; }
 		n+=7;
@@ -145,8 +144,9 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	list[n]=lines as !int[32];
 	n+=1;
 	for i in 0..lines{
-		list[n]=li[LINE*i+LI_SPECIAL];
-		list[n+1]=li[LINE*i+LI_SWITCHED]&7;
+		l:=lineRecord(assetMapLineFirst[pl[PL_MAP]]+i);
+		list[n]=li[l+LI_SPECIAL];
+		list[n+1]=li[l+LI_SWITCHED]&7;
 		n+=2;
 	}
 	busy:=n;
@@ -155,7 +155,7 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 		b:=buttonStart+BUTTON*i;
 		if li[b+BU_TIMER]≠0{
 			list[busy]+=1;
-			more:=[i as !int[32],linePlaceOf(li[b+BU_LINE]),li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
+			more:=[i as !int[32],li[b+BU_LINE]-assetMapLineFirst[pl[PL_MAP]],li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
 			for k in 0..4{ list[n+k]=more[k]; }
 			n+=4;
 		}
@@ -190,7 +190,8 @@ def digestMore(digest:!uint[32],screen:!uint[32]):!uint[32]{
 // Set line specials at the start: a list of line and special, by turns.
 def withSpecials(const w:World,const changes:int[32][])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	for i in 0..changes.length div 2{ li[LINE*changes[2*i]+LI_SPECIAL]=changes[2*i+1]; }
+	first:=assetMapLineFirst[pl[PL_MAP]];
+	for i in 0..changes.length div 2{ li[lineRecord(first+changes[2*i])+LI_SPECIAL]=changes[2*i+1]; }
 	return (pl,th,se,li,od,bl);
 }
 
@@ -214,7 +215,10 @@ def unrolled(const runs:!int[32][]):!int[32][]{
 def withSeenLines(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),g):=dup(state);
 	for i in 0..assetLineLimit{
-		if i%3≠0{ li[LINE*i+LI_SWITCHED]=li[LINE*i+LI_SWITCHED]|8; }
+		if i<assetMapLines[pl[PL_MAP]]&&i%3≠0{
+			l:=lineRecord(assetMapLineFirst[pl[PL_MAP]]+i);
+			li[l+LI_SWITCHED]=li[l+LI_SWITCHED]|8;
+		}
 	}
 	return ((pl,th,se,li,od,bl):World,g);
 }

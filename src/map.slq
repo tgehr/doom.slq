@@ -11,6 +11,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 
 BLOCKING:=1:!int[32];       // line flags: ML_BLOCKING ...
@@ -24,27 +25,23 @@ BLOCKSIZE:=8388608;            // 128 units
 
 // P_PointOnLineSide: 0 in front of the line, 1 behind it.
 def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{
-	ldx:=assetLineDX[line];
-	ldy:=assetLineDY[line];
+	(lx,ly,ldx,ldy):=lineDivline(line);
 	if ldx=0{
-		if x<=assetLineX[line]{ return (ldy>0) as int[32]; }
+		if x<=lx{ return (ldy>0) as int[32]; }
 		return (ldy<0) as int[32];
 	}
 	if ldy=0{
-		if y<=assetLineY[line]{ return (ldx<0) as int[32]; }
+		if y<=ly{ return (ldx<0) as int[32]; }
 		return (ldx>0) as int[32];
 	}
-	left:=fixedMul(ldy div 65536,x-assetLineX[line]);
-	right:=fixedMul(y-assetLineY[line],ldx div 65536);
+	left:=fixedMul(ldy div 65536,x-lx);
+	right:=fixedMul(y-ly,ldx div 65536);
 	return (right>=left) as int[32];
 }
 
 // Whether a box touches a line: its bounding box, then P_BoxOnLineSide.
 def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:int[32])lifted:𝔹{
-	x:=assetLineX[line];
-	y:=assetLineY[line];
-	dx:=assetLineDX[line];
-	dy:=assetLineDY[line];
+	(x,y,dx,dy):=lineDivline(line);
 	if right<=(if dx<0 then x+dx else x)||left>=(if dx<0 then x else x+dx){ return false; }
 	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
 	if dx=0{ return (right<x)≠(left<x); }
@@ -52,9 +49,6 @@ def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const 
 	if (dx<0)=(dy<0){ return lineSide(left,top,line)≠lineSide(right,bottom,line); }
 	return lineSide(right,top,line)≠lineSide(left,bottom,line);
 }
-
-def frontSector(const line:int[32])lifted:int[32]{ return assetSideSector[2*line]; }
-def backSector(const line:int[32])lifted:int[32]{ return assetSideSector[2*line+1]; } // or NONE
 
 // P_LineOpening for a line between two sectors: the lower ceiling, the higher
 // floor, and the lower floor.
@@ -70,19 +64,13 @@ def lineOpening(const se:int[32][],const line:int[32])lifted:int[32]^3{
 def skyBehind(const line:int[32])lifted:𝔹{
 	back:=backSector(line);
 	if back=NONE{ return false; }
-	return assetFlatIsSky[assetSectorCeilingFlat[back]]≠0;
+	return assetFlatIsSky[ceilingFlat(back)]≠0;
 }
 
 // The first of the things in a block, as slot+1, or 0; blocks off the map are empty.
 def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:int[32])lifted:int[32]{
 	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return 0:int[32]; }
 	return bl[by*assetMapBlockWidth[map]+bx];
-}
-// Where the lines of a block are listed, and how many there are.
-def blockLines(const map:int[32],const bx:int[32],const by:int[32])lifted:int[32]×int[32]{
-	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return (0:int[32],0:int[32]); }
-	block:=map*assetBlockStride+by*assetMapBlockWidth[map]+bx;
-	return (assetBlockFirst[block],assetBlockCount[block]);
 }
 
 // --- What P_CheckPosition finds out about a position.
@@ -177,22 +165,22 @@ def checkLines(
 	right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
 	bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
 	by:=dup(first);
-	(place,left):=blockLines(map,bx,by);
+	(place,left):=linesInBlock(map,bx,by);
 	for step in 0..9*(assetBlockLinesMax+1){
 		if left=0{
 			by+=1;
 			if by>last{ by=dup(first); bx+=1; }
 			if bx>right{ return (true,found); }
-			(place,left)=blockLines(map,bx,by);
+			(place,left)=linesInBlock(map,bx,by);
 		}else{
-			line:=assetBlockLines[place];
+			line:=listedLine(place);
 			place+=1;
 			left-=1;
 			if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
 				if backSector(line)=NONE{ return (false,found); }
 				if (flags&MF_MISSILE)=0{
-					if (assetLineFlags[line]&BLOCKING)≠0{ return (false,found); }
-					if !isPlayer&&(assetLineFlags[line]&BLOCKMONSTERS)≠0{ return (false,found); }
+					if (lineFlags(line)&BLOCKING)≠0{ return (false,found); }
+					if !isPlayer&&(lineFlags(line)&BLOCKMONSTERS)≠0{ return (false,found); }
 				}
 				(top,bottom,low):=lineOpening(se,line);
 				if top<found[FO_CEILING]{
@@ -271,10 +259,7 @@ def pathFraction(
 
 // PIT_AddLineIntercepts: the fraction at which the path crosses a line, or -1.
 def lineCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const line:int[32])lifted:int[32]{
-	x:=assetLineX[line];
-	y:=assetLineY[line];
-	dx:=assetLineDX[line];
-	dy:=assetLineDY[line];
+	(x,y,dx,dy):=lineDivline(line);
 	side:=0:int[32];
 	other:=0:int[32];
 	// The original avoids precision problems with two routines.
@@ -311,7 +296,7 @@ def pathThrough[things:!𝔹](
 	count:=0:int[32];
 	fractions:=vector(PATHLIMIT+1,0:int[32]);
 	what:=vector(PATHLIMIT+1,0:int[32]);
-	seen:=vector(assetLineStride div 64+17,0:uint[64]);
+	seen:=vector(assetLinePlaces div 64+17,0:uint[64]);
 	x1:=if ((fromX-assetMapBlockX[map])&(BLOCKSIZE-1))=0 then fromX+65536 else dup(fromX);
 	y1:=if ((fromY-assetMapBlockY[map])&(BLOCKSIZE-1))=0 then fromY+65536 else dup(fromY);
 	pdx:=x2-x1;
@@ -335,16 +320,16 @@ def pathThrough[things:!𝔹](
 	crossY:=ry1 div 128+fixedMul(partX,rise);
 	crossX:=rx1 div 128+fixedMul(partY,run);
 	visited:=0:int[32];
-	(place,left):=blockLines(map,bx,by);
+	(place,left):=linesInBlock(map,bx,by);
 	next:=if things then blockFirst(map,bl,bx,by) else 0:int[32];
 	for step in 0..64*(assetBlockLinesMax+1)+assetThingLimit{
 		fraction:=-(1:int[32]);
 		found:=0:int[32];
 		if left≠0{
-			line:=assetBlockLines[place];
+			line:=listedLine(place);
 			place+=1;
 			left-=1;
-			word:=(line&(assetLineStride-1)) div 64;
+			word:=(line&(assetLinePlaces-1)) div 64;
 			bit:=line&63;
 			if !seen[word][bit]{
 				bits:=seen[word];
@@ -367,7 +352,7 @@ def pathThrough[things:!𝔹](
 				crossX+=run;
 				by+=stepY;
 			}
-			(place,left)=blockLines(map,bx,by);
+			(place,left)=linesInBlock(map,bx,by);
 			if things{ next=blockFirst(map,bl,bx,by); }
 		}
 		if fraction>=0&&fraction<=65536&&count<PATHLIMIT{

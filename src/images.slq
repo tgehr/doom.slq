@@ -2,9 +2,9 @@
 //
 // Reading texels out of the generated tables.
 //
-// The generator packs eight adjacent palette bytes, or 64 opacity bits, into
-// one little-endian uint[64], so that a table has fewer entries to select
-// from.  Every texel and every transparent position of the source survives.
+// The generator packs eight adjacent palette bytes, or 64 bits that say which of
+// them there are, into one uint[64], so that a table has fewer entries to select
+// from.  Where nothing is transparent there are no such bits.
 
 import generated.doom1_assets;
 import src.fixed;
@@ -14,6 +14,13 @@ def packedByte(const word:uint[64],const position:int[64])lifted:uint[8]{
 	half:=if (position&4)≠0 then bits[32..64] else bits[0..32];
 	quarter:=if (position&2)≠0 then half[16..32] else half[0..16];
 	return (if (position&1)≠0 then quarter[8..16] else quarter[0..8]) as uint[8];
+}
+
+// Whether a texel is there, by the bits from a place in a table on.  Where that is
+// negative, nothing is transparent.
+def isThere(const masks:uint[64][],const first:int[64],const texel:int[64])lifted:𝔹{
+	if first<0{ return true; }
+	return masks[first+texel div 64][texel&63];
 }
 
 // P_UpdateSpecials: basepic + ((tic / speed + index) % numpics), where index is
@@ -38,7 +45,7 @@ def animatedFlat(const flat:uint[16],const tic:int[32])lifted:uint[16]{
 def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
 	width:=wide(assetTextureWidth[texture]);
 	texel:=(y%wide(assetTextureHeight[texture]))*width+x%width;
-	return packedByte(assetTexturePacked[wide(assetTexturePackedOffset[texture])+texel div 8],texel&7);
+	return packedByte(assetTexturePixels[wide(assetTextureFirst[texture])+texel div 8],texel&7);
 }
 
 // A masked middle texture repeats sideways only, and has transparent texels.
@@ -46,16 +53,16 @@ def sampleMasked(const texture:uint[16],const x:int[64],const y:int[64])lifted:u
 	if y<0||y>=wide(assetTextureHeight[texture]){ return (0:uint[8],false:𝔹); }
 	width:=wide(assetTextureWidth[texture]);
 	texel:=y*width+x%width;
-	opaque:=assetTextureOpaquePacked[wide(assetTextureOpaqueOffset[texture])+texel div 64];
-	return (packedByte(assetTexturePacked[wide(assetTexturePackedOffset[texture])+texel div 8],texel&7),opaque[texel&63]);
+	color:=packedByte(assetTexturePixels[wide(assetTextureFirst[texture])+texel div 8],texel&7);
+	return (color,isThere(assetTextureMasks,wide(assetTextureMaskFirst[texture]),texel));
 }
 
 // Sprites do not repeat at all; x has to lie inside.
 def sampleSprite(const sprite:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
 	if y<0||y>=wide(assetSpriteHeight[sprite]){ return (0:uint[8],false:𝔹); }
 	texel:=y*wide(assetSpriteWidth[sprite])+x;
-	opaque:=assetSpriteOpaquePacked[wide(assetSpriteOpaqueOffset[sprite])+texel div 64];
-	return (packedByte(assetSpritePacked[wide(assetSpritePackedOffset[sprite])+texel div 8],texel&7),opaque[texel&63]);
+	color:=packedByte(assetSpritePixels[wide(assetSpriteFirst[sprite])+texel div 8],texel&7);
+	return (color,isThere(assetSpriteMasks,wide(assetSpriteMaskFirst[sprite]),texel));
 }
 
 // Flats are 64 by 64 and repeat over world coordinates.
@@ -67,8 +74,8 @@ def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8
 // Pictures in front of the view; (x, y) has to lie inside.
 def samplePicture(const picture:int[32],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
 	texel:=y*wide(assetPictureWidth[picture])+x;
-	opaque:=assetPictureOpaquePacked[wide(assetPictureOpaqueOffset[picture])+texel div 64];
-	return (packedByte(assetPicturePacked[wide(assetPicturePackedOffset[picture])+texel div 8],texel&7),opaque[texel&63]);
+	color:=packedByte(assetPicturePixels[wide(assetPictureFirst[picture])+texel div 8],texel&7);
+	return (color,isThere(assetPictureMasks,wide(assetPictureMaskFirst[picture]),texel));
 }
 
 // Palette indices to display bytes: RGB triples, or one luminance byte each.
@@ -77,7 +84,10 @@ def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][],const palette:int[3
 	frame:=array(pixels*(if colorEnabled then 3 else 1),0:uint[8]);
 	for i in 0..pixels{
 		if colorEnabled{
-			for channel in 0..3{ frame[3*i+channel]=assetPalettes[768*palette+3*int8(indexed[i])+channel]; }
+			color:=assetPalettes[256*palette+int8(indexed[i])] as 𝔹^64;
+			frame[3*i]=color[0..8] as uint[8];
+			frame[3*i+1]=color[8..16] as uint[8];
+			frame[3*i+2]=color[16..24] as uint[8];
 		}else{
 			frame[i]=assetGrayscales[256*palette+int8(indexed[i])];
 		}

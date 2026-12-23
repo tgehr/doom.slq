@@ -35,6 +35,7 @@ To play it in a window, see [Playing](#playing).
 - `src/music.slq` — the music: the driver of the sound card, and the synthesizer on it.
 - `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
 - `src/world.slq` — the state of a level, and putting things into it.
+- `src/tables.slq` — reading the generated tables of the maps.
 - `src/state.slq` — the whole state: a level, and what there is around it.
 - `src/render.slq` — the view: walls, floors, things, the weapon in hand.
 - `src/status.slq` — the status bar with the player's face, messages, tints.
@@ -44,7 +45,7 @@ To play it in a window, see [Playing](#playing).
 - `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
 - `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
-- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples) and `tools/music.py` (songs and instruments). Python standard library only.
+- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
 - `play/` — a program in D with a window, sound and saved games around the game, and `tools/play.py`, which builds it.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
@@ -136,8 +137,8 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 `tools/embed_wad.py` takes one map (`--map E1M1`) or an episode (`--episode 1`) and writes typed global tables, with a JSON manifest next to them. The result depends only on the WAD.
 
-- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, and the things that single-player games have. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state.
-- **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode. Eight pixels, or 64 opacity bits, are packed into one `uint[64]`; colour 0 is a colour like any other, since opacity is separate.
+- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, and the things that single-player games have. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is about a kilobyte for each entry.
+- **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps.
 - **Demos** of version 1.9 for one player, on maps that are embedded; others are passed over.
@@ -145,7 +146,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 12.0 MB of Silq source, E1M1 alone 5.4 MB.
+The nine maps of the shareware episode together take 11.1 MB of Silq source, E1M1 alone 5.3 MB.
 
 With a single map the program works, too: whatever would lead to a map that is not embedded leads to the first one that is. The original asks for an episode before a new game; one that is not embedded shows a notice.
 

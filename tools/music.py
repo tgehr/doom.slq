@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import math
 import struct
 
+from tools.tables import Table, packed_list
 from tools.wad import Wad
 
 # What a song consists of: a kind, a channel, and up to two numbers.
@@ -272,14 +273,14 @@ def compile_songs(wad: Wad, wanted: set[str]) -> list[list[Event]]:
     return songs
 
 
-def music_tables(wad: Wad, songs: list[list[Event]]) -> list[tuple[str, str, list[int]]]:
+def music_tables(wad: Wad, songs: list[list[Event]]) -> list[Table]:
     lumps = {lump.name: lump for lump in wad.lumps}
     lengths = [len(song) for song in songs]
     i32 = "int[32]"
     return [
         # The first event of each song, or -1.
         ("assetSongFirst", i32, [sum(lengths[:number]) if lengths[number] else -1 for number in range(len(songs))]),
-        ("assetSongEvents", i32, [event.packed() for song in songs for event in song] or [0]),
+        packed_list("assetSongEvents", i32, [event.packed() for song in songs for event in song] or [0]),
         ("assetInstruments", i32, instrument_table(wad.bytes(lumps["GENMIDI"]) if "GENMIDI" in lumps else b"")),
         ("assetNoteFrequency", i32, list(NOTE_FREQUENCIES)),
         ("assetNoteVolume", i32, list(NOTE_VOLUMES)),

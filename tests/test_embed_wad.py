@@ -19,9 +19,10 @@ from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
     Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
-    pack_flat, pack_texture_opacity, resolve_sprite_frame, silq_array, tangent_angle_table,
+    pack_bits, pack_bytes, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.level import fine_sine, spawn_angle
+from tools.tables import packed, packed_list, silq_array
 
 NONE = 0xFFFF
 FIXED = 65536
@@ -50,7 +51,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 15)
+        self.assertEqual(metadata["format"], 16)
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -60,12 +61,12 @@ class MapTableTests(unittest.TestCase):
         for number, line in enumerate(scene.lines):
             (ax, ay), (bx, by) = scene.vertices[line.v1], scene.vertices[line.v2]
             self.assertEqual(
-                [tables[f"assetLine{part}"][number] for part in ("X", "Y", "DX", "DY", "Flags", "Special", "Tag")],
-                [ax * FIXED, ay * FIXED, (bx - ax) * FIXED, (by - ay) * FIXED, line.flags, line.special, line.tag],
+                [tables[f"line{part}"][number] for part in ("X", "Y", "DX", "DY", "Flags", "Special", "Tag")],
+                [ax, ay, bx - ax, by - ay, line.flags, line.special, line.tag],
             )
             for which, side in enumerate((line.right, line.left)):
-                place = 2 * number + which
-                got = [tables[f"assetSide{part}"][place] for part in ("Sector", "Upper", "Lower", "Middle", "XOffset", "YOffset")]
+                got = [tables[f"side{part}"][2 * number + which] for part in ("Sector", "Upper", "Lower", "Middle")]
+                got += [tables[f"{('right', 'left')[which]}{axis}"][number] for axis in "XY"]
                 if side is None:
                     self.assertEqual(got, [NONE, NONE, NONE, NONE, 0, 0])
                 else:
@@ -75,20 +76,20 @@ class MapTableTests(unittest.TestCase):
                     ])
         for number, sector in enumerate(scene.sectors):
             self.assertEqual(
-                [tables[f"assetSector{part}"][number] for part in ("Floor", "Ceiling", "FloorFlat", "CeilingFlat", "Light", "Special", "Tag")],
+                [tables[f"sector{part}"][number] for part in ("Floor", "Ceiling", "FloorFlat", "CeilingFlat", "Light", "Special", "Tag")],
                 [
-                    sector.floor * FIXED, sector.ceiling * FIXED, flats.index(sector.floor_flat),
-                    flats.index(sector.ceiling_flat), sector.light, sector.special, sector.tag,
+                    sector.floor, sector.ceiling, flats.index(sector.floor_flat), flats.index(sector.ceiling_flat),
+                    sector.light, sector.special, sector.tag,
                 ],
             )
-            first, count = tables["assetSectorLineFirst"][number], tables["assetSectorLineCount"][number]
+            first, count = tables["assetSectorLines"][number], tables["sectorLineCount"][number]
             around = [
                 index for index, line in enumerate(scene.lines)
                 if number in (line.right.sector, None if line.left is None else line.left.sector)
             ]
-            self.assertEqual(tables["assetSectorLines"][first:first + count], around)
+            self.assertEqual(tables["listedLines"][first:first + count], around)
             points = [scene.vertices[v] for index in around for v in (scene.lines[index].v1, scene.lines[index].v2)]
-            for axis, table in enumerate(("assetSectorCentreX", "assetSectorCentreY")):
+            for axis, table in enumerate(("sectorCentreX", "sectorCentreY")):
                 values = [point[axis] for point in points]
                 self.assertEqual(tables[table][number], (min(values) + max(values)) * FIXED // 2)
 
@@ -100,7 +101,7 @@ class MapTableTests(unittest.TestCase):
         )
         tables = read_tables(emit_assets(Wad(scene.wad(), "axes.wad"), "E1M1")[0])
         directions = {
-            (tables["assetLineDX"][line] != 0, tables["assetLineDY"][line] != 0): tables["assetLineContrast"][line]
+            (tables["lineDX"][line] != 0, tables["lineDY"][line] != 0): tables["lineContrast"][line]
             for line in range(4)
         }
         self.assertEqual(directions, {(True, False): 0, (True, True): 1, (False, True): 2})
@@ -115,12 +116,11 @@ class MapTableTests(unittest.TestCase):
                 if wanted is None:
                     continue
                 node = tables["assetMapRoot"][0]
-                while node < 0x8000:
-                    dx = x * FIXED - tables["assetNodeX"][node]
-                    dy = y * FIXED - tables["assetNodeY"][node]
-                    behind = dy * tables["assetNodeDX"][node] >= dx * tables["assetNodeDY"][node]
-                    node = tables["assetNodeChild"][2 * node + behind]
-                sector = tables["assetSubsectorSector"][node - 0x8000]
+                while node >= 0:
+                    dx, dy = x - tables["nodeX"][node], y - tables["nodeY"][node]
+                    behind = dy * tables["nodeDX"][node] >= dx * tables["nodeDY"][node]
+                    node = tables["nodeLeft" if behind else "nodeRight"][node]
+                sector = tables["subsectorSector"][-1 - node]
                 self.assertEqual(sector, wanted, (x, y))
                 found.add(sector)
         self.assertEqual(found, {0, 1, 2, 3})
@@ -134,47 +134,50 @@ class MapTableTests(unittest.TestCase):
         self.assertEqual((tables["assetMapBlockWidth"][0], tables["assetMapBlockHeight"][0]), words[2:4])
         for block in range(words[2] * words[3]):
             start = words[4 + block]
-            first, count = tables["assetBlockFirst"][block], tables["assetBlockCount"][block]
-            self.assertEqual((*tables["assetBlockLines"][first:first + count], NONE), words[start:start + count + 1])
+            first, count = tables["blockLines"][block], tables["blockLineCount"][block]
+            self.assertEqual((*tables["listedLines"][first:first + count], NONE), words[start:start + count + 1])
             self.assertEqual(words[start], 0)  # every list starts with line 0, as in the original
-        stride = tables["assetSectorStride"]
-        blind = {
-            (looker, target) for looker in range(4) for target in range(4)
-            if tables["assetReject"][looker * (stride // 64)] >> target & 1
-        }
-        self.assertEqual(blind, scene.blind)
+        (rejected,) = tables["assetReject"]
+        self.assertEqual({(place // 4, place % 4) for place in range(64) if rejected >> place & 1}, scene.blind)
 
     def test_several_maps_share_one_numbering(self):
         first, second = courtyard(), courtyard(peopled=True)
-        # One line more than a power of two in the first map must not disturb the second.
         wad = Wad(episode_wad([first, second]), "both.wad")
         source, metadata = emit_assets(wad, ["E1M1", "E1M2"])
         both = read_tables(source)
         alone = read_tables(emit_assets(wad, "E1M2")[0])
         self.assertEqual([each["name"] for each in metadata["maps"]], ["E1M1", "E1M2"])
         self.assertEqual(both["assetMapNumber"], [1, 2])
-        lines, sectors = both["assetLineStride"], both["assetSectorStride"]
-        self.assertGreaterEqual(lines, both["assetLineLimit"])
-        self.assertEqual(lines & (lines - 1), 0)
-        for number in range(len(second.lines)):
-            self.assertEqual(both["assetLineX"][lines + number], alone["assetLineX"][number])
-            self.assertEqual(both["assetLineFlags"][lines + number], alone["assetLineFlags"][number])
-            for which in (0, 1):
-                sector = alone["assetSideSector"][2 * number + which]
+        lines, sectors = len(first.lines), len(first.sectors)
+        self.assertEqual((both["assetMapLineFirst"], both["assetMapSectorFirst"]), ([0, lines], [0, sectors]))
+        for places, most in (("assetLinePlaces", "assetLineLimit"), ("assetSectorPlaces", "assetSectorLimit")):
+            self.assertGreaterEqual(both[places], both[most])
+            self.assertEqual(both[places] & both[places] - 1, 0)
+        self.assertEqual(both["lineX"][lines:], alone["lineX"])
+        self.assertEqual(both["lineFlags"][lines:], alone["lineFlags"])
+        self.assertEqual(
+            both["sideSector"][2 * lines:], [NONE if sector == NONE else sectors + sector for sector in alone["sideSector"]],
+        )
+        for first_line, count, numbers in (
+            ("assetSectorLines", "sectorLineCount", range(len(second.sectors))),
+            ("blockLines", "blockLineCount", range(len(alone["assetBlock"]))),
+            ("subsectorLines", "subsectorLineCount", range(len(alone["assetSubsector"]))),
+        ):
+            for number in numbers:
+                here, there = alone[first_line][number], both[first_line][number - len(numbers)]
                 self.assertEqual(
-                    both["assetSideSector"][2 * (lines + number) + which], NONE if sector == NONE else sectors + sector
+                    both["listedLines"][there:there + alone[count][number]],
+                    [lines + line for line in alone["listedLines"][here:here + alone[count][number]]],
                 )
-        for number in range(len(second.sectors)):
-            place = both["assetSectorLineFirst"][sectors + number]
-            here = alone["assetSectorLineFirst"][number]
-            count = alone["assetSectorLineCount"][number]
-            self.assertEqual(
-                both["assetSectorLines"][place:place + count],
-                [lines + line for line in alone["assetSectorLines"][here:here + count]],
-            )
+        # Subsectors are numbered from -1 down.
+        nodes, subsectors = (len(both[name]) - len(alone[name]) for name in ("assetNodePlace", "assetSubsector"))
+        for side in ("nodeRight", "nodeLeft"):
+            self.assertEqual(both[side][nodes:], [child + nodes if child >= 0 else child - subsectors for child in alone[side]])
+        self.assertEqual(both["assetMapRoot"][1], alone["assetMapRoot"][0] + nodes)
+        self.assertEqual(both["assetReject"][both["assetMapRejectFirst"][1]:], alone["assetReject"])
         self.assertEqual(both["assetMapSpawnFirst"], [0, 1])
         self.assertEqual(both["assetMapSpawns"], [1, len(second.things) + 1])
-        self.assertEqual(both["assetSpawnX"][1:], alone["assetSpawnX"])
+        self.assertEqual(both["spawnX"][1:], alone["spawnX"])
         self.assertEqual(both["assetMapTriangleFirst"], [0, both["assetMapTriangles"][0]])
 
     def test_switches_bring_their_other_face(self):
@@ -199,8 +202,8 @@ class ThingTableTests(unittest.TestCase):
         scene.things = things
         source, metadata = emit_assets(Wad(scene.wad(), "things.wad"), "E1M1")
         tables = read_tables(source)
-        parts = [tables[f"assetSpawn{part}"] for part in ("X", "Y", "Angle", "Type", "Options")]
-        return [(x // FIXED, y // FIXED, angle, doom_info.TYPES[kind].name, options) for x, y, angle, kind, options in zip(*parts)], metadata
+        parts = [tables[f"spawn{part}"] for part in ("X", "Y", "Octant", "Type", "Options")]
+        return [(x, y, octant, doom_info.TYPES[kind].name, options) for x, y, octant, kind, options in zip(*parts)], metadata
 
     def test_only_what_single_player_games_have(self):
         found, metadata = self.spawns([
@@ -210,8 +213,7 @@ class ThingTableTests(unittest.TestCase):
             Thing(16, 26, 0, 3004, 8),  # on no skill level
         ])
         self.assertEqual(found, [
-            (-100, -50, 0, "PLAYER", 7), (10, 20, 0x40000000, "TROOP", 7),
-            (11, 21, 0xA0000000 - (1 << 32), "BARREL", 4), (12, 22, 0, "POSSESSED", 9),
+            (-100, -50, 0, "PLAYER", 7), (10, 20, 2, "TROOP", 7), (11, 21, 5, "BARREL", 4), (12, 22, 0, "POSSESSED", 9),
         ])
         types = metadata["maps"][0]["object_types"]
         self.assertIn("TROOPSHOT", types)  # what an imp throws
@@ -329,17 +331,28 @@ class ImageTests(unittest.TestCase):
         for values, kind in (([65536], "uint[16]"), ([-1], "uint[16]"), ([0, 128], "int[8]"), ([-129, 0], "int[8]")):
             with self.subTest(values=values, kind=kind), self.assertRaisesRegex(WadError, "table has numbers .* do not fit"):
                 silq_array("table", values, kind)
+            with self.assertRaisesRegex(WadError, "table has numbers .* do not fit"):
+                packed("table", ("uint[4]", [0] * len(values)), (kind, values))
+
+    def test_several_numbers_in_an_entry(self):
+        self.assertEqual(packed("table", ("int[16]", [-2, 3]), ("uint[8]", [255, 0]), ("int[32]", [-1, 5])), (
+            "table", "uint[64]", [0xFFFFFFFF_FF_FFFE, 5 << 24 | 3],
+        ))
+        with self.assertRaises(ValueError):
+            packed("table", ("int[32]", [0]), ("int[32]", [0]), ("uint[1]", [0]))
+        self.assertEqual(packed_list("table", "int[32]", [1, -1, 2]), ("table", "uint[64]", [0xFFFFFFFF_00000001, 2]))
+        self.assertEqual(packed_list("table", "uint[16]", [1, 2, 3, 4, 5]), ("table", "uint[64]", [0x0004_0003_0002_0001, 5]))
 
     def test_packing_is_lossless(self):
         flat = bytes((x * 7 + y * 13) % 256 for y in range(64) for x in range(64))
-        packed = pack_flat(flat)
-        self.assertEqual(len(packed), 512)
-        self.assertEqual(bytes(word >> 8 * byte & 255 for word in packed for byte in range(8)), flat)
+        words = pack_bytes(flat)
+        self.assertEqual(len(words), 512)
+        self.assertEqual(bytes(word >> 8 * byte & 255 for word in words for byte in range(8)), flat)
         opaque = bytes((index * 7) % 2 for index in range(130))
-        bits = bytes(word >> bit & 1 for word in pack_texture_opacity(opaque) for bit in range(64))
+        bits = bytes(word >> bit & 1 for word in pack_bits(opaque) for bit in range(64))
         self.assertEqual((bits[:130], bits[130:]), (opaque, bytes(62)))
         with self.assertRaises(ValueError):
-            pack_texture_opacity(b"\x02")
+            pack_bits(b"\x02")
 
     def test_flats_are_complete(self):
         wad = replaced(Wad(gallery().wad(), "gallery.wad"), FLOOR=bytes(4095))
@@ -360,22 +373,25 @@ class ImageTests(unittest.TestCase):
                 continue
             pattern = art[lump].pattern
             self.assertEqual(size, [pattern.width, pattern.height, art[lump].left, art[lump].top])
-            words = tables["assetPicturePacked"][tables["assetPicturePackedOffset"][number]:][:(pattern.width * pattern.height + 7) // 8]
+            words = tables["assetPicturePixels"][tables["assetPictureFirst"][number]:][:(pattern.width * pattern.height + 7) // 8]
             pixels = b"".join(word.to_bytes(8, "little") for word in words)
-            opacity = tables["assetPictureOpaquePacked"][tables["assetPictureOpaqueOffset"][number]:]
-            for place in range(pattern.width * pattern.height):
-                v, u = divmod(place, pattern.width)
-                self.assertEqual(opacity[place // 64] >> place % 64 & 1, pattern.opaque(u, v))
+            mask = tables["assetPictureMaskFirst"][number]
+            places = [divmod(place, pattern.width) for place in range(pattern.width * pattern.height)]
+            self.assertEqual(mask < 0, all(pattern.opaque(u, v) for v, u in places))
+            for place, (v, u) in enumerate(places):
+                if mask >= 0:
+                    self.assertEqual(tables["assetPictureMasks"][mask + place // 64] >> place % 64 & 1, pattern.opaque(u, v))
                 if pattern.opaque(u, v):
                     self.assertEqual(pixels[place], pattern.at(u, v))
+
     def test_grayscale_palette(self):
         tables = read_tables(emit_assets(Wad(gallery().wad(), "gallery.wad"), "E1M1")[0])
         palettes = [make_palette(number) for number in range(14)]
-        self.assertEqual(bytes(tables["assetPalettes"]), b"".join(palettes))
+        self.assertEqual(bytes(tables["palettes"]), b"".join(palettes))
         self.assertEqual(bytes(tables["assetGrayscales"]), b"".join(map(grayscale_palette, palettes)))
         # Without the others, the first palette has to do for everything.
         single = replaced(Wad(gallery().wad(), "gallery.wad"), PLAYPAL=palettes[0])
-        self.assertEqual(bytes(read_tables(emit_assets(single, "E1M1")[0])["assetPalettes"]), palettes[0] * 14)
+        self.assertEqual(bytes(read_tables(emit_assets(single, "E1M1")[0])["palettes"]), palettes[0] * 14)
         self.assertEqual(grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))), bytes((76, 150, 29)))
         with self.assertRaises(WadError):
             grayscale_palette(b"\x00\x00")

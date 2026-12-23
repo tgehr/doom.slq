@@ -5,7 +5,7 @@
 // One ray is cast per screen column and followed through the triangle mesh of
 // the map (tools/map_mesh.py).  Inside a triangle a ray leaves through exactly
 // one edge, and one cross product with the corner opposite the entry edge
-// says which, so a step costs two multiplications and three table reads.
+// says which, so a step costs two multiplications and two table reads.
 // Every edge that lies on a linedef is recorded; the rows of the column are
 // then resolved against the records front to back, which is where the
 // front-to-back clipping of a column renderer comes from.  Things and masked
@@ -22,6 +22,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
+import src.tables;
 import src.world;
 
 // The eye: position (16.16), angle, tic that the animations are at, light
@@ -67,28 +68,39 @@ VI_STYLE:=9;       // 1 for the blur of a partly invisible thing
 VI_FROM:=10;       // its left edge, and the end of its right one, times the columns of the view
 VI_TO:=11;
 
-// The records of a sector and a line, as sectorRecord and lineRecord have them.
-def sectorPlace(const sector:int[64])lifted:int[64]{ return SECTOR*(sector&(assetSectorStride-1)); }
-def linePlace(const line:int[64])lifted:int[64]{ return LINE*(line&(assetLineStride-1)); }
-
 // Which texture of a side is showing: a switch has two faces.
-def shownTexture(const lines:int[32][],const side:int[64],const texture:uint[16],const part:int[32])lifted:uint[16]{
+def shownTexture(const lines:int[32][],const side:int[32],const texture:uint[16],const part:int[32])lifted:uint[16]{
 	if texture=65535||(side&1)≠0{ return texture; }
-	if (lines[linePlace(side div 2)+LI_SWITCHED]&part)=0{ return texture; }
+	if (lines[lineRecord(side div 2)+LI_SWITCHED]&part)=0{ return texture; }
 	return assetSwitchOther[texture];
 }
 
-// Triangle that holds a point, or 65535 outside the map.
+// --- The mesh.  Edge number 3*n+k of triangle n starts at its corner k; all of them
+// are numbered through all embedded maps.
+NOTRIANGLE:=536870911:!int[64];
+
+// Where an edge starts, in whole units.
+def cornerOf(const edge:int[64])lifted:int[64]^2{
+	corner:=assetTriCorner[edge] as 𝔹^64;
+	return (wide(signed(corner[0..16])),wide(signed(corner[16..32])));
+}
+def nextEdge(const edge:int[64])lifted:int[64]{ return if edge%3=2 then edge-2 else edge+1; }
+def triangleSector(const triangle:int[64])lifted:int[32]{
+	sectors:=assetTriSector[triangle div 4] as 𝔹^64;
+	half:=if (triangle&2)≠0 then sectors[32..64] else sectors[0..32];
+	return counted(if (triangle&1)≠0 then half[16..32] else half[0..16]);
+}
+
+// The triangle that holds a point, or NOTRIANGLE outside the map.
 //
 // A point on an edge or a vertex belongs to the triangle it would be in after
 // a nudge by (e, e*e) for an infinitesimal e.  Rays use the same nudge, so a
 // ray never runs through a vertex and never starts on an edge.
 def insideTriangle(const x:int[64],const y:int[64],const triangle:int[64])lifted:𝔹{
 	for k in 0..3{
-		ax:=wide(assetTriX[3*triangle+k]);
-		ay:=wide(assetTriY[3*triangle+k]);
-		ex:=wide(assetTriX[3*triangle+(k+1)%3])-ax;
-		ey:=wide(assetTriY[3*triangle+(k+1)%3])-ay;
+		(ax,ay):=cornerOf(3*triangle+k);
+		(bx,by):=cornerOf(3*triangle+(k+1)%3);
+		(ex,ey):=(bx-ax,by-ay);
 		value:=ex*(y-ay*65536)-ey*(x-ax*65536);
 		if value<0||(value=0&&!(ey<0||(ey=0&&ex>0))){ return false; }
 	}
@@ -100,19 +112,20 @@ def locateTriangle(const map:int[32],const px:int[32],const py:int[32])lifted:in
 	first:=wide(assetMapTriangleFirst[map]);
 	count:=wide(assetMapTriangles[map]);
 	for i in 0..assetTriangleLimit{
-		if i>=count{ return 65535:int[64]; }
+		if i>=count{ return NOTRIANGLE; }
 		if insideTriangle(x,y,first+i){ return first+i; }
 	}
-	return 65535:int[64];
+	return NOTRIANGLE;
 }
 
-// The edge that the ray leaves its first triangle through, as 3 * triangle +
-// edge, or -1.
+// The edge that the ray leaves its first triangle through, or -1.
 def firstEdge(const start:int[64],const x0:int[64],const y0:int[64],const dx:int[64],const dy:int[64],const tie:𝔹)lifted:int[64]{
-	if start=65535{ return -(1:int[64]); }
+	if start=NOTRIANGLE{ return -(1:int[64]); }
 	for k in 0..3{
-		here:=dx*(wide(assetTriY[3*start+k])*65536-y0)-dy*(wide(assetTriX[3*start+k])*65536-x0);
-		next:=dx*(wide(assetTriY[3*start+(k+1)%3])*65536-y0)-dy*(wide(assetTriX[3*start+(k+1)%3])*65536-x0);
+		(ax,ay):=cornerOf(3*start+k);
+		(bx,by):=cornerOf(3*start+(k+1)%3);
+		here:=dx*(ay*65536-y0)-dy*(ax*65536-x0);
+		next:=dx*(by*65536-y0)-dy*(bx*65536-x0);
 		if !(here>0||(here=0&&tie))&&(next>0||(next=0&&tie)){ return 3*start+k; }
 	}
 	return -(1:int[64]);
@@ -147,21 +160,22 @@ def measureCrossing(
 	if scale<256{ scale=256:int[64]; }
 	reach:=0:int[64];
 	if d>=65536{ reach=(n*4096) div (d div 65536); }
-	u:=wide(assetTriEdgeOffset[base]);
-	if d>=4096{ u+=((cL div 4096)*wide(assetTriEdgeLength[base])) div (d div 4096); }
+	edge:=assetTriEdge[base] as 𝔹^64;
+	u:=wide(counted(edge[0..16]));
+	if d>=4096{ u+=((cL div 4096)*wide(counted(edge[16..32]))) div (d div 4096); }
 	return (u,reach,scale);
 }
 
 // Whether a line shows nothing: the same sector heights, flats and light on
 // both sides, and no middle texture (R_AddLine).
-def isInvisible(const sectors:int[32][],const front:int[64],const back:int[64],const middle:uint[16])lifted:𝔹{
+def isInvisible(const sectors:int[32][],const front:int[32],const back:int[32],const middle:uint[16])lifted:𝔹{
 	if middle≠65535{ return false; }
 	if front=back{ return true; }
-	return sectors[sectorPlace(front)+SE_FLOOR]=sectors[sectorPlace(back)+SE_FLOOR]
-		&&sectors[sectorPlace(front)+SE_CEILING]=sectors[sectorPlace(back)+SE_CEILING]
-		&&sectors[sectorPlace(front)+SE_FLOORFLAT]=sectors[sectorPlace(back)+SE_FLOORFLAT]
-		&&sectors[sectorPlace(front)+SE_LIGHT]=sectors[sectorPlace(back)+SE_LIGHT]
-		&&assetSectorCeilingFlat[front]=assetSectorCeilingFlat[back];
+	f:=sectorRecord(front);
+	b:=sectorRecord(back);
+	return sectors[f+SE_FLOOR]=sectors[b+SE_FLOOR]&&sectors[f+SE_CEILING]=sectors[b+SE_CEILING]
+		&&sectors[f+SE_FLOORFLAT]=sectors[b+SE_FLOORFLAT]&&sectors[f+SE_LIGHT]=sectors[b+SE_LIGHT]
+		&&ceilingFlat(front)=ceilingFlat(back);
 }
 
 def isSky(const flat:uint[16])lifted:𝔹{
@@ -171,19 +185,19 @@ def isSky(const flat:uint[16])lifted:𝔹{
 
 // The record of a one-sided line.
 def solidRecord(
-	const rows:int[64],const sectors:int[32][],const base:int[64],const side:int[64],const front:int[64],const z0:int[64],
+	const rows:int[64],const sectors:int[32][],const base:int[64],const side:int[32],const front:int[32],const z0:int[64],
 	const measured:int[64]^3,const texture:uint[16]
 )lifted:int[64]^REC{
 	record:=vector(REC,0:int[64]);
 	(u,reach,scale):=measured;
-	floor:=wide(sectors[sectorPlace(front)+SE_FLOOR]);
-	ceiling:=wide(sectors[sectorPlace(front)+SE_CEILING]);
+	floor:=wide(sectors[sectorRecord(front)+SE_FLOOR]);
+	ceiling:=wide(sectors[sectorRecord(front)+SE_CEILING]);
 	flags:=20:int[64];
-	if ceiling>z0||isSky(assetSectorCeilingFlat[front]){ flags+=1; }
+	if ceiling>z0||isSky(ceilingFlat(front)){ flags+=1; }
 	if floor<z0{ flags+=2; }
 	record[RE_FLAGS]=flags;
-	record[RE_SECTOR]=front;
-	record[RE_SIDE]=side;
+	record[RE_SECTOR]=wide(front);
+	record[RE_SIDE]=wide(side);
 	record[RE_EDGE]=base;
 	record[RE_U]=u;
 	record[RE_REACH]=reach;
@@ -192,8 +206,8 @@ def solidRecord(
 	record[RE_SCALE]=scale;
 	// The texture hangs from the ceiling, or stands on the floor if unpegged.
 	middle:=ceiling-z0;
-	if texture≠65535&&(assetLineFlags[side div 2]&16)≠0{ middle=floor-z0+wide(assetTextureHeight[texture])*65536; }
-	record[RE_MIDDLE]=middle+wide(assetSideYOffset[side])*65536;
+	if texture≠65535&&(lineFlags(side div 2)&16)≠0{ middle=floor-z0+wide(assetTextureHeight[texture])*65536; }
+	record[RE_MIDDLE]=middle+wide(sideOffsets(side)[1])*65536;
 	record[RE_HIDETOP]=wide(LOWEST):int[64];
 	record[RE_HIDEBOTTOM]=wide(HIGHEST):int[64];
 	return record;
@@ -201,21 +215,21 @@ def solidRecord(
 
 // The record of a line with an opening from sector front to sector back.
 def openRecord(
-	const rows:int[64],const sectors:int[32][],const lines:int[32][],const base:int[64],const side:int[64],
-	const front:int[64],const back:int[64],const z0:int[64],const measured:int[64]^3,
+	const rows:int[64],const sectors:int[32][],const lines:int[32][],const base:int[64],const side:int[32],
+	const front:int[32],const back:int[32],const z0:int[64],const measured:int[64]^3,
 	const above:int[64],const below:int[64]
 )lifted:int[64]^REC{
 	record:=vector(REC,0:int[64]);
 	(u,reach,scale):=measured;
-	floorF:=wide(sectors[sectorPlace(front)+SE_FLOOR]);
-	floorB:=wide(sectors[sectorPlace(back)+SE_FLOOR]);
-	ceilF:=wide(sectors[sectorPlace(front)+SE_CEILING]);
-	ceilB:=wide(sectors[sectorPlace(back)+SE_CEILING]);
-	skyFront:=isSky(assetSectorCeilingFlat[front]);
+	floorF:=wide(sectors[sectorRecord(front)+SE_FLOOR]);
+	floorB:=wide(sectors[sectorRecord(back)+SE_FLOOR]);
+	ceilF:=wide(sectors[sectorRecord(front)+SE_CEILING]);
+	ceilB:=wide(sectors[sectorRecord(back)+SE_CEILING]);
+	skyFront:=isSky(ceilingFlat(front));
 	// Two sky ceilings of different height meet without a wall.
-	top:=if skyFront&&isSky(assetSectorCeilingFlat[back]) then ceilB else ceilF;
-	pegging:=assetLineFlags[side div 2];
-	offset:=wide(assetSideYOffset[side])*65536-z0;
+	top:=if skyFront&&isSky(ceilingFlat(back)) then ceilB else ceilF;
+	pegging:=lineFlags(side div 2);
+	offset:=wide(sideOffsets(side)[1])*65536-z0;
 	rowCeil:=rowsAbove(rows,top-z0,scale);
 	rowFloor:=rowsAbove(rows,floorF-z0,scale);
 	flags:=0:int[64];
@@ -230,20 +244,20 @@ def openRecord(
 		if rowFloor<openBottom{ openBottom=dup(rowFloor); }
 	}
 	rowHigh:=dup(rowCeil);
-	upper:=shownTexture(lines,side,assetSideUpper[side],1:int[32]);
+	upper:=shownTexture(lines,side,upperTexture(side),1:int[32]);
 	if upper≠65535{
 		rowHigh=rowsAbove(rows,ceilB-z0,scale);
 		if rowHigh>openTop{ openTop=dup(rowHigh); }
 		record[RE_UPPER]=offset+(if (pegging&8)≠0 then top else ceilB+wide(assetTextureHeight[upper])*65536);
 	}
 	rowLow:=dup(rowFloor);
-	lower:=shownTexture(lines,side,assetSideLower[side],4:int[32]);
+	lower:=shownTexture(lines,side,lowerTexture(side),4:int[32]);
 	if lower≠65535{
 		rowLow=rowsAbove(rows,floorB-z0,scale);
 		if rowLow<openBottom{ openBottom=dup(rowLow); }
 		record[RE_LOWER]=offset+(if (pegging&16)≠0 then top else floorB);
 	}
-	middle:=shownTexture(lines,side,assetSideMiddle[side],2:int[32]);
+	middle:=shownTexture(lines,side,middleTexture(side),2:int[32]);
 	if middle≠65535{
 		// Hangs from the lower ceiling, or stands on the higher floor.
 		flags+=8;
@@ -270,8 +284,8 @@ def openRecord(
 		hideBottom=wide(HIGHEST);
 	}
 	record[RE_FLAGS]=flags;
-	record[RE_SECTOR]=front;
-	record[RE_SIDE]=side;
+	record[RE_SECTOR]=wide(front);
+	record[RE_SIDE]=wide(side);
 	record[RE_EDGE]=base;
 	record[RE_U]=u;
 	record[RE_REACH]=reach;
@@ -290,20 +304,20 @@ def openRecord(
 // The record of the linedef that a ray leaves a triangle through, or one whose
 // flags are -1 if there is nothing to see of it.
 def crossingRecord(
-	const rows:int[64],const sectors:int[32][],const lines:int[32][],const tic:int[32],const base:int[64],const side:int[64],const next:int[64],
+	const rows:int[64],const sectors:int[32][],const lines:int[32][],const tic:int[32],const base:int[64],const side:int[32],const next:int[64],
 	const z0:int[64],const measured:int[64]^3,const above:int[64],const below:int[64]
 )lifted:int[64]^REC{
-	front:=wide16(assetTriSector[base div 3]);
+	front:=triangleSector(base div 3);
 	(u,reach,scale):=measured;
-	u+=wide(assetSideXOffset[side]);
+	u+=wide(sideOffsets(side)[0]);
 	// Lines of type 48 scroll by a column per tic.
-	if (side&1)=0&&lines[linePlace(side div 2)+LI_SPECIAL]=48{ u+=wide(tic)+1; }
+	if (side&1)=0&&lines[lineRecord(side div 2)+LI_SPECIAL]=48{ u+=wide(tic)+1; }
 	placed:=(u,reach,scale):int[64]^3;
-	middle:=shownTexture(lines,side,assetSideMiddle[side],2:int[32]);
-	if assetSideSector[if (side&1)=0 then side+1 else side-1]=NONE||next=65535{
+	middle:=shownTexture(lines,side,middleTexture(side),2:int[32]);
+	if sideSector(if (side&1)=0 then side+1 else side-1)=NONE||next=NOTRIANGLE{
 		return solidRecord(rows,sectors,base,side,front,z0,placed,middle);
 	}
-	back:=wide16(assetTriSector[next]);
+	back:=triangleSector(next);
 	if isInvisible(sectors,front,back,middle){
 		nothing:=vector(REC,0:int[64]);
 		nothing[RE_FLAGS]=-(1:int[64]);
@@ -328,25 +342,24 @@ def castRay(
 	rx:=0:int[64]; ry:=0:int[64]; cR:=0:int[64];
 	lx:=0:int[64]; ly:=0:int[64]; cL:=0:int[64];
 	if alive{
-		left:=if base%3=2 then base-2 else base+1;
-		rx=wide(assetTriX[base]);
-		ry=wide(assetTriY[base]);
-		lx=wide(assetTriX[left]);
-		ly=wide(assetTriY[left]);
+		(rx,ry)=cornerOf(base);
+		(lx,ly)=cornerOf(nextEdge(base));
 		cR=dx*(ry*65536-y0)-dy*(rx*65536-x0);
 		cL=dx*(ly*65536-y0)-dy*(lx*65536-x0);
 	}
 	for step in 0..assetRaySteps{
 		if alive{
-			link:=wide(assetTriLink[base]);
-			next:=link div 4;
-			side:=wide(assetTriEdgeSide[base]);
-			if side>=0{
+			// Which edge of the next triangle this one is, whether it lies on a line, and
+			// the triangle.
+			beyond:=assetTriCorner[base] as 𝔹^64;
+			entered:=(beyond[32..34]~vector(62,0:𝔹)) as int[64];
+			next:=(beyond[35..64]~vector(35,0:𝔹)) as int[64];
+			if beyond[34]{
 				if count>=assetRaySides{
 					alive=false;
 				}else{
 					record:=crossingRecord(
-						rows,sectors,lines,tic,base,side,next,z0,
+						rows,sectors,lines,tic,base,((assetTriEdge[base] as 𝔹^64)[32..64]) as int[32],next,z0,
 						measureCrossing(base,x0,y0,rx,ry,cR,lx,ly,cL),above,below
 					);
 					if record[RE_FLAGS]>=0{
@@ -358,15 +371,13 @@ def castRay(
 					}
 				}
 			}
-			if next=65535{ alive=false; }
+			if next=NOTRIANGLE{ alive=false; }
 			if alive{
 				// Beyond the edge the corner opposite to it is new; it takes the
 				// place of the end on its own side of the ray.
-				entered:=link&3;
 				after:=if entered=2 then 0:int[64] else entered+1;
 				opposite:=if entered=0 then 2:int[64] else entered-1;
-				nx:=wide(assetTriX[3*next+opposite]);
-				ny:=wide(assetTriY[3*next+opposite]);
+				(nx,ny):=cornerOf(3*next+opposite);
 				nc:=dx*(ny*65536-y0)-dy*(nx*65536-x0);
 				if nc>0||(nc=0&&tie){
 					base=3*next+after; lx=nx; ly=ny; cL=nc;
@@ -453,23 +464,23 @@ def scenePixel[shading:!𝔹](
 	kind:=found&7;
 	if kind=0{ return 0:uint[8]; }
 	r:=REC*(found div 8);
-	sector:=records[r+RE_SECTOR];
-	light:=wide(sectors[sectorPlace(sector)+SE_LIGHT])+extraLight*16;
+	sector:=narrow(records[r+RE_SECTOR]);
+	s:=sectorRecord(sector);
+	light:=wide(sectors[s+SE_LIGHT])+extraLight*16;
 	slope:=2*row+1-rows;
 	if kind<=2{
-		flat:=if kind=1 then assetSectorCeilingFlat[sector]
-			else narrow16(sectors[sectorPlace(sector)+SE_FLOORFLAT]);
+		flat:=if kind=1 then ceilingFlat(sector) else narrow16(sectors[s+SE_FLOORFLAT]);
 		if isSky(flat){
 			// Sky columns turn with the view, 1024 to the circle, and are drawn
 			// unlit with texture row 100 at the horizon.
 			return sampleTexture(sky,skyColumn,100+(slope*160) div columns);
 		}
-		drop:=if kind=1 then wide(sectors[sectorPlace(sector)+SE_CEILING])-z0 else z0-wide(sectors[sectorPlace(sector)+SE_FLOOR]);
+		drop:=if kind=1 then wide(sectors[s+SE_CEILING])-z0 else z0-wide(sectors[s+SE_FLOOR]);
 		return planePixel[shading](columns,flat,drop,light,slope,tic,fixedMap,x0,y0,dx,dy);
 	}
-	side:=records[r+RE_SIDE];
+	side:=narrow(records[r+RE_SIDE]);
 	texture:=shownTexture(lines,side,
-		if kind=3 then assetSideMiddle[side] else if kind=4 then assetSideUpper[side] else assetSideLower[side],
+		if kind=3 then middleTexture(side) else if kind=4 then upperTexture(side) else lowerTexture(side),
 		if kind=3 then 2:int[32] else if kind=4 then 1:int[32] else 4:int[32]);
 	if texture=65535{ return 0:uint[8]; }
 	peg:=if kind=3 then records[r+RE_MIDDLE] else if kind=4 then records[r+RE_UPPER] else records[r+RE_LOWER];
@@ -613,16 +624,13 @@ def lineIsBehind(
 	const edge:int[64],const depth:int[64],const x:int[64],const y:int[64],
 	const x0:int[64],const y0:int[64],const sine0:int[64],const cosine0:int[64]
 )lifted:𝔹{
-	other:=if edge%3=2 then edge-2 else edge+1;
-	rx:=wide(assetTriX[edge])*65536;
-	ry:=wide(assetTriY[edge])*65536;
-	lx:=wide(assetTriX[other])*65536;
-	ly:=wide(assetTriY[other])*65536;
-	right:=((rx-x0)*cosine0+(ry-y0)*sine0) div 65536;
-	left:=((lx-x0)*cosine0+(ly-y0)*sine0) div 65536;
+	(rx,ry):=cornerOf(edge);
+	(lx,ly):=cornerOf(nextEdge(edge));
+	right:=((rx*65536-x0)*cosine0+(ry*65536-y0)*sine0) div 65536;
+	left:=((lx*65536-x0)*cosine0+(ly*65536-y0)*sine0) div 65536;
 	if right>depth&&left>depth{ return true; }
 	if right<=depth&&left<=depth{ return false; }
-	return (lx-rx) div 65536*(y-ry)-(ly-ry) div 65536*(x-rx)>0;
+	return (lx-rx)*(y-ry*65536)-(ly-ry)*(x-rx*65536)>0;
 }
 
 // The rows of a column in which a thing is not hidden by lines in front of it.  The
@@ -703,10 +711,11 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 	for i in 0..assetRaySides{
 		if i<count{
 			if (records[REC*i+RE_FLAGS]&8)≠0{ masked=true; }
-			light:=wide(sectors[sectorPlace(records[REC*i+RE_SECTOR])+SE_LIGHT])+extraLight*16;
-			contrast:=wide8(assetLineContrast[records[REC*i+RE_SIDE] div 2])-1;
+			line:=narrow(records[REC*i+RE_SIDE] div 2);
+			light:=wide(sectors[sectorRecord(narrow(records[REC*i+RE_SECTOR]))+SE_LIGHT])+extraLight*16;
+			contrast:=wide(lineContrast(line))-1;
 			records[REC*i+RE_SHADE]=scaledShade[shading](columns,light,contrast,records[REC*i+RE_SCALE],fixedMap);
-			met[i]=linePlace(records[REC*i+RE_SIDE] div 2);
+			met[i]=wide(lineRecord(line));
 		}
 	}
 	pixels:=vector(height,0:uint[8]);
@@ -737,8 +746,8 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 						}
 						if behind{
 							drawn[i]=true;
-							side:=records[REC*i+RE_SIDE];
-							texture:=animatedTexture(shownTexture(lines,side,assetSideMiddle[side],2:int[32]),tic);
+							side:=narrow(records[REC*i+RE_SIDE]);
+							texture:=animatedTexture(shownTexture(lines,side,middleTexture(side),2:int[32]),tic);
 							for row in 0..height{
 								if records[REC*i+RE_TOP]<=row&&row<records[REC*i+RE_BOTTOM]{
 									slope:=2*row+1-rows;

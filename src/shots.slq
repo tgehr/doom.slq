@@ -9,6 +9,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.map;
@@ -47,7 +48,7 @@ def aim(const w:World,const shooter:int[32],const angle:int[32],const distance:i
 		away:=fixedMul(distance,fractions[k]);
 		if what[k]>=0{
 			line:=what[k];
-			if (assetLineFlags[line]&TWOSIDED)=0||backSector(line)=NONE{ return (0:int[32],NOBODY:int[32]); }
+			if (lineFlags(line)&TWOSIDED)=0||backSector(line)=NONE{ return (0:int[32],NOBODY:int[32]); }
 			(high,low,lowest):=lineOpening(se,line);
 			if low>=high{ return (0:int[32],NOBODY:int[32]); }
 			f:=sectorRecord(frontSector(line));
@@ -112,7 +113,7 @@ def shoot(const w:World,const shooter:int[32],const angle:int[32],const distance
 			line:=what[k];
 			if n[3][lineRecord(line)+LI_SPECIAL]≠0{ n=shootLine(n,line,shooter); }
 			hits:=true:𝔹;
-			if (assetLineFlags[line]&TWOSIDED)≠0&&backSector(line)≠NONE{
+			if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
 				se:=n[2];
 				(high,low,lowest):=lineOpening(se,line);
 				f:=sectorRecord(frontSector(line));
@@ -125,7 +126,7 @@ def shoot(const w:World,const shooter:int[32],const angle:int[32],const distance
 				fraction:=fractions[k]-fixedDiv(4*UNIT,distance);
 				height:=z+fixedMul(slope,fixedMul(fraction,distance));
 				front:=frontSector(line);
-				if assetFlatIsSky[assetSectorCeilingFlat[front]]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
+				if assetFlatIsSky[ceilingFlat(front)]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
 					return n; // into the sky
 				}
 				return puff(n,start[0]+fixedMul(dx,fraction),start[1]+fixedMul(dy,fraction),height,distance=MELEERANGE);

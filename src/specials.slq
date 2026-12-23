@@ -11,6 +11,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.map;
@@ -47,14 +48,14 @@ def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32
 	bright:=dup(amount);
 	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			sector:=map*assetSectorStride+i;
-			if assetSectorTag[sector]=tag{
+			sector:=assetMapSectorFirst[map]+i;
+			if sectorTag(sector)=tag{
 				if off{
-					se[SECTOR*i+SE_LIGHT]=around(se,sector)[AR_DARKEST];
+					se[sectorRecord(sector)+SE_LIGHT]=around(se,sector)[AR_DARKEST];
 				}else{
 					// The first sector's neighbours decide for all of them.
 					if bright=0{ bright=around(se,sector)[AR_BRIGHTEST]; }
-					se[SECTOR*i+SE_LIGHT]=bright;
+					se[sectorRecord(sector)+SE_LIGHT]=bright;
 				}
 			}
 		}
@@ -64,7 +65,7 @@ def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32
 
 // The effect of a line, and whether there was one.
 def affect(const w:World,const line:int[32],const special:int[32])lifted:World×𝔹{
-	return affectTag(w,assetLineTag[line],assetSpecialEffect[special],assetSpecialKind[special],assetSpecialAmount[special],line);
+	return affectTag(w,lineTag(line),assetSpecialEffect[special],assetSpecialKind[special],assetSpecialAmount[special],line);
 }
 // The same for a tag; some effects also copy something from in front of a line.
 def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:int[32],const amount:int[32],const line:int[32])lifted:World×𝔹{
@@ -83,11 +84,11 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 	}
 	map:=w[0][PL_MAP];
 	any:=false:𝔹;
-	after:=NOBODY:int[32];
+	after:=-(1:int[32]);
 	for i in 0..assetSectorLimit{
-		if i<assetMapSectors[map]&&i>after{
-			sector:=map*assetSectorStride+i;
-			if assetSectorTag[sector]=tag&&n[2][SECTOR*i+SE_MOVER]=0{
+		sector:=assetMapSectorFirst[map]+i;
+		if i<assetMapSectors[map]&&sector>after{
+			if sectorTag(sector)=tag&&n[2][sectorRecord(sector)+SE_MOVER]=0{
 				any=true:𝔹;
 				if effect=EFFECT_DOOR{
 					n=startDoor(n,sector,kind);
@@ -101,7 +102,7 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 					// The search goes on behind the last step.
 					(m,last):=startStairs(n,sector,kind);
 					n=m;
-					after=last&(assetSectorStride-1);
+					after=last;
 				}else if effect=EFFECT_STROBE{
 					n=startStrobe(n,sector,35:int[32],false);
 				}else if effect=EFFECT_DONUT{
@@ -121,7 +122,7 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 // What a part (1 upper, 2 middle, 4 lower) of the front of a line shows now.
 def faceOf(const li:int[32][],const line:int[32],const part:!int[32])lifted:int[32]{
 	side:=2*line;
-	texture:=if part=1 then assetSideUpper[side] else if part=2 then assetSideMiddle[side] else assetSideLower[side];
+	texture:=if part=1 then upperTexture(side) else if part=2 then middleTexture(side) else lowerTexture(side);
 	if int16(texture)=NONE{ return NONE; }
 	if (li[lineRecord(line)+LI_SWITCHED]&part)≠0{ return int16(assetSwitchOther[texture]); }
 	return int16(texture);
@@ -245,7 +246,7 @@ def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
 			t:=THING*slot;
 			if w[1][t+TH_KIND]=KIND_OBJECT&&w[1][t+MO_TYPE]=MT_TELEPORTMAN{
 				sector:=w[1][t+MO_SECTOR];
-				if assetSectorTag[sector]=tag&&sector<within{
+				if sectorTag(sector)=tag&&sector<within{
 					best=slot;
 					within=sector;
 				}
@@ -259,7 +260,7 @@ def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
 def teleport(const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
 	t:=THING*slot;
 	if (w[1][t+MO_FLAGS]&MF_MISSILE)≠0||side=1{ return (w,false); }
-	goal:=destinationOf(w,assetLineTag[line]);
+	goal:=destinationOf(w,lineTag(line));
 	if goal<0{ return (w,false); }
 	g:=THING*goal;
 	(oldX,oldY,oldZ):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
@@ -364,7 +365,7 @@ def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[3
 	if side≠0{ return (w,special=124); }
 	if w[1][THING*slot+MO_TYPE]≠MT_PLAYER{
 		// Monsters open plain doors, and try those that need a key in vain.
-		if (assetLineFlags[line]&SECRETLINE)≠0{ return (w,false); }
+		if (lineFlags(line)&SECRETLINE)≠0{ return (w,false); }
 		if special≠1&&(special<32||special>34){ return (w,false); }
 	}
 	trigger:=assetSpecialTrigger[special];
