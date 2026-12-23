@@ -14,7 +14,7 @@ import std.math: abs;
 enum Bit: ulong{
 	forward=1, back=2, strafeLeft=4, strafeRight=8, turnLeft=16, turnRight=32, fire=64, use=128, run=256,
 	weapon=512, menu=4096, map=8192, pause=16384, mapKeys=32768, strafe=1UL<<48,
-	mouseLeft=1UL<<49, mouseRight=1UL<<50, mouseMiddle=1UL<<51,
+	mouseLeft=1UL<<49, mouseRight=1UL<<50, mouseMiddle=1UL<<51, spy=1UL<<52,
 }
 /// The bits of the weapon keys, which the keys for the automap share.
 enum ulong anyWeapon=7*Bit.weapon|Bit.mapKeys;
@@ -40,6 +40,7 @@ ulong meaning(SDL_Keysym key,For what){
 	}
 	const digit=place>=SDL_SCANCODE_1&&place<SDL_SCANCODE_0?place-SDL_SCANCODE_1+1:0;
 	if(what!=For.none&&place==SDL_SCANCODE_ESCAPE) return Bit.menu;
+	if(what!=For.none&&what!=For.question&&place==SDL_SCANCODE_F12) return Bit.spy;
 	final switch(what){
 		case For.none: return 0;
 		// Any key brings up the menu, except those that are part of a combination.
@@ -109,6 +110,8 @@ struct Controls{
 	/// (AccelerateMouse of Chocolate Doom, which has the same numbers).
 	double acceleration=2;
 	int threshold=10; /// ditto
+	int delay; /// For how many steps after the next one a word waits, in a network game.
+	private int waiting; // for so many words, nobody knows yet what keys are for
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
 	/// there is something else to do.
@@ -138,6 +141,7 @@ struct Controls{
 	private ulong keyWord(For what){
 		static ulong all(ref const ulong[places] held){ return held[].fold!((a,b)=>a|b)(0UL); }
 		const before=all(held);
+		if(waiting){ waiting--; return before; }
 		if(what==For.none) return before;
 		while(events.length){
 			const event=events[0];
@@ -156,7 +160,7 @@ struct Controls{
 			held=next;
 			events=events[1..$];
 			// After one of these, keys may be for something else.
-			if(bits&&(what>=For.menu||bits&(Bit.menu|Bit.map))) break;
+			if(bits&&(what>=For.menu||bits&(Bit.menu|Bit.map))){ waiting=delay; break; }
 		}
 		return all(held);
 	}
@@ -238,6 +242,26 @@ unittest{ // Keys wait while the screen melts.
 	k.put(key(SDL_SCANCODE_W),false,false);
 	k.expect(For.none,Bit.forward,Bit.forward,Bit.forward);
 	k.expect(For.player,Bit.forward|Bit.fire,0);
+}
+unittest{ // What a key has done to the menu shows later in a network game, and other keys wait for it.
+	auto k=Controls(delay: 2);
+	k.put(key(SDL_SCANCODE_W),true,false);
+	k.tap(key(SDL_SCANCODE_ESCAPE));
+	k.tap(key(SDL_SCANCODE_DOWN));
+	k.tap(key(SDL_SCANCODE_RETURN));
+	k.expect(For.player,Bit.forward|Bit.menu,Bit.forward|Bit.menu,Bit.forward|Bit.menu);
+	k.expect(For.menu,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|Bit.fire);
+	k.expect(For.none,Bit.forward|Bit.fire,Bit.forward|Bit.fire,Bit.forward|Bit.fire);
+	k.expect(For.player,Bit.forward,Bit.forward);
+}
+unittest{ // Other eyes.
+	Controls k;
+	foreach(what;[For.player,For.map,For.any]){
+		k.tap(key(SDL_SCANCODE_F12));
+		k.expect(what,Bit.spy,0);
+	}
+	k.tap(key(SDL_SCANCODE_F12));
+	k.expect(For.question,0,0);
 }
 unittest{ // The mouse moves, and what goes beyond 10 in a step counts twice.
 	Controls k;

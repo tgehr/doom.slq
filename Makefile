@@ -5,7 +5,9 @@ WAD ?= doom1.wad
 # map, and for `make play` all of them.
 MAP ?=
 EPISODE ?=
-MAPS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP)))
+# How many can play together. Without it, that is 1, and for `make play` 4.
+PLAYERS ?=
+MAPS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS))
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20

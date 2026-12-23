@@ -2,7 +2,8 @@
 //
 // The game for the rest of the program: the functions of src/play.slq as slq2d has
 // compiled them. Only this file knows what that looks like: an integer is a long, an
-// array a long[], and a tuple a struct with the fields f0, f1 and so on.
+// array a long[], and a tuple a struct with the fields f0, f1 and so on, also one of a few
+// equal things.
 module game;
 
 import slqmain;
@@ -10,6 +11,9 @@ import keys: For;
 import std.array: array;
 import std.algorithm: map;
 import std.conv: to;
+import std.format: format;
+import std.range: iota;
+import std.traits: Parameters;
 
 /// Everything that the game goes on from. It is a value: nothing changes one that is kept.
 alias State=typeof(slq_playStart());
@@ -20,6 +24,8 @@ enum slotCount=6;
 
 struct Game{
 	int width, height, samples; // the size of a frame, and samples for each side and step
+	int seats; /// How many can play together.
+	int seat; /// The number of the one who plays here, from 0 on.
 	State state;
 	private typeof(slq_playMusic()) music;
 	ubyte[] frame; // three bytes for each pixel, row by row
@@ -27,19 +33,31 @@ struct Game{
 
 	static Game start(){
 		auto size=slq_playSize();
-		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playStart(),slq_playMusic());
+		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playSeats().to!int,0,slq_playStart(),slq_playMusic());
 	}
-	/// One tic and one frame.
-	void step(ulong input){
-		auto next=slq_playStep(state,music,input);
+	/// A network game of so many players instead, on a map and a skill level from 1 to 5.
+	void together(int map,int skill,int players){ state=slq_playNetStart(map,skill,players); }
+	/// How many play, with those who have left.
+	int players(){ return slq_playPlayers(state).to!int; }
+	/// The maps that there are, by the names that they have in a WAD.
+	static string[] maps(){
+		return iota(0,slq_playMaps().to!int).map!((map){
+			auto name=slq_playMapName(map);
+			return name.f0?format("E%sM%s",name.f0,name.f1):format("MAP%02d",name.f1);
+		}).array;
+	}
+	/// One tic and one frame, with the words of all who play.
+	void step(const ulong[] words...){
+		const(ulong)[] padded=words~new ulong[seats-words.length];
+		auto next=slq_playStep(state,music,withNumbers(Parameters!slq_playStep[2].init,padded),seat);
 		state=next.f0;
 		music=next.f1;
 		frame=next.f2.map!(each=>cast(ubyte)each).array;
 		sound=next.f3.map!(each=>cast(short)each).array;
 	}
-	int request(){ return slq_playRequest(state).to!int; }
-	For keysFor(){ return slq_playKeysFor(state).to!int.to!For; }
-	bool usesMouse(){ return slq_playUsesMouse(state)!=0; }
+	int request(){ return slq_playRequest(state,seat).to!int; }
+	For keysFor(){ return slq_playKeysFor(state,seat).to!int.to!For; }
+	bool usesMouse(){ return slq_playUsesMouse(state,seat)!=0; }
 	void restore(State copy){ state=slq_playRestored(copy,state); }
 	void offer(State copy,int slot){ state=slq_playOffering(state,copy,slot); }
 
@@ -48,6 +66,8 @@ struct Game{
 		const level=digest(numbers(state.f0));
 		return [level,digest(numbers(state.f1),level)];
 	}
+	/// One of what all computers of a network game have in common.
+	uint common(){ return digest(numbers(slq_playShared(state))); }
 }
 
 uint digest(T)(const T[] numbers,uint start=2166136261){
@@ -65,10 +85,10 @@ int[] numbers(T)(const T value){
 	else return value.map!(each=>each.to!int).array;
 }
 /// The value that has these numbers, and otherwise the shape of another one.
-T withNumbers(T)(T shape,ref const(int)[] numbers){
+T withNumbers(T,N)(T shape,ref const(N)[] numbers){
 	T value;
 	static if(is(T==struct)) foreach(i,part;shape.tupleof) value.tupleof[i]=withNumbers(part,numbers);
-	else static if(is(T:long)){ value=numbers[0]; numbers=numbers[1..$]; }
+	else static if(is(T:ulong)){ value=numbers[0]; numbers=numbers[1..$]; }
 	else{ value=numbers[0..shape.length].to!T; numbers=numbers[shape.length..$]; }
 	return value;
 }

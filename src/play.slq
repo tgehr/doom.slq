@@ -2,7 +2,11 @@
 //
 // What a program around the game calls (play/): the functions of src/doom.slq with
 // their compile-time parameters given, so that each can be compiled on its own.
+//
+// The players of a network game have the numbers from 0 on, and so have their seats.
+// Whoever plays alone sits at the first one.
 
+import generated.doom1_assets;
 import src.world;
 import src.state;
 import src.music;
@@ -14,14 +18,30 @@ WIDTH:=320;
 HEIGHT:=200;
 SAMPLES:=1260; // for each side and tic: 44,100 a second
 
+def seatOf(seat:!int[32]):!ℕ{ return (seat as !ℤ) coerce !ℕ; }
+
 def playSize()lifted:int[32]^3{ return (WIDTH as int[32],HEIGHT as int[32],SAMPLES as int[32]); }
+def playSeats()lifted:int[32]{ return assetPlayers as int[32]; }
+// How many maps there are, and what they are called: the episode, or 0 in Doom II, and a number.
+def playMaps()lifted:int[32]{ return assetMapCount as int[32]; }
+def playMapName(const map:int[32])lifted:int[32]×int[32]{ return (assetMapEpisode[map],assetMapNumber[map]); }
 def playStart()lifted:DoomState{ return titleDoomState(); }
-def playMusic()lifted:Music{ return newMusic(); }
-def playStep(const state:DoomState,const music:Music,const input:Input)lifted:DoomState×Music×uint[8][]×int[16][]{
-	return musicStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,input);
+def playNetStart(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{ return netDoomState(map,skill,players); }
+// How many seats are taken, which are the first ones.
+def playPlayers(const state:DoomState)lifted:int[32]{
+	count:=0:int[32];
+	for seat in 0..assetPlayers{ if seated(state[0][0],seat){ count+=1; } }
+	return count;
 }
-def playRequest(const state:DoomState)lifted:uint[8]{ return requestOf(state,0); }
+def playMusic()lifted:Music{ return newMusic(); }
+// With an input word for each seat.
+def playStep(const state:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32])lifted:DoomState×Music×uint[8][]×int[16][]{
+	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,inputs,seatOf(seat));
+}
+def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }
 def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
-def playKeysFor(const state:DoomState)lifted:uint[8]{ return keysFor(state,0); }
-def playUsesMouse(const state:DoomState)lifted:𝔹{ return usesMouse(state,0); }
+def playKeysFor(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return keysFor(state,seatOf(seat)); }
+def playUsesMouse(const state:DoomState,const seat:!int[32])lifted:𝔹{ return usesMouse(state,seatOf(seat)); }
+// What all computers of a network game have in common.
+def playShared(const state:DoomState)lifted:DoomState{ return shared(state); }

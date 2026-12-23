@@ -2,7 +2,7 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state, a frame and the sound of a tic. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It plays all of Doom or of Doom II, from the title and its demos through the menus, the levels and what is between them to the texts at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
+It plays all of Doom or of Doom II, from the title and its demos through the menus, the levels and what is between them to the texts at the end, alone or with up to three others over a network. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
 
 No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
@@ -48,7 +48,7 @@ To play it in a window, see [Playing](#playing).
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/map_mesh.py` (triangle mesh for the renderer), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
-- `play/` — a program in D with a window, sound and saved games around the game, and `tools/play.py`, which builds it.
+- `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
 
 ## The transition
@@ -208,7 +208,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -256,6 +256,7 @@ A build takes about a minute and one to two gigabytes of memory for one episode,
 | Tab | automap, and on it: F follow the player or not, G grid, M mark a place, C clear the marks, + and − (or the two keys before Backspace) closer and farther, 0 all of the level |
 | Escape | menu; there Enter chooses, Backspace goes back, and Y and N answer questions |
 | P, Pause | pause |
+| F12 | in a game with others, look through the eyes of the next one |
 | Alt+Enter | fill the screen, or go back to a window |
 
 The mouse does what it does in the original, with the default settings of Chocolate Doom. It turns the player and walks forward and back; its left button fires, the middle one walks, and while the right one is held, moving the mouse is stepping to the side. A double click of the middle or the right button uses what is ahead. Of the steps that the mouse makes in a tic, those beyond the tenth count twice, as with the drivers of the time; `--mouse-threshold` and `--mouse-acceleration` change these two numbers, and the options of the game make all of it faster or slower. With `--novert` the mouse does not walk, and with `--no-mouse` it does nothing.
@@ -272,19 +273,35 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
-One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole game, frames of 320×200, music, and 44,100 samples a second, in four runs each:
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole game, room for four players, frames of 320×200, music, and 44,100 samples a second, in four runs each:
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 8 ms | 11 ms | 14 to 31 ms |
-| the automap of E1M1 for 400 steps, and the way there | 4 ms | 9 to 10 ms | 11 to 12 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 6 ms | 9 to 11 ms | 11 to 14 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 11 to 12 ms | 16 to 22 ms | 19 to 31 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 10 to 11 ms | 16 to 18 ms | 18 to 24 ms |
+| the title sequence with its three demos, 11,700 steps | 9 ms | 12 to 16 ms | 17 to 48 ms |
+| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 10 to 13 ms | 12 to 15 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 6 to 8 ms | 9 to 12 ms | 10 to 16 ms |
+| a game of three players on E1M3, as one of them sees it, 500 steps | 5 to 6 ms | 9 to 11 ms | 10 to 12 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 13 to 15 ms | 19 to 25 ms | 22 to 32 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 11 to 13 ms | 18 to 20 ms | 22 to 33 ms |
 
-In the title sequence, drawing takes about four fifths of this, and the rules of the game and the music less than 1 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 18 to 29 ms.
+In the title sequence, drawing takes about four fifths of this, and the rules of the game and the music less than 1 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 21 to 33 ms. With room for one player only, Freedoom's levels take about a tenth less time, but those of the shareware WAD do not.
 
-slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
+
+### Playing together
+
+Up to four can play cooperatively over a network, each with a computer of his own. One of them is the host, who chooses the map and the skill level and says how many there will be, and the others join him:
+
+```sh
+build/play/doom --host 3 --map E1M3 --skill 4    # waits for two others
+build/play/doom --join HOST                      # each of the others, with the name or address of that computer
+```
+
+Or `make play` with these options in `ARGS`. All of them need the same version of this code, built for the same WAD, the same maps and as many players; the program checks that. The size of the frames and the number of samples can differ. The others reach the host through UDP port 5029 with IPv4, or another port that he chooses with `--port N` and they add to his address as `HOST:N`; a router or a firewall in between has to let that through. They need not reach each other. There is no password: whoever can reach the port while the host waits can join. With `--host 1` one can see alone what is different in such a game.
+
+Only input words go over the network. The host sends those of all players to everybody, and nobody takes a step before he has them, so the game is as fast as the slowest computer and stops while a connection does. A word is for a step that comes some tics after it, so that it has the time to get around; the program finds out how many that takes, one in a local network, and `--delay N` sets it. Messages can get lost or overtake each other. Once a second every computer tells the host a digest of its state, so if one of them ever computes something else than the others, that shows at once. Whoever quits, or has not been heard for ten seconds, has left, and the others go on; the program of the host does its part until they have left, too.
+
+When somebody saves the game, all have a copy, in the directory `together` next to their other saved games, and with `--load N` for all of them the game goes on from that in place N. `--record` writes the words of all players, and `--replay` with `--player N` shows such a game again as player N has seen it. `--host` and `--join` also take the words of the player here from a recording, so with `--digests` some programs can play a network game among themselves; the tests do that.
 
 ## Tests
 
@@ -298,7 +315,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
-- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, and opens its window on SDL's dummy drivers if there is SDL 2.
+- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and opens its window on SDL's dummy drivers if there is SDL 2. The network part has tests of its own, with one that loses, delays and doubles messages.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original
@@ -338,7 +355,7 @@ Known differences:
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
 - Where a map has no place for one of several players to start, he starts where the first one does; the original does not survive that.
-- Deathmatches, chat, cheats, the function keys, gamma correction and the text screen after quitting are left out, and so are the original's options for fast monsters, for monsters that come back and for none, with demos that have them.
+- Deathmatches, chat, cheats, the function keys but one, gamma correction and the text screen after quitting are left out, and so are the original's options for fast monsters, for monsters that come back and for none, with demos that have them.
 - The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence

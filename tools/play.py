@@ -64,15 +64,28 @@ def run(command: list, directory: Path) -> None:
         raise RuntimeError(f"{command[0]} failed:\n{done.stdout[-4000:]}")
 
 
+def meaning_of(*sources: Path) -> str:
+    """A hash of Silq files without comments, one of which says where the WAD was."""
+    lines = ((line.partition("//")[0].rstrip() for line in source.read_text(encoding="utf-8").splitlines()) for source in sources)
+    return builds.digest(*("\n".join(filter(None, each)) for each in lines))
+
+
 def state_of(project: Path) -> str:
     """A hash of what a saved game means: the maps, and what is where in the state.
 
     Builds for which it is the same can go on from each other's saved games, whatever
-    else is different.  Comments do not count; one of them says where the WAD was.
+    else is different.
     """
-    sources = [project / "generated" / ASSETS, *(project / "src" / f"{name}.slq" for name in ("world", "state"))]
-    lines = ((line.partition("//")[0].rstrip() for line in source.read_text(encoding="utf-8").splitlines()) for source in sources)
-    return builds.digest(*("\n".join(filter(None, each)) for each in lines))
+    return meaning_of(project / "generated" / ASSETS, *(project / "src" / f"{name}.slq" for name in ("world", "state")))
+
+
+def rules_of(project: Path) -> str:
+    """A hash of the game but for the size of the frames and the rate of the samples.
+
+    Builds for which it is the same can play together, since they go through the same states.
+    """
+    sources = [file for file in sorted((project / "src").glob("*.slq")) if file.name not in ("play.slq", "replay.slq", "trace.slq")]
+    return meaning_of(project / "generated" / ASSETS, *sources)
 
 
 def translate(project: Path, slq2d: str, width: int, height: int, samples: int) -> None:
@@ -87,6 +100,7 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
     roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
     run([slq2d, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
     (project / "identity").write_text(state_of(project))
+    (project / "rules").write_text(rules_of(project))
 
 
 def shared(file: Path, copy: Path) -> None:
@@ -155,6 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("wad", type=Path, nargs="?", help="a Doom WAD such as doom1.wad")
     parser.add_argument("--episode", default="all", help="only this episode instead of all, which is quicker to build")
     parser.add_argument("--map", help="only this map")
+    parser.add_argument("--players", type=int, choices=range(1, 5), default=4, help="how many can play together (default: 4)")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
@@ -179,7 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
-        maps = ["--map", args.map] if args.map else ["--episode", args.episode]
+        maps = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         flags = safe(args.dflags)
         program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:

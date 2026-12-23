@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The program to play (play/, tools/play.py): keys, recordings, saved games, and the window as far as it goes without one."""
+"""The program to play (play/, tools/play.py): keys, recordings, saved games, network games, and the window as far as it goes without one."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ import ctypes.util
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from tests.map_fixtures import courtyard, game_wad
-from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, RUN, STRAFE, TURN_LEFT, UP, moved, press
+from tests.map_fixtures import courtyard, game_wad, together
+from tests.scenarios import DOWN, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
 from tests.sound_fixtures import songs, sounds
@@ -26,6 +27,11 @@ WALK = [UP | RUN] * 9 + [TURN_LEFT] * 4 + [moved(-99, 40)] + [FIRE] * 3 + [LEFT]
 BEFORE = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 50 + [UP] * 6 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + WALK
 FIRST = BEFORE + press(ESCAPE, UP, FIRE, DOWN) + [FIRE] + WALK
 SECOND = [0] * 3 + press(ESCAPE, DOWN, DOWN, FIRE) + [DOWN, 0, FIRE] + WALK + press(ESCAPE, UP, UP, UP, FIRE, FIRE) + [0] * 9
+# A network game of three, in which the first one saves the game, and then all go on.
+DELAY = 2
+WALKS = [WALK, [0] * 5 + [RIGHT] * 12 + [FIRE] * 6 + [UP] * 10, [TURN_LEFT | UP] * 8 + [UP | RUN] * 14 + [FIRE] * 11]
+SAVING = [[UP] * 5 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE), [LEFT] * 9, [0] * 7 + [UP] * 9]
+THREE = [each + [0] * (30 - len(each)) + walk for each, walk in zip(SAVING, WALKS)]
 
 
 def list_of(words: list[int]) -> str:
@@ -42,8 +48,9 @@ def digest(values: list[int]) -> int:
 class PlayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = game_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
-        cls.project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
+        scene = together(courtyard(peopled=True), [(-60, -80, 45, 2), (0, 60, 180, 3)])
+        wad = game_wad([scene], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
+        cls.project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1", players=4)[0])
         cls.compiler = play.compiler_of(cls.project.slq2d)
         if shutil.which(cls.compiler) is None:
             raise unittest.SkipTest(f"there is no D compiler at {cls.compiler}")
@@ -52,10 +59,13 @@ class PlayTests(unittest.TestCase):
         (cls.path / "courtyard.wad").write_bytes(wad)
         cls.started = cls.start("--", "--help")
         start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[64][]"
-        cls.steps, cls.track = cls.project.evaluate(
-            [f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})"],
-            ["src/doom.slq", "src/replay.slq"],
-        )
+        # Whatever a player does waits for a few steps.
+        sent = ([0] * DELAY + words for words in [*THREE, [0] * len(WALK) * 2])
+        together_now = f"measure(netDoomState(0:int[32],3:int[32],3:int[32])),[{','.join(str(word) for each in zip(*sent) for word in each)}]:!uint[64][]"
+        cls.steps, cls.track, *cls.seats = cls.project.evaluate([
+            f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})",
+            *(f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({together_now},{seat})" for seat in range(3)),
+        ], ["src/doom.slq", "src/replay.slq"])
 
     @classmethod
     def tearDownClass(cls):
@@ -163,30 +173,128 @@ class PlayTests(unittest.TestCase):
         self.assertIn("another build", complaint)
         self.assertEqual(third, nothing)
 
-    def test_the_window(self):
+    def play_together(self, place: str, words: list[list[int]], *options: str, **environment: str) -> list[tuple[int, str, str]]:
+        """What becomes of a program for each player, all of them on this computer: status, output and complaints."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+            free.bind(("", 0))
+            port = free.getsockname()[1]
+        running, ended = [], []
+        try:
+            for seat, own in enumerate(words):
+                directory = self.path / place / f"player{seat + 1}"
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "keys.txt").write_text(list_of(own))
+                role = ["--join", f"localhost:{port}", "--player", str(seat + 1)] if seat else ["--host", str(len(words)), "--port", str(port), "--delay", str(DELAY)]
+                with (directory / "output.txt").open("w") as output, (directory / "errors.txt").open("w") as errors:
+                    running.append(subprocess.Popen(
+                        [self.program, *role, "--replay", "keys.txt", *options], cwd=directory, stdout=output, stderr=errors, env={**os.environ, **environment},
+                    ))
+            for seat, each in enumerate(running):
+                each.wait(timeout=120)
+                ended.append((each.returncode, *((self.path / place / f"player{seat + 1}" / name).read_text() for name in ("output.txt", "errors.txt"))))
+        finally:
+            for each in running:
+                each.kill()
+                each.wait()
+        return ended
+
+    def test_playing_together(self):
+        ended = self.play_together("three", THREE, "--digests", "--record", "all.txt", "--saves", "saves")
+        self.assertEqual([status for status, *_ in ended], [0] * 3, ended)
+        for seat, (_, output, errors) in enumerate(ended):
+            got = [[int(value, 16) for value in line.split()[1:]] for line in output.splitlines()]
+            self.assertEqual(got, [[common, common, frame, samples] for _, _, common, _, frame, samples in self.seats[seat][:len(THREE[0])]])
+            self.assertIn("are there" if seat else "and so are all", errors)
+        # Each recording has the words of all, and shows what each has seen.
+        records = {(self.path / "three" / f"player{seat + 1}" / "all.txt").read_text() for seat in range(3)}
+        self.assertEqual(len(records), 1)
+        for seat, (_, output, _) in enumerate(ended):
+            again = subprocess.run(
+                [self.program, "--replay", "three/player1/all.txt", "--player", str(seat + 1), "--digests"], cwd=self.path, text=True, capture_output=True, timeout=60,
+            )
+            self.assertEqual((again.returncode, again.stdout), (0, output), again.stderr)
+
+        # All have the saved game, and can go on with it.
+        rest = [[0] * (30 - self.saved_at() - DELAY) + each for each in WALKS]
+        for seat, (status, output, errors) in enumerate(self.play_together("three", rest, "--digests", "--load", "2", "--saves", "saves")):
+            self.assertEqual(status, 0, errors)
+            common = [int(line.split()[1], 16) for line in output.splitlines()]
+            self.assertEqual(common, [step[2] for step in self.seats[seat][DELAY + self.saved_at():][:len(rest[0])]])
+        # Who has another one cannot join, nor can the number of players change.
+        (self.path / "three" / "player2" / "saves").rename(self.path / "three" / "player2" / "others")
+        for seat, players, message in ((2, 3, "no such saved game"), (1, 2, "a game of 3 players")):
+            ran = subprocess.run(
+                [self.program, "--host", str(players), "--load", "2", "--saves", "saves"],
+                cwd=self.path / "three" / f"player{seat}", text=True, capture_output=True, timeout=60,
+            )
+            self.assertEqual(ran.returncode, 1)
+            self.assertIn(message, ran.stderr)
+
+    def saved_at(self) -> int:
+        """After how many steps the game of three is saved, but for the delay."""
+        return next(index for index, step in enumerate(self.seats[0]) if step[0] == 17) + 1 - DELAY
+
+    def test_the_others_go_on(self):
+        words = [THREE[0], THREE[1][:40], THREE[2][:40] + press(ESCAPE, UP, FIRE, FIRE) + THREE[2]]
+        host, second, third = self.play_together("two", words, "--digests", "--record", "all.txt")
+        self.assertEqual([status for status, *_ in (host, second, third)], [0] * 3, (host, second, third))
+        # One player's words end, the other one chooses to quit; none of them changes what has been.
+        lines = [output.splitlines() for _, output, _ in (host, second, third)]
+        self.assertEqual([len(each) for each in lines], [len(THREE[0]), 40, 40 + DELAY + 7])
+        for each in lines[1:]:
+            self.assertEqual([line.split()[1] for line in each], [line.split()[1] for line in lines[0][:len(each)]])
+        steps = (self.path / "two" / "player1" / "all.txt").read_text().split("\n")[1].split(",")
+        self.assertTrue(steps[-1].partition("*")[0].endswith(f"/{GONE}/{GONE}"), steps[-1])
+        again = subprocess.run([self.program, "--replay", "two/player1/all.txt", "--digests"], cwd=self.path, text=True, capture_output=True, timeout=60)
+        self.assertEqual(again.stdout, host[1])
+
+    def window(self) -> dict[str, str]:
         if not ctypes.util.find_library("SDL2-2.0") and not ctypes.util.find_library("SDL2"):
             self.skipTest("there is no SDL 2")
-        ran = self.run_program(FIRST[:40], "--record", "again.txt", SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        return {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
+
+    def test_the_window(self):
+        ran = self.run_program(FIRST[:40], "--record", "again.txt", **self.window())
         self.assertEqual((ran.returncode, ran.stdout), (0, ""), ran.stderr)
         self.assertIn("40 steps of ", ran.stderr)
         self.assertEqual((self.path / "again.txt").read_text(), "0*5,4096,0,64,0,64,0,64,0*28\n")
 
-    def test_options(self):
-        for options in (["--nonsense"], ["more"], ["--digests"], ["--replay", "missing.txt", "--digests"]):
-            ran = subprocess.run([self.program, *options], cwd=self.path, text=True, capture_output=True, timeout=60)
-            self.assertEqual((ran.returncode, ran.stdout), (1, ""), options)
-            self.assertTrue(ran.stderr.startswith("doom: "), ran.stderr)
+    def test_the_windows_of_a_network_game(self):
+        ended = self.play_together("windows", [each[:30] for each in THREE[:2]], "--record", "all.txt", **self.window())
+        records = {(self.path / "windows" / f"player{seat + 1}" / "all.txt").read_text() for seat in range(2)}
+        self.assertEqual((len(records), [each[:2] for each in ended]), (1, [(0, "")] * 2), ended)
+        self.assertIn("30 steps of ", ended[1][2])
+        self.assertTrue(records.pop().startswith(f"together E1M1 3\n0/0*{DELAY},{UP}/{LEFT}*5,"))
 
-    def test_the_keyboard(self):
-        tests = self.path / "keys"
-        built = subprocess.run(
-            [self.compiler, "-unittest", "-main", "-i", f"-I{ROOT / 'play'}", f"-od={self.path / 'key-objects'}", f"-of={tests}", str(ROOT / "play" / "keys.d")],
-            cwd=self.path, text=True, capture_output=True,
-        )
-        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-        ran = subprocess.run([tests], text=True, capture_output=True)
-        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        self.assertIn("passed unittests", ran.stdout + ran.stderr)
+    def test_options(self):
+        for name, text in (("uneven", "1/2,3"), ("nowhere", "together E3M3 3\n1/2"), ("alone", "1/2"), ("two", "together E1M1 3\n1/2")):
+            (self.path / f"{name}.txt").write_text(text)
+        for options, message in (
+            (["--nonsense"], "nonsense"), (["more"], "more"), (["--digests"], "--replay"), (["--replay", "missing.txt", "--digests"], "missing.txt"),
+            (["--host", "5"], "up to 4 players"), (["--host", "2", "--map", "E1M7"], "but E1M1"), (["--host", "2", "--skill", "0"], "skill"),
+            (["--host", "2", "--join", "localhost"], "nobody"), (["--load", "1"], "network games"), (["--host", "1", "--load", "1"], "no such saved game"),
+            (["--host", "1", "--load", "1", "--record", "all.txt"], "recorded"), (["--host", "1", "--replay", "two.txt"], "all players"),
+            (["--replay", "uneven.txt"], "no recording"), (["--replay", "alone.txt"], "no recording"), (["--replay", "nowhere.txt"], "another build"),
+            (["--replay", "two.txt", "--player", "3"], "only 2 players"),
+        ):
+            with self.subTest(options=options):
+                ran = subprocess.run([self.program, *options], cwd=self.path, text=True, capture_output=True, timeout=60)
+                self.assertEqual((ran.returncode, ran.stdout), (1, ""))
+                self.assertTrue(ran.stderr.startswith("doom: "), ran.stderr)
+                self.assertIn(message, ran.stderr)
+
+    def test_the_parts_that_have_tests_of_their_own(self):
+        for name in ("keys", "net"):
+            with self.subTest(name):
+                tests = self.path / f"{name}-tests"
+                built = subprocess.run(
+                    [self.compiler, "-unittest", "-main", "-i", f"-I{ROOT / 'play'}", f"-od={tests}.objects", f"-of={tests}", str(ROOT / "play" / f"{name}.d")],
+                    cwd=self.path, text=True, capture_output=True,
+                )
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                ran = subprocess.run([tests], text=True, capture_output=True, timeout=120)
+                self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+                self.assertIn("passed unittests", ran.stdout + ran.stderr)
 
 
 class StateTests(unittest.TestCase):
@@ -202,6 +310,23 @@ class StateTests(unittest.TestCase):
             for name in ("world.slq", "state.slq"):
                 (project / "src" / name).write_text((ROOT / "src" / name).read_text(encoding="utf-8") + more, encoding="utf-8")
             return play.state_of(project)
+
+    def test_who_can_play_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            for place, names in (("generated", [play.ASSETS]), ("src", ["game.slq", "play.slq"])):
+                (project / place).mkdir()
+                for name in names:
+                    (project / place / name).write_text(f"// {name}\nNUMBER:=1;\n")
+            rules = play.rules_of(project)
+            for name, change, same in (
+                ("src/play.slq", "NUMBER:=2;\n", True), ("src/game.slq", "// Something else.\nNUMBER:=1; // so\n", True),
+                ("src/game.slq", "NUMBER:=2;\n", False), (f"generated/{play.ASSETS}", "NUMBER:=2;\n", False),
+            ):
+                before = (project / name).read_text()
+                (project / name).write_text(change)
+                self.assertEqual(play.rules_of(project) == rules, same, name)
+                (project / name).write_text(before)
 
     def test_only_what_gives_a_state_its_meaning_counts(self):
         state = self.state("here/doom.wad")
