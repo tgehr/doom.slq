@@ -44,7 +44,7 @@ def setResting(const w:World,const kind:int[32],const tag:int[32],const rest:�
 // EV_LightTurnOn, with 0 for the brightest neighbour, and EV_TurnTagLightsOff.
 def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	map:=pl[PL_MAP];
+	map:=pl[LV_MAP];
 	bright:=dup(amount);
 	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
@@ -75,14 +75,14 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 	if effect=EFFECT_STOPCRUSHING{ return (setResting(n,KIND_CEILING,tag,true),true); }
 	if effect=EFFECT_EXIT||effect=EFFECT_SECRETEXIT{
 		(pl,th,se,li,od,bl):=n;
-		pl[PL_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
+		pl[LV_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
 		return ((pl,th,se,li,od,bl):World,true);
 	}
 	if effect=EFFECT_PLATFORM&&kind=PLATFORM_PERPETUAL{ n=setResting(n,KIND_PLATFORM,tag,false); }
 	if effect=EFFECT_CEILING&&(kind=CEILING_CRUSHANDRAISE||kind=CEILING_FASTCRUSH||kind=CEILING_SILENTCRUSH){
 		n=setResting(n,KIND_CEILING,tag,false);
 	}
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	any:=false:𝔹;
 	after:=-(1:int[32]);
 	for i in 0..assetSectorLimit{
@@ -196,10 +196,10 @@ def popButtons(const w:World)lifted:World{
 // there; for others that is an obstacle, except on the last map of Doom II.
 def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×𝔹{
 	n:=dup(w);
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	t:=THING*slot;
 	radius:=w[1][t+MO_RADIUS];
-	kills:=w[1][t+MO_TYPE]=MT_PLAYER||assetMapNumber[map]=30;
+	kills:=w[1][t+MO_PLAYER]≠0||assetMapNumber[map]=30;
 	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
 	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
 	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
@@ -226,7 +226,7 @@ def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32
 		}
 	}
 	(pl,th,se,li,od,bl):=n;
-	pl[PL_LASTLINE]=0:int[32];
+	pl[LV_LASTLINE]=0:int[32];
 	(th,bl)=relocated(map,th,bl,slot,x,y);
 	s:=sectorRecord(th[t+MO_SECTOR]);
 	th[t+MO_FLOORZ]=se[s+SE_FLOOR];
@@ -237,7 +237,7 @@ def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32
 // The teleport man, by slot, who marks where a line leads: the first in the
 // running order of those in the first sector with its tag that has one.
 def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	best:=NOBODY:int[32];
 	within:=HIGHEST:int[32];
 	for i in 0..assetThingLimit{
@@ -267,9 +267,11 @@ def teleport(const w:World,const line:int[32],const side:int[32],const slot:int[
 	(n,went):=teleportMove(w,slot,w[1][g+MO_X],w[1][g+MO_Y]);
 	if !went{ return (n,true); }
 	(pl,th,se,li,od,bl):=n;
-	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
 	th[t+MO_Z]=th[t+MO_FLOORZ];
-	if isPlayer{ pl[PL_VIEWZ]=th[t+MO_Z]+pl[PL_VIEWHEIGHT]; }
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if isBody(th,slot,player){ pl[me+PL_VIEWZ]=th[t+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
+	}
 	angle:=th[g+MO_ANGLE];
 	(m,fog):=spawn((pl,th,se,li,od,bl):World,oldX,oldY,oldZ,MT_TFOG);
 	(pl,th,se,li,od,bl)=m;
@@ -277,7 +279,7 @@ def teleport(const w:World,const line:int[32],const side:int[32],const slot:int[
 	(k,other):=spawn((pl,th,se,li,od,bl):World,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG);
 	(pl,th,se,li,od,bl)=k;
 	pl=heardFrom(pl,SFX_TELEPT,th,other);
-	if isPlayer{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
+	if th[t+MO_PLAYER]≠0{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
 	th[t+MO_ANGLE]=angle;
 	th[t+MO_MOMX]=0:int[32];
 	th[t+MO_MOMY]=0:int[32];
@@ -293,7 +295,7 @@ def crossLine(const w:World,const line:int[32],const side:int[32],const slot:int
 	special:=w[3][lineRecord(line)+LI_SPECIAL];
 	kind:=w[1][THING*slot+MO_TYPE];
 	if assetSpecialTrigger[special]≠TRIGGER_CROSS{ return (w,false); }
-	if kind=MT_PLAYER{
+	if w[1][THING*slot+MO_PLAYER]≠0{
 		if assetSpecialMonsters[special]=2{ return (w,false); }
 	}else{
 		if assetSpecialMonsters[special]=0{ return (w,false); }
@@ -311,28 +313,30 @@ def crossLine(const w:World,const line:int[32],const side:int[32],const slot:int
 	return ((pl,th,se,li,od,bl):World,stop);
 }
 
-// Whether the player has the card or the skull of a colour (1 to 3); if not,
-// a grunt and a message.
-def hasKey(const pl:int[32]^PL_SIZE,const key:int[32],const forDoor:𝔹)lifted:int[32]^PL_SIZE×𝔹{
+// Whether something is a player who has the card or the skull of a colour (1 to 3); if the
+// player has none of them, a grunt that everybody hears, and a message.
+def hasKey(const pl:Players,const th:int[32][],const slot:int[32],const key:int[32],const forDoor:𝔹)lifted:Players×𝔹{
 	p:=dup(pl);
-	if key=0||p[PL_CARDS+key-1]≠0||p[PL_CARDS+key+2]≠0{ return (p,true); }
-	p[PL_MESSAGE]=if key=1 then (if forDoor then MSG_PD_BLUEK else MSG_PD_BLUEO)
-		else if key=2 then (if forDoor then MSG_PD_YELLOWK else MSG_PD_YELLOWO)
-		else (if forDoor then MSG_PD_REDK else MSG_PD_REDO);
-	return (sounded(p,SFX_OOF),false);
+	if key=0{ return (p,true); }
+	for player in 0..assetPlayers{
+		if isBody(th,slot,player){
+			me:=recordOf(player);
+			if p[me+PL_CARDS+key-1]≠0||p[me+PL_CARDS+key+2]≠0{ return (p,true); }
+			p[me+PL_MESSAGE]=if key=1 then (if forDoor then MSG_PD_BLUEK else MSG_PD_BLUEO)
+				else if key=2 then (if forDoor then MSG_PD_YELLOWK else MSG_PD_YELLOWO)
+				else (if forDoor then MSG_PD_REDK else MSG_PD_REDO);
+			return (sounded(p,SFX_OOF),false);
+		}
+	}
+	return (p,false);
 }
 
 // EV_VerticalDoor: open the door behind a line, or turn it round.
 def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	isPlayer:=th[THING*slot+MO_TYPE]=MT_PLAYER;
-	key:=assetSpecialKey[special];
-	if key≠0{
-		if !isPlayer{ return (pl,th,se,li,od,bl); }
-		(p,opens):=hasKey(pl,key,true);
-		pl=p;
-		if !opens{ return (pl,th,se,li,od,bl); }
-	}
+	opens:=true:𝔹;
+	(pl,opens)=hasKey(pl,th,slot,assetSpecialKey[special],true);
+	if !opens{ return (pl,th,se,li,od,bl); }
 	sector:=backSector(line);
 	if sector=NONE{ return (pl,th,se,li,od,bl); }
 	s:=sectorRecord(sector);
@@ -344,7 +348,7 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 		place:=if th[m+TH_KIND]=KIND_PLATFORM then m+MV_WAIT else m+MV_DIRECTION;
 		if th[place]=-1{
 			th[place]=1:int[32];
-		}else if isPlayer{
+		}else if th[THING*slot+MO_PLAYER]≠0{
 			th[place]=-(1:int[32]);
 		}
 		return (pl,th,se,li,od,bl);
@@ -363,7 +367,7 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
 	special:=w[3][lineRecord(line)+LI_SPECIAL];
 	if side≠0{ return (w,special=124); }
-	if w[1][THING*slot+MO_TYPE]≠MT_PLAYER{
+	if w[1][THING*slot+MO_PLAYER]=0{
 		// Monsters open plain doors, and try those that need a key in vain.
 		if (lineFlags(line)&SECRETLINE)≠0{ return (w,false); }
 		if special≠1&&(special<32||special>34){ return (w,false); }
@@ -374,12 +378,9 @@ def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[3
 	n:=dup(w);
 	again:=assetSpecialAgain[special]≠0;
 	effect:=assetSpecialEffect[special];
-	if assetSpecialKey[special]≠0{
-		(pl,th,se,li,od,bl):=n;
-		(p,opens):=hasKey(pl,assetSpecialKey[special],false);
-		n=(p,th,se,li,od,bl):World;
-		if !opens{ return (n,true); }
-	}
+	opens:=true:𝔹;
+	(n[0],opens)=hasKey(n[0],n[1],slot,assetSpecialKey[special],false);
+	if !opens{ return (n,true); }
 	if effect=EFFECT_EXIT||effect=EFFECT_SECRETEXIT{ return (affect(switched(n,line,again),line,special)[0],true); }
 	(m,any):=affect(n,line,special);
 	if any{ return (switched(m,line,again),true); }
@@ -390,6 +391,6 @@ def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[3
 def shootLine(const w:World,const line:int[32],const slot:int[32])lifted:World{
 	special:=w[3][lineRecord(line)+LI_SPECIAL];
 	if assetSpecialTrigger[special]≠TRIGGER_SHOOT{ return dup(w); }
-	if w[1][THING*slot+MO_TYPE]≠MT_PLAYER&&assetSpecialMonsters[special]=0{ return dup(w); }
+	if w[1][THING*slot+MO_PLAYER]=0&&assetSpecialMonsters[special]=0{ return dup(w); }
 	return switched(affect(w,line,special)[0],line,assetSpecialAgain[special]≠0);
 }

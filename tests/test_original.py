@@ -22,37 +22,32 @@ DEMOS = {"DEMO1": "E1M5", "DEMO2": "E1M3", "DEMO3": "E1M7"}
 VIEWS = 50  # tics between two views of a demo that are compared
 
 
-def runs(commands: scenarios.Commands) -> str:
-    """The commands as (times, forward, side, turn, buttons), for unrolled of src/trace.slq."""
+def runs(tics: list) -> str:
+    """Commands as (times, forward, side, turn, buttons), or words as (times, word), for src/trace.slq.
+
+    In a network game all numbers for a tic follow each other, one player after the other.
+    """
     found: list[list[int]] = []
-    for command in commands:
-        if found and tuple(found[-1][1:]) == command:
+    for tic in tics:
+        numbers = reference.numbers(tic)
+        if found and found[-1][1:] == numbers:
             found[-1][0] += 1
         else:
-            found.append([1, *command])
+            found.append([1, *numbers])
     return ",".join(str(value) for each in found for value in each)
 
 
-def program_call(scenario: scenarios.Program, first: int = 1, last: int = 0) -> str:
-    """The words as (times, word)."""
-    found: list[list[int]] = []
-    for word in scenario.words[:last] if last >= first else scenario.words:
-        if found and found[-1][1] == word:
-            found[-1][0] += 1
-        else:
-            found.append([1, word])
-    return f"traceProgram([{','.join(str(value) for each in found for value in each)}]:!uint[64][],{first},{last},1000000)"
-
-
 def trace_call(place: int, scenario: scenarios.Scenario | scenarios.Program, first: int = 1, last: int = 0) -> str:
-    if isinstance(scenario, scenarios.Program):
-        return program_call(scenario, first, last)
-    changes = ",".join(str(value) for change in scenario.specials.items() for value in change)
-    commands = scenario.commands[:last] if last >= first else scenario.commands
-    return (
-        f"traceLevel({place}:!int[32],{scenario.skill}:!int[32],[{changes}]:!int[32][],"
-        f"[{runs(commands)}]:!int[32][],{first},{last},1000000)"
-    )
+    keys = isinstance(scenario, scenarios.Program)
+    each = scenario.words if keys else scenario.commands
+    script = f"[{runs(each[:last] if last >= first else each)}]:!{'uint[64]' if keys else 'int[32]'}[]"
+    asked = f"{script},{first},{last},1000000)"
+    where = f"{place}:!int[32],{scenario.skill}:!int[32]"
+    net = scenarios.net_of(scenario)
+    if keys:
+        return f"traceNetProgram({where},{net[0]},{net[1]},{asked}" if net else f"traceProgram({asked}"
+    changes = f"[{','.join(str(value) for change in scenario.specials.items() for value in change)}]:!int[32][]"
+    return f"traceNet({where},{net[0]},{net[1]},{changes},{asked}" if net else f"traceLevel({where},{changes},{asked}"
 
 
 def read_demo(wad: Wad, name: str) -> tuple[int, scenarios.Commands]:
@@ -90,10 +85,16 @@ class OriginalTests(unittest.TestCase):
     def test_doom_2(self):
         self.play("doom2")
 
+    def test_several_players(self):
+        self.play("together")
+
+    def test_several_players_in_doom_2(self):
+        self.play("together2")
+
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
-        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers)
+        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, players=scenarios.PLAYERS.get(wad_name, 1))
         project = Project(source)
         try:
             results = project.evaluate(
@@ -106,7 +107,7 @@ class OriginalTests(unittest.TestCase):
             project.close()
 
     def call(self, scenario, first: int = 1, last: int = 0) -> str:
-        return trace_call(0 if isinstance(scenario, scenarios.Program) else scenarios.map_of(scenario), scenario, first, last)
+        return trace_call(scenarios.map_of(scenario), scenario, first, last)
 
     def compare(self, name, digests, screens, project, scenario, wad, metadata) -> None:
         count, wanted = self.golden[name]
@@ -132,7 +133,7 @@ class OriginalTests(unittest.TestCase):
         )
         _, _, lists, pictures = project.evaluate([self.call(scenario, bad, bad)], "src/trace.slq")[0]
         original = scenarios.original(self.program, scenario, wad, metadata, bad, bad)
-        found = reference.differences(original.states[bad], lists[0])[:40]
+        found = reference.differences(original.states[bad], lists[0], players=metadata["players"])[:40]
         if bad and not found:
             found = reference.picture_differences(original.pictures[bad], bytes(pictures[0]))
         self.fail(f"{name}: first difference after tic {bad}\n" + "\n".join(found))

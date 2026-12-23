@@ -110,7 +110,7 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 // it.  It passes one line that blocks sound, but not two.
 def noise(const w:World,const maker:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	base:=assetMapSectorFirst[pl[PL_MAP]];
+	base:=assetMapSectorFirst[pl[LV_MAP]];
 	who:=referenceTo(th,maker);
 	start:=th[THING*maker+MO_SECTOR]-base;
 	// 1: reached without passing such a line, 2: behind one.

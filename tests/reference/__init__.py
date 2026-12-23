@@ -29,7 +29,7 @@ p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_
 r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
+WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong")
 
@@ -152,11 +152,13 @@ class Trace:
 
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
-        specials: dict[int, int] | None = None, view: int = 0) -> Trace:
+        specials: dict[int, int] | None = None, view: int = 0, net: tuple[int, int] | None = None, keys: bool = False) -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
-    The pictures are those of the tics from first to last, with a pattern in place
-    of the view, or, with the view, those after every ``view`` tics.
+    ``net`` has the number of players of a network game, and the one whose computer this
+    is.  There the commands of a tic, or with ``keys`` the input words, are a list with one
+    for each player.  The pictures are those of the tics from first to last, with a pattern
+    in place of the view, or, with the view, those after every ``view`` tics.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -168,12 +170,17 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         (directory / "numbering").write_text(numbering(metadata))
         (directory / "commands").write_text(
             "".join("special %d %d\n" % change for change in (specials or {}).items())
-            + "".join(("%d %d %d %d\n" if marker else "%d\n") % command for command in commands)
+            + "".join(" ".join(map(str, numbers(command))) + "\n" for command in commands)
         )
+        environment = {"SCREENS": str(directory / "screens"), "VIEW": str(view), "SEVERAL": str(metadata["players"])}
+        if net:
+            environment["NET"] = "%d %d" % net
+        if keys:
+            environment["KEYS"] = "1"
         ran = subprocess.run(
             [program, directory / "game.wad", directory / "numbering", str(episode), str(number), str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
-            env={**os.environ, "SCREENS": str(directory / "screens"), "VIEW": str(view)},
+            env={**os.environ, **environment},
         )
         if ran.returncode:
             raise RuntimeError(f"the reference failed with status {ran.returncode}: {ran.stderr[-2000:]}")
@@ -190,17 +197,25 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
     return trace
 
 
-def explain(state: list[int]) -> dict[str, int]:
-    """The numbers of one state, or of the beginning of one, under names."""
+def numbers(command) -> list[int]:
+    """All that is in a number, a tuple of numbers, or a list of those."""
+    return [command] if isinstance(command, int) else [number for each in command for number in numbers(each)]
+
+
+def explain(state: list[int], players: int = 1) -> dict[str, int]:
+    """The numbers of one state, or of the beginning of one, under names.
+
+    ``players`` is how many the generated module is for.
+    """
     found: dict[str, int] = {}
     try:
-        _explain(state, found)
+        _explain(state, found, players)
     except IndexError:
         pass
     return found
 
 
-def _explain(state: list[int], found: dict[str, int]) -> None:
+def _explain(state: list[int], found: dict[str, int], players: int) -> None:
     position = 0
 
     def take(names, prefix=""):
@@ -218,7 +233,15 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
         take(("id", "x", "y"), f"sound {number}.")
     if found["gamestate"] != 0:
         return
-    take(PLAYER)
+    if players == 1:
+        take(PLAYER)
+    else:
+        # There are at least as many things as bodies, so the next number cannot be the one of another player.
+        last = 0
+        while last < state[position] <= 4 and state[position + 1] in (0, 1, 2):
+            last = state[position]
+            position += 1
+            take([*PLAYER, *(f"frags{other}" for other in range(4))], f"player {last}.")
     count = state[position]
     found["things"] = count
     position += 1
@@ -230,6 +253,8 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
             name = doom_info.TYPES[state[position]].name
         found[f"thing {number}"] = kind
         names = THING.get(kind, [])
+        if kind == 1 and players > 1:
+            names = [*names[:length - 2], "player"]
         take((names + [f"extra{k}" for k in range(length)])[:length - 1], f"thing {number} ({name}).")
     count = state[position]
     position += 1
@@ -245,8 +270,8 @@ def _explain(state: list[int], found: dict[str, int]) -> None:
         take(("place", "line", "part", "timer"), f"button {number}.")
 
 
-def differences(wanted: list[int], got: list[int], ignore=lambda name: False) -> list[str]:
-    a, b = explain(wanted), explain(got)
+def differences(wanted: list[int], got: list[int], ignore=lambda name: False, players: int = 1) -> list[str]:
+    a, b = explain(wanted, players), explain(got, players)
     return [
         f"{name}: original {a.get(name)}, port {b.get(name)}"
         for name in dict.fromkeys([*a, *b]) if a.get(name) != b.get(name) and not ignore(name)

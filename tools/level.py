@@ -22,7 +22,7 @@ What each entry of these tables consists of is in src/tables.slq.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import re
 import struct
@@ -38,8 +38,12 @@ FIXED = 1 << 16
 MAX_RADIUS = 32
 BLOCK = 128
 ANG45 = 0x20000000
-NOT_SINGLE_PLAYER = 16
 AMBUSH = 8
+ONLY_NETGAMES = 16
+MOST_PLAYERS = 4
+# Marks of starts: those of the players have their numbers, and the others are for deathmatches.
+DEATHMATCH_START = 11
+MOST_DEATHMATCH_STARTS = 10
 # Doom II monsters: P_LoadThings stops reading at the first of them in Doom 1.
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 _TELEPORTS = {39, 97, 125, 126}
@@ -89,7 +93,9 @@ class Spawn:
     y: int
     angle: int
     kind: int  # position in doom_info.TYPES
-    options: int  # bits 0 to 2: present in easy, medium, hard games; bit 3: deaf
+    # Bits 0 to 2: present in easy, medium, hard games; bit 3: deaf; bit 4: only in network
+    # games.  Of the start of a player, bits 4 and 5 say whose it is.
+    options: int
 
 
 def place_of(marker: str) -> tuple[int, int]:
@@ -110,8 +116,11 @@ def spawn_angle(raw: int) -> int:
 
 
 class Level:
-    def __init__(self, wad: Wad, marker: str):
+    """A map, for games of up to so many players."""
+
+    def __init__(self, wad: Wad, marker: str, players: int = 1):
         self.marker = marker
+        self.players = players
         self.episode, self.number = place_of(marker)
         self.commercial = self.episode == doom_screens.DOOM_2  # as the original calls it
         lumps = wad.map(marker)
@@ -187,21 +196,39 @@ class Level:
             self.block_lists.append(found)
 
     def _choose_things(self, things: list[tuple]) -> list[Spawn]:
-        """What P_LoadThings puts into single-player games of some skill, in order."""
+        """What P_LoadThings puts into games of some skill, in order, and where players start.
+
+        The original remembers the last start of each player, for those who start again.
+        It does not survive that there is none; here such a player starts where the first one does.
+        """
         chosen = []
+        starts: dict[int, Spawn] = {}
+        arenas = []
         for x, y, angle, number, options in things:
             if number in _DOOM_2_ONLY and not self.commercial:
                 break
-            if number == 1:
-                chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_NUMBER["PLAYER"], 7))
+            if 1 <= number <= MOST_PLAYERS:
+                starts[number] = Spawn(x, y, spawn_angle(angle), doom_info.TYPE_NUMBER["PLAYER"], 7 | number - 1 << 4)
+                if number <= self.players:
+                    chosen.append(starts[number])
                 continue
-            if number <= 4 or number == 11 or options & NOT_SINGLE_PLAYER or not options & 7:
+            if number == DEATHMATCH_START:
+                arenas.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_NUMBER["PLAYER"], 0))
+                continue
+            if number <= 0 or options & ONLY_NETGAMES and self.players == 1 or not options & 7:
                 continue
             if number not in doom_info.TYPE_OF_THING:
                 raise WadError(f"{self.marker}/THINGS contains the unknown type {number} at ({x}, {y})")
-            chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_OF_THING[number], options & (7 | AMBUSH)))
-        if not any(spawn.kind == 0 for spawn in chosen):
+            chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_OF_THING[number], options & (7 | AMBUSH | ONLY_NETGAMES)))
+        if 1 not in starts:
             raise WadError(f"{self.marker} has no player-one start")
+        for number in range(2, MOST_PLAYERS + 1):
+            if number not in starts:
+                starts[number] = replace(starts[1], options=7 | number - 1 << 4)
+                if number <= self.players:
+                    chosen.append(starts[number])
+        self.starts = [starts[number] for number in range(1, MOST_PLAYERS + 1)]
+        self.arenas = arenas[:MOST_DEATHMATCH_STARTS]
         return chosen
 
     def _group_lines(self) -> None:
@@ -285,7 +312,7 @@ class Level:
     def object_types(self) -> set[str]:
         """Every type of object that can be in this level at some time."""
         names = {doom_info.TYPES[spawn.kind].name for spawn in self.spawns} | {"PUFF", "BLOOD"}
-        if any(line.special in _TELEPORTS for line in self.lines):
+        if self.players > 1 or any(line.special in _TELEPORTS for line in self.lines):
             names.add("TFOG")
         return doom_info.companions(names, self.weapons())
 
@@ -296,7 +323,8 @@ class Level:
     def states(self) -> set[str]:
         """Every state that can be on screen in this level or after it.
 
-        The player's own body only counts if a second start puts one there.
+        A player's own body only counts if somebody else can be there, or a second start
+        puts one there.
         """
         states: set[str] = set()
         for weapon in self.weapons():
@@ -318,6 +346,8 @@ class Level:
         most = max(sum(bool(spawn.options & bit) for spawn in self.spawns) for bit in (1, 2, 4))
         kinds = self.object_types()
         more = 256 if "BOSSSPIT" in kinds else 32 if "PAIN" in kinds else 0
+        if self.players > 1:
+            more += 96  # 32 bodies of those who have started again, and more shots
         return (most + 2 * busy + 128 + more + 31) // 32 * 32
 
 
@@ -338,6 +368,7 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
+        ("assetPlayers", levels[0].players),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
         ("assetCommercial", int(levels[0].commercial)),
@@ -401,6 +432,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             map_block_first=[count("block_lines")], map_block_x=[level.block_x * FIXED], map_block_y=[level.block_y * FIXED],
             map_block_width=[level.block_width], map_block_height=[level.block_height],
             map_spawn_first=[count("spawn_x")], map_spawns=[len(level.spawns)], map_reject_first=[count("reject")],
+            map_start_first=[count("spawn_x") + len(level.spawns)], map_arenas=[len(level.arenas)],
             map_sky=[textures.get(level.sky(), NONE)],
             **{f"map_{name}": [value] for name, value in zip(("min_x", "max_x", "min_y", "max_y"), level.bounds())},
         )
@@ -452,10 +484,12 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             block_lines=[len(each) for each in level.block_lists],
             block_first=listed([[line_base + line for line in each] for each in level.block_lists]),
         )
+        # Then come the places where somebody can start again: first those of the players.
+        spawns = [*level.spawns, *(level.starts + level.arenas if level.players > 1 else [])]
         add(
-            spawn_x=[spawn.x for spawn in level.spawns], spawn_y=[spawn.y for spawn in level.spawns],
-            spawn_type=[spawn.kind for spawn in level.spawns], spawn_options=[spawn.options for spawn in level.spawns],
-            spawn_octant=[spawn.angle // ANG45 for spawn in level.spawns],
+            spawn_x=[spawn.x for spawn in spawns], spawn_y=[spawn.y for spawn in spawns],
+            spawn_type=[spawn.kind for spawn in spawns], spawn_options=[spawn.options for spawn in spawns],
+            spawn_octant=[spawn.angle // ANG45 for spawn in spawns],
         )
 
     def records(name: str, *fields: tuple[str, str]) -> Table:

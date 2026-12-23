@@ -44,7 +44,7 @@ def attempt(
 // P_TryMove: go to (x, y) unless something is in the way.  Pickups count even
 // if the move then fails; lines are crossed after it.
 def tryMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×Attempt{
-	(goes,floats,found):=attempt(w[0][PL_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
 	if found[FO_TOUCHED]=0{
 		if !goes{ return (w,(goes,floats,found):Attempt); }
 		return (moveTo(w,slot,x,y,found),(goes,floats,found):Attempt);
@@ -59,7 +59,7 @@ def moveTo(const w:World,const slot:int[32],const x:int[32],const y:int[32],cons
 	(pl,se,li,od):=(dup(w[0]),dup(w[2]),dup(w[3]),dup(w[4]));
 	t:=THING*slot;
 	(oldX,oldY):=(w[1][t+MO_X],w[1][t+MO_Y]);
-	(th,bl):=relocated(pl[PL_MAP],w[1],w[5],slot,x,y);
+	(th,bl):=relocated(pl[LV_MAP],w[1],w[5],slot,x,y);
 	th[t+MO_FLOORZ]=found[FO_FLOOR];
 	th[t+MO_CEILINGZ]=found[FO_CEILING];
 	n:=(pl,th,se,li,od,bl):World;
@@ -101,7 +101,7 @@ def crossAll(const w:World,const slot:int[32],const oldX:int[32],const oldY:int[
 def slidePath(
 	const w:World,const slot:int[32],const x:int[32],const y:int[32],const fraction:int[32],const line:int[32]
 )lifted:int[32]×int[32]{
-	(map,th,se):=(w[0][PL_MAP],w[1],w[2]);
+	(map,th,se):=(w[0][LV_MAP],w[1],w[2]);
 	t:=THING*slot;
 	((count,fractions,what),start):=pathThrough[false](map,th,w[5],x,y,x+th[t+MO_MOMX],y+th[t+MO_MOMY]);
 	for k in 0..PATHLIMIT{
@@ -192,7 +192,7 @@ def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
 }
 
 // The end of P_XYMovement: friction.
-def slowDown(const w:World,const slot:int[32],const isPlayer:𝔹)lifted:World{
+def slowDown(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	flags:=th[t+MO_FLAGS];
@@ -203,13 +203,20 @@ def slowDown(const w:World,const slot:int[32],const isPlayer:𝔹)lifted:World{
 		// A body that hangs over a step keeps sliding.
 		if th[t+MO_FLOORZ]≠se[sectorRecord(th[t+MO_SECTOR])+SE_FLOOR]{ return (pl,th,se,li,od,bl); }
 	}
-	if absolute(dx)<STOPSPEED&&absolute(dy)<STOPSPEED&&(!isPlayer||(pl[PL_FORWARD]=0&&pl[PL_SIDE]=0)){
-		if isPlayer{
-			// Whoever stops walking stands.
-			body:=THING*pl[PL_THING];
-			if S_PLAY_RUN1<=th[body+MO_STATE]&&th[body+MO_STATE]<=S_PLAY_RUN4{
-				th[body+MO_STATE]=S_PLAY;
-				th[body+MO_TICS]=assetStateTics[S_PLAY];
+	walks:=false:𝔹;
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if isBody(th,slot,player){ walks=pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0; }
+	}
+	if absolute(dx)<STOPSPEED&&absolute(dy)<STOPSPEED&&!walks{
+		for player in 0..assetPlayers{
+			if isBody(th,slot,player){
+				// Whoever stops walking stands.
+				body:=THING*pl[recordOf(player)+PL_THING];
+				if S_PLAY_RUN1<=th[body+MO_STATE]&&th[body+MO_STATE]<=S_PLAY_RUN4{
+					th[body+MO_STATE]=S_PLAY;
+					th[body+MO_TICS]=assetStateTics[S_PLAY];
+				}
 			}
 		}
 		th[t+MO_MOMX]=0:int[32];

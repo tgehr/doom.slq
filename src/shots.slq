@@ -32,7 +32,7 @@ def shotPath(const w:World,const shooter:int[32],const angle:int[32],const dista
 	t:=THING*shooter;
 	(x,y):=(w[1][t+MO_X],w[1][t+MO_Y]);
 	reach:=distance div 65536;
-	return pathThrough[true](w[0][PL_MAP],w[1],w[5],x,y,x+reach*cosine(angle),y+reach*sine(angle));
+	return pathThrough[true](w[0][LV_MAP],w[1],w[5],x,y,x+reach*cosine(angle),y+reach*sine(angle));
 }
 
 // P_AimLineAttack: the slope at which a shot would hit something, and what, or
@@ -74,14 +74,14 @@ def aim(const w:World,const shooter:int[32],const angle:int[32],const distance:i
 // P_SpawnPuff and P_SpawnBlood.
 def splash(const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32],const later:int[32],const rise:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	(position,difference):=randomDifference(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,difference):=randomDifference(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	(n,slot):=spawn((pl,th,se,li,od,bl):World,x,y,z+difference*1024,kind);
 	(pl,th,se,li,od,bl)=n;
 	t:=THING*slot;
 	th[t+MO_MOMZ]=rise;
-	(next,early):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=next;
+	(next,early):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=next;
 	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
 	if later≠S_NULL{
 		th[t+MO_STATE]=later;
@@ -97,10 +97,10 @@ def bleed(const w:World,const x:int[32],const y:int[32],const z:int[32],const am
 	return splash(w,x,y,z,MT_BLOOD,if amount<9 then S_BLOOD3 else if amount<=12 then S_BLOOD2 else S_NULL,131072:int[32]);
 }
 
-// Remember how far the last shot or punch was to go (see PL_PUNCHED).
+// Remember how far the last shot or punch was to go (see LV_PUNCHED).
 def reaching(const w:World,const distance:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	pl[PL_PUNCHED]=(distance=MELEERANGE) as int[32];
+	pl[LV_PUNCHED]=(distance=MELEERANGE) as int[32];
 	return (pl,th,se,li,od,bl);
 }
 
@@ -164,7 +164,7 @@ def shoot(const w:World,const shooter:int[32],const angle:int[32],const distance
 // P_RadiusAttack: harm to everything around a spot that can see it.
 def blast(const w:World,const spot:int[32],const source:int[32],const amount:int[32])lifted:World{
 	n:=dup(w);
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	s:=THING*spot;
 	(x,y):=(w[1][s+MO_X],w[1][s+MO_Y]);
 	reach:=(amount+2097152)*65536; // the original's MAXRADIUS is in fixed point already, so this overflows
@@ -213,8 +213,8 @@ def burst(const w:World,const slot:int[32])lifted:World{
 	if assetStateAction[state]=A_EXPLODE{
 		(pl,th,se,li,od,bl)=blast((pl,th,se,li,od,bl):World,slot,slotOf(th,th[t+MO_TARGET]),128:int[32]);
 	}
-	(position,early):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,early):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
 	th[t+MO_FLAGS]&=~MF_MISSILE;
 	pl=heardFrom(pl,assetTypeDeathSound[kind],th,slot);
@@ -225,8 +225,8 @@ def burst(const w:World,const slot:int[32])lifted:World{
 def strike(const w:World,const missile:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*missile;
-	(position,times):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	return damage(
 		(pl,th,se,li,od,bl):World,target,missile,slotOf(th,th[t+MO_TARGET]),(times%8+1)*assetTypeDamage[th[t+MO_TYPE]]
 	);
@@ -252,19 +252,19 @@ def launch(const w:World,const source:int[32],const kind:int[32],const angle:int
 	if target>=0{
 		// Shots at the partly invisible go astray.
 		if (th[THING*target+MO_FLAGS]&MF_SHADOW)≠0{
-			(position,difference):=randomDifference(pl[PL_RANDOM]);
-			pl[PL_RANDOM]=position;
+			(position,difference):=randomDifference(pl[LV_RANDOM]);
+			pl[LV_RANDOM]=position;
 			direction+=difference*1048576;
 		}
 	}
-	speed:=missileSpeed(pl[PL_SKILL],kind);
+	speed:=missileSpeed(pl[LV_SKILL],kind);
 	th[t+MO_ANGLE]=direction;
 	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
 	th[t+MO_MOMX]=dx;
 	th[t+MO_MOMY]=dy;
 	th[t+MO_MOMZ]=rise;
-	(next,early):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=next;
+	(next,early):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=next;
 	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
 	th[t+MO_X]=th[t+MO_X]+dx div 2;
 	th[t+MO_Y]=th[t+MO_Y]+dy div 2;
@@ -282,7 +282,7 @@ def thrown(const w:World,const source:int[32],const target:int[32],const kind:in
 	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
 	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
 	(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
-	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][PL_SKILL],kind)),1:int[32]);
+	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][LV_SKILL],kind)),1:int[32]);
 	return launch(w,source,kind,angleOf(dx,dy),quotient(z-th[s+MO_Z],tics),target);
 }
 def throwAt(const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown(w,source,target,kind)[0]; }
@@ -292,9 +292,9 @@ def throwAt(const w:World,const source:int[32],const target:int[32],const kind:i
 // One bullet, a little off (A_PosAttack, A_SPosAttack, A_CPosAttack).
 def bullet(const w:World,const slot:int[32],const angle:int[32],const slope:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	(position,difference):=randomDifference(pl[PL_RANDOM]);
+	(position,difference):=randomDifference(pl[LV_RANDOM]);
 	(next,strength):=random(position);
-	pl[PL_RANDOM]=next;
+	pl[LV_RANDOM]=next;
 	return shoot((pl,th,se,li,od,bl):World,slot,angle+difference*1048576,MISSILERANGE,slope,(strength%5+1)*3);
 }
 
@@ -302,8 +302,8 @@ def bullet(const w:World,const slot:int[32],const angle:int[32],const slope:int[
 def bite(const w:World,const slot:int[32],const target:int[32],const sides:int[32],const each:int[32],const sound:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	pl=heardFrom(pl,sound,th,slot);
-	(position,times):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	return damage((pl,th,se,li,od,bl):World,target,slot,slot,(times%sides+1)*each);
 }
 
@@ -334,7 +334,7 @@ def attack(const w:World,const slot:int[32],const action:int[32])lifted:World{
 	t:=THING*slot;
 	target:=slotOf(w[1],w[1][t+MO_TARGET]);
 	if target<0{ return dup(w); }
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	if action=A_BRUISATTACK{
 		// Barons do not turn to their target for this.
 		if inReach(map,w[1],w[2],slot,target){ return bite(w,slot,target,8:int[32],10:int[32],SFX_CLAW); }
@@ -387,8 +387,8 @@ def spray(const w:World,const slot:int[32])lifted:World{
 			(pl,th,se,li,od,bl):=m;
 			harm:=0:int[32];
 			for k in 0..15{
-				(position,part):=random(pl[PL_RANDOM]);
-				pl[PL_RANDOM]=position;
+				(position,part):=random(pl[LV_RANDOM]);
+				pl[LV_RANDOM]=position;
 				harm+=(part&7)+1;
 			}
 			n=damage((pl,th,se,li,od,bl):World,target,source,source,harm);

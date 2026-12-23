@@ -27,13 +27,13 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	onFloor:=th[t+MO_Z]=th[t+MO_FLOORZ];
-	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
+	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
 	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
 	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		// Whoever moves because of this leaves other heights behind.
 		(pl,th,se,li,od,bl)=strikeWithSkull[SOULS]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);
-		found[FO_FLOOR]=pl[PL_LASTFLOOR];
-		found[FO_CEILING]=pl[PL_LASTCEILING];
+		found[FO_FLOOR]=pl[LV_LASTFLOOR];
+		found[FO_CEILING]=pl[LV_LASTCEILING];
 	}
 	th[t+MO_FLOORZ]=found[FO_FLOOR];
 	th[t+MO_CEILINGZ]=found[FO_CEILING];
@@ -54,15 +54,15 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	}
 	if (th[t+MO_FLAGS]&MF_DROPPED)≠0{ return (removed((pl,th,se,li,od,bl):World,slot),false); }
 	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0{ return ((pl,th,se,li,od,bl):World,false); }
-	if crush&&(pl[PL_TIC]&3)=0{
+	if crush&&(pl[LV_TIC]&3)=0{
 		(hurtWorld,wakes):=hurt((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
 		(m,blood):=spawn(hurtWorld,th[t+MO_X],th[t+MO_Y],hurtWorld[1][t+MO_Z]+quotient(hurtWorld[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
 		(pl,th,se,li,od,bl)=m;
-		(first,a):=random(pl[PL_RANDOM]);
+		(first,a):=random(pl[LV_RANDOM]);
 		(second,b):=random(first);
 		(third,c):=random(second);
 		(fourth,d):=random(third);
-		pl[PL_RANDOM]=fourth;
+		pl[LV_RANDOM]=fourth;
 		th[THING*blood+MO_MOMX]=(a-b)*4096;
 		th[THING*blood+MO_MOMY]=(c-d)*4096;
 	}
@@ -72,7 +72,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 // P_ChangeSector: whether something does not fit.
 def heightsChanged(const w:World,const sector:int[32],const crush:𝔹)lifted:World×𝔹{
 	n:=dup(w);
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	stuck:=false:𝔹;
 	(bx,right,bottom,top):=sectorBlocks(sector);
 	by:=dup(bottom);
@@ -186,7 +186,7 @@ def runFloor(const w:World,const slot:int[32])lifted:World{
 	t:=THING*slot;
 	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
 	((pl,th,se,li,od,bl),result):=movePlane(w,sector,false,direction,w[1][t+MV_SPEED],w[1][t+MV_HIGH],w[1][t+MV_CRUSH]);
-	if (pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
+	if (pl[LV_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if result=MOVE_ARRIVED{
 		if (direction=1&&type=FLOOR_DONUT)||(direction=-1&&type=FLOOR_LOWERANDCHANGE){
 			se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL];
@@ -206,7 +206,7 @@ def runCeiling(const w:World,const slot:int[32])lifted:World{
 	((pl,th,se,li,od,bl),result):=movePlane(
 		w,sector,true,direction,w[1][t+MV_SPEED],if up then w[1][t+MV_HIGH] else w[1][t+MV_LOW],if up then 0:int[32] else w[1][t+MV_CRUSH]
 	);
-	if (pl[PL_TIC]&7)=0&&type≠CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
+	if (pl[LV_TIC]&7)=0&&type≠CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if result=MOVE_ARRIVED{
 		if type=CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_PSTOP,th,sector); }
 		if type=CEILING_RAISETOHIGHEST||type=CEILING_LOWERANDCRUSH||type=CEILING_LOWERTOFLOOR{
@@ -242,7 +242,7 @@ def runPlatform(const w:World,const slot:int[32])lifted:World{
 	);
 	(pl,th,se,li,od,bl)=n;
 	changes:=type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST;
-	if up&&changes&&(pl[PL_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
+	if up&&changes&&(pl[LV_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
 	if up&&result=MOVE_CRUSHED{
 		th[t+MV_COUNT]=th[t+MV_WAIT];
 		th[t+MV_DIRECTION]=PLAT_DOWN;

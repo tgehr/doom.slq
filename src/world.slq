@@ -18,35 +18,74 @@ import generated.doom1_assets;
 import src.fixed;
 import src.tables;
 
-// --- The player, and what there is once per level.
-PL_SIZE:=384;
-PL_TIC:=0;         // leveltime: tics completed
-PL_RANDOM:=1;      // prndindex: position in the table of random numbers
-PL_THING:=2;       // slot of the player's body
-PL_HEALTH:=3;
-PL_MAP:=4;         // number of the map among those embedded
-PL_SKILL:=5;       // 1 to 5
-PL_LIFE:=6;        // playerstate: 0 alive, 1 dead, 2 to be reborn
-PL_VIEWZ:=7;
-PL_VIEWHEIGHT:=8;
-PL_DELTAVIEW:=9;   // speed of the view height
-PL_BOB:=10;
-PL_ONGROUND:=11;
-PL_FORWARD:=12;    // the command of this tic: forwardmove, sidemove,
-PL_SIDE:=13;       // angleturn and buttons of ticcmd_t
-PL_TURN:=14;
-PL_BUTTONS:=15;
-PL_ATTACKDOWN:=16; // whether fire, and whether use, was held in the last tic
-PL_USEDOWN:=17;
-PL_REFIRE:=18;     // shots without a break
-PL_ARMOR:=19;      // points, then the type: 1 green, 2 blue
-PL_ARMORTYPE:=20;
-PL_READY:=21;      // weapon in hand, and the one to change to, or -1
-PL_PENDING:=22;
-PL_BACKPACK:=23;
-PL_KILLS:=24;
-PL_ITEMS:=25;
-PL_SECRETS:=26;
+// --- The players, and what there is once.  Both are in one table, which begins with the
+// latter.
+LV_TIC:=0;         // leveltime: tics completed
+LV_RANDOM:=1;      // prndindex: position in the table of random numbers
+LV_MAP:=2;         // number of the map among those embedded
+LV_SKILL:=3;       // 1 to 5
+LV_TOTALKILLS:=4;  // what there is in the level
+LV_TOTALITEMS:=5;
+LV_TOTALSECRETS:=6;
+LV_SKY:=7;         // skytexture; in Doom II it stays that of the map with which the game has begun
+LV_EXIT:=8;        // how the level has ended: 1 by an exit, 2 by a secret one
+LV_GAMETIC:=9;     // gametic: tics since the program has started, in Doom II
+LV_NETGAME:=10;    // netgame: whoever dies starts again while the others go on
+LV_DEATHMATCH:=11; // deathmatch: 1 the players are after each other, 2 and items come back
+// Some of the original's global variables show through: who tried last to move
+// (tmthing), as slot+1, the line that lowered the ceiling there (ceilingline),
+// plus 1, the floor and the ceiling (tmfloorz, tmceilingz), and whether only the
+// height was wrong (floatok).  See strikeWithSkull and flownInto in src/monsters.slq,
+// and blocked in src/objects.slq.
+LV_LASTTRY:=12;
+LV_LASTLINE:=13;
+LV_LASTFLOOR:=14;
+LV_LASTCEILING:=15;
+LV_LASTFLOATS:=16;
+LV_ONGROUND:=17;   // onground: whether the player who has moved last stands on the floor
+// Three more, which nothing resets when a level starts.
+LV_BRAINTARGET:=18; // braintargeton: where the brain at the end of Doom II sends its next monster
+LV_BRAINEASY:=19;  // whether it lets this chance pass in an easy game
+LV_PUNCHED:=20;    // whether attackrange is that of a punch, which decides what smoke looks like
+LV_EVENTS:=21;     // number of sounds started in this tic
+LV_EVENTLIST:=22;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
+EVENTLIMIT:=64;
+// In network games, the bodies of those who have died and started again.
+LV_BODYCOUNT:=214; // bodyqueslot: how many there have been
+LV_BODIES:=215;    // bodyque: references to the last of them
+BODIES:=32;
+LV_SIZE:=LV_BODIES+BODIES;
+
+// The records of the players come after that.  me is where the one in question starts.
+PLAYER:=144;       // entries per record
+Players:=int[32]^(LV_SIZE+PLAYER*assetPlayers);
+def recordOf(player:!ℕ):!ℕ ⇒ LV_SIZE+PLAYER*player;
+Record:=int[32]^PLAYER; // one of them by itself
+PL_HERE:=0;        // playeringame
+PL_KILLS:=1;
+PL_ITEMS:=2;
+PL_SECRETS:=3;
+PL_FRAGS:=4;       // 4: how often this player has killed each of them
+// What follows is reset when somebody starts again.
+PL_THING:=8;       // slot of the player's body
+PL_HEALTH:=9;
+PL_LIFE:=10;       // playerstate: 0 alive, 1 dead, 2 to be reborn
+PL_VIEWZ:=11;
+PL_VIEWHEIGHT:=12;
+PL_DELTAVIEW:=13;  // speed of the view height
+PL_BOB:=14;
+PL_FORWARD:=15;    // the command of this tic: forwardmove, sidemove,
+PL_SIDE:=16;       // angleturn and buttons of ticcmd_t
+PL_TURN:=17;
+PL_BUTTONS:=18;
+PL_ATTACKDOWN:=19; // whether fire, and whether use, was held in the last tic
+PL_USEDOWN:=20;
+PL_REFIRE:=21;     // shots without a break
+PL_ARMOR:=22;      // points, then the type: 1 green, 2 blue
+PL_ARMORTYPE:=23;
+PL_READY:=24;      // weapon in hand, and the one to change to, or -1
+PL_PENDING:=25;
+PL_BACKPACK:=26;
 PL_MESSAGE:=27;    // what the player is to read, until it is shown
 PL_DAMAGE:=28;     // damagecount and bonuscount: how red or bright the screen is
 PL_BONUS:=29;
@@ -54,38 +93,21 @@ PL_ATTACKER:=30;   // a reference
 PL_EXTRALIGHT:=31;
 PL_COLORMAP:=32;   // fixedcolormap
 PL_DIDSECRET:=33;  // whether the secret level has been played
-PL_TOTALKILLS:=34; // what there is in the level
-PL_TOTALITEMS:=35;
-PL_TOTALSECRETS:=36;
-PL_SKY:=37;        // skytexture; in Doom II it stays that of the map with which the game has begun
-PL_EXIT:=38;       // how the level has ended: 1 by an exit, 2 by a secret one
-PL_GAMETIC:=39;    // gametic: tics since the program has started, in Doom II
-// Some of the original's global variables show through: who tried last to move
-// (tmthing), as slot+1, the line that lowered the ceiling there (ceilingline),
-// plus 1, the floor and the ceiling (tmfloorz, tmceilingz), and whether only the
-// height was wrong (floatok).  See strikeWithSkull and flownInto in src/monsters.slq,
-// and blocked in src/objects.slq.
-PL_LASTTRY:=92;
-PL_LASTLINE:=93;
-PL_LASTFLOOR:=83;
-PL_LASTCEILING:=84;
-PL_LASTFLOATS:=85;
-PL_POWERS:=40;     // 6: invulnerability, strength, invisibility, suit, map, light
-PL_CARDS:=46;      // 6: blue, yellow, red card, then skulls
-PL_OWNED:=52;      // 9 weapons
-PL_AMMO:=64;       // 4: bullets, shells, cells, rockets
-PL_MAXAMMO:=68;    // 4
-PL_GUN:=72;        // the weapon's sprite: state, tics, sx, sy
-PL_FLASH:=76;      // its flash: the same
-// Three more global variables, which nothing resets when a level starts.
-PL_BRAINTARGET:=80; // braintargeton: where the brain at the end of Doom II sends its next monster
-PL_BRAINEASY:=81;  // whether it lets this chance pass in an easy game
-PL_PUNCHED:=82;    // whether attackrange is that of a punch, which decides what smoke looks like
-PL_EVENTS:=95;     // number of sounds started in this tic
-PL_EVENTLIST:=96;  // sound, x and y of each
-EVENTLIMIT:=64;
-PL_VOLUME:=94;     // snd_SfxVolume: of the loudest sounds, 0 to 120
-PL_CHANNELS:=288;  // the sounds that play (channels of s_sound.c)
+PL_POWERS:=34;     // 6: invulnerability, strength, invisibility, suit, map, light
+PL_CARDS:=40;      // 6: blue, yellow, red card, then skulls
+PL_OWNED:=46;      // 9 weapons
+PL_AMMO:=55;       // 4: bullets, shells, cells, rockets
+PL_MAXAMMO:=59;    // 4
+PL_GUN:=63;        // the weapon's sprite: state, tics, sx, sy
+PL_FLASH:=67;      // its flash: the same
+// The rest is not about a player, but about a seat, which is a computer with somebody at
+// it.  Most of what each of them has of its own is in a Game (src/state.slq), but this
+// changes in the middle of a tic.  The players of a network game sit at the seats with
+// their numbers.  Otherwise there is only the first seat, where one can also watch a demo
+// of somebody else.
+PL_EARS:=72;       // consoleplayer, plus 1: who that is; 0 if nobody is there
+PL_VOLUME:=73;     // snd_SfxVolume: of the loudest sounds, 0 to 120
+PL_CHANNELS:=74;   // the sounds that play (channels of s_sound.c)
 CHANNELS:=8;
 CHANNEL:=5;        // entries per record
 CH_SOUND:=0;       // 0: free
@@ -126,6 +148,7 @@ MO_BNEXT:=25;      // chain of the things in a block: slot+1, or 0
 MO_BPREV:=26;
 MO_SPAWN:=27;      // number of the entry in the generated list that it comes from, plus 1
 MO_TRACER:=28;     // a reference: whom a missile follows, or the fire that belongs to an attack
+MO_PLAYER:=29;     // whose body this is: the player's number, plus 1
 
 KIND_OBJECT:=1:!int[32];
 KIND_DOOR:=2:!int[32];
@@ -199,30 +222,66 @@ lineEntries:=buttonStart+BUTTON*BUTTONS;
 orderEntries:=OD_LIST+3*assetThingLimit;
 blockEntries:=assetBlockLimit;
 
-// player, things, sectors, lines, order, blocks
-World:=int[32]^PL_SIZE×int[32]^thingEntries×int[32]^sectorEntries×
+// players, things, sectors, lines, order, blocks
+World:=Players×int[32]^thingEntries×int[32]^sectorEntries×
 	int[32]^lineEntries×int[32]^orderEntries×int[32]^blockEntries;
 
-// What a player starts a game with (G_PlayerReborn).
-def newPlayer(const map:int[32],const skill:int[32])lifted:int[32]^PL_SIZE{
-	pl:=vector(PL_SIZE,0:int[32]);
-	pl[PL_MAP]=map;
-	pl[PL_SKILL]=skill;
-	pl[PL_SKY]=assetMapSky[map];
-	pl[PL_HEALTH]=100:int[32];
-	pl[PL_LIFE]=2:int[32];
+// Whether a player is in the game.
+def plays(const pl:Players,const player:!ℕ)lifted:𝔹{ return assetPlayers=1||pl[recordOf(player)+PL_HERE]≠0; }
+def isNetgame(const pl:Players)lifted:𝔹{ return assetPlayers>1&&pl[LV_NETGAME]≠0; }
+// Whether somebody sits at a seat, and who that is; and a message for that player.
+def seated(const pl:Players,const seat:!ℕ)lifted:𝔹{ return assetPlayers=1||pl[recordOf(seat)+PL_EARS]≠0; }
+def playerAt(const pl:Players,const seat:!ℕ)lifted:int[32]{
+	if assetPlayers=1{ return 0:int[32]; }
+	return larger(pl[recordOf(seat)+PL_EARS]-1,0:int[32]);
+}
+def told(const pl:Players,const seat:!ℕ,const message:int[32])lifted:Players{ return toldTo(pl,playerAt(pl,seat),message); }
+def toldTo(const pl:Players,const player:int[32],const message:int[32])lifted:Players{
+	p:=dup(pl);
+	p[LV_SIZE+PLAYER*player+PL_MESSAGE]=message;
+	return p;
+}
+// A copy of a player's record, for what only looks at it.
+def recordFor(const pl:Players,const player:int[32])lifted:Record{
+	own:=vector(PLAYER,0:int[32]);
+	for k in 0..PLAYER{ own[k]=pl[LV_SIZE+PLAYER*player+k]; }
+	return own;
+}
+// Whether something is the body of a player, as long as that one is in it.
+def isBody(const th:int[32][],const slot:int[32],const player:!ℕ)lifted:𝔹{ return th[THING*slot+MO_PLAYER]=player+1; }
+
+// G_PlayerReborn: what a player starts a game with, or starts again with.
+def reborn(const pl:Players,const me:!ℕ)lifted:Players{
+	p:=dup(pl);
+	for k in PL_THING..PL_EARS{ p[me+k]=0:int[32]; }
+	p[me+PL_HEALTH]=100:int[32];
 	// Nothing is done at once if the keys are held.
-	pl[PL_ATTACKDOWN]=1:int[32];
-	pl[PL_USEDOWN]=1:int[32];
-	pl[PL_READY]=1:int[32];
-	pl[PL_PENDING]=1:int[32];
-	pl[PL_OWNED]=1:int[32];
-	pl[PL_OWNED+1]=1:int[32];
-	pl[PL_AMMO]=50:int[32];
-	pl[PL_MAXAMMO]=200:int[32];
-	pl[PL_MAXAMMO+1]=50:int[32];
-	pl[PL_MAXAMMO+2]=300:int[32];
-	pl[PL_MAXAMMO+3]=50:int[32];
+	p[me+PL_ATTACKDOWN]=1:int[32];
+	p[me+PL_USEDOWN]=1:int[32];
+	p[me+PL_READY]=1:int[32];
+	p[me+PL_PENDING]=1:int[32];
+	p[me+PL_OWNED]=1:int[32];
+	p[me+PL_OWNED+1]=1:int[32];
+	p[me+PL_AMMO]=50:int[32];
+	p[me+PL_MAXAMMO]=200:int[32];
+	p[me+PL_MAXAMMO+1]=50:int[32];
+	p[me+PL_MAXAMMO+2]=300:int[32];
+	p[me+PL_MAXAMMO+3]=50:int[32];
+	return p;
+}
+
+// The table for a new game of the first player, before there is a level.
+def newPlayers(const map:int[32],const skill:int[32])lifted:Players{
+	pl:=vector(LV_SIZE+PLAYER*assetPlayers,0:int[32]);
+	pl[LV_MAP]=map;
+	pl[LV_SKILL]=skill;
+	pl[LV_SKY]=assetMapSky[map];
+	pl[recordOf(0)+PL_HERE]=1:int[32];
+	pl[recordOf(0)+PL_EARS]=1:int[32];
+	for player in 0..assetPlayers{
+		pl=reborn(pl,recordOf(player));
+		pl[recordOf(player)+PL_LIFE]=2:int[32];
+	}
 	return pl;
 }
 
@@ -300,11 +359,11 @@ def slotOf(const things:int[32][],const reference:int[32])lifted:int[32]{
 
 // S_StopSound: the sound that something makes ends; 0 stands for whatever comes
 // from nowhere.  Everything else about sounds is in src/sounds.slq.
-def silenced(const pl:int[32]^PL_SIZE,const origin:int[32])lifted:int[32]^PL_SIZE{
+def silencedAt(const pl:Players,const seat:!ℕ,const origin:int[32])lifted:Players{
 	p:=dup(pl);
 	done:=false:𝔹;
 	for k in 0..CHANNELS{
-		c:=PL_CHANNELS+CHANNEL*k;
+		c:=recordOf(seat)+PL_CHANNELS+CHANNEL*k;
 		if !done&&p[c+CH_SOUND]≠0&&p[c+CH_ORIGIN]=origin{
 			p[c+CH_SOUND]=0:int[32];
 			done=true:𝔹;
@@ -312,18 +371,34 @@ def silenced(const pl:int[32]^PL_SIZE,const origin:int[32])lifted:int[32]^PL_SIZ
 	}
 	return p;
 }
-// The first part of S_Start: all sounds end.
-def allSilenced(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
+def silenced(const pl:Players,const origin:int[32])lifted:Players{
 	p:=dup(pl);
-	p[PL_EVENTS]=0:int[32];
-	for k in 0..CHANNEL*CHANNELS{ p[PL_CHANNELS+k]=0:int[32]; }
+	for seat in 0..assetPlayers{ p=silencedAt(p,seat,origin); }
 	return p;
+}
+// The first part of S_Start: all sounds end.
+def allSilenced(const pl:Players)lifted:Players{
+	p:=dup(pl);
+	p[LV_EVENTS]=0:int[32];
+	for seat in 0..assetPlayers{
+		for k in 0..CHANNEL*CHANNELS{ p[recordOf(seat)+PL_CHANNELS+k]=0:int[32]; }
+	}
+	return p;
+}
+
+// The marks of a player's body: whose it is, the colour of its clothes, and its health.
+def bodyFor(const pl:Players,const body:int[32]^THING,const player:!ℕ)lifted:int[32]^THING{
+	r:=dup(body);
+	r[MO_PLAYER]=(player+1) as int[32];
+	r[MO_FLAGS]=r[MO_FLAGS]|((67108864*player) as int[32]); // MF_TRANSSHIFT is 26
+	r[MO_HEALTH]=pl[recordOf(player)+PL_HEALTH];
+	return r;
 }
 
 // P_SpawnMobj without the tables that it changes: the record of a new object, which is
 // not in a block yet.  Two bits of a random number say who it looks for first.
 def newObject(
-	const pl:int[32]^PL_SIZE,const se:int[32]^sectorEntries,const x:int[32],const y:int[32],const z:int[32],
+	const pl:Players,const se:int[32]^sectorEntries,const x:int[32],const y:int[32],const z:int[32],
 	const kind:int[32],const stamp:int[32],const look:int[32]
 )lifted:int[32]^THING{
 	r:=vector(THING,0:int[32]);
@@ -336,14 +411,14 @@ def newObject(
 	r[MO_HEIGHT]=assetTypeHeight[kind];
 	r[MO_FLAGS]=assetTypeFlags[kind];
 	r[MO_HEALTH]=assetTypeHealth[kind];
-	if pl[PL_SKILL]≠5{ r[MO_REACTION]=assetTypeReaction[kind]; }
+	if pl[LV_SKILL]≠5{ r[MO_REACTION]=assetTypeReaction[kind]; }
 	r[MO_LASTLOOK]=look&3;
 	// Not through the state change of a running object: no action yet.
 	state:=assetTypeSpawnState[kind];
 	r[MO_STATE]=state;
 	r[MO_TICS]=assetStateTics[state];
 
-	sector:=sectorAt(pl[PL_MAP],x,y);
+	sector:=sectorAt(pl[LV_MAP],x,y);
 	floor:=se[sectorRecord(sector)+SE_FLOOR];
 	ceiling:=se[sectorRecord(sector)+SE_CEILING];
 	r[MO_SECTOR]=sector;
@@ -369,13 +444,13 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 		od[OD_COUNT]+=1;
 	}
 	t:=THING*slot;
-	(position,look):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,look):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	r:=newObject(pl,se,x,y,z,kind,(th[t+TH_STAMP]+1)&32767,look);
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
-		block:=blockAt(pl[PL_MAP],x,y);
+		block:=blockAt(pl[LV_MAP],x,y);
 		if block>=0{
 			first:=bl[block];
 			th[t+MO_BNEXT]=first;
@@ -437,7 +512,7 @@ def removed(const w:World,const slot:int[32])lifted:World{
 		if before≠0{
 			th[THING*(before-1)+MO_BNEXT]=next;
 		}else{
-			block:=blockAt(pl[PL_MAP],th[t+MO_X],th[t+MO_Y]);
+			block:=blockAt(pl[LV_MAP],th[t+MO_X],th[t+MO_Y]);
 			if block>=0{ bl[block]=next; }
 		}
 	}
@@ -445,53 +520,86 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which leaves
-// out what no single-player game has: its record in a slot, and the player afterwards.
-def objectOfMap(const player:int[32]^PL_SIZE,const se:int[32]^sectorEntries,const index:int[32],const slot:int[32])lifted:int[32]^THING×int[32]^PL_SIZE{
-	pl:=dup(player);
+// P_SpawnPlayer without the body, which is what is in a slot now, and the weapon.  Whoever
+// has been dead has nothing any more.
+def embodied(const pl:Players,const me:!ℕ,const slot:int[32])lifted:Players{
+	p:=if pl[me+PL_LIFE]=2 then reborn(pl,me) else dup(pl);
+	p[me+PL_THING]=slot;
+	p[me+PL_LIFE]=0:int[32];
+	p[me+PL_REFIRE]=0:int[32];
+	p[me+PL_MESSAGE]=0:int[32];
+	p[me+PL_DAMAGE]=0:int[32];
+	p[me+PL_BONUS]=0:int[32];
+	p[me+PL_EXTRALIGHT]=0:int[32];
+	p[me+PL_COLORMAP]=0:int[32];
+	p[me+PL_VIEWHEIGHT]=2686976:int[32];
+	// All cards, if the players are after each other.
+	if assetPlayers>1&&p[LV_DEATHMATCH]≠0{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } }
+	return p;
+}
+
+// Whether an entry of the generated list is in this game (P_SpawnMapThing), of which the
+// bit for the skill is given.
+def appears(const pl:Players,const index:int[32],const present:int[32])lifted:𝔹{
+	options:=spawnOptions(index);
+	if (options&present)=0{ return false; }
+	if assetPlayers=1{ return true; }
 	kind:=spawnType(index);
-	(position,look):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	if kind=MT_PLAYER{
+		if pl[LV_DEATHMATCH]≠0{ return false; }
+		for player in 0..assetPlayers{ if options div 16=player{ return plays(pl,player); } }
+		return false;
+	}
+	if (options&16)≠0&&pl[LV_NETGAME]=0{ return false; }
+	return pl[LV_DEATHMATCH]=0||(assetTypeFlags[kind]&MF_NOTDMATCH)=0;
+}
+
+// What P_SpawnMapThing puts into a slot for such an entry, and the players afterwards.
+def objectOfMap(const players:Players,const se:int[32]^sectorEntries,const index:int[32],const slot:int[32])lifted:int[32]^THING×Players{
+	pl:=dup(players);
+	kind:=spawnType(index);
+	(position,look):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	z:=if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR;
 	r:=newObject(pl,se,spawnX(index),spawnY(index),z,kind,1:int[32],look);
 	r[MO_ANGLE]=spawnAngle(index);
 	r[MO_SPAWN]=index+1;
 	if kind=MT_PLAYER{
-		pl[PL_THING]=slot;
-		r[MO_HEALTH]=pl[PL_HEALTH];
-		pl[PL_LIFE]=0:int[32];
-		pl[PL_REFIRE]=0:int[32];
-		pl[PL_MESSAGE]=0:int[32];
-		pl[PL_DAMAGE]=0:int[32];
-		pl[PL_BONUS]=0:int[32];
-		pl[PL_EXTRALIGHT]=0:int[32];
-		pl[PL_COLORMAP]=0:int[32];
-		pl[PL_VIEWHEIGHT]=2686976:int[32];
+		for player in 0..assetPlayers{
+			if assetPlayers=1||spawnOptions(index) div 16=player{
+				pl=embodied(pl,recordOf(player),slot);
+				r=bodyFor(pl,r,player);
+			}
+		}
 	}else{
 		if r[MO_TICS]>0{
-			(after,delay):=random(pl[PL_RANDOM]);
-			pl[PL_RANDOM]=after;
+			(after,delay):=random(pl[LV_RANDOM]);
+			pl[LV_RANDOM]=after;
 			r[MO_TICS]=1+delay%r[MO_TICS];
 		}
-		if (assetTypeFlags[kind]&MF_COUNTKILL)≠0{ pl[PL_TOTALKILLS]+=1; }
-		if (assetTypeFlags[kind]&MF_COUNTITEM)≠0{ pl[PL_TOTALITEMS]+=1; }
+		if (assetTypeFlags[kind]&MF_COUNTKILL)≠0{ pl[LV_TOTALKILLS]+=1; }
+		if (assetTypeFlags[kind]&MF_COUNTITEM)≠0{ pl[LV_TOTALITEMS]+=1; }
 		if (spawnOptions(index)&8)≠0{ r[MO_FLAGS]=r[MO_FLAGS]|MF_AMBUSH; }
 	}
 	return (r,pl);
 }
 
-// The player's map as it is before anything has been put into it.
-def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
-	pl:=allSilenced(player);
-	map:=pl[PL_MAP];
-	pl[PL_TIC]=0:int[32];
-	pl[PL_KILLS]=0:int[32];
-	pl[PL_ITEMS]=0:int[32];
-	pl[PL_SECRETS]=0:int[32];
-	pl[PL_TOTALKILLS]=0:int[32];
-	pl[PL_TOTALITEMS]=0:int[32];
-	pl[PL_TOTALSECRETS]=0:int[32];
-	pl[PL_VIEWZ]=if pl[PL_LIFE]=2 then 0:int[32] else 1:int[32];
+// The players' map as it is before anything has been put into it.
+def emptyLevel(const players:Players)lifted:World{
+	pl:=allSilenced(players);
+	map:=pl[LV_MAP];
+	pl[LV_TIC]=0:int[32];
+	pl[LV_TOTALKILLS]=0:int[32];
+	pl[LV_TOTALITEMS]=0:int[32];
+	pl[LV_TOTALSECRETS]=0:int[32];
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		pl[me+PL_KILLS]=0:int[32];
+		pl[me+PL_ITEMS]=0:int[32];
+		pl[me+PL_SECRETS]=0:int[32];
+		pl[me+PL_VIEWZ]=1:int[32];
+	}
+	pl[LV_BODYCOUNT]=0:int[32];
 	th:=vector(thingEntries,0:int[32]);
 	se:=vector(sectorEntries,0:int[32]);
 	for i in 0..assetSectorLimit{
@@ -519,22 +627,22 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_LoadThings: the player's map with everything in it, but nothing running yet.
+// P_LoadThings: the players' map with everything in it, but nothing running yet.
 //
 // This could call spawn for one thing after the other.  But each call would copy all
 // tables, a thousand times on the largest maps, and while the screen melts a level
 // starts again for every frame.
-def furnishedLevel(const player:int[32]^PL_SIZE)lifted:World{
-	(pl,th,se,li,od,bl):=emptyLevel(player);
-	map:=player[PL_MAP];
-	skill:=player[PL_SKILL];
+def furnishedLevel(const players:Players)lifted:World{
+	(pl,th,se,li,od,bl):=emptyLevel(players);
+	map:=players[LV_MAP];
+	skill:=players[LV_SKILL];
 	// Easy, medium and hard games have different things.
 	present:=if skill<=2 then 1:int[32] else if skill=3 then 2:int[32] else 4:int[32];
 	count:=0:int[32];
 	for i in 0..assetSpawnLimit{
 		if i<assetMapSpawns[map]{
 			index:=assetMapSpawnFirst[map]+i;
-			if (spawnOptions(index)&present)≠0{
+			if appears(pl,index,present){
 				// Nothing has been removed, so the slots are used in their order.
 				(r,after):=objectOfMap(pl,se,index,count);
 				pl=after;

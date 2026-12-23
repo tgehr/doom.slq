@@ -72,9 +72,8 @@ def mapScaled(const g:Game,const scale:int[32])lifted:Game{
 }
 
 // AM_Start, with AM_LevelInit if this is the first time in this level.
-def mapOpened(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:Game{
+def mapOpened(const map:int[32],const own:Record,const th:int[32]^thingEntries,const g:Game)lifted:Game{
 	n:=dup(g);
-	map:=pl[PL_MAP];
 	if n[AM_LEVEL]≠map+1{
 		n[AM_LEVEL]=map+1;
 		for k in 0..10{ n[AM_MARKS+2*k]=-(1:int[32]); }
@@ -84,7 +83,7 @@ def mapOpened(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:
 		n[AM_SCALE]=if scale>greatestScale() then least else scale;
 		n[AM_UNSCALE]=fixedDiv(UNIT16,n[AM_SCALE]);
 	}
-	t:=THING*pl[PL_THING];
+	t:=THING*own[PL_THING];
 	n[AM_ON]=1:int[32];
 	n[AM_SEENX]=FARAWAY:int[32];
 	n[AM_PANX]=0:int[32];
@@ -101,12 +100,13 @@ def mapOpened(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:
 	return n;
 }
 
-// AM_Responder.  The last part of the result says whether the key is used up.
-def mapKey(const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game×𝔹{
+// AM_Responder at a seat.  The last part of the result says whether the key is used up.
+def mapKey(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Players×Game×𝔹{
 	p:=dup(pl);
 	n:=dup(g);
+	own:=recordFor(pl,playerAt(pl,seat));
 	if n[AM_ON]=0{
-		if down&&key=KEY_MAP{ return (p,mapOpened(p,th,n),true); }
+		if down&&key=KEY_MAP{ return (p,mapOpened(p[LV_MAP],own,th,n),true); }
 		return (p,n,false);
 	}
 	if key=KEY_MAP{
@@ -133,17 +133,17 @@ def mapKey(const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:
 	if key=KEY_WEAPON+1{
 		n[AM_FOLLOW]=1-n[AM_FOLLOW];
 		n[AM_SEENX]=FARAWAY:int[32];
-		p[PL_MESSAGE]=if n[AM_FOLLOW]≠0 then MSG_FOLLOWON:int[32] else MSG_FOLLOWOFF:int[32];
+		p=told(p,seat,if n[AM_FOLLOW]≠0 then MSG_FOLLOWON:int[32] else MSG_FOLLOWOFF:int[32]);
 		return (p,n,true);
 	}
 	if key=KEY_WEAPON+2{
 		n[AM_GRID]=1-n[AM_GRID];
-		p[PL_MESSAGE]=if n[AM_GRID]≠0 then MSG_GRIDON:int[32] else MSG_GRIDOFF:int[32];
+		p=told(p,seat,if n[AM_GRID]≠0 then MSG_GRIDON:int[32] else MSG_GRIDOFF:int[32]);
 		return (p,n,true);
 	}
 	if key=KEY_WEAPON+3{
 		mark:=n[AM_NEXTMARK];
-		p[PL_MESSAGE]=MSG_MARKEDSPOT0+mark;
+		p=told(p,seat,MSG_MARKEDSPOT0+mark);
 		(x,y):=(n[AM_X]+quotient(n[AM_WIDTH],2:int[32]),n[AM_Y]+quotient(n[AM_HEIGHT],2:int[32]));
 		n[AM_MARKS+2*mark]=x;
 		n[AM_MARKS+2*mark+1]=y;
@@ -153,21 +153,21 @@ def mapKey(const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:
 	if key=KEY_WEAPON+4{
 		for k in 0..10{ n[AM_MARKS+2*k]=-(1:int[32]); }
 		n[AM_NEXTMARK]=0:int[32];
-		p[PL_MESSAGE]=MSG_MARKSCLEARED:int[32];
+		p=told(p,seat,MSG_MARKSCLEARED:int[32]);
 		return (p,n,true);
 	}
 	if key=KEY_WEAPON+7{
 		n[AM_WHOLE]=1-n[AM_WHOLE];
 		if n[AM_WHOLE]≠0{
 			for k in 0..4{ n[AM_SAVED+k]=n[AM_X+k]; }
-			return (p,mapScaled(n,leastScale(p[PL_MAP])),true);
+			return (p,mapScaled(n,leastScale(p[LV_MAP])),true);
 		}
 		// AM_restoreScaleAndLoc.
 		for k in 2..4{ n[AM_X+k]=n[AM_SAVED+k]; }
 		if n[AM_FOLLOW]=0{
 			for k in 0..2{ n[AM_X+k]=n[AM_SAVED+k]; }
 		}else{
-			t:=THING*p[PL_THING];
+			t:=THING*own[PL_THING];
 			n[AM_X]=th[t+MO_X]-quotient(n[AM_WIDTH],2:int[32]);
 			n[AM_Y]=th[t+MO_Y]-quotient(n[AM_HEIGHT],2:int[32]);
 		}
@@ -179,12 +179,11 @@ def mapKey(const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:
 }
 
 // AM_Ticker.
-def mapTicked(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:Game{
+def mapTicked(const map:int[32],const own:Record,const th:int[32]^thingEntries,const g:Game)lifted:Game{
 	if g[AM_ON]=0{ return g; }
 	n:=dup(g);
-	map:=pl[PL_MAP];
 	if n[AM_FOLLOW]≠0{
-		t:=THING*pl[PL_THING];
+		t:=THING*own[PL_THING];
 		if n[AM_SEENX]≠th[t+MO_X]||n[AM_SEENY]≠th[t+MO_Y]{
 			n[AM_X]=fromPixels(n,fixedMul(th[t+MO_X],n[AM_SCALE]) div 65536)-quotient(n[AM_WIDTH],2:int[32]);
 			n[AM_Y]=fromPixels(n,fixedMul(th[t+MO_Y],n[AM_SCALE]) div 65536)-quotient(n[AM_HEIGHT],2:int[32]);
@@ -267,14 +266,15 @@ def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)
 }
 
 // Everything that the map consists of: line number n with its colour, or
-// colour -1 if there is none.  First the grid, then the level, then the player.
+// colour -1 if there is none.  First the grid, then the level, then the players.
 // This takes what it needs from the tables of the level without a copy of any: it
-// runs a few thousand times for a frame.
+// runs a few thousand times for a frame.  own is the record of whoever looks at it.
+playerColors:=([112,96,64,176]:!int[32][]); // green, grey, brown and red
 GRIDLINES:=560;
-mapLines:=GRIDLINES+assetLineLimit+7;
-def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
+mapLines:=GRIDLINES+assetLineLimit+7*assetPlayers;
+def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 	nothing:=vector(4,0:int[32]);
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	none:=-(1:int[32]);
 	(right,top):=(g[AM_X]+g[AM_WIDTH],g[AM_Y]+g[AM_HEIGHT]);
 	if n<GRIDLINES{
@@ -299,7 +299,7 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		(x,y,dx,dy):=lineDivline(line);
 		ends:=(x,y,x+dx,y+dy):int[32]^4;
 		if (flags&256)=0&&(w[3][lineRecord(line)+LI_SWITCHED]&8)=0{
-			return (ends,if w[0][PL_POWERS+4]≠0 then 99:int[32] else none);
+			return (ends,if own[PL_POWERS+4]≠0 then 99:int[32] else none);
 		}
 		back:=backSector(line);
 		if back=NONE{ return (ends,176:int[32]); }
@@ -310,32 +310,42 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
 		return (ends,none);
 	}
-	// AM_drawPlayers: an arrow; 1198372 is 8/7 of the player's radius.
-	part:=n sub (GRIDLINES+assetLineLimit);
+	// AM_drawPlayers.  In a network game everybody has a colour, unless he is invisible, but
+	// those who are after each other do not see the others.
+	player:=(n sub (GRIDLINES+assetLineLimit)) div 7;
+	(slot,color):=(own[PL_THING],209:int[32]);
+	if isNetgame(w[0]){
+		slot=w[0][recordOf(player)+PL_THING];
+		color=if w[0][recordOf(player)+PL_POWERS+2]≠0 then 246:int[32] else playerColors[player]:int[32];
+		if !plays(w[0],player)||(w[0][LV_DEATHMATCH]≠0&&slot≠own[PL_THING]){ color=none; }
+	}else if player>0{ color=none; }
+	if color=none{ return (nothing,none); }
+	// An arrow; 1198372 is 8/7 of the player's radius.
+	part:=(n sub (GRIDLINES+assetLineLimit))%7;
 	(ax,bx,by):=if part=0 then (-1048576:int[32],1198372:int[32],0:int[32])
 		else if part<=2 then (1198372:int[32],599186:int[32],299593:int[32])
 		else if part<=4 then (-1048576:int[32],-1348168:int[32],299593:int[32])
 		else (-748983:int[32],-1048576:int[32],299593:int[32]);
 	if part%2=0{ by=-by; }
-	t:=THING*w[0][PL_THING];
+	t:=THING*slot;
 	(sin,cos):=(sine(w[1][t+MO_ANGLE]),cosine(w[1][t+MO_ANGLE]));
 	if w[1][t+MO_ANGLE]=0{
-		return ((ax+w[1][t+MO_X],w[1][t+MO_Y],bx+w[1][t+MO_X],by+w[1][t+MO_Y]):int[32]^4,209:int[32]);
+		return ((ax+w[1][t+MO_X],w[1][t+MO_Y],bx+w[1][t+MO_X],by+w[1][t+MO_Y]):int[32]^4,color);
 	}
 	return ((
 		fixedMul(ax,cos)+w[1][t+MO_X],fixedMul(ax,sin)+w[1][t+MO_Y],
 		fixedMul(bx,cos)-fixedMul(by,sin)+w[1][t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+w[1][t+MO_Y]
-	):int[32]^4,209:int[32]);
+	):int[32]^4,color);
 }
 
 def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
 
 // AM_Drawer without the marks: one palette index per pixel of a screen of the
 // given size, of which the map takes so many rows.
-def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const g:Game)lifted:uint[8]^(width*height){
+def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:uint[8]^(width*height){
 	pixels:=vector(width*height,0:uint[8]);
 	for n in 0..mapLines{
-		(line,color):=mapLine(w,g,n);
+		(line,color):=mapLine(w,own,g,n);
 		if color>=0{
 			(ends,visible):=clipped[width,height,rows](g,line);
 			if visible{
@@ -367,7 +377,7 @@ def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const g:Game)lifted:
 }
 
 // AM_drawMarks, and the name of the level.
-def withMapNotes(const list:Pictures,const g:Game,const pl:Player)lifted:Pictures{
+def withMapNotes(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	l:=dup(list);
 	for k in 0..10{
 		if g[AM_MARKS+2*k]≠-1{
@@ -376,6 +386,6 @@ def withMapNotes(const list:Pictures,const g:Game,const pl:Player)lifted:Picture
 			if x>=0&&x<=315&&y>=0&&y<=162{ l=placed(l,PIC_AMMNUM0+k,narrow(x),narrow(y)); }
 		}
 	}
-	name:=TEXT_LEVEL1-1+assetMapLevel[pl[PL_MAP]];
+	name:=TEXT_LEVEL1-1+assetMapLevel[pl[LV_MAP]];
 	return written(l,assetTextLine[name],0:int[32],167-assetPictureHeight[PIC_STCFN033]);
 }

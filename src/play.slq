@@ -20,8 +20,8 @@ def playMusic()lifted:Music{ return newMusic(); }
 def playStep(const state:DoomState,const music:Music,const input:Input)lifted:DoomState×Music×uint[8][]×int[16][]{
 	return musicStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,input);
 }
-def playRequest(const state:DoomState)lifted:uint[8]{ return requestOf(state); }
+def playRequest(const state:DoomState)lifted:uint[8]{ return requestOf(state,0); }
 def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
-def playKeysFor(const state:DoomState)lifted:uint[8]{ return keysFor(state); }
-def playUsesMouse(const state:DoomState)lifted:𝔹{ return usesMouse(state); }
+def playKeysFor(const state:DoomState)lifted:uint[8]{ return keysFor(state,0); }
+def playUsesMouse(const state:DoomState)lifted:𝔹{ return usesMouse(state,0); }

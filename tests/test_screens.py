@@ -63,9 +63,10 @@ class ScreenTests(unittest.TestCase):
         wad = game_wad([courtyard()], pictures=art, weapons=weapon_art())
         # A card and the shotgun, a message that is too long for a line, and part of a picture.
         state = "furnished(initialDoomState())"
-        pictures = f"partPlaced(overBackground({state}),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
+        pictures = f"partPlaced(overBackground({state}[0][0],{state}[1][0]),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
         title = "painted[96,64](vector(96*64,0:uint[8]),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]))"
-        opened = "withSeenLines(playKeys(initialDoomState(),8192:uint[64]))"
+        opened = "withSeenLines(playKeys(initialDoomState(),single(8192:uint[64])))"
+        looked = f"{opened}[0],recordFor({opened}[0][0],0:int[32]),{opened}[1][0]"
         expressions = {
             "pictures": f"measure({pictures})", "title": f"measure({title})",
             **{("pictures", size): f"measure(painted[{size[0]},{size[1]}](vector({size[0]}*{size[1]},77:uint[8]),{pictures}))" for size in SIZES},
@@ -74,14 +75,14 @@ class ScreenTests(unittest.TestCase):
                 for case in MELTING
             },
             **{
-                ("map", size): f"measure(mapView[{size[0]},{size[1]},viewRows({size[1]})]({opened}[0],{opened}[1]))"
+                ("map", size): f"measure(mapView[{size[0]},{size[1]},viewRows({size[1]})]({looked}))"
                 for size in MAPS
             },
         }
         project = Project(emit_assets(Wad(wad, "screens.wad"), "E1M1")[0])
         try:
             values = project.evaluate(list(expressions.values()), [
-                "generated/doom1_assets.slq", "src/pictures.slq", "src/melt.slq", "src/automap.slq", "src/game.slq",
+                "generated/doom1_assets.slq", "src/world.slq", "src/pictures.slq", "src/melt.slq", "src/automap.slq", "src/game.slq",
                 "src/display.slq", "src/doom.slq", "src/trace.slq",
             ])
         finally:

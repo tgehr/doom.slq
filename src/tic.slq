@@ -29,33 +29,34 @@ def runThings(const w:World)lifted:World{
 				still:=rests(th,slot);
 				// The copies that the general case makes of the world are the bulk of
 				// the work of a tic, so what happens most is done in place.
-				calm:=still&&th[t+MO_TICS]>=1&&(pl[PL_SKILL]≠5||th[t+MO_TICS]≠-1);
+				calm:=still&&th[t+MO_TICS]>=1&&(pl[LV_SKILL]≠5||th[t+MO_TICS]≠-1);
 				next:=assetStateNext[th[t+MO_STATE]];
+				place:=0:int[32]; // where it looks next time
 				if calm&&th[t+MO_TICS]=1{
-					calm=next≠S_NULL&&ticsOf(pl[PL_SKILL],next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
-					if calm&&assetStateAction[next]=A_LOOK{ calm=noticesNothing(pl,th,se,slot); }
+					calm=next≠S_NULL&&ticsOf(pl[LV_SKILL],next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
+					if calm&&assetStateAction[next]=A_LOOK{ (calm,place)=looksInVain(pl,th,se,slot); }
 				}
 				if calm{
 					if th[t+MO_TICS]>1{
 						th[t+MO_TICS]=th[t+MO_TICS]-1;
 					}else{
 						th[t+MO_STATE]=next;
-						th[t+MO_TICS]=ticsOf(pl[PL_SKILL],next);
+						th[t+MO_TICS]=ticsOf(pl[LV_SKILL],next);
 						if assetStateAction[next]=A_LOOK{
 							th[t+MO_THRESHOLD]=0:int[32];
-							th[t+MO_LASTLOOK]=0:int[32];
+							th[t+MO_LASTLOOK]=place;
 						}
 					}
-				}else if !still||th[t+MO_TICS]≠-1||(pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
+				}else if !still||th[t+MO_TICS]≠-1||(pl[LV_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
 					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
 				}
 			}else if kind>=KIND_FLICKER{
 				place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
-				(light,direction,count,position):=lightMoved(th,slot,se[place],pl[PL_RANDOM]);
+				(light,direction,count,position):=lightMoved(th,slot,se[place],pl[LV_RANDOM]);
 				se[place]=light;
 				th[t+MV_DIRECTION]=direction;
 				th[t+MV_COUNT]=count;
-				pl[PL_RANDOM]=position;
+				pl[LV_RANDOM]=position;
 			}else if kind>KIND_OBJECT{
 				direction:=th[t+MV_DIRECTION];
 				if (if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING)&&th[t+MV_COUNT]>1{
@@ -85,15 +86,13 @@ def runThings(const w:World)lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_Ticker: one tic of the level with a player's command, so many tics after the program
-// has started.
-def playTic(const w:World,const command:Command,const gametic:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+// P_Ticker: one tic of the level, so many tics after the program has started.
+def playTic(const w:World,const gametic:int[32])lifted:World{
+	n:=dup(w);
 	// Only Doom II has something that goes by it.  Without it a level depends on nothing else.
-	if assetCommercial=1{ pl[PL_GAMETIC]=gametic; }
-	(pl[PL_FORWARD],pl[PL_SIDE],pl[PL_TURN],pl[PL_BUTTONS])=command;
-	n:=popButtons(runThings(playerThink((pl,th,se,li,od,bl):World)));
-	(pl,th,se,li,od,bl)=n;
-	pl[PL_TIC]+=1;
-	return (pl,th,se,li,od,bl);
+	if assetCommercial=1{ n[0][LV_GAMETIC]=gametic; }
+	for player in 0..assetPlayers{ if plays(n[0],player){ n=playerThink(n,recordOf(player)); } }
+	n=popButtons(runThings(n));
+	n[0][LV_TIC]+=1;
+	return n;
 }

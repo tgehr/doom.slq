@@ -52,7 +52,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual(metadata["format"], 17)
+        self.assertEqual((metadata["format"], metadata["players"]), (18, 1))
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -198,11 +198,11 @@ class MapTableTests(unittest.TestCase):
 
 
 class ThingTableTests(unittest.TestCase):
-    def spawns(self, things: list[Thing]) -> tuple[list[tuple], dict]:
+    def spawns(self, things: list[Thing], players: int = 1) -> tuple[list[tuple], dict]:
         scene = courtyard()
         scene.things = things
-        source, metadata = emit_assets(Wad(scene.wad(), "things.wad"), "E1M1")
-        tables = read_tables(source)
+        source, metadata = emit_assets(Wad(scene.wad(), "things.wad"), "E1M1", players=players)
+        self.tables = tables = read_tables(source)
         parts = [tables[f"spawn{part}"] for part in ("X", "Y", "Octant", "Type", "Options")]
         return [(x, y, octant, doom_info.TYPES[kind].name, options) for x, y, octant, kind, options in zip(*parts)], metadata
 
@@ -221,6 +221,28 @@ class ThingTableTests(unittest.TestCase):
         self.assertIn("CLIP", types)  # what a zombie drops
         self.assertNotIn("SHOTGUY", types)
         self.assertNotIn("TFOG", types)  # no teleporter in this map
+
+    def test_where_several_players_start(self):
+        things = [
+            Thing(13, 23, 0, 3004, 7 | 16), Thing(14, 24, 90, 2), Thing(15, 25, 0, 11), Thing(16, 26, 0, 4), Thing(17, 27, 45, 4),
+            *(Thing(20 + number, 30, 180, 11, 0) for number in range(12)),
+        ]
+        alone, metadata = self.spawns(things)
+        self.assertEqual([alone, self.tables["assetMapSpawns"]], [[(-100, -50, 0, "PLAYER", 7)], [1]])
+        few = metadata["maps"][0]
+        found, metadata = self.spawns(things, players=3)
+        # Bit 4 of the options says that only network games have something, and of a start bits 4
+        # and 5 say whose it is.
+        first, ghoul, second = (-100, -50, 0, "PLAYER", 7), (13, 23, 0, "POSSESSED", 23), (14, 24, 2, "PLAYER", 23)
+        third = (*first[:4], 39)  # who has no start of his own starts where the first one does
+        starts = [first, second, third, (17, 27, 1, "PLAYER", 55)]  # the last one of the fourth player counts
+        arenas = [(15, 25, 0, "PLAYER", 0), *((20 + number, 30, 4, "PLAYER", 0) for number in range(9))]
+        self.assertEqual(found, [first, ghoul, second, third, *starts, *arenas])
+        self.assertEqual([self.tables[f"assetMap{name}"] for name in ("Spawns", "StartFirst", "Arenas")], [[4], [4], [10]])
+        many = metadata["maps"][0]
+        self.assertGreaterEqual(many["thing_limit"], few["thing_limit"] + 96)
+        self.assertEqual({"TFOG", "POSSESSED", "CLIP"} - set(few["object_types"]), {"TFOG", "POSSESSED", "CLIP"})
+        self.assertLess({"TFOG", "POSSESSED", "CLIP", "PLAYER"}, set(many["object_types"]))
 
     def test_monsters_of_doom_2(self):
         # In Doom, the original stops reading at the first of them.
@@ -421,12 +443,12 @@ class ImageTests(unittest.TestCase):
 class ScreenTableTests(unittest.TestCase):
     """What there is around the levels: texts, menus, the way from level to level, demos."""
 
-    def tables(self, *maps: str, **extra: bytes) -> tuple[dict, dict]:
+    def tables(self, *maps: str, players: int = 1, **extra: bytes) -> tuple[dict, dict]:
         episodes = sorted({place_of(marker)[0] for marker in maps})
         wad = game_wad(
             [gallery()] * len(maps), list(maps), pictures=screen_art(*episodes), extra_flats=screen_flats(*episodes), extra=extra,
         )
-        source, metadata = emit_assets(Wad(wad, "around.wad"), maps)
+        source, metadata = emit_assets(Wad(wad, "around.wad"), maps, players=players)
         return read_tables(source), metadata
 
     def test_texts(self):
@@ -551,13 +573,30 @@ class ScreenTableTests(unittest.TestCase):
         tables, metadata = self.tables("E1M1", "E1M2", DEMO1=good, DEMO2=demo(5, "E1M7", commands), DEMO3=b"\x6d\x01", DEMO4=b"\x68" + good[1:])
         self.assertEqual(metadata["demos"], [3, None, None, None])
         self.assertEqual(tables["assetDemoMap"], [1, -1, -1, -1])
-        self.assertEqual((tables["assetDemoSkill"][0], tables["assetDemoTics"], tables["assetDemoFirst"]), (4, [3, 0, 0, 0], [0, 3, 3, 3]))
+        self.assertEqual((tables["assetDemoSkill"][0], tables["assetDemoLength"], tables["assetDemoFirst"]), (4, [3, 0, 0, 0], [0, 3, 3, 3]))
         # They can be of any episode that is there; those of Doom II say that it is the first.
         for maps, expected in ((["E1M2", "E2M2", "E3M2"], [0, 2, 1, -1]), (["MAP01", "MAP02"], [1, -1, -1, -1])):
             demos = {f"DEMO{number}": demo(4, marker, commands) for number, marker in enumerate(("E1M2", "E3M2", "E2M2", "E4M2"), 1)}
             self.assertEqual(self.tables(*maps, **demos)[0]["assetDemoMap"], expected)
-        read = [struct.unpack("<bbbB", word.to_bytes(4, "little")) for word in tables["assetDemoCommands"]]
-        self.assertEqual(read, [(50, -40, -5, 1), (-25, 24, 2, 0x3E), (0, 0, 0, 0)])
+        self.assertEqual(self.commands(tables), [(50, -40, -5, 1), (-25, 24, 2, 0x3E), (0, 0, 0, 0)])
+
+    def commands(self, tables: dict) -> list[tuple]:
+        return [struct.unpack("<bbbB", word.to_bytes(4, "little")) for word in tables["assetDemoCommands"]]
+
+    def test_demos_of_several_players(self):
+        commands = [[(player, tic, 0, 0) for player in range(3)] for tic in range(5)]
+        good = demo(4, "E1M1", commands, console=2)
+        # Their header: whose computer it was is byte 8, and who was there bytes 9 to 12.
+        gap = good[:9] + bytes((1, 0, 1, 1)) + good[13:]
+        demos = {"DEMO1": good, "DEMO2": gap, "DEMO3": good[:8] + b"\3" + good[9:], "DEMO4": demo(2, "E1M1", [(9, 9, 0, 1)])}
+        for players, lengths, who in ((1, [None, None, None, 1], [1]), (2, [None, None, None, 1], [1]), (4, [5, 5, None, 1], [7 + 32, 13 + 32, 1, 1])):
+            with self.subTest(players=players):
+                tables, metadata = self.tables("E1M1", players=players, **demos)
+                self.assertEqual((metadata["players"], metadata["demos"]), (players, lengths))
+                self.assertEqual(tables["assetDemoPlayers"][-len(who):], who)
+        told = [(player, tic, 0, 0) for tic in range(5) for player in range(3)]
+        self.assertEqual(self.commands(tables), [*told, *told, (9, 9, 0, 1)])
+        self.assertEqual((tables["assetDemoLength"], tables["assetDemoFirst"]), ([15, 15, 0, 1], [0, 15, 30, 30]))
 
 
 class SoundTests(unittest.TestCase):

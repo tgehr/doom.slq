@@ -42,13 +42,13 @@ def sendTracer(const w:World,const slot:int[32],const target:int[32])lifted:Worl
 
 // A_Tracer: every fourth tic it leaves smoke and turns to its target.
 def follow(const w:World,const slot:int[32])lifted:World{
-	if (w[0][PL_GAMETIC]&3)≠0{ return dup(w); }
+	if (w[0][LV_GAMETIC]&3)≠0{ return dup(w); }
 	t:=THING*slot;
 	(x,y,z):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
-	(n,smoke):=spawn(puff(w,x,y,z,w[0][PL_PUNCHED]≠0),x-w[1][t+MO_MOMX],y-w[1][t+MO_MOMY],z,MT_SMOKE);
+	(n,smoke):=spawn(puff(w,x,y,z,w[0][LV_PUNCHED]≠0),x-w[1][t+MO_MOMX],y-w[1][t+MO_MOMY],z,MT_SMOKE);
 	(pl,th,se,li,od,bl):=n;
-	(position,early):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,early):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	s:=THING*smoke;
 	th[s+MO_MOMZ]=65536:int[32];
 	th[s+MO_TICS]=larger(th[s+MO_TICS]-(early&3),1:int[32]);
@@ -96,7 +96,7 @@ def lightFire(const w:World,const slot:int[32],const target:int[32])lifted:World
 def ignite(const w:World,const slot:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=faceTarget(w,slot);
 	(t,o):=(THING*slot,THING*target);
-	if !canSee(pl[PL_MAP],th,se,slot,target){ return (pl,th,se,li,od,bl); }
+	if !canSee(pl[LV_MAP],th,se,slot,target){ return (pl,th,se,li,od,bl); }
 	pl=heardFrom(pl,SFX_BAREXP,th,slot);
 	(pl,th,se,li,od,bl)=damage((pl,th,se,li,od,bl):World,target,slot,slot,20:int[32]);
 	th[o+MO_MOMZ]=quotient(1000*UNIT,assetTypeMass[th[o+MO_TYPE]]);
@@ -186,11 +186,11 @@ def brainTargets(const w:World,const number:int[32])lifted:int[32]×int[32]{
 // A_BrainSpit: a cube with a monster on its way to the next place.
 def spitCube(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	pl[PL_BRAINEASY]=1-pl[PL_BRAINEASY];
-	if pl[PL_SKILL]<=2&&pl[PL_BRAINEASY]=0{ return (pl,th,se,li,od,bl); }
-	(count,target):=brainTargets(w,pl[PL_BRAINTARGET]);
+	pl[LV_BRAINEASY]=1-pl[LV_BRAINEASY];
+	if pl[LV_SKILL]<=2&&pl[LV_BRAINEASY]=0{ return (pl,th,se,li,od,bl); }
+	(count,target):=brainTargets(w,pl[LV_BRAINTARGET]);
 	if target<0{ return (pl,th,se,li,od,bl); }
-	pl[PL_BRAINTARGET]=(pl[PL_BRAINTARGET]+1)%count;
+	pl[LV_BRAINTARGET]=(pl[LV_BRAINTARGET]+1)%count;
 	(n,cube):=thrown((pl,th,se,li,od,bl):World,slot,target,MT_SPAWNSHOT);
 	(pl,th,se,li,od,bl)=n;
 	c:=THING*cube;
@@ -216,14 +216,19 @@ def hatch(const w:World,const slot:int[32])lifted:World{
 	(n,fog):=spawn((pl,th,se,li,od,bl):World,x,y,z,MT_SPAWNFIRE);
 	(pl,th,se,li,od,bl)=n;
 	pl=heardFrom(pl,SFX_TELEPT,th,fog);
-	(position,which):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,which):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	kind:=if which<50 then MT_TROOP else if which<90 then MT_SERGEANT else if which<120 then MT_SHADOWS else if which<130 then MT_PAIN
 		else if which<160 then MT_HEAD else if which<162 then MT_VILE else if which<172 then MT_UNDEAD else if which<192 then MT_BABY
 		else if which<222 then MT_FATSO else if which<246 then MT_KNIGHT else MT_BRUISER;
 	(m,monster):=spawn((pl,th,se,li,od,bl):World,x,y,z,kind);
-	(k,awake):=lookForPlayer(m,monster,true);
-	if awake{ k=enterQuietly[SOULS](k,monster,assetTypeSeeState[kind]); }
+	(player,next):=lookAround(m[0],m[1],m[2],monster,true);
+	k:=dup(m);
+	k[1][THING*monster+MO_LASTLOOK]=next;
+	if player>=0{
+		k[1][THING*monster+MO_TARGET]=referenceTo(k[1],player);
+		k=enterQuietly[SOULS](k,monster,assetTypeSeeState[kind]);
+	}
 	k=teleportMove(k,monster,k[1][THING*monster+MO_X],k[1][THING*monster+MO_Y])[0];
 	return removed(k,slot);
 }
@@ -238,17 +243,17 @@ def special(const w:World,const slot:int[32],const action:int[32])lifted:World{
 	if action=A_SPAWNFLY{ return hatch(w,slot); }
 	if action=A_BRAINEXPLODE{
 		(pl,th,se,li,od,bl):=dup(w);
-		(position,aside):=randomDifference(pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+		(position,aside):=randomDifference(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		return flame((pl,th,se,li,od,bl):World,th[THING*slot+MO_X]+aside*2048,th[THING*slot+MO_Y]);
 	}
 	if action=A_SPAWNSOUND||action=A_BRAINAWAKE||action=A_BRAINDIE{
 		(pl,th,se,li,od,bl):=dup(w);
 		if action=A_BRAINAWAKE{
-			pl[PL_BRAINTARGET]=0:int[32];
+			pl[LV_BRAINTARGET]=0:int[32];
 			pl=sounded(pl,SFX_BOSSIT);
 		}
-		if action=A_BRAINDIE{ pl[PL_EXIT]=1:int[32]; }
+		if action=A_BRAINDIE{ pl[LV_EXIT]=1:int[32]; }
 		if action≠A_SPAWNSOUND{ return (pl,th,se,li,od,bl); }
 		pl=heardFrom(pl,SFX_BOSCUB,th,slot);
 		return hatch((pl,th,se,li,od,bl):World,slot);

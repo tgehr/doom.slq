@@ -2,6 +2,7 @@
 //
 // Repeated game steps with measured outputs, for regression comparisons.
 
+import generated.doom1_assets;
 import src.fixed;
 import src.world;
 import src.state;
@@ -30,15 +31,16 @@ def digestTable(start:!ℕ,const table:!int[32][]):!ℕ{
 // What a player would call the state, then a digest of all of it: x, y, z,
 // angle, health, tic, digest.
 def summary(const state:!DoomState){
-	((pl,th,se,li,od,bl),ga):=dup(state);
-	t:=THING*pl[PL_THING];
+	((pl,th,se,li,od,bl),all):=dup(state);
+	own:=recordFor(pl,0:!int[32]);
+	t:=THING*own[PL_THING];
 	digest:=2166136261:!ℕ;
-	for table in 0..7{
+	for table in 0..6+assetPlayers{
 		digest=digestTable(digest,if table=0 then pl:!int[32][] else if table=1 then th:!int[32][]
 			else if table=2 then se:!int[32][] else if table=3 then li:!int[32][]
-			else if table=4 then od:!int[32][] else if table=5 then bl:!int[32][] else ga:!int[32][]);
+			else if table=4 then od:!int[32][] else if table=5 then bl:!int[32][] else all[table sub 6]:!int[32][]);
 	}
-	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],pl[PL_HEALTH],pl[PL_TIC],digest);
+	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],own[PL_HEALTH],pl[LV_TIC],digest);
 }
 
 // Run exactly one gameStep per input.  Frames and sounds become digests; each
@@ -77,7 +79,7 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]
 		if playing{
 			(next,frame,audio):=measure(gameStep[width,height,true,true,true](state,script[index]));
 			state=next;
-			request:=measure(requestOf(state)) as !ℕ;
+			request:=measure(requestOf(state,0)) as !ℕ;
 			if request=REQUEST_QUIT{ playing=false; }
 			for slot in 0..6{
 				if request=REQUEST_SAVE+slot{ saved[slot]=state; }
@@ -87,8 +89,29 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]
 			level:=digestTable(digestTable(digestTable(digestTable(0:!ℕ,state[0][1]),state[0][2]),state[0][3]),state[0][4]);
 			sounds:=0:!ℤ;
 			for slot in 0..SOUNDSLOTS{ if audio[slot]≠0{ sounds+=1; } }
-			steps~=[[request,state[1][GA_MELT] as !ℤ,x as !ℤ,y as !ℤ,angle as !ℤ,tic as !ℤ,level,all,digestBytes(frame),sounds]:!ℤ[]];
+			steps~=[[request,state[1][0][GA_MELT] as !ℤ,x as !ℤ,y as !ℤ,angle as !ℤ,tic as !ℤ,level,all,digestBytes(frame),sounds]:!ℤ[]];
 		}
+	}
+	return steps;
+}
+
+// A network game at one of its seats, from a list with a word of every player for each
+// step.  For every step this gives the request, what keys are for, and digests: of what all
+// computers have in common, of the whole state, of the frame and of the samples.
+def netSession[width:!ℕ,height:!ℕ,samples:!ℕ](const start:!DoomState,const words:!Input[],seat:!ℕ){
+	(state,card):=(dup(start),measure(newMusic())):!DoomState×!Music;
+	steps:=[]:!ℕ[][];
+	for index in 0..words.length div assetPlayers{
+		inputs:=measure(single(0:!uint[64])):!Inputs;
+		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
+		(next,after,frame,track):=measure(netStep[width,height,samples,true,true](state,card,inputs,seat));
+		(state,card)=(next,after);
+		heard:=vector(2*samples,0:!int[32]);
+		for i in 0..2*samples{ heard[i]=(track[i] as !ℤ) as !int[32]; }
+		steps~=[[
+			measure(requestOf(state,seat)) as !ℕ,measure(keysFor(state,seat)) as !ℕ,summary(measure(shared(state)))[6],summary(state)[6],
+			digestBytes(frame),digestTable(2166136261,heard)
+		]:!ℕ[]];
 	}
 	return steps;
 }

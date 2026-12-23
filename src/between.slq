@@ -4,7 +4,7 @@
 //
 // These follow wi_stuff.c of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard), for a single player.
+// Howard).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -58,27 +58,57 @@ def motionsTicked(const g:Game,const episode:int[32])lifted:Game{
 	return n;
 }
 
-// WI_Start: a level is over, and the next one is known.
-def betweenStarted(const g:Game,const pl:Player,const last:int[32],const next:int[32])lifted:Game{
+// How much of its kills, items or secrets a player has found in a level, in percent.
+def achieved(const pl:Players,const player:int[32],k:!ℕ)lifted:int[32]{
+	total:=pl[LV_TOTALKILLS+k];
+	return pl[LV_SIZE+PLAYER*player+PL_KILLS+k]*100 div (if total=0 then 1:int[32] else total);
+}
+// WI_fragSum: how many of the others a player has killed, less the times that he has died by
+// his own hand.
+def fragsOf(const pl:Players,const player:!ℕ)lifted:int[32]{
+	sum:=0:int[32];
+	for other in 0..assetPlayers{
+		frags:=pl[recordOf(player)+PL_FRAGS+other];
+		if other=player{ sum-=frags; }else if plays(pl,other){ sum+=frags; }
+	}
+	return sum;
+}
+
+// The five numbers of a game alone: the first three are those of the first player.  When a demo
+// of several ends in the middle of all this, the original shows it for once as if there
+// was only him.
+def countOf(k:!ℕ):!ℕ ⇒ if k<3 then WI_COUNTS+4*k else WI_SHOWN+(k sub 3);
+
+// WI_Start at a seat: a level is over, and the next one is known.
+def betweenStarted(const g:Game,const pl:Players,const seat:!ℕ,const last:int[32],const next:int[32])lifted:Game{
 	n:=dup(g);
+	player:=playerAt(pl,seat);
 	n[GA_STATE]=ON_INTERMISSION:int[32];
 	n[WI_LAST]=last;
 	n[WI_NEXT]=next;
-	n[WI_DIDSECRET]=pl[PL_DIDSECRET];
-	for k in 0..3{
-		total:=pl[PL_TOTALKILLS+k];
-		n[WI_FINAL+k]=pl[PL_KILLS+k]*100 div (if total=0 then 1:int[32] else total);
-	}
-	n[WI_FINAL+3]=pl[PL_TIC] div 35;
+	n[WI_DIDSECRET]=pl[LV_SIZE+PLAYER*player+PL_DIDSECRET];
+	for k in 0..3{ n[WI_FINAL+k]=achieved(pl,player,k); }
+	n[WI_FINAL+3]=pl[LV_TIC] div 35;
 	n[WI_FINAL+4]=assetLevelPar[last];
-	for k in 0..5{ n[WI_SHOWN+k]=-(1:int[32]); }
+	if isNetgame(pl){
+		n[WI_NETSTEP]=1:int[32];
+		if pl[LV_DEATHMATCH]≠0{
+			for k in 0..20{ n[WI_DUELS+k]=0:int[32]; }
+		}else{
+			for k in 0..16{ n[WI_COUNTS+k]=0:int[32]; }
+			for other in 0..assetPlayers{ if plays(pl,other){ n[WI_DOFRAGS]+=fragsOf(pl,other); } }
+			n[WI_DOFRAGS]=if n[WI_DOFRAGS]≠0 then 1:int[32] else 0:int[32];
+		}
+	}else{
+		n[WI_STEP]=1:int[32];
+		for k in 0..5{ n[countOf(k)]=-(1:int[32]); }
+	}
 	n[WI_STAGE]=WI_COUNTING:int[32];
-	n[WI_STEP]=1:int[32];
 	n[WI_PAUSE]=35:int[32];
 	n[WI_COUNT]=0:int[32];
 	n[WI_TIC]=0:int[32];
 	n[WI_HURRY]=0:int[32];
-	return motionsStarted(n,assetMapEpisode[pl[PL_MAP]]);
+	return motionsStarted(n,assetMapEpisode[pl[LV_MAP]]);
 }
 
 // WI_initNoState, and what WI_drawNoState does.
@@ -91,26 +121,114 @@ def leaving(const g:Game)lifted:Game{
 	return n;
 }
 
-// WI_updateStats: one number after the other goes up.
-def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
+// From the numbers to the way to the next level, or in Doom II to that level.
+def travelling(const g:Game,const episode:int[32])lifted:Game{
+	if assetCommercial=1{ return leaving(g); }
+	// WI_initShowNextLoc.
+	n:=dup(g);
+	n[WI_STAGE]=WI_TRAVELLING:int[32];
+	n[WI_HURRY]=0:int[32];
+	n[WI_COUNT]=140:int[32];
+	return motionsStarted(n,episode);
+}
+
+// WI_updateNetgameStats and WI_updateDeathmatchStats, which show numbers of several players:
+// what they come to in the end, ...
+def allCounted(const pl:Players,const g:Game)lifted:Game{
+	n:=dup(g);
+	for each in 0..assetPlayers{
+		if plays(pl,each){
+			if pl[LV_DEATHMATCH]≠0{
+				for other in 0..assetPlayers{ if plays(pl,other){ n[WI_DUELS+4*each+other]=pl[recordOf(each)+PL_FRAGS+other]; } }
+				n[WI_DUELS+16+each]=fragsOf(pl,each);
+			}else{
+				for k in 0..3{ n[WI_COUNTS+4*k+each]=achieved(pl,each as int[32],k); }
+				if n[WI_DOFRAGS]≠0{ n[WI_COUNTS+12+each]=fragsOf(pl,each); }
+			}
+		}
+	}
+	return n;
+}
+// ... one step on the way there, for one kind of numbers, and whether any of them has gone up, ...
+def someCounted(const pl:Players,const g:Game,const kind:int[32])lifted:Game×𝔹{
+	n:=dup(g);
+	ticking:=false:𝔹;
+	for each in 0..assetPlayers{
+		if plays(pl,each){
+			if pl[LV_DEATHMATCH]≠0{
+				for other in 0..assetPlayers{
+					(c,frags):=(WI_DUELS+4*each+other,pl[recordOf(each)+PL_FRAGS+other]);
+					if plays(pl,other)&&n[c]≠frags{
+						n[c]=if frags<0 then larger(n[c]-1,-(99:int[32])) else smaller(n[c]+1,99:int[32]);
+						ticking=true;
+					}
+				}
+				n[WI_DUELS+16+each]=smaller(larger(fragsOf(pl,each),-(99:int[32])),99:int[32]);
+			}else{
+				for k in 0..4{
+					if kind=k{
+						c:=WI_COUNTS+4*k+each;
+						goal:=if k<3 then achieved(pl,each as int[32],k) else fragsOf(pl,each);
+						n[c]+=if k<3 then 2:int[32] else 1:int[32];
+						if n[c]>=goal{ n[c]=goal; }else{ ticking=true; }
+					}
+				}
+			}
+		}
+	}
+	return (n,ticking);
+}
+// ... and one kind after the other, or in a deathmatch all at once.
+def countsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Game{
 	p:=dup(pl);
-	n:=motionsTicked(g,assetMapEpisode[pl[PL_MAP]]);
+	episode:=assetMapEpisode[pl[LV_MAP]];
+	n:=motionsTicked(g,episode);
+	against:=pl[LV_DEATHMATCH]≠0;
+	end:=if against then 4:int[32] else 10:int[32];
+	if n[WI_HURRY]≠0&&n[WI_NETSTEP]≠end{
+		n=allCounted(pl,n);
+		n[WI_HURRY]=0:int[32];
+		n[WI_NETSTEP]=end;
+		return (soundedAt(p,seat,SFX_BAREXP),n);
+	}
+	if n[WI_NETSTEP]=end{
+		if n[WI_HURRY]=0{ return (p,n); }
+		return (soundedAt(p,seat,if against then SFX_SLOP else SFX_SGCOCK),travelling(n,episode));
+	}
+	if n[WI_NETSTEP]%2=1{
+		n[WI_PAUSE]-=1;
+		if n[WI_PAUSE]=0{
+			n[WI_NETSTEP]+=1;
+			n[WI_PAUSE]=35:int[32];
+		}
+		return (p,n);
+	}
+	if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
+	ticking:=false:𝔹;
+	(n,ticking)=someCounted(pl,n,n[WI_NETSTEP] div 2-1);
+	if ticking{ return (p,n); }
+	p=soundedAt(p,seat,if n[WI_NETSTEP]=8 then SFX_PLDETH else SFX_BAREXP);
+	n[WI_NETSTEP]+=if n[WI_NETSTEP]=6&&n[WI_DOFRAGS]=0 then 3:int[32] else 1:int[32];
+	return (p,n);
+}
+
+// WI_updateStats: one number after the other goes up.
+def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Game{
+	if isNetgame(pl){ return countsTicked(pl,seat,g); }
+	p:=dup(pl);
+	episode:=assetMapEpisode[pl[LV_MAP]];
+	n:=motionsTicked(g,episode);
 	if n[WI_HURRY]≠0&&n[WI_STEP]≠10{
 		n[WI_HURRY]=0:int[32];
-		for k in 0..5{ n[WI_SHOWN+k]=n[WI_FINAL+k]; }
-		p=sounded(p,SFX_BAREXP);
+		for k in 0..5{ n[countOf(k)]=n[WI_FINAL+k]; }
+		p=soundedAt(p,seat,SFX_BAREXP);
 		n[WI_STEP]=10:int[32];
 	}
 	step:=n[WI_STEP];
 	if step=10{
 		if n[WI_HURRY]≠0{
-			p=sounded(p,SFX_SGCOCK);
-			if assetCommercial=1{ return (p,leaving(n)); }
-			// WI_initShowNextLoc.
-			n[WI_STAGE]=WI_TRAVELLING:int[32];
-			n[WI_HURRY]=0:int[32];
-			n[WI_COUNT]=140:int[32];
-			n=motionsStarted(n,assetMapEpisode[pl[PL_MAP]]);
+			p=soundedAt(p,seat,SFX_SGCOCK);
+			n=travelling(n,episode);
 		}
 		return (p,n);
 	}
@@ -122,40 +240,53 @@ def statsTicked(const pl:Player,const g:Game)lifted:Player×Game{
 		}
 		return (p,n);
 	}
+	if step=0{ return (p,n); } // there has been no game alone yet
 	if step<8{
 		k:=step div 2-1;
-		n[WI_SHOWN+k]+=2;
-		if (n[WI_TIC]&3)=0{ p=sounded(p,SFX_PISTOL); }
-		if n[WI_SHOWN+k]>=n[WI_FINAL+k]{
-			n[WI_SHOWN+k]=n[WI_FINAL+k];
-			p=sounded(p,SFX_BAREXP);
+		n[WI_COUNTS+4*k]+=2;
+		if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
+		if n[WI_COUNTS+4*k]>=n[WI_FINAL+k]{
+			n[WI_COUNTS+4*k]=n[WI_FINAL+k];
+			p=soundedAt(p,seat,SFX_BAREXP);
 			n[WI_STEP]+=1;
 		}
 		return (p,n);
 	}
-	if (n[WI_TIC]&3)=0{ p=sounded(p,SFX_PISTOL); }
-	for k in 3..5{ n[WI_SHOWN+k]=smaller(n[WI_SHOWN+k]+3,n[WI_FINAL+k]); }
-	if n[WI_SHOWN+3]=n[WI_FINAL+3]&&n[WI_SHOWN+4]=n[WI_FINAL+4]{
-		p=sounded(p,SFX_BAREXP);
+	if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
+	for k in 0..2{ n[WI_SHOWN+k]=smaller(n[WI_SHOWN+k]+3,n[WI_FINAL+3+k]); }
+	if n[WI_SHOWN]=n[WI_FINAL+3]&&n[WI_SHOWN+1]=n[WI_FINAL+4]{
+		p=soundedAt(p,seat,SFX_BAREXP);
 		n[WI_STEP]+=1;
 	}
 	return (p,n);
 }
 
-// WI_Ticker, with the buttons that the player holds.
-def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Player×Game{
+// WI_checkForAccelerate: whether anybody has pressed fire or use, which goes on.
+def hurried(const pl:Players)lifted:Players×𝔹{
+	p:=dup(pl);
+	hurry:=false:𝔹;
+	for player in 0..assetPlayers{
+		if plays(p,player){
+			me:=recordOf(player);
+			fire:=(p[me+PL_BUTTONS]&BT_ATTACK)≠0;
+			use:=(p[me+PL_BUTTONS]&BT_USE)≠0;
+			if (fire&&p[me+PL_ATTACKDOWN]=0)||(use&&p[me+PL_USEDOWN]=0){ hurry=true; }
+			p[me+PL_ATTACKDOWN]=if fire then 1:int[32] else 0:int[32];
+			p[me+PL_USEDOWN]=if use then 1:int[32] else 0:int[32];
+		}
+	}
+	return (p,hurry);
+}
+
+// WI_Ticker at a seat after that.
+def betweenTicked(const pl:Players,const seat:!ℕ,const g:Game,const hurry:𝔹)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	n[WI_TIC]+=1;
 	if n[WI_TIC]=1{ n=songChanged(n,if assetCommercial=1 then MUS_DM2INT else MUS_INTER); }
-	// WI_checkForAccelerate: fire and use go on.
-	fire:=(buttons&BT_ATTACK)≠0;
-	use:=(buttons&BT_USE)≠0;
-	if (fire&&p[PL_ATTACKDOWN]=0)||(use&&p[PL_USEDOWN]=0){ n[WI_HURRY]=1:int[32]; }
-	p[PL_ATTACKDOWN]=if fire then 1:int[32] else 0:int[32];
-	p[PL_USEDOWN]=if use then 1:int[32] else 0:int[32];
-	if n[WI_STAGE]=WI_COUNTING{ return statsTicked(p,n); }
-	n=motionsTicked(n,assetMapEpisode[pl[PL_MAP]]);
+	if hurry{ n[WI_HURRY]=1:int[32]; }
+	if n[WI_STAGE]=WI_COUNTING{ return statsTicked(p,seat,n); }
+	n=motionsTicked(n,assetMapEpisode[pl[LV_MAP]]);
 	n[WI_COUNT]-=1;
 	if n[WI_STAGE]=WI_TRAVELLING{
 		if n[WI_COUNT]=0||n[WI_HURRY]≠0{
@@ -169,7 +300,7 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 		// G_WorldDone.  In Doom II there is a text after some levels, after two of them
 		// only on the way to a secret one.
 		n[GA_ACTION]=ACT_WORLDDONE:int[32];
-		if n[GA_SECRETEXIT]≠0{ p[PL_DIDSECRET]=1:int[32]; }
+		if n[GA_SECRETEXIT]≠0{ p[LV_SIZE+PLAYER*playerAt(pl,seat)+PL_DIDSECRET]=1:int[32]; }
 		last:=n[WI_LAST];
 		if assetCommercial=1&&assetLevelEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); }
 	}
@@ -182,6 +313,22 @@ def betweenTicked(const pl:Player,const g:Game,const buttons:int[32])lifted:Play
 def withPercent(const list:Pictures,const x:int[32],const y:int[32],const number:int[32])lifted:Pictures{
 	if number<0{ return list; }
 	return numbered(placed(list,PIC_WIPCNT,x,y),PIC_WINUM0,x,y,number,5:int[32]);
+}
+
+// WI_drawNum: so many digits in front of a place, or for 0 as many as it takes, and a sign.
+def withNumber(const list:Pictures,const x:int[32],const y:int[32],const number:int[32],const digits:int[32])lifted:Pictures{
+	l:=dup(list);
+	at:=dup(x);
+	rest:=absolute(number);
+	for k in 0..5{
+		if k<digits||(digits=0&&(k=0||rest>0)){
+			at-=assetPictureWidth[PIC_WINUM0];
+			l=placed(l,PIC_WINUM0+rest%10,at,y);
+			rest=rest div 10;
+		}
+	}
+	if number<0{ l=placed(l,PIC_WIMINUS,at-8,y); }
+	return l;
 }
 
 // WI_drawTime.
@@ -225,8 +372,57 @@ def centred(const list:Pictures,const picture:int[32],const y:int[32])lifted:Pic
 	return placed(list,picture,quotient(320-assetPictureWidth[picture],2:int[32]),y);
 }
 
-// WI_Drawer, in an episode.  Only the first three have a map to show.
-def betweenPictures(const g:Game,const episode:int[32])lifted:Pictures{
+// WI_drawNetgameStats and WI_drawDeathmatchStats: a row for each player.  The looker is
+// marked with his face, and as a victim with a dead one.
+def withCounts(const list:Pictures,const g:Game,const pl:Players,const looker:int[32])lifted:Pictures{
+	l:=dup(list);
+	(columns,first):=(64:int[32],32+assetPictureWidth[PIC_STFST01] div 2+(if g[WI_DOFRAGS]≠0 then 0:int[32] else 32:int[32]));
+	for k in 0..4{
+		if k<3||g[WI_DOFRAGS]≠0{
+			title:=if k=0 then PIC_WIOSTK else if k=1 then PIC_WIOSTI else if k=2 then PIC_WIOSTS else PIC_WIFRGS;
+			l=placed(l,title,first+(k+1)*columns-assetPictureWidth[title],50:int[32]);
+		}
+	}
+	y:=50+assetPictureHeight[PIC_WIOSTK];
+	for player in 0..assetPlayers{
+		if plays(pl,player){
+			mark:=PIC_STPB0+player;
+			l=placed(l,mark,first-assetPictureWidth[mark],y);
+			if player=looker{ l=placed(l,PIC_STFST01,first-assetPictureWidth[mark],y); }
+			for k in 0..3{ l=withPercent(l,first+(k+1)*columns-assetPictureWidth[PIC_WIPCNT],y+10,g[WI_COUNTS+4*k+player]); }
+			if g[WI_DOFRAGS]≠0{ l=withNumber(l,first+4*columns,y+10,g[WI_COUNTS+12+player],0:int[32]); }
+			y+=33;
+		}
+	}
+	return l;
+}
+def withFrags(const list:Pictures,const g:Game,const pl:Players,const looker:int[32])lifted:Pictures{
+	l:=placed(list,PIC_WIMSTT,269-assetPictureWidth[PIC_WIMSTT] div 2,45:int[32]);
+	l=placed(placed(l,PIC_WIKILRS,10:int[32],100:int[32]),PIC_WIVCTMS,5:int[32],50:int[32]);
+	for player in 0..assetPlayers{
+		if plays(pl,player){
+			mark:=PIC_STPB0+player;
+			half:=assetPictureWidth[mark] div 2;
+			(x,y):=(82+(40*player as int[32])-half,68+(33*player as int[32]));
+			l=placed(placed(l,mark,x,35:int[32]),mark,42-half,y);
+			if player=looker{ l=placed(placed(l,PIC_STFDEAD0,x,35:int[32]),PIC_STFST01,42-half,y); }
+		}
+	}
+	for player in 0..assetPlayers{
+		if plays(pl,player){
+			y:=78+(33*player as int[32]);
+			for other in 0..assetPlayers{
+				if plays(pl,other){ l=withNumber(l,82+(40*other as int[32])+assetPictureWidth[PIC_WINUM0],y,g[WI_DUELS+4*player+other],2:int[32]); }
+			}
+			l=withNumber(l,269+assetPictureWidth[PIC_WINUM0],y,g[WI_DUELS+16+player],2:int[32]);
+		}
+	}
+	return l;
+}
+
+// WI_Drawer for whoever looks at it.  Only the first three episodes have a map to show.
+def betweenPictures(const g:Game,const pl:Players,const looker:int[32])lifted:Pictures{
+	episode:=assetMapEpisode[pl[LV_MAP]];
 	l:=placed(noPictures(),assetEpisodePicture[episode],0:int[32],0:int[32]);
 	for k in 0..MOTIONS{
 		if k<assetEpisodeMotions[episode]&&g[WI_PICTURE+k]>=0{
@@ -238,12 +434,13 @@ def betweenPictures(const g:Game,const episode:int[32])lifted:Pictures{
 		// WI_drawLF and WI_drawStats.
 		name:=assetLevelPicture[g[WI_LAST]];
 		l=centred(centred(l,name,2:int[32]),PIC_WIF,2+5*assetPictureHeight[name] div 4);
+		if isNetgame(pl){ return if pl[LV_DEATHMATCH]≠0 then withFrags(l,g,pl,looker) else withCounts(l,g,pl,looker); }
 		step:=3*assetPictureHeight[PIC_WINUM0] div 2;
-		l=withPercent(placed(l,PIC_WIOSTK,50:int[32],50:int[32]),270:int[32],50:int[32],g[WI_SHOWN]);
-		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_SHOWN+1]);
-		l=withPercent(placed(l,PIC_WISCRT2,50:int[32],50+2*step),270:int[32],50+2*step,g[WI_SHOWN+2]);
-		l=withTime(placed(l,PIC_WITIME,16:int[32],168:int[32]),144:int[32],168:int[32],g[WI_SHOWN+3]);
-		if episode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+4]); }
+		l=withPercent(placed(l,PIC_WIOSTK,50:int[32],50:int[32]),270:int[32],50:int[32],g[WI_COUNTS]);
+		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_COUNTS+4]);
+		l=withPercent(placed(l,PIC_WISCRT2,50:int[32],50+2*step),270:int[32],50+2*step,g[WI_COUNTS+8]);
+		l=withTime(placed(l,PIC_WITIME,16:int[32],168:int[32]),144:int[32],168:int[32],g[WI_SHOWN]);
+		if episode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+1]); }
 		return l;
 	}
 	// WI_drawShowNextLoc.

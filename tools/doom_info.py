@@ -1330,6 +1330,10 @@ MARKEDSPOT8 Marked Spot 8
 MARKEDSPOT9 Marked Spot 9
 GOTMSPHERE MegaSphere!
 GOTSHOTGUN2 You got the super shotgun!
+PLAYERLEFT0 Player 1 left the game
+PLAYERLEFT1 Player 2 left the game
+PLAYERLEFT2 Player 3 left the game
+PLAYERLEFT3 Player 4 left the game
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the

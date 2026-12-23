@@ -19,15 +19,29 @@ import src.weapons;
 
 // What a player does in one tic (ticcmd_t): forward, side, turn and buttons.
 Command:=int[32]^4;
+Commands:=Command^assetPlayers;
+def noCommands()lifted:Commands{ return vector(assetPlayers,(0,0,0,0):Command):Commands; }
+// The players with their commands for a tic.
+def withCommands(const pl:Players,const commands:Commands)lifted:Players{
+	p:=dup(pl);
+	for player in 0..assetPlayers{
+		if plays(p,player){ for k in 0..4{ p[recordOf(player)+PL_FORWARD+k]=commands[player][k]; } }
+	}
+	return p;
+}
 BT_USE:=2:!int[32];
 BT_CHANGE:=4:!int[32];
-BT_SPECIAL:=128:!int[32];
+BT_SPECIAL:=128:!int[32]; // then the rest is about the game itself
+BTS_MASK:=3:!int[32];
+BTS_PAUSE:=1:!int[32];
+BTS_SAVEGAME:=2:!int[32]; // plus 4 times the slot
 ANG5:=59652323:!int[32]; // ANG90 / 18
 
 // An input word has 64 bits.  Those below are for keys, then come how far the mouse has
-// moved to the right and how far forward, 16 bits each with a sign, in bit 48 whether the
-// strafe key is held, which counts here as if it was bit 16, and in bits 49 to 51 which
-// buttons of the mouse are down: left, right, middle.  The rest is not used.
+// moved to the right and how far forward, 16 bits each with a sign, in bits 48 and 52 two
+// more keys, which count here as if they were bits 16 and 17, and in bits 49 to 51 which
+// buttons of the mouse are down: left, right, middle.  Bit 53 says that the player has left
+// a network game, and stays for good.  The rest is not used.
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
 INPUT_STRAFE_LEFT:=4;
@@ -43,6 +57,7 @@ INPUT_MAP:=8192;   // shows and hides the automap
 INPUT_PAUSE:=16384;
 INPUT_MAPKEYS:=32768; // makes the weapon keys work on the automap
 INPUT_STRAFE:=65536;  // turn keys and mouse go to the side instead
+INPUT_SPY:=131072;    // in a game with others, look through the eyes of the next one
 
 // What the mouse does: the buttons that are down, and how far it has moved to the right and
 // ahead.
@@ -54,8 +69,9 @@ MOUSE_FORWARD:=4;
 // The keys of an input word, and the mouse.
 def inputParts(const input:uint[64])lifted:int[32]×Mouse{
 	bits:=input as 𝔹^64;
-	return ((bits[0..16]~(bits[48],)~vector(15,0:𝔹)) as int[32],((bits[49..52]~vector(29,0:𝔹)) as int[32],signed(bits[16..32]),signed(bits[32..48])));
+	return ((bits[0..16]~(bits[48],bits[52])~vector(14,0:𝔹)) as int[32],((bits[49..52]~vector(29,0:𝔹)) as int[32],signed(bits[16..32]),signed(bits[32..48])));
 }
+def hasLeft(const input:uint[64])lifted:𝔹{ return (input as 𝔹^64)[53]; }
 
 // G_BuildTiccmd for the keyboard and the mouse: the command, and for how long a turn
 // key has been held.  The mouse has moved as far as its sensitivity makes that count.
@@ -90,56 +106,56 @@ def commandOf(const input:int[32],const held:int[32],const mouse:Mouse)lifted:Co
 }
 
 // P_CalcHeight: the bobbing height of the eyes.
-def viewed(const pl:int[32]^PL_SIZE,const body:int[32][])lifted:int[32]^PL_SIZE{
+def viewed(const pl:Players,const me:!ℕ,const body:int[32][])lifted:Players{
 	p:=dup(pl);
 	z:=body[MO_Z];
 	top:=body[MO_CEILINGZ]-4*65536;
-	p[PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
-	if p[PL_ONGROUND]=0{
-		p[PL_VIEWZ]=z+p[PL_VIEWHEIGHT];
+	p[me+PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
+	if p[LV_ONGROUND]=0{
+		p[me+PL_VIEWZ]=z+p[me+PL_VIEWHEIGHT];
 		return p;
 	}
-	bob:=fixedMul(p[PL_BOB] div 2,assetFineSine[(409*p[PL_TIC])&8191]);
-	if p[PL_LIFE]=0{
-		p[PL_VIEWHEIGHT]=p[PL_VIEWHEIGHT]+p[PL_DELTAVIEW];
-		if p[PL_VIEWHEIGHT]>VIEWHEIGHT{
-			p[PL_VIEWHEIGHT]=VIEWHEIGHT:int[32];
-			p[PL_DELTAVIEW]=0:int[32];
+	bob:=fixedMul(p[me+PL_BOB] div 2,assetFineSine[(409*p[LV_TIC])&8191]);
+	if p[me+PL_LIFE]=0{
+		p[me+PL_VIEWHEIGHT]=p[me+PL_VIEWHEIGHT]+p[me+PL_DELTAVIEW];
+		if p[me+PL_VIEWHEIGHT]>VIEWHEIGHT{
+			p[me+PL_VIEWHEIGHT]=VIEWHEIGHT:int[32];
+			p[me+PL_DELTAVIEW]=0:int[32];
 		}
-		if p[PL_VIEWHEIGHT]<VIEWHEIGHT div 2{
-			p[PL_VIEWHEIGHT]=(VIEWHEIGHT div 2) as int[32];
-			if p[PL_DELTAVIEW]<=0{ p[PL_DELTAVIEW]=1:int[32]; }
+		if p[me+PL_VIEWHEIGHT]<VIEWHEIGHT div 2{
+			p[me+PL_VIEWHEIGHT]=(VIEWHEIGHT div 2) as int[32];
+			if p[me+PL_DELTAVIEW]<=0{ p[me+PL_DELTAVIEW]=1:int[32]; }
 		}
-		if p[PL_DELTAVIEW]≠0{
-			p[PL_DELTAVIEW]+=16384;
-			if p[PL_DELTAVIEW]=0{ p[PL_DELTAVIEW]=1:int[32]; }
+		if p[me+PL_DELTAVIEW]≠0{
+			p[me+PL_DELTAVIEW]+=16384;
+			if p[me+PL_DELTAVIEW]=0{ p[me+PL_DELTAVIEW]=1:int[32]; }
 		}
 	}
-	p[PL_VIEWZ]=smaller(z+p[PL_VIEWHEIGHT]+bob,top);
+	p[me+PL_VIEWZ]=smaller(z+p[me+PL_VIEWHEIGHT]+bob,top);
 	return p;
 }
 
-def bodyOf(const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries)lifted:int[32]^THING{
+def bodyOf(const pl:Players,const me:!ℕ,const th:int[32]^thingEntries)lifted:int[32]^THING{
 	body:=vector(THING,0:int[32]);
-	for k in 0..THING{ body[k]=th[THING*pl[PL_THING]+k]; }
+	for k in 0..THING{ body[k]=th[THING*pl[me+PL_THING]+k]; }
 	return body;
 }
 
 // P_MovePlayer and the thrust that it gives.
-def walk(const w:World)lifted:World{
+def walk(const w:World,const me:!ℕ)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*pl[PL_THING];
-	th[t+MO_ANGLE]=th[t+MO_ANGLE]+pl[PL_TURN]*65536;
+	t:=THING*pl[me+PL_THING];
+	th[t+MO_ANGLE]=th[t+MO_ANGLE]+pl[me+PL_TURN]*65536;
 	grounded:=th[t+MO_Z]<=th[t+MO_FLOORZ];
-	pl[PL_ONGROUND]=grounded as int[32];
+	pl[LV_ONGROUND]=grounded as int[32];
 	angle:=th[t+MO_ANGLE];
 	if grounded{
-		forward:=pl[PL_FORWARD]*2048;
-		side:=pl[PL_SIDE]*2048;
+		forward:=pl[me+PL_FORWARD]*2048;
+		side:=pl[me+PL_SIDE]*2048;
 		th[t+MO_MOMX]=th[t+MO_MOMX]+fixedMul(forward,cosine(angle))+fixedMul(side,cosine(angle-ANG90));
 		th[t+MO_MOMY]=th[t+MO_MOMY]+fixedMul(forward,sine(angle))+fixedMul(side,sine(angle-ANG90));
 	}
-	if (pl[PL_FORWARD]≠0||pl[PL_SIDE]≠0)&&th[t+MO_STATE]=S_PLAY{
+	if (pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0)&&th[t+MO_STATE]=S_PLAY{
 		th[t+MO_STATE]=S_PLAY_RUN1;
 		th[t+MO_TICS]=assetStateTics[S_PLAY_RUN1];
 	}
@@ -147,40 +163,40 @@ def walk(const w:World)lifted:World{
 }
 
 // The counters at the end of P_PlayerThink, and what they do to the colours.
-def counted(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
+def powersCounted(const pl:Players,const me:!ℕ)lifted:Players{
 	p:=dup(pl);
-	if p[PL_POWERS+1]≠0{ p[PL_POWERS+1]+=1; } // strength counts up
-	if p[PL_POWERS]≠0{ p[PL_POWERS]-=1; }
-	if p[PL_POWERS+2]≠0{ p[PL_POWERS+2]-=1; }
-	if p[PL_POWERS+5]≠0{ p[PL_POWERS+5]-=1; }
-	if p[PL_POWERS+3]≠0{ p[PL_POWERS+3]-=1; }
-	if p[PL_DAMAGE]≠0{ p[PL_DAMAGE]-=1; }
-	if p[PL_BONUS]≠0{ p[PL_BONUS]-=1; }
+	if p[me+PL_POWERS+1]≠0{ p[me+PL_POWERS+1]+=1; } // strength counts up
+	if p[me+PL_POWERS]≠0{ p[me+PL_POWERS]-=1; }
+	if p[me+PL_POWERS+2]≠0{ p[me+PL_POWERS+2]-=1; }
+	if p[me+PL_POWERS+5]≠0{ p[me+PL_POWERS+5]-=1; }
+	if p[me+PL_POWERS+3]≠0{ p[me+PL_POWERS+3]-=1; }
+	if p[me+PL_DAMAGE]≠0{ p[me+PL_DAMAGE]-=1; }
+	if p[me+PL_BONUS]≠0{ p[me+PL_BONUS]-=1; }
 	// Both effects blink before they end.
-	safe:=p[PL_POWERS];
-	seeing:=p[PL_POWERS+5];
-	p[PL_COLORMAP]=0:int[32];
+	safe:=p[me+PL_POWERS];
+	seeing:=p[me+PL_POWERS+5];
+	p[me+PL_COLORMAP]=0:int[32];
 	if safe≠0{
-		if safe>128||(safe&8)≠0{ p[PL_COLORMAP]=32:int[32]; }
+		if safe>128||(safe&8)≠0{ p[me+PL_COLORMAP]=32:int[32]; }
 	}else if seeing≠0{
-		if seeing>128||(seeing&8)≠0{ p[PL_COLORMAP]=1:int[32]; }
+		if seeing>128||(seeing&8)≠0{ p[me+PL_COLORMAP]=1:int[32]; }
 	}
 	return p;
 }
 
 // P_PlayerInSpecialSector: what the floor does to someone who stands on it.
-def feelFloor(const w:World)lifted:World{
+def feelFloor(const w:World,const me:!ℕ)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	body:=pl[PL_THING];
+	body:=pl[me+PL_THING];
 	s:=sectorRecord(th[THING*body+MO_SECTOR]);
 	special:=se[s+SE_SPECIAL];
 	if special=0||th[THING*body+MO_Z]≠se[s+SE_FLOOR]{ return (pl,th,se,li,od,bl); }
 	if special=9{
-		pl[PL_SECRETS]+=1;
+		pl[me+PL_SECRETS]+=1;
 		se[s+SE_SPECIAL]=0:int[32];
 		return (pl,th,se,li,od,bl);
 	}
-	suit:=pl[PL_POWERS+3]≠0;
+	suit:=pl[me+PL_POWERS+3]≠0;
 	harm:=0:int[32];
 	if special=5&&!suit{ harm=10:int[32]; }
 	if special=7&&!suit{ harm=5:int[32]; }
@@ -188,29 +204,29 @@ def feelFloor(const w:World)lifted:World{
 		harm=20:int[32];
 		if suit{
 			// Even the suit leaks now and then.
-			(position,leak):=random(pl[PL_RANDOM]);
-			pl[PL_RANDOM]=position;
+			(position,leak):=random(pl[LV_RANDOM]);
+			pl[LV_RANDOM]=position;
 			if leak>=5{ harm=0:int[32]; }
 		}
 	}
 	if special=11{ harm=20:int[32]; }
 	n:=(pl,th,se,li,od,bl):World;
-	if harm≠0&&(pl[PL_TIC]&31)=0{ n=hurt(n,body,NOBODY,NOBODY,harm)[0]; }
-	if special=11&&n[0][PL_HEALTH]<=10{
+	if harm≠0&&(pl[LV_TIC]&31)=0{ n=hurt(n,body,NOBODY,NOBODY,harm)[0]; }
+	if special=11&&n[0][me+PL_HEALTH]<=10{
 		(pl,th,se,li,od,bl)=n;
-		pl[PL_EXIT]=1:int[32];
+		pl[LV_EXIT]=1:int[32];
 		return (pl,th,se,li,od,bl);
 	}
 	return n;
 }
 
 // P_UseLines: open the door, or press the switch, that the player faces.
-def useWhatIsAhead(const w:World)lifted:World{
+def useWhatIsAhead(const w:World,const me:!ℕ)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	body:=pl[PL_THING];
+	body:=pl[me+PL_THING];
 	t:=THING*body;
 	(x,y,angle):=(th[t+MO_X],th[t+MO_Y],th[t+MO_ANGLE]);
-	((count,fractions,what),start):=pathThrough[false](pl[PL_MAP],th,bl,x,y,x+64*cosine(angle),y+64*sine(angle));
+	((count,fractions,what),start):=pathThrough[false](pl[LV_MAP],th,bl,x,y,x+64*cosine(angle),y+64*sine(angle));
 	for k in 0..PATHLIMIT{
 		if k>=count{ return (pl,th,se,li,od,bl); }
 		line:=what[k];
@@ -228,17 +244,17 @@ def useWhatIsAhead(const w:World)lifted:World{
 }
 
 // P_DeathThink: fall, and turn to whoever did it.
-def lieDead(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=moveWeapon(w);
-	t:=THING*pl[PL_THING];
-	if pl[PL_VIEWHEIGHT]>6*65536{ pl[PL_VIEWHEIGHT]-=65536; }
-	pl[PL_VIEWHEIGHT]=larger(pl[PL_VIEWHEIGHT],6*UNIT);
-	pl[PL_DELTAVIEW]=0:int[32];
-	pl[PL_ONGROUND]=(th[t+MO_Z]<=th[t+MO_FLOORZ]) as int[32];
-	pl=viewed(pl,bodyOf(pl,th));
-	attacker:=slotOf(th,pl[PL_ATTACKER]);
+def lieDead(const w:World,const me:!ℕ)lifted:World{
+	(pl,th,se,li,od,bl):=moveWeapon(w,me);
+	t:=THING*pl[me+PL_THING];
+	if pl[me+PL_VIEWHEIGHT]>6*65536{ pl[me+PL_VIEWHEIGHT]-=65536; }
+	pl[me+PL_VIEWHEIGHT]=larger(pl[me+PL_VIEWHEIGHT],6*UNIT);
+	pl[me+PL_DELTAVIEW]=0:int[32];
+	pl[LV_ONGROUND]=(th[t+MO_Z]<=th[t+MO_FLOORZ]) as int[32];
+	pl=viewed(pl,me,bodyOf(pl,me,th));
+	attacker:=slotOf(th,pl[me+PL_ATTACKER]);
 	fades:=true:𝔹;
-	if attacker>=0&&attacker≠pl[PL_THING]{
+	if attacker>=0&&attacker≠pl[me+PL_THING]{
 		a:=THING*attacker;
 		angle:=angleOf(th[a+MO_X]-th[t+MO_X],th[a+MO_Y]-th[t+MO_Y]);
 		delta:=angle-th[t+MO_ANGLE];
@@ -249,58 +265,58 @@ def lieDead(const w:World)lifted:World{
 			th[t+MO_ANGLE]=if delta>=0 then th[t+MO_ANGLE]+ANG5 else th[t+MO_ANGLE]-ANG5;
 		}
 	}
-	if fades&&pl[PL_DAMAGE]≠0{ pl[PL_DAMAGE]-=1; }
-	if (pl[PL_BUTTONS]&BT_USE)≠0{ pl[PL_LIFE]=2:int[32]; }
+	if fades&&pl[me+PL_DAMAGE]≠0{ pl[me+PL_DAMAGE]-=1; }
+	if (pl[me+PL_BUTTONS]&BT_USE)≠0{ pl[me+PL_LIFE]=2:int[32]; }
 	return (pl,th,se,li,od,bl);
 }
 
 // The weapon that a command asks for (P_PlayerThink).
-def chosen(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
+def chosen(const pl:Players,const me:!ℕ)lifted:Players{
 	p:=dup(pl);
-	if (p[PL_BUTTONS]&BT_SPECIAL)≠0{ p[PL_BUTTONS]=0:int[32]; }
-	if (p[PL_BUTTONS]&BT_CHANGE)=0{ return p; }
-	weapon:=(p[PL_BUTTONS] div 8)&7;
+	if (p[me+PL_BUTTONS]&BT_SPECIAL)≠0{ p[me+PL_BUTTONS]=0:int[32]; }
+	if (p[me+PL_BUTTONS]&BT_CHANGE)=0{ return p; }
+	weapon:=(p[me+PL_BUTTONS] div 8)&7;
 	// The fist's key takes the chain saw, unless both are wanted.
-	if weapon=FIST&&p[PL_OWNED+7]≠0&&!(p[PL_READY]=CHAINSAW&&p[PL_POWERS+1]≠0){ weapon=CHAINSAW; }
+	if weapon=FIST&&p[me+PL_OWNED+7]≠0&&!(p[me+PL_READY]=CHAINSAW&&p[me+PL_POWERS+1]≠0){ weapon=CHAINSAW; }
 	// And the shotgun's key takes the bigger one first.
-	if assetCommercial=1&&weapon=SHOTGUN&&p[PL_OWNED+8]≠0&&p[PL_READY]≠SUPERSHOTGUN{ weapon=SUPERSHOTGUN; }
-	if p[PL_OWNED+weapon]≠0&&weapon≠p[PL_READY]&&(assetShareware=0||(weapon≠PLASMA&&weapon≠BFG)){ p[PL_PENDING]=weapon; }
+	if assetCommercial=1&&weapon=SHOTGUN&&p[me+PL_OWNED+8]≠0&&p[me+PL_READY]≠SUPERSHOTGUN{ weapon=SUPERSHOTGUN; }
+	if p[me+PL_OWNED+weapon]≠0&&weapon≠p[me+PL_READY]&&(assetShareware=0||(weapon≠PLASMA&&weapon≠BFG)){ p[me+PL_PENDING]=weapon; }
 	return p;
 }
 
 // P_PlayerThink.
-def playerThink(const w:World)lifted:World{
+def playerThink(const w:World,const me:!ℕ)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*pl[PL_THING];
+	t:=THING*pl[me+PL_THING];
 	th[t+MO_FLAGS]&=~MF_NOCLIP;
 	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 		// The chain saw pulls.
-		pl[PL_TURN]=0:int[32];
-		pl[PL_FORWARD]=100:int[32];
-		pl[PL_SIDE]=0:int[32];
+		pl[me+PL_TURN]=0:int[32];
+		pl[me+PL_FORWARD]=100:int[32];
+		pl[me+PL_SIDE]=0:int[32];
 		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
 	}
-	if pl[PL_LIFE]=1{ return lieDead((pl,th,se,li,od,bl):World); }
+	if pl[me+PL_LIFE]=1{ return lieDead((pl,th,se,li,od,bl):World,me); }
 	// After a teleport the player stands still for a moment.
 	if th[t+MO_REACTION]≠0{
 		th[t+MO_REACTION]=th[t+MO_REACTION]-1;
 	}else{
-		(pl,th,se,li,od,bl)=walk((pl,th,se,li,od,bl):World);
+		(pl,th,se,li,od,bl)=walk((pl,th,se,li,od,bl):World,me);
 	}
-	pl=viewed(pl,bodyOf(pl,th));
-	if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]≠0{ (pl,th,se,li,od,bl)=feelFloor((pl,th,se,li,od,bl):World); }
-	pl=chosen(pl);
-	if (pl[PL_BUTTONS]&BT_USE)≠0{
-		if pl[PL_USEDOWN]=0{
-			(pl,th,se,li,od,bl)=useWhatIsAhead((pl,th,se,li,od,bl):World);
-			pl[PL_USEDOWN]=1:int[32];
+	pl=viewed(pl,me,bodyOf(pl,me,th));
+	if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]≠0{ (pl,th,se,li,od,bl)=feelFloor((pl,th,se,li,od,bl):World,me); }
+	pl=chosen(pl,me);
+	if (pl[me+PL_BUTTONS]&BT_USE)≠0{
+		if pl[me+PL_USEDOWN]=0{
+			(pl,th,se,li,od,bl)=useWhatIsAhead((pl,th,se,li,od,bl):World,me);
+			pl[me+PL_USEDOWN]=1:int[32];
 		}
 	}else{
-		pl[PL_USEDOWN]=0:int[32];
+		pl[me+PL_USEDOWN]=0:int[32];
 	}
-	(pl,th,se,li,od,bl)=moveWeapon((pl,th,se,li,od,bl):World);
-	shadowed:=pl[PL_POWERS+2]≠0;
-	pl=counted(pl);
-	if shadowed&&pl[PL_POWERS+2]=0{ th[t+MO_FLAGS]&=~MF_SHADOW; }
+	(pl,th,se,li,od,bl)=moveWeapon((pl,th,se,li,od,bl):World,me);
+	shadowed:=pl[me+PL_POWERS+2]≠0;
+	pl=powersCounted(pl,me);
+	if shadowed&&pl[me+PL_POWERS+2]=0{ th[t+MO_FLAGS]&=~MF_SHADOW; }
 	return (pl,th,se,li,od,bl);
 }

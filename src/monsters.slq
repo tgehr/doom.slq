@@ -82,7 +82,7 @@ def ahead(const th:int[32][],const slot:int[32],const direction:int[32])lifted:i
 def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]×int[32]^FOUND{
 	if direction=NODIR{ return (0:int[32],vector(FOUND,0:int[32])); }
 	(x,y):=ahead(w[1],slot,direction);
-	(goes,floats,found):=attempt(w[0][PL_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
 	found[FO_FLOATS]=floats as int[32];
 	if goes{ return (1:int[32],found); }
 	if floats&&(w[1][THING*slot+MO_FLAGS]&MF_FLOAT)≠0{ return (2:int[32],found); }
@@ -90,14 +90,14 @@ def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]
 	if found[FO_CROSSED]=0{ return (0:int[32],found); }
 	return (3:int[32],found);
 }
-// Remember who tried to move last, and what came of it (see PL_LASTTRY).
-def noted(const pl:int[32]^PL_SIZE,const slot:int[32],const found:int[32]^FOUND)lifted:int[32]^PL_SIZE{
+// Remember who tried to move last, and what came of it (see LV_LASTTRY).
+def noted(const pl:Players,const slot:int[32],const found:int[32]^FOUND)lifted:Players{
 	p:=dup(pl);
-	p[PL_LASTTRY]=slot+1;
-	p[PL_LASTLINE]=found[FO_CEILINGLINE];
-	p[PL_LASTFLOOR]=found[FO_FLOOR];
-	p[PL_LASTCEILING]=found[FO_CEILING];
-	p[PL_LASTFLOATS]=found[FO_FLOATS];
+	p[LV_LASTTRY]=slot+1;
+	p[LV_LASTLINE]=found[FO_CEILINGLINE];
+	p[LV_LASTFLOOR]=found[FO_FLOOR];
+	p[LV_LASTCEILING]=found[FO_CEILING];
+	p[LV_LASTFLOATS]=found[FO_FLOATS];
 	return p;
 }
 def stepOn[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
@@ -141,10 +141,10 @@ def stepOn[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 // and stops that instead.
 def strikeWithSkull[souls:!ℕ](const w:World,const skull:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	(position,times):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	n:=damaged[souls]((pl,th,se,li,od,bl):World,target,skull,skull,(times%8+1)*assetTypeDamage[th[THING*skull+MO_TYPE]]);
-	return recover[souls](n,n[0][PL_LASTTRY]-1);
+	return recover[souls](n,n[0][LV_LASTTRY]-1);
 }
 // A lost soul that has hit something, or stopped, comes to its senses.
 def recover[souls:!ℕ](const w:World,const slot:int[32])lifted:World{
@@ -164,8 +164,8 @@ def flownInto[souls:!ℕ](const w:World,const slot:int[32],const direction:int[3
 	t:=THING*slot;
 	th[t+MO_MOVEDIR]=direction;
 	(pl,th,se,li,od,bl)=strikeWithSkull[souls]((pl,th,se,li,od,bl):World,slot,target);
-	if pl[PL_LASTFLOATS]=0{ return ((pl,th,se,li,od,bl):World,false); }
-	th[t+MO_Z]=if th[t+MO_Z]<pl[PL_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
+	if pl[LV_LASTFLOATS]=0{ return ((pl,th,se,li,od,bl):World,false); }
+	th[t+MO_Z]=if th[t+MO_Z]<pl[LV_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
 	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
 	return ((pl,th,se,li,od,bl):World,true);
 }
@@ -175,8 +175,8 @@ def walkOn[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 	(n,good):=stepOn[souls](w,slot,direction,outcome,found);
 	if !good{ return (n,false); }
 	(pl,th,se,li,od,bl):=n;
-	(position,count):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,count):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	th[THING*slot+MO_MOVECOUNT]=count&15;
 	return ((pl,th,se,li,od,bl):World,true);
 }
@@ -205,8 +205,8 @@ def turn[souls:!ℕ](const w:World,const slot:int[32])lifted:World{
 	// random number is drawn before the second and before the fifth of these.
 	for turnTo in 0..13{
 		if turnTo=1||turnTo=4{
-			(position,chance):=random(n[0][PL_RANDOM]);
-			n[0][PL_RANDOM]=position;
+			(position,chance):=random(n[0][LV_RANDOM]);
+			n[0][LV_RANDOM]=position;
 			if turnTo=1{
 				if chance>200||absolute(dy)>absolute(dx){ (first,second)=(second,first); }
 			}else{
@@ -229,26 +229,41 @@ def turn[souls:!ℕ](const w:World,const slot:int[32])lifted:World{
 	return n;
 }
 
-// P_LookForPlayers with one player in the game: the original goes round its
-// four players, which only shows in who fails to notice anyone at first.
-def lookForPlayer(const w:World,const slot:int[32],const allAround:𝔹)lifted:World×𝔹{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	blink:=th[t+MO_LASTLOOK]=1;
-	th[t+MO_LASTLOOK]=0:int[32];
-	player:=pl[PL_THING];
-	if blink||pl[PL_HEALTH]<=0||!canSee(pl[PL_MAP],th,se,slot,player){ return ((pl,th,se,li,od,bl):World,false); }
-	if !allAround{
-		p:=THING*player;
-		dx:=th[p+MO_X]-th[t+MO_X];
-		dy:=th[p+MO_Y]-th[t+MO_Y];
-		// Behind its back it notices only what is close.
-		if absoluteAngle(angleOf(dx,dy)-th[t+MO_ANGLE])>ANG90&&distanceEstimate(dx,dy)>MELEERANGE{
-			return ((pl,th,se,li,od,bl):World,false);
-		}
+// Whether a monster notices somebody who is alive.
+def notices(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const other:int[32],const allAround:𝔹)lifted:𝔹{
+	if !canSee(pl[LV_MAP],th,se,slot,other){ return false; }
+	if allAround{ return true; }
+	(t,o):=(THING*slot,THING*other);
+	dx:=th[o+MO_X]-th[t+MO_X];
+	dy:=th[o+MO_Y]-th[t+MO_Y];
+	// Behind its back it notices only what is close.
+	return absoluteAngle(angleOf(dx,dy)-th[t+MO_ANGLE])<=ANG90||distanceEstimate(dx,dy)<=MELEERANGE;
+}
+
+// P_LookForPlayers: the first player whom a monster notices, by slot, or NOBODY, and where
+// it will begin to look next time.  It goes round the places of four players, and tries
+// two of them.  With one player, that only shows in who fails to notice anyone at first.
+def lookAround(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const allAround:𝔹)lifted:int[32]×int[32]{
+	place:=th[THING*slot+MO_LASTLOOK];
+	if assetPlayers=1{
+		me:=recordOf(0);
+		if place=1||pl[me+PL_HEALTH]<=0{ return (NOBODY,0:int[32]); }
+		return (if notices(pl,th,se,slot,pl[me+PL_THING],allAround) then pl[me+PL_THING] else NOBODY,0:int[32]);
 	}
-	th[t+MO_TARGET]=referenceTo(th,player);
-	return ((pl,th,se,li,od,bl):World,true);
+	last:=(place-1)&3;
+	tried:=0:int[32];
+	for turn in 0..12{
+		for player in 0..assetPlayers{
+			if place=player&&plays(pl,player){
+				me:=recordOf(player);
+				if tried=2||place=last{ return (NOBODY,place); }
+				tried+=1;
+				if pl[me+PL_HEALTH]>0&&notices(pl,th,se,slot,pl[me+PL_THING],allAround){ return (pl[me+PL_THING],place); }
+			}
+		}
+		place=(place+1)&3;
+	}
+	return (NOBODY,place);
 }
 // How far an angle is from 0, with 180 degrees as the highest number.
 def absoluteAngle(const angle:int[32])lifted:int[32]{
@@ -257,24 +272,25 @@ def absoluteAngle(const angle:int[32])lifted:int[32]{
 }
 
 // One of several sounds of a kind, chosen at random (A_Look, A_Scream).
-def variant(const pl:int[32]^PL_SIZE,const sound:int[32])lifted:int[32]^PL_SIZE×int[32]{
+def variant(const pl:Players,const sound:int[32])lifted:Players×int[32]{
 	p:=dup(pl);
 	base:=if SFX_POSIT1<=sound&&sound<=SFX_POSIT3 then SFX_POSIT1:int[32] else if SFX_PODTH1<=sound&&sound<=SFX_PODTH3 then SFX_PODTH1:int[32]
 		else if sound=SFX_BGSIT1||sound=SFX_BGSIT2 then SFX_BGSIT1:int[32] else if sound=SFX_BGDTH1||sound=SFX_BGDTH2 then SFX_BGDTH1:int[32] else 0:int[32];
 	if base=0{ return (p,sound); }
-	(position,which):=random(p[PL_RANDOM]);
-	p[PL_RANDOM]=position;
+	(position,which):=random(p[LV_RANDOM]);
+	p[LV_RANDOM]=position;
 	return (p,base+which%(if base=SFX_POSIT1||base=SFX_PODTH1 then 3:int[32] else 2:int[32]));
 }
 
-// Whether A_Look would find nothing, which is what mostly happens.
-def noticesNothing(const pl:int[32][],const th:int[32][],const se:int[32][],const slot:int[32])lifted:𝔹{
-	t:=THING*slot;
-	maker:=slotOf(th,se[sectorRecord(th[t+MO_SECTOR])+SE_HEARD]);
+// Whether A_Look finds nothing, which is what mostly happens, and then what lookAround says
+// about the next time.
+def looksInVain(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32])lifted:𝔹×int[32]{
+	maker:=slotOf(th,se[sectorRecord(th[THING*slot+MO_SECTOR])+SE_HEARD]);
 	if maker>=0{
-		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{ return false; }
+		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{ return (false,0:int[32]); }
 	}
-	return th[t+MO_LASTLOOK]=1||pl[PL_HEALTH]<=0||!canSee(pl[PL_MAP],th,se,slot,pl[PL_THING]);
+	(found,next):=lookAround(pl,th,se,slot,false);
+	return (found<0,next);
 }
 
 // A_Look: wait for someone to come into sight, or for a noise.
@@ -288,12 +304,14 @@ def look(const w:World,const slot:int[32])lifted:World×int[32]{
 		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{
 			th[t+MO_TARGET]=referenceTo(th,maker);
 			// Deaf ones have to see something too.
-			found=(th[t+MO_FLAGS]&MF_AMBUSH)=0||canSee(pl[PL_MAP],th,se,slot,maker);
+			found=(th[t+MO_FLAGS]&MF_AMBUSH)=0||canSee(pl[LV_MAP],th,se,slot,maker);
 		}
 	}
 	if !found{
-		((pl,th,se,li,od,bl),found)=lookForPlayer((pl,th,se,li,od,bl):World,slot,false);
-		if !found{ return ((pl,th,se,li,od,bl):World,SAME); }
+		(player,next):=lookAround(pl,th,se,slot,false);
+		th[t+MO_LASTLOOK]=next;
+		if player<0{ return ((pl,th,se,li,od,bl):World,SAME); }
+		th[t+MO_TARGET]=referenceTo(th,player);
 	}
 	kind:=th[t+MO_TYPE];
 	if assetTypeSeeSound[kind]≠SFX_NONE{
@@ -310,7 +328,7 @@ def chase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 	(pl,th,se,li,od,bl):=inState(w,slot,state);
 	t:=THING*slot;
 	kind:=th[t+MO_TYPE];
-	map:=pl[PL_MAP];
+	map:=pl[LV_MAP];
 	target:=slotOf(th,th[t+MO_TARGET]);
 	if th[t+MO_REACTION]≠0{ th[t+MO_REACTION]=th[t+MO_REACTION]-1; }
 	if th[t+MO_THRESHOLD]≠0{
@@ -327,26 +345,39 @@ def chase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 	shootable:=false:𝔹;
 	if target>=0{ shootable=(th[THING*target+MO_FLAGS]&MF_SHOOTABLE)≠0; }
 	if !shootable{
-		(n,found):=lookForPlayer((pl,th,se,li,od,bl):World,slot,true);
-		return (n,if found then SAME else assetTypeSpawnState[kind]);
+		(player,next):=lookAround(pl,th,se,slot,true);
+		th[t+MO_LASTLOOK]=next;
+		if player>=0{ th[t+MO_TARGET]=referenceTo(th,player); }
+		return ((pl,th,se,li,od,bl):World,if player>=0 then SAME else assetTypeSpawnState[kind]);
 	}
 	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
 		n:=(pl,th,se,li,od,bl):World;
-		return (if pl[PL_SKILL]≠5 then turn[souls](n,slot) else n,SAME);
+		return (if pl[LV_SKILL]≠5 then turn[souls](n,slot) else n,SAME);
 	}
 	if assetTypeMeleeState[kind]≠S_NULL{
 		if inReach(map,th,se,slot,target){
 			return ((heardFrom(pl,assetTypeAttackSound[kind],th,slot),th,se,li,od,bl):World,assetTypeMeleeState[kind]);
 		}
 	}
-	if assetTypeMissileState[kind]≠S_NULL&&(pl[PL_SKILL]=5||th[t+MO_MOVECOUNT]=0){
-		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+	if assetTypeMissileState[kind]≠S_NULL&&(pl[LV_SKILL]=5||th[t+MO_MOVECOUNT]=0){
+		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		th[t+MO_FLAGS]=flags;
 		if shoots{
 			th[t+MO_FLAGS]=flags|MF_JUSTATTACKED;
 			return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]);
+		}
+	}
+	// Where there are others to go after, it does not stay with somebody out of sight.
+	if isNetgame(pl)&&th[t+MO_THRESHOLD]=0{
+		if !canSee(map,th,se,slot,target){
+			(player,next):=lookAround(pl,th,se,slot,true);
+			th[t+MO_LASTLOOK]=next;
+			if player>=0{
+				th[t+MO_TARGET]=referenceTo(th,player);
+				return ((pl,th,se,li,od,bl):World,SAME);
+			}
 		}
 	}
 	th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]-1;
@@ -361,8 +392,8 @@ def chase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 	}
 	if !walks{ n=turn[souls](n,slot); }
 	if assetTypeActiveSound[kind]≠SFX_NONE{
-		(position,chance):=random(n[0][PL_RANDOM]);
-		n[0][PL_RANDOM]=position;
+		(position,chance):=random(n[0][LV_RANDOM]);
+		n[0][LV_RANDOM]=position;
 		if chance<3{ n[0]=heardFrom(n[0],assetTypeActiveSound[kind],n[1],slot); }
 	}
 	return (n,SAME);
@@ -378,8 +409,8 @@ def faceTarget(const w:World,const slot:int[32])lifted:World{
 	th[t+MO_FLAGS]&=~MF_AMBUSH;
 	th[t+MO_ANGLE]=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
 	if (th[o+MO_FLAGS]&MF_SHADOW)≠0{
-		(position,difference):=randomDifference(pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+		(position,difference):=randomDifference(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		th[t+MO_ANGLE]=th[t+MO_ANGLE]+difference*2097152;
 	}
 	return (pl,th,se,li,od,bl);
@@ -396,13 +427,13 @@ def randomDifference(const position:int[32])lifted:int[32]×int[32]{
 def keepShooting(const w:World,const slot:int[32],const anyway:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=faceTarget(w,slot);
 	t:=THING*slot;
-	(position,chance):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(position,chance):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
 	next:=SAME:int[32];
 	if chance>=anyway{
 		target:=slotOf(th,th[t+MO_TARGET]);
 		sees:=false:𝔹;
-		if target>=0{ sees=th[THING*target+MO_HEALTH]>0&&canSee(pl[PL_MAP],th,se,slot,target); }
+		if target>=0{ sees=th[THING*target+MO_HEALTH]>0&&canSee(pl[LV_MAP],th,se,slot,target); }
 		if !sees{ next=assetTypeSeeState[th[t+MO_TYPE]]; }
 	}
 	return ((pl,th,se,li,od,bl):World,next);
@@ -425,14 +456,16 @@ def survived(const th:int[32]^thingEntries,const od:int[32]^orderEntries,const s
 def bossDeath(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	kind:=th[THING*slot+MO_TYPE];
-	(episode,map):=(assetMapEpisode[pl[PL_MAP]],assetMapNumber[pl[PL_MAP]]);
+	(episode,map):=(assetMapEpisode[pl[LV_MAP]],assetMapNumber[pl[LV_MAP]]);
 	matters:=map=8&&(kind≠MT_BRUISER||episode=1);
 	if assetRetail≠0{
 		matters=if episode=1 then map=8&&kind=MT_BRUISER else if episode=2 then map=8&&kind=MT_CYBORG
 			else if episode=3 then map=8&&kind=MT_SPIDER else (map=6&&kind=MT_CYBORG)||(map=8&&kind=MT_SPIDER);
 	}
 	if assetCommercial=1{ matters=map=7&&(kind=MT_FATSO||kind=MT_BABY); }
-	if !matters||pl[PL_HEALTH]<=0||survived(th,od,slot){ return (pl,th,se,li,od,bl); }
+	alive:=false:𝔹; // somebody has to be there for the victory
+	for player in 0..assetPlayers{ if plays(pl,player)&&pl[recordOf(player)+PL_HEALTH]>0{ alive=true; } }
+	if !matters||!alive||survived(th,od,slot){ return (pl,th,se,li,od,bl); }
 	n:=(pl,th,se,li,od,bl):World;
 	if assetCommercial=1{
 		return affectTag(
@@ -444,7 +477,7 @@ def bossDeath(const w:World,const slot:int[32])lifted:World{
 		return affectTag(n,666:int[32],EFFECT_FLOOR,FLOOR_LOWERTOLOWEST,0:int[32],0:int[32])[0];
 	}
 	if episode=4&&map=6{ return affectTag(n,666:int[32],EFFECT_DOOR,DOOR_BLAZEOPEN,0:int[32],0:int[32])[0]; }
-	pl[PL_EXIT]=1:int[32];
+	pl[LV_EXIT]=1:int[32];
 	return (pl,th,se,li,od,bl);
 }
 
@@ -463,7 +496,7 @@ def keenDeath(const w:World,const slot:int[32])lifted:World{
 // to stand up, or NOBODY.  Those that have no room stop moving, too.
 def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=dup(w);
-	map:=pl[PL_MAP];
+	map:=pl[LV_MAP];
 	direction:=th[THING*slot+MO_MOVEDIR];
 	if direction=NODIR{ return ((pl,th,se,li,od,bl):World,NOBODY:int[32]); }
 	(x,y):=ahead(th,slot,direction);
@@ -491,7 +524,7 @@ def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 				th[o+MO_MOMY]=0:int[32];
 				// How high it would be then does not matter to this check.
 				(free,found):=checkPosition(map,th,se,li,bl,other,th[o+MO_X],th[o+MO_Y]);
-				found[FO_FLOATS]=pl[PL_LASTFLOATS];
+				found[FO_FLOATS]=pl[LV_LASTFLOATS];
 				pl=noted(pl,other,found);
 				if free{ return ((pl,th,se,li,od,bl):World,other); }
 			}
@@ -525,7 +558,7 @@ def raiseOrChase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32
 def burnOn(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
-	map:=pl[PL_MAP];
+	map:=pl[LV_MAP];
 	victim:=slotOf(th,th[t+MO_TRACER]);
 	vile:=slotOf(th,th[t+MO_TARGET]);
 	if victim<0||vile<0{ return (pl,th,se,li,od,bl); }
@@ -542,7 +575,7 @@ def burnOn(const w:World,const slot:int[32])lifted:World{
 def inState(const w:World,const slot:int[32],const state:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	th[THING*slot+MO_STATE]=state;
-	th[THING*slot+MO_TICS]=ticsOf(pl[PL_SKILL],state);
+	th[THING*slot+MO_TICS]=ticsOf(pl[LV_SKILL],state);
 	return (pl,th,se,li,od,bl);
 }
 

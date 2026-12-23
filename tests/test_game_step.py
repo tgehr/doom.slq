@@ -6,8 +6,8 @@ from __future__ import annotations
 from typing import NamedTuple
 import unittest
 
-from tests.map_fixtures import courtyard, game_wad
-from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, OPEN, RUN, TURN_LEFT, UP, press
+from tests.map_fixtures import courtyard, game_wad, together
+from tests.scenarios import DOWN, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, RUN, TURN_LEFT, UP, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tests.sound_fixtures import songs, sounds
@@ -85,7 +85,7 @@ ASKED = {
     "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[64]))",
     "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[64]))",
     "musical step": f"measure(musicStep[{WIDTH},{HEIGHT},315,true,true]({START},newMusic(),{ESCAPE}:uint[64]))",
-    "music alone": "measure(musicPlayed[315](newMusic(),initialDoomState()[1]))",
+    "music alone": "measure(musicPlayed[315](newMusic(),initialDoomState()[1][0]))",
     "menu sounds": track(START, [0, ESCAPE, 0, 0, DOWN] + [0] * 30),
     "melting sounds": track(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 30),
     "quit": session(TITLE, [0] + press(ESCAPE, UP, FIRE, OPEN, ESCAPE, FIRE, FIRE) + [0] * 5),
@@ -235,6 +235,76 @@ class GameStepTests(unittest.TestCase):
     def test_quitting_is_up_to_the_caller(self):
         # Use says no; then the menu opens at the same item, and fire says yes.
         self.assertEqual([each.request for each in self.steps("quit")], [0] * 13 + [1])
+
+
+class NetworkStep(NamedTuple):
+    """What netSession of src/replay.slq says about one step."""
+
+    request: int
+    keys: int
+    common: int  # digests: of what all computers have in common, of the state, of the frame, of the samples
+    state: int
+    frame: int
+    samples: int
+
+
+class NetworkTests(unittest.TestCase):
+    """The step of a game with several players, at more than one seat, and one in which only one plays."""
+
+    PLAYER, MENU, QUESTION = 0, 2, 3  # what keys are for
+    WAY = press(ESCAPE, UP, FIRE, FIRE)[:-1]  # to the end of the program
+    SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE, 0]
+
+    @classmethod
+    def setUpClass(cls):
+        scene = together(courtyard(peopled=True), [(-60, -80, 45, 2), (0, 60, 180, 3)])
+        wad = Wad(game_wad([scene], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()}), "together.wad")
+        first = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + cls.SAVE + [0] * 20
+        second = [RIGHT] * 6 + [FIRE] * 4 + cls.WAY + [GONE] * 60
+        third = [0] * 20 + [UP] * 40
+        cls.length = len(first)
+        cls.words = [first, *(each[:cls.length] + each[-1:] * (cls.length - len(each)) for each in (second, third)), [0] * cls.length]
+        flat = words([word for each in zip(*cls.words) for word in each])
+        cls.got = {}
+        for players in (1, 4):
+            asked = {"alone": replay(MIXED)}
+            if players == 4:
+                asked |= {seat: f"netSession[{WIDTH},{HEIGHT},315](measure(netDoomState(0:int[32],3:int[32],3:int[32])),{flat},{seat})" for seat in range(3)}
+            project = Project(emit_assets(wad, "E1M1", players=players)[0])
+            try:
+                values = project.evaluate(list(asked.values()), ["src/doom.slq", "src/replay.slq"])
+            finally:
+                project.close()
+            cls.got[players] = dict(zip(asked, values))
+
+    def steps(self, seat: int) -> list[NetworkStep]:
+        return [NetworkStep(*each) for each in self.got[4][seat]]
+
+    def test_whoever_plays_alone_does_not_notice(self):
+        one, several = self.got[1]["alone"], self.got[4]["alone"]
+        self.assertEqual((one[0][:6], *one[1:]), (several[0][:6], *several[1:]))
+
+    def test_all_computers_have_the_same_state(self):
+        seats = [self.steps(seat) for seat in range(3)]
+        self.assertEqual({len(steps) for steps in seats}, {self.length})
+        for each in zip(*seats):
+            self.assertEqual(len({step.common for step in each}), 1)
+        self.assertEqual(len({step.common for step in seats[0]}), self.length)
+        # What each of them has seen is his own, and so are his frame and what he hears.
+        self.assertEqual([len({step.state for step in each}) for each in zip(*seats)][-1], 3)
+        self.assertEqual({len({step.frame for step in each}) for each in zip(*seats)}, {3})
+        self.assertGreater(sum(len({step.samples for step in each}) > 1 for each in zip(*seats)), 20)
+
+    def test_the_menu_belongs_to_one_of_them(self):
+        first, second, third = (self.steps(seat) for seat in range(3))
+        self.assertEqual({step.keys for step in third}, {self.PLAYER})
+        opened = 10
+        self.assertEqual([step.keys for step in second[opened - 1:opened + 7]], [self.PLAYER] + [self.MENU] * 4 + [self.QUESTION] * 2 + [self.PLAYER])
+        # Only who has chosen it is asked to end the program, but a game is saved by all, a tic later.
+        self.assertEqual([index for index, step in enumerate(second) if step.request == 1], [opened + 6])
+        chosen = self.words[0].index(ESCAPE) + len(self.SAVE) - 2
+        saved = [{index: step.request for index, step in enumerate(steps) if step.request > 1} for steps in (first, second, third)]
+        self.assertEqual(saved, [{chosen + 1: 17}] * 3)
 
 
 if __name__ == "__main__":

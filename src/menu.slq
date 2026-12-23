@@ -30,6 +30,7 @@ KEY_ESCAPE:=12:!int[32];
 KEY_MAP:=13:!int[32];
 KEY_PAUSE:=14:!int[32];
 KEY_STRAFE:=16:!int[32];
+KEY_SPY:=17:!int[32]; // which is bit 52 of an input word
 // What buttons of the mouse are in a menu.
 KEY_CLICK:=20:!int[32];
 KEY_CLICKBACK:=21:!int[32];
@@ -87,10 +88,20 @@ REQUEST_LOAD:=32:!int[32];
 
 // What a saved game is called.  The original has the player type a name; here it
 // is that of the level.
-def slotName(const pl:Player)lifted:int[32]{ return TEXT_LEVEL1-1+assetMapLevel[pl[PL_MAP]]; }
+def slotName(const pl:Players)lifted:int[32]{ return TEXT_LEVEL1-1+assetMapLevel[pl[LV_MAP]]; }
+
+// The game is to be saved in a slot, as far as one player notices (G_DoSaveGame).
+def saved(const pl:Players,const seat:!ℕ,const g:Game,const slot:int[32])lifted:Players×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	n[GA_REQUEST]=REQUEST_SAVE+slot;
+	n[GA_SLOTS+slot]=slotName(p);
+	p=told(p,seat,MSG_GGSAVED:int[32]);
+	return (p,n);
+}
 
 // The answer yes to a question.
-def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×Game{
+def confirmed(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32])lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	if action=DO_SKILL{ return (p,newGameWanted(n,5:int[32])); } // M_VerifyNightmare
@@ -102,23 +113,27 @@ def confirmed(const pl:Player,const g:Game,const action:int[32])lifted:Player×G
 	}
 	if action=DO_QUIT{
 		// M_QuitResponse.
-		p=sounded(p,assetQuitSound[(n[GA_TIC] div 4)&7]);
+		if !isNetgame(p){ p=soundedAt(p,seat,assetQuitSound[(n[GA_TIC] div 4)&7]); }
 		n[GA_REQUEST]=REQUEST_QUIT:int[32];
 	}
 	return (p,n);
 }
 
 // The routine of a menu item: to choose it, or to move a slider up (1) or down (0).
-def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32],const up:int[32])lifted:Player×Game{
+def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],const item:int[32],const up:int[32])lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	if action=DO_NEWGAME{
+		if isNetgame(p)&&n[GA_DEMO]=0{ return (p,asked(n,TEXT_NETNEW,0:int[32])); }
 		if assetCommercial=0{ return (p,menuShown(n,MENU_EPISODES)); }
 		n[GA_NEWMAP]=assetEpisodeMap[0];
 		return (p,menuShown(n,MENU_SKILLS));
 	}
 	if action=DO_OPTIONS{ return (p,menuShown(n,MENU_OPTIONS)); }
-	if action=DO_LOADGAME{ return (p,menuShown(n,MENU_LOAD)); }
+	if action=DO_LOADGAME{
+		if isNetgame(p){ return (p,asked(n,TEXT_NETLOAD,0:int[32])); }
+		return (p,menuShown(n,MENU_LOAD));
+	}
 	if action=DO_SAVEGAME{
 		if n[GA_PLAYING]=0{ return (p,asked(n,TEXT_NOGAME,0:int[32])); }
 		if n[GA_STATE]≠ON_LEVEL{ return (p,n); }
@@ -138,17 +153,18 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 		return (p,newGameWanted(n,item+1));
 	}
 	if action=DO_ENDGAME{
-		if n[GA_PLAYING]=0{ return (sounded(p,SFX_OOF),n); }
+		if n[GA_PLAYING]=0{ return (soundedAt(p,seat,SFX_OOF),n); }
+		if isNetgame(p){ return (p,asked(n,TEXT_NETEND,0:int[32])); }
 		return (p,asked(n,TEXT_ENDGAME,DO_ENDGAME));
 	}
 	if action=DO_MESSAGES{
 		n[GA_SHOWMESSAGES]=1-n[GA_SHOWMESSAGES];
-		p[PL_MESSAGE]=if n[GA_SHOWMESSAGES]=0 then MSG_MSGOFF:int[32] else MSG_MSGON:int[32];
+		p=told(p,seat,if n[GA_SHOWMESSAGES]=0 then MSG_MSGOFF:int[32] else MSG_MSGON:int[32]);
 		n[GA_MESSAGEFORCED]=1:int[32];
 	}
 	if action=DO_DETAIL{
 		n[GA_DETAIL]=1-n[GA_DETAIL];
-		p[PL_MESSAGE]=if n[GA_DETAIL]=0 then MSG_DETAILHI:int[32] else MSG_DETAILLO:int[32];
+		p=told(p,seat,if n[GA_DETAIL]=0 then MSG_DETAILHI:int[32] else MSG_DETAILLO:int[32]);
 	}
 	if action=DO_SOUND{ return (p,menuShown(n,MENU_SOUND)); }
 	if action=DO_READ2{ return (p,menuShown(n,if assetRetail=1 then MENU_MAIN else MENU_READ2)); }
@@ -158,7 +174,7 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 	if action=DO_MOUSE{ n[GA_MOUSE]=larger(0:int[32],smaller(9:int[32],n[GA_MOUSE]+change)); }
 	if action=DO_SOUNDVOLUME{
 		n[GA_SOUNDVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_SOUNDVOLUME]+change));
-		p[PL_VOLUME]=8*n[GA_SOUNDVOLUME];
+		p[recordOf(seat)+PL_VOLUME]=8*n[GA_SOUNDVOLUME];
 	}
 	if action=DO_MUSICVOLUME{ n[GA_MUSICVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_MUSICVOLUME]+change)); }
 	if action=DO_LOAD{
@@ -166,29 +182,31 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 		n[GA_MENU]=0:int[32];
 	}
 	if action=DO_SAVE{
-		n[GA_REQUEST]=REQUEST_SAVE+item;
-		n[GA_SLOTS+item]=slotName(p);
 		n[GA_MENU]=0:int[32];
-		p[PL_MESSAGE]=MSG_GGSAVED:int[32];
+		if isNetgame(p){
+			n[GA_SENDSAVE]=item+1; // it is saved everywhere, when all know of it
+		}else{
+			(p,n)=saved(p,seat,n,item);
+		}
 	}
 	return (p,n);
 }
 
 // M_Responder: a key has gone down.  The last part of the result says whether
 // it has been used up.
-def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Game×𝔹{
+def menuPressed(const pl:Players,const seat:!ℕ,const g:Game,const key:int[32])lifted:Players×Game×𝔹{
 	p:=dup(pl);
 	n:=dup(g);
 	if n[GA_QUESTION]≠0{
 		answer:=n[GA_ANSWER];
 		if answer≠0&&key≠KEY_FIRE&&key≠KEY_USE&&key≠KEY_ESCAPE{ return (p,n,false); }
 		n[GA_QUESTION]=0:int[32];
-		if answer≠0&&key=KEY_FIRE{ (p,n)=confirmed(p,n,answer); }
+		if answer≠0&&key=KEY_FIRE{ (p,n)=confirmed(p,seat,n,answer); }
 		n[GA_MENU]=0:int[32];
-		return (sounded(p,SFX_SWTCHX),n,true);
+		return (soundedAt(p,seat,SFX_SWTCHX),n,true);
 	}
 	if n[GA_MENU]=0{
-		if key=KEY_ESCAPE{ return (sounded(p,SFX_SWTCHN),menuOpened(n),true); }
+		if key=KEY_ESCAPE{ return (soundedAt(p,seat,SFX_SWTCHN),menuOpened(n),true); }
 		return (p,n,false);
 	}
 	menu:=n[GA_MENUNOW];
@@ -201,7 +219,7 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 		for k in 0..3{
 			if moving{
 				item=if key=KEY_DOWN then (item+1)%count else (item+count-1)%count;
-				p=sounded(p,SFX_PSTOP);
+				p=soundedAt(p,seat,SFX_PSTOP);
 				moving=assetItemAction[assetMenuFirst[menu]+item]=0;
 			}
 		}
@@ -210,7 +228,7 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 	}
 	if key=KEY_LEFT||key=KEY_RIGHT{
 		if assetItemSlider[entry]≠0{
-			(p,n)=itemDone(sounded(p,SFX_STNMOV),n,assetItemAction[entry],item,if key=KEY_RIGHT then 1:int[32] else 0:int[32]);
+			(p,n)=itemDone(soundedAt(p,seat,SFX_STNMOV),seat,n,assetItemAction[entry],item,if key=KEY_RIGHT then 1:int[32] else 0:int[32]);
 		}
 		return (p,n,true);
 	}
@@ -218,21 +236,21 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 		// A slot without a saved game cannot be chosen.
 		if assetItemAction[entry]≠0&&(menu≠MENU_LOAD||n[GA_SLOTS+item]≠0){
 			n[GA_MENULAST+menu]=item;
-			(p,n)=itemDone(p,n,assetItemAction[entry],item,1:int[32]);
-			p=sounded(p,if assetItemSlider[entry]≠0 then SFX_STNMOV else SFX_PISTOL);
+			(p,n)=itemDone(p,seat,n,assetItemAction[entry],item,1:int[32]);
+			p=soundedAt(p,seat,if assetItemSlider[entry]≠0 then SFX_STNMOV else SFX_PISTOL);
 		}
 		return (p,n,true);
 	}
 	if key=KEY_ESCAPE{
 		n[GA_MENULAST+menu]=item;
 		n[GA_MENU]=0:int[32];
-		return (sounded(p,SFX_SWTCHX),n,true);
+		return (soundedAt(p,seat,SFX_SWTCHX),n,true);
 	}
 	if key=KEY_USE||key=KEY_CLICKBACK{
 		n[GA_MENULAST+menu]=item;
 		if assetMenuPrevious[menu]>=0{
 			n=menuShown(n,assetMenuPrevious[menu]);
-			p=sounded(p,SFX_SWTCHN);
+			p=soundedAt(p,seat,SFX_SWTCHN);
 		}
 		return (p,n,true);
 	}
@@ -244,7 +262,7 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 			other:=(item+k)%count;
 			if k<=count&&assetItemKey[assetMenuFirst[menu]+other]=wanted{
 				n[GA_MENUITEM]=other;
-				return (sounded(p,SFX_PSTOP),n,true);
+				return (soundedAt(p,seat,SFX_PSTOP),n,true);
 			}
 		}
 	}

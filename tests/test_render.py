@@ -10,7 +10,7 @@ from __future__ import annotations
 from fractions import Fraction
 import unittest
 
-from tests.map_fixtures import cell, courtyard, gallery, haunted, moving_pictures, multitude
+from tests.map_fixtures import cell, company, courtyard, gallery, haunted, moving_pictures, multitude
 from tests.reference_view import ReferenceView, fine_sine
 from tests.silq_runner import Project
 from tests.wad_fixtures import make_palette
@@ -20,8 +20,9 @@ TURN = 1 << 32
 SCENES = {
     "courtyard": courtyard, "grounds": lambda: courtyard(blocks=True), "gallery": gallery, "cell": cell,
     "crowd": lambda: courtyard(peopled=True), "gratings": lambda: gallery(furnished=True),
-    "pictures": moving_pictures, "haunted": haunted, "multitude": multitude,
+    "pictures": moving_pictures, "haunted": haunted, "multitude": multitude, "company": company,
 }
+PLAYERS = {"company": 4}  # that there is room for, if it is not one
 # fuzzoffset in r_draw.c: whether a blurred pixel comes from below or above.
 FUZZ = "+-+-++-++-+++-+++----+--++++-+-++--++----++++-++-+"
 
@@ -109,6 +110,10 @@ WINDOWS = {
 FRAME = (100, 64)  # of those
 
 # Eyes on a two-sided line, on its end point, and with a ray through a vertex.
+# Several players, seen by nobody in particular.
+COMPANY = [
+    view(-100.37, -50.61, 41, 0.06, 96, 60), view(110.4, -61.3, 65, 0.44, 96, 60), view(-60.3, 100.7, 41, 0.87, 96, 60, shading=True),
+]
 AWKWARD_VIEWS = [
     view(128, 64, 41, 0.1), view(128, 64, 41, 0.6), view(160, 100, 57, 0.45), view(128, 64, 17, 0.1),
     view(96, 64, 41, 0.05), view(96, 64, 41, 0.3), view(96, 64, 41, 0.55), view(96, 64, 41, 0.8),
@@ -131,7 +136,7 @@ def call(spec, tic=0) -> str:
 
 
 def level(skill: int = 3) -> str:
-    return f"furnishedLevel(newPlayer(0:int[32],{skill}:int[32]))"
+    return f"furnishedLevel(newPlayers(0:int[32],{skill}:int[32]))"
 
 
 def seen(spec, skill=3, extra=0, colormap=0, tic=0) -> str:
@@ -161,6 +166,10 @@ ASKED = {
             "cell": {("awkward", spec): call(spec) for spec in AWKWARD_VIEWS},
             "pictures": {("moving", spec, tic): call(spec, tic) for spec, tic in MOVING_VIEWS},
             "haunted": {skill: seen(HAUNTED, skill, tic=BLUR_TIC) for skill in (3, 1, 4)},
+            "company": {
+                ("together", spec): f"renderView[{spec[4]},{spec[5]},{str(spec[6]).lower()}](startNetGame(0:int[32],3:int[32],4:int[32])[0],{eye(spec)})"
+                for spec in COMPANY
+            },
             "crowd": {
                 "plain": seen(PLAIN), "inverse": seen(SHADED, colormap=32), "dim": seen(SHADED),
                 "bright": seen(SHADED, extra=1), "brighter": seen(SHADED, extra=9),
@@ -177,10 +186,10 @@ class RenderTests(unittest.TestCase):
         cls.scenes = {name: make() for name, make in SCENES.items()}
         cls.got = {}
         for name, scene in cls.scenes.items():
-            project = Project(emit_assets(Wad(scene.wad(), f"{name}.wad"), "E1M1")[0])
+            project = Project(emit_assets(Wad(scene.wad(), f"{name}.wad"), "E1M1", players=PLAYERS.get(name, 1))[0])
             try:
                 values = project.evaluate(
-                    [f"measure({each})" for each in ASKED[name].values()], ["src/world.slq", "src/images.slq", "src/render.slq"]
+                    [f"measure({each})" for each in ASKED[name].values()], ["src/world.slq", "src/images.slq", "src/render.slq", "src/game.slq"]
                 )
             finally:
                 project.close()
@@ -205,6 +214,16 @@ class RenderTests(unittest.TestCase):
             for spec in specs:
                 with self.subTest(scene=name, view=spec):
                     self.assert_matches_reference(name, spec, self.got[name]["view", spec], 0.45)
+
+    def test_players_have_clothes_of_their_own(self):
+        views = [(spec, self.got["company"]["together", spec]) for spec in COMPANY]
+        for spec, frame in views:
+            with self.subTest(view=spec):
+                self.assert_matches_reference("company", spec, frame, 0.4)
+        # Between them, these show some of the changed colours of each.
+        shown = {color for spec, frame in views if not spec[6] for color in frame}
+        for first in (32, 64, 96):
+            self.assertTrue(shown & {*range(first, first + 16)}, first)
 
     def test_views_that_do_not_fill_the_frame(self):
         for name, windows in WINDOWS.items():

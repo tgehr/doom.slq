@@ -222,7 +222,7 @@ def checkPosition(
 	if (flags&MF_NOCLIP)≠0{ return (true,found); }
 	(free,more):=checkThings(map,th,bl,slot,x,y,found);
 	if !free{ return (false,more); }
-	return checkLines(map,flags,th[THING*slot+MO_TYPE]=MT_PLAYER,th[THING*slot+MO_RADIUS],se,li,x,y,more);
+	return checkLines(map,flags,th[THING*slot+MO_PLAYER]≠0,th[THING*slot+MO_RADIUS],se,li,x,y,more);
 }
 
 // --- What a path crosses, nearest first.

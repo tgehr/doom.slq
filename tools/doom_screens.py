@@ -60,6 +60,11 @@ BETWEEN_LEVELS = [
     "WIURH0", "WIURH1", "WISPLAT", "WIMINUS", *(f"WINUM{digit}" for digit in range(10)),
     "WIPCNT", "WIF", "WIENTER", "WIOSTK", "WISCRT2", "WIOSTI", "WICOLON", "WITIME", "WISUCKS", "WIPAR",
 ]
+# What only games with several players show: the colours of the players, and their numbers.
+SEVERAL_PLAYERS = [
+    *(f"STFB{player}" for player in range(4)), *(f"STPB{player}" for player in range(4)),
+    "WIOSTS", "WIFRGS", "WIKILRS", "WIVCTMS", "WIMSTT",
+]
 
 # The animated pictures of the intermission maps: for each episode when they
 # move ("always", or the number of the next level when they belong to one), tics
@@ -137,7 +142,7 @@ def pictures(episodes: Sequence[int]) -> list[str]:
     """Every picture that a game with these episodes can show, once each."""
     return list(dict.fromkeys([
         *STATUS_BAR, *FONT, *AUTOMAP, *BORDER, *MENU, *PAGES, *BETWEEN_LEVELS,
-        *(name for episode in episodes for name in episode_pictures(episode)),
+        *(name for episode in episodes for name in episode_pictures(episode)), *SEVERAL_PLAYERS,
     ]))
 
 
@@ -356,6 +361,9 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
         ("NOTHERE", "this episode is not built in." + _KEY),
         ("ENDGAME", "are you sure you want to end the game?" + _YES),
         ("NOGAME", "you can't save if you aren't playing!" + _KEY),
+        ("NETNEW", "you can't start a new game\nwhile in a network game." + _KEY),
+        ("NETLOAD", "you can't do load while in a net game!" + _KEY),
+        ("NETEND", "you can't end a netgame!" + _KEY),
         ("EMPTY", "empty slot"),
         *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),

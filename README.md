@@ -10,15 +10,15 @@ To play it in a window, see [Playing](#playing).
 
 ## Layout
 
-- `src/doom.slq` — `gameStep`, `soundStep` and `musicStep`, the pure transition: one tic and one frame, and what is heard.
+- `src/doom.slq` — `gameStep`, `soundStep`, `musicStep` and `netStep`, the pure transition: one tic and one frame, and what is heard.
 - `src/display.slq` — what is on the screen after a tic: the view or what is there instead, and what goes over it.
 - `src/game.slq` — the game around the levels: keys, title sequence and demos, starting and leaving levels, saved games.
 - `src/menu.slq` — the menus.
 - `src/automap.slq` — the automap.
-- `src/between.slq` — between two levels: what the player has achieved, and the way to the next one.
+- `src/between.slq` — between two levels: what the players have achieved, and the way to the next one.
 - `src/ending.slq` — the end of an episode; in Doom II, the texts between its parts, and everyone who has appeared in it.
 - `src/melt.slq` — the melting screen.
-- `src/tic.slq` — one tic of a level: the player, then everything that runs, in order.
+- `src/tic.slq` — one tic of a level: the players, then everything that runs, in order.
 - `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
 - `src/weapons.slq` — the weapon in hand: raising, firing, running out of ammunition.
 - `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
@@ -31,7 +31,7 @@ To play it in a window, see [Playing](#playing).
 - `src/specials.slq` — lines that do something when crossed, used or shot; switches; teleports.
 - `src/sectors.slq` — starting doors, floors, ceilings, platforms, stairs and lights.
 - `src/harm.slq` — damage, death, and picking things up.
-- `src/level.slq` — entering a level.
+- `src/level.slq` — entering a level, and coming back to one in which others have gone on.
 - `src/sounds.slq` — which sounds play, how loud and from which side, and mixing them.
 - `src/music.slq` — the music: the driver of the sound card, and the synthesizer on it.
 - `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
@@ -65,13 +65,17 @@ def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!�
 def musicStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
     const state:DoomState,const music:Music,const input:uint[64]
 )lifted:DoomState×Music×uint[8][]×int[16][]   // the same with music
+
+def netStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
+    const state:DoomState,const music:Music,const inputs:uint[64]^assetPlayers,const seat:!ℕ
+)lifted:DoomState×Music×uint[8][]×int[16][]   // the same for one of several players
 ```
 
-They differ only in what they say about sound. `gameStep` gives the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros, for a caller that plays them itself. `soundStep` gives what is heard while the frame shows, in 16 bits, left and right by turns. `musicStep` adds the music, for which the sound card has a state of its own that starts as `newMusic()`. `DoomState` is the same for all of them, so a caller can change from one to another at any time.
+The first three differ only in what they say about sound. `gameStep` gives the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros, for a caller that plays them itself. `soundStep` gives what is heard while the frame shows, in 16 bits, left and right by turns. `musicStep` adds the music, for which the sound card has a state of its own that starts as `newMusic()`. `DoomState` is the same for all of them, so a caller can change from one to another at any time.
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
-`DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the player, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table of 256 numbers for everything that a level does not depend on, such as menus, options, the automap, the intermission and the face in the status bar. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where.
+`DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the players, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table of 256 numbers for everything that a level does not depend on, such as menus, options, the automap, the intermission and the face in the status bar; where several can play, each of them has one. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where.
 
 `titleDoomState()` is the program as it starts, with the title. `initialDoomState()` starts the first embedded map on the middle skill level, and `startGame(map,skill)` any of them on any.
 
@@ -85,19 +89,19 @@ One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle 
 | 32 | turn right; more in a menu | 16384 | pause |
 | 64 | fire; choose or yes in a menu | 32768 | weapon keys work on the automap |
 
-The bits after these are for a mouse: 16 to 31 (counted from 0) say how far it has moved to the right since the last word, and 32 to 47 how far ahead, both as signed numbers. That turns the player and makes him walk, more or less so according to the options, and in a menu more than 30 one way count as a key. Bit 48 is a key again; while it is held, what turns the player lets him step to the side instead. Bits 49, 50 and 51 say which buttons of the mouse are down: left, right and middle. As in the original, the left one fires, the right one does what bit 48 does, the middle one walks, and a double click of one of the last two uses. In a menu the left one chooses and the right one goes back, and in the title sequence any of them brings up the menu.
+The bits after these are for a mouse: 16 to 31 (counted from 0) say how far it has moved to the right since the last word, and 32 to 47 how far ahead, both as signed numbers. That turns the player and makes him walk, more or less so according to the options, and in a menu more than 30 one way count as a key. Bit 48 is a key again; while it is held, what turns the player lets him step to the side instead. Bits 49, 50 and 51 say which buttons of the mouse are down: left, right and middle. As in the original, the left one fires, the right one does what bit 48 does, the middle one walks, and a double click of one of the last two uses. In a menu the left one chooses and the right one goes back, and in the title sequence any of them brings up the menu. Bits 52 and 53 are for [several players](#several-players).
 
 Keys are the bits that change from one word to the next. One that a menu or the automap has used does not reach the player, however long it is held, until it goes down again. With the last bit held, the weapon keys do on the automap: 1 follow the player or not, 2 grid, 3 mark a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level. If the map does not follow the player, the movement keys move it. `commandOf` turns keys and mouse into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
 
 When the screen melts from one picture to another, time stands still for 34 to 43 frames. No picture is part of the state, so until the melting is over a step returns the old state with a count, and does the same tic again for every frame. The numbers of the sounds come with the first one; the samples go on.
 
-Some choices in the menus are the caller's business; after each step `requestOf(state)` says what is wanted:
+Some choices in the menus are the caller's business; after each step `requestOf(state,0)` says what is wanted, by the only player or [the first of several](#several-players):
 
 - `REQUEST_QUIT` (1) — end the program.
 - `REQUEST_SAVE+n` (16 to 21) — keep a copy of the state as saved game n. A state is a value, so nothing of what is going on gets lost, unlike in the original's files.
 - `REQUEST_LOAD+n` (32 to 37) — go on from `restored(copy,state)`, which is the saved game with the options of now.
 
-`offering(state,copy,n)` is a state whose menus know of a copy from an earlier run. `keysFor(state)` says what keys are for at the moment, such as the player, the automap, a menu or a question, for a caller with a keyboard: that has keys which mean something only then. `usesMouse(state)` says whether it matters how the mouse moves, for a caller whose window has a pointer. `session` in `src/replay.slq` is a caller that keeps saved games, and `play/main.d` one that does all of this.
+`offering(state,copy,n)` is a state whose menus know of a copy from an earlier run. `keysFor(state,0)` says what keys are for at the moment, such as the player, the automap, a menu or a question, for a caller with a keyboard: that has keys which mean something only then. `usesMouse(state,0)` says whether it matters how the mouse moves, for a caller whose window has a pointer. `session` in `src/replay.slq` is a caller that keeps saved games, and `play/main.d` one that does all of this.
 
 The compile-time parameters:
 
@@ -106,6 +110,14 @@ The compile-time parameters:
 - `samples` — how many samples a tic has for each side: 315 for the 11025 a second of the sounds in the WAD, 1260 for 44100.
 - `shading` — apply Doom's light diminishing through COLORMAP.
 - `colorEnabled` — the frame is three bytes per pixel (RGB from PLAYPAL) or one (Rec. 601 luminance). The palette lookup happens in Silq, with the palettes for pain, items and the radiation suit.
+
+### Several players
+
+How many can play together is settled when the module is generated: `--players 4` leaves room for up to four, and without that there is one. As in the original, every player has a computer of his own, all of them compute the whole game from the input words of everybody, and nothing but those words has to get from one to the other. So `netStep` takes a word of each player, and `seat` says whose screen and whose sounds it is to compute; the players have the numbers from 0 on. `netDoomState(map,skill,players)` starts such a game. The other three steps are for whoever plays alone, in any module.
+
+What the menus, the options and the automap of one player do is in the state as well, although only he sees it, so the states of all computers stay the same. They differ in one thing only, which nothing else depends on: what each of them has seen of the level, for the automap. `shared(state)` is a state without that, to compare it with others.
+
+The rules are those of cooperative play. Whoever dies starts again while the others go on, with what he has had at first. Weapons that belong to the map, and keys, stay for the others, and maps have more in them. No menu stops the game, but a pause does, for everybody, and so everybody has a copy of a game that one of them saves: `requestOf(state,seat)` says so at every seat, a tic later. Monsters look for another player when the one that they are after is out of sight. Bit 52 of an input word is a key again, with which one looks through the eyes of the next player and in the end through one's own. Bit 53 says that a player has left the game, for good; his body stays where it is.
 
 ## Rendering
 
@@ -140,11 +152,11 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 `tools/embed_wad.py` takes one map (`--map E1M1`), an episode (`--episode 2`) or the whole game (`--episode all`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and all of them are one episode. The result depends only on the WAD.
 
-- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, and the things that single-player games have. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is about a kilobyte for each entry.
+- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is about a kilobyte for each entry.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
-- **Demos** of version 1.9 for one player, on maps that are embedded; others are passed over.
+- **Demos** of version 1.9 on maps that are embedded, for no more players than there is room for; others are passed over.
 - **Sounds** that can be heard in the embedded maps and the menus.
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
@@ -278,11 +290,11 @@ slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each fu
 
 Everything runs through slq2d. Expected values are computed in Python, independently of slq2d, so the tests check both the port and slq2d; where the two disagree, `silq --run` on a small expression tells which is wrong. The WADs are built by the tests from generated patterns; no Doom data is involved.
 
-- `test_render.py` compares frames with an exact reference tracer (`reference_view.py`) that works from the scene description with rational numbers. Every pixel that the reference is sure of must match; pixels within a rounding error of an edge are left out, and each frame must keep at least 45 % (40 % for the smaller views, 30 % for the animated scene). Scenes cover steps, windows, pillars, sky, pegging, offsets, all kinds of light, things in front of and behind everything, gratings from both sides, animated pictures, partly invisible things, smaller views and low detail, eyes on lines and rays through corners. The lines that are marked as seen must be those that the reference's rays meet.
+- `test_render.py` compares frames with an exact reference tracer (`reference_view.py`) that works from the scene description with rational numbers. Every pixel that the reference is sure of must match; pixels within a rounding error of an edge are left out, and each frame must keep at least 45 % (40 % for the smaller views, 30 % for the animated scene). Scenes cover steps, windows, pillars, sky, pegging, offsets, all kinds of light, things in front of and behind everything, gratings from both sides, animated pictures, partly invisible things, players in clothes of all colours, smaller views and low detail, eyes on lines and rays through corners. The lines that are marked as seen must be those that the reference's rays meet.
 - `test_embed_wad.py` compares the generated tables with the scenes and with what they are made of, and covers composition, packing, animation order, sprite rotations, texts, menus, demos, sounds and malformed input.
 - `test_map_mesh.py` checks the triangulation.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
-- `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, and saving, loading and quitting.
+- `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
@@ -291,12 +303,12 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 
 ### Against the original
 
-`tests/reference/reference.c` links the original game, as distributed with doomgeneric, without a window, a sound card or a clock. It runs a list of commands and describes the state after every tic as a list of integers: the player with weapon, ammunition and counters, every field of every thing, door, lift and light in running order, sectors, lines, buttons, the position in the table of random numbers, the sounds and the message of the tic, the eight sound channels, and the state of the menus, the options, the automap and the music. `src/trace.slq` makes the same list from the state of the port. The screens are compared as well, with a fixed pattern in place of the view: everything else and the palette have to be the same in every pixel. So do the samples: the harness plays what the original's `s_sound.c` tells the sound card to play, with a mixer in C that reads the WAD directly. The WADs for this have made-up artwork, sounds, demos and levels, so no Doom data is needed.
+`tests/reference/reference.c` links the original game, as distributed with doomgeneric, without a window, a sound card or a clock. It runs a list of commands and describes the state after every tic as a list of integers: the player with weapon, ammunition and counters, every field of every thing, door, lift and light in running order, sectors, lines, buttons, the position in the table of random numbers, the sounds and the message of the tic, the eight sound channels, and the state of the menus, the options, the automap and the music. `src/trace.slq` makes the same list from the state of the port. The screens are compared as well, with a fixed pattern in place of the view: everything else and the palette have to be the same in every pixel. So do the samples: the harness plays what the original's `s_sound.c` tells the sound card to play, with a mixer in C that reads the WAD directly. A game of several players takes as many processes, which exchange their commands, and each of them is one of the computers. The WADs for this have made-up artwork, sounds, demos and levels, so no Doom data is needed.
 
 `tests/scenarios.py` has two kinds of scenarios:
 
-- Commands in a level, 70,511 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom and of Doom II. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
-- Keys for the program from its title on, 41,124 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another.
+- Commands in a level, 83,625 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, fights on all skill levels with every monster, weapon and item of Doom and of Doom II, and fights of two to four players, who also shoot each other and come back up to 40 times. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
+- Keys for the program from its title on, 50,071 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another; and with several players a game with all of this at once, one that players leave, a journey through four levels, and demos.
 
 `tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 6,141 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
@@ -314,18 +326,19 @@ DOOM1_WAD=/path/to/doom1.wad make test
 
 With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
 
-Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do the three of its demos that have a single player, which are 12,524 tics. The views after every 100 of these tics differ by 0.22 % on average, and by 6.7 % at most. With other commands, one map (MAP11) showed the first of the differences below.
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. The views after every 100 tics of a single player differ by 0.22 % on average, and by 6.7 % at most; those after every 50 tics of several, seen by one of them, by 0.34 % and by 2.4 %. With other commands, one map (MAP11) showed the first of the differences below.
 
 Known differences:
 
 - The original reads and writes outside its arrays in some situations: more than 8 special lines touched at once, more than 128 crossings on one path, stairs and "donuts" next to walls without a back. Here the lists are longer and what is over is dropped, and walls without a back are passed over. A list of 24 also holds the items that somebody touches with one step, for which the original needs none. The harness sees a few fields that the original leaves uninitialized as 0, and rising stairs hurt what is stuck, as Chocolate Doom has found out.
-- There is a limit on things (`assetThingLimit`: what a map starts with, two for each sector that can move or blink, and room for 128 more, or 160 with pain elementals and 384 with the brain at the end of Doom II). Beyond it, new things do not appear.
+- There is a limit on things (`assetThingLimit`: what a map starts with, two for each sector that can move or blink, and room for 128 more, or 160 with pain elementals and 384 with the brain at the end of Doom II, and for another 96 if several can play). Beyond it, new things do not appear.
 - A lost soul that a pain elemental has spat out takes steps while it flies, and if one of them hits another one of its kind, that can do the same at once, and so on. Here this ends after two.
 - In a view that is smaller or has low detail, the weapon is scaled by this port's own rule; the tests leave it out there, and wherever it is blurred.
 - Keys that are held when a level starts go on counting. The original forgets them, and then the keyboard repeats the one that was pressed last.
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
-- Cheats, the function keys, gamma correction, the text screen after quitting, and everything for more than one player are left out.
+- Where a map has no place for one of several players to start, he starts where the first one does; the original does not survive that.
+- Deathmatches, chat, cheats, the function keys, gamma correction and the text screen after quitting are left out, and so are the original's options for fast monsters, for monsters that come back and for none, with demos that have them.
 - The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence

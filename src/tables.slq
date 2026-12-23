@@ -106,6 +106,8 @@ def linesOfSubsector(const subsector:int[32])lifted:int[32]×int[32]{
 def spawnX(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[0..16])*65536; }
 def spawnY(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[16..32])*65536; }
 def spawnType(const index:int[32])lifted:int[32]{ return counted((assetSpawn[index] as 𝔹^64)[32..48]); }
-// Bits 0 to 2: in easy, medium and hard games; bit 3: deaf.
+// Bits 0 to 2: in easy, medium and hard games; bit 3: deaf; bit 4: only in network games.
+// Of the start of a player, bits 4 and 5 are the player's number.
 def spawnOptions(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[48..56]~vector(24,0:𝔹)) as int[32]; }
-def spawnAngle(const index:int[32])lifted:int[32]{ return ANG45*(((assetSpawn[index] as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32]); }
+def spawnEighth(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32]; }
+def spawnAngle(const index:int[32])lifted:int[32]{ return ANG45*spawnEighth(index); }

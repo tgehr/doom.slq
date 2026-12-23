@@ -62,7 +62,7 @@ def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
 def moveSideways(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
-	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
+	isPlayer:=th[t+MO_PLAYER]≠0;
 	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover[SOULS]((pl,th,se,li,od,bl):World,slot); }
 	th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
 	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
@@ -90,7 +90,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 			}
 		}
 	}
-	return slowDown(n,slot,isPlayer);
+	return slowDown(n,slot);
 }
 
 // What happens to a thing with momentum when something is in its way.
@@ -105,7 +105,7 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 		if hit>=0{
 			// A victim that wakes up and tries to move leaves another line there.
 			n=strike(startTrying(n,slot),slot,hit);
-			line=n[0][PL_LASTLINE];
+			line=n[0][LV_LASTLINE];
 		}
 		if line≠0{
 			// Missiles vanish into the sky instead of hitting the wall below it.
@@ -120,20 +120,22 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 }
 def startTrying(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	pl[PL_LASTTRY]=slot+1;
-	pl[PL_LASTLINE]=0:int[32];
+	pl[LV_LASTTRY]=slot+1;
+	pl[LV_LASTLINE]=0:int[32];
 	return (pl,th,se,li,od,bl);
 }
 // P_ZMovement.
 def moveUpDown(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
-	isPlayer:=th[t+MO_TYPE]=MT_PLAYER;
 	flags:=th[t+MO_FLAGS];
-	if isPlayer&&th[t+MO_Z]<th[t+MO_FLOORZ]{
-		// The view rises smoothly up a step.
-		pl[PL_VIEWHEIGHT]-=th[t+MO_FLOORZ]-th[t+MO_Z];
-		pl[PL_DELTAVIEW]=(VIEWHEIGHT-pl[PL_VIEWHEIGHT]) div 8;
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if isBody(th,slot,player)&&th[t+MO_Z]<th[t+MO_FLOORZ]{
+			// The view rises smoothly up a step.
+			pl[me+PL_VIEWHEIGHT]-=th[t+MO_FLOORZ]-th[t+MO_Z];
+			pl[me+PL_DELTAVIEW]=(VIEWHEIGHT-pl[me+PL_VIEWHEIGHT]) div 8;
+		}
 	}
 	th[t+MO_Z]=th[t+MO_Z]+th[t+MO_MOMZ];
 	target:=slotOf(th,th[t+MO_TARGET]);
@@ -153,9 +155,11 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 		// Only later versions of the game make lost souls bounce off the floor.
 		if bounce&&assetRetail≠0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
 		if th[t+MO_MOMZ]<0{
-			if isPlayer&&th[t+MO_MOMZ]<-(8*65536){
-				pl[PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
-				pl=heardFrom(pl,SFX_OOF,th,slot);
+			for player in 0..assetPlayers{
+				if isBody(th,slot,player)&&th[t+MO_MOMZ]<-(8*65536){
+					pl[recordOf(player)+PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
+					pl=heardFrom(pl,SFX_OOF,th,slot);
+				}
 			}
 			th[t+MO_MOMZ]=0:int[32];
 		}
@@ -183,7 +187,7 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	index:=larger(th[t+MO_SPAWN]-1,0:int[32]);
 	kind:=th[t+MO_TYPE];
 	(x,y):=(if placed then spawnX(index) else 0:int[32],if placed then spawnY(index) else 0:int[32]);
-	(free,found):=checkPosition(pl[PL_MAP],th,se,li,bl,slot,x,y);
+	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,slot,x,y);
 	if !free{ return (pl,th,se,li,od,bl); }
 	(n,fog):=spawn((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],ONFLOOR,MT_TFOG);
 	(pl,th,se,li,od,bl)=n;
@@ -228,11 +232,11 @@ def runObject(const w:World,const slot:int[32])lifted:World{
 		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
 		return (pl,th,se,li,od,bl);
 	}
-	if pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
+	if pl[LV_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
 		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]+1;
-		if th[t+MO_MOVECOUNT]>=420&&(pl[PL_TIC]&31)=0{
-			(position,chance):=random(pl[PL_RANDOM]);
-			pl[PL_RANDOM]=position;
+		if th[t+MO_MOVECOUNT]>=420&&(pl[LV_TIC]&31)=0{
+			(position,chance):=random(pl[LV_RANDOM]);
+			pl[LV_RANDOM]=position;
 			if chance<=4{ return respawn((pl,th,se,li,od,bl):World,slot); }
 		}
 	}

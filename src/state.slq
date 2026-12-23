@@ -28,6 +28,7 @@ GA_MESSAGEKEPT:=12; // message_nottobefuckedwith: let no other replace it
 GA_BARFRESH:=14;    // the next time, everything is drawn anew; 1 if that is for the first time
 GA_BAROWNED:=15;    // the weapons that it shows
 GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn
+GA_FACEBACK:=210;   // the player whose colour is behind the face, plus 1; 0 for none
 GA_BORDER:=7;       // borderdrawcount: how often the border of a small view is still to be drawn
 GA_COVERED:=17;     // what was in its place in the last tic: 1 a screen of help, 2 the view
 GA_BORDERON:=18;    // the border hides the message
@@ -51,6 +52,10 @@ GA_CLICKS:=246;     // 2: dclicks and dclicks2, how often it has gone down latel
 GA_PLAYING:=26;     // usergame: this is a game of the player's own
 GA_PAUSED:=27;
 GA_SENDPAUSE:=28;   // the pause key has gone down
+GA_SENDSAVE:=185;   // sendsave: a game with others is to be saved, in this slot, plus 1
+GA_SAVESLOT:=207;   // savegameslot
+GA_WATCHED:=208;    // displayplayer: through whose eyes one looks
+GA_OWNER:=209;      // plyr: whose status bar and messages are shown
 GA_SECRETEXIT:=29;  // the level has been left by the secret exit
 GA_NEWSKILL:=30;    // for a new game, d_skill and d_map
 GA_NEWMAP:=31;
@@ -95,19 +100,23 @@ GA_SLOTS:=64;       // 6: the text that names each saved game, or 0
 
 // Between two levels (wi_stuff.c).
 WI_STAGE:=70;       // state: 0 counting, 1 the way to the next level, 2 leaving
-WI_STEP:=71;        // sp_state: what is being counted
+WI_STEP:=71;        // sp_state: what is being counted, for one player
+WI_NETSTEP:=211;    // ng_state or dm_state: the same for several
 WI_COUNT:=72;       // cnt: tics that a stage still has
 WI_TIC:=73;         // bcnt
 WI_PAUSE:=74;       // cnt_pause
 WI_HURRY:=75;       // acceleratestage
 WI_POINTER:=76;     // snl_pointeron
-WI_SHOWN:=77;       // 5: kills, items, secrets, time and par as far as they are counted
+WI_SHOWN:=77;       // 2: time and par as far as they are counted; the other numbers are in WI_COUNTS
 WI_FINAL:=82;       // 5: and what they come to
 WI_LAST:=87;        // the level that is over, and the next one, counted through all episodes
 WI_NEXT:=88;
 WI_DIDSECRET:=89;
 WI_PICTURE:=90;     // 10: picture of each animation, or -1
 WI_TURN:=100;       // 10: when it moves on
+WI_COUNTS:=186;     // 16: kills, items, secrets and frags as far as they are counted, each of 4 players
+WI_DUELS:=212;      // 20: in a deathmatch, how often each player has killed each, and what that comes to
+WI_DOFRAGS:=206;    // whether frags are shown; that stays so once there have been any
 // The end of an episode, or a text between two levels of Doom II (f_finale.c).
 FI_STAGE:=110;      // 0 text, 1 picture, 2 the cast
 FI_TICS:=111;
@@ -153,6 +162,7 @@ ON_PAGE:=3:!int[32];
 // gameaction.
 ACT_LOADLEVEL:=1:!int[32];
 ACT_NEWGAME:=2:!int[32];
+ACT_SAVEGAME:=4:!int[32];
 ACT_PLAYDEMO:=5:!int[32];
 ACT_COMPLETED:=6:!int[32];
 ACT_WORLDDONE:=8:!int[32];
@@ -168,9 +178,10 @@ MUS_DM2TTL:=65:!int[32];
 MUS_DM2INT:=66:!int[32];
 
 Game:=int[32]^GAME;
-Player:=int[32]^PL_SIZE;
-DoomState:=World×Game;
+Games:=Game^assetPlayers; // one for each seat
+DoomState:=World×Games;
 Input:=uint[64]; // an input word; src/player.slq says what the bits are
+Inputs:=Input^assetPlayers; // of every seat
 
 // S_ChangeMusic: another song, which does not wait, unless it is the same.
 def songChanged(const g:Game,const song:int[32])lifted:Game{

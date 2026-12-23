@@ -19,7 +19,7 @@ from __future__ import annotations
 from fractions import Fraction
 import math
 
-from tests.map_fixtures import LOWER_UNPEGGED, SKY_FLAT, SKY_TEXTURE, UPPER_UNPEGGED, Scene
+from tests.map_fixtures import LOWER_UNPEGGED, SKY_FLAT, SKY_TEXTURE, UPPER_UNPEGGED, Scene, Thing
 from tools import doom_info
 from tools.embed_wad import FLAT_ANIMATIONS, TEXTURE_ANIMATIONS
 
@@ -115,10 +115,18 @@ class ReferenceView:
         return painted
 
     def project_things(self) -> list[dict]:
-        """What each thing looks like from here, farthest first; of those in one place, the last that is placed."""
+        """What each thing looks like from here, farthest first; of those in one place, the last that is placed.
+
+        The things 1 to 4 are the places where players start, and the players stand there.  The
+        first one only does if there are others.
+        """
         seen = []
-        for thing in reversed(self.scene.things):
-            kind = doom_info.TYPES[doom_info.TYPE_OF_THING[thing.kind]]
+        things = self.scene.things
+        if any(2 <= thing.kind <= 4 for thing in things):
+            things = [Thing(*self.scene.start, 1), *things]
+        for thing in reversed(things):
+            player = thing.kind if thing.kind <= 4 else 0
+            kind = doom_info.TYPES[doom_info.TYPE_NUMBER["PLAYER"] if player else doom_info.TYPE_OF_THING[thing.kind]]
             state = doom_info.STATES[doom_info.STATE_NUMBER[kind.spawn]]
             sector = self.scene.sectors[self.scene.sector_at(thing.x, thing.y)]
             base = sector.floor
@@ -139,6 +147,8 @@ class ReferenceView:
             seen.append({
                 "depth": depth, "left": across - art.left, "top": base + art.top, "ground": base, "art": art.pattern,
                 "flip": flip, "x": thing.x, "y": thing.y, "light": None if state.bright else sector.light,
+                # The green of the first player's clothes is grey, brown or red for the others.
+                "clothes": {2: -16, 3: -48, 4: -80}.get(player, 0),
             })
         return sorted(seen, key=lambda each: -each["depth"])
 
@@ -257,9 +267,10 @@ class ReferenceView:
             v = math.floor(thing["top"] - self.pz + thing["depth"] * slope / self.width)
             if not 0 <= v < pattern.height or not pattern.opaque(u, v):
                 return None
-            if thing["light"] is None:
-                return pattern.at(u, v)
-            return self.shade_scaled(pattern.at(u, v), thing["light"], 0, thing["depth"])
+            color = pattern.at(u, v)
+            if 112 <= color < 128:
+                color += thing["clothes"]
+            return color if thing["light"] is None else self.shade_scaled(color, thing["light"], 0, thing["depth"])
 
         return top, bottom, texel
 

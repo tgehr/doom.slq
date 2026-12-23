@@ -542,13 +542,13 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[Ta
     ], statistics
 
 
-def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False) -> tuple[str, dict]:
-    """The generated module for one or more maps, and its manifest.
+def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1) -> tuple[str, dict]:
+    """The generated module for one or more maps and up to so many players, and its manifest.
 
     It has the songs that belong to the maps, or every song of the WAD.
     """
     markers = [markers] if isinstance(markers, str) else list(markers)
-    levels = [Level(wad, marker) for marker in markers]
+    levels = [Level(wad, marker, players) for marker in markers]
     palette = wad.bytes(wad.first("PLAYPAL"))
     if len(palette) < 768:
         raise WadError("PLAYPAL does not contain a complete first palette")
@@ -595,7 +595,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
-    demo_tables, demos = screens.demo_tables(wad, places)
+    demo_tables, demos = screens.demo_tables(wad, places, players)
     wanted_sounds = sounds.audible(
         set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels)),
         commercial, any(level.cast() for level in levels),
@@ -689,7 +689,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ]
 
     metadata = {
-        "format": 17,
+        "format": 18,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -709,7 +709,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
         **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
-        "demos": [len(demo.commands) if demo.map >= 0 else None for demo in demos],
+        "players": players,
+        "demos": [len(demo.commands) // demo.players() if demo.map >= 0 else None for demo in demos],
         "songs": [names[0] for names, song in zip(music.SONGS, songs) if song],
         "song_events": sum(map(len, songs)),
         "sounds": sum(bool(sound.samples) for sound in embedded_sounds),
@@ -776,6 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--episode", choices=[*map(str, range(1, 10)), "all"], help="embed every map of an episode instead, or of all; in Doom II, 1 is all of them",
     )
+    parser.add_argument("--players", type=int, choices=range(1, 5), default=1, help="how many can play together (default: 1)")
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
@@ -793,7 +795,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             markers = [marker for marker in every if marker in present and (whole or marker[1] == args.episode)]
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
-        source, metadata = emit_assets(wad, markers)
+        source, metadata = emit_assets(wad, markers, players=args.players)
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")
         write_if_changed(manifest, json.dumps(metadata, indent=2, sort_keys=True) + "\n")

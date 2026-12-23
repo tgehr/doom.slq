@@ -232,8 +232,8 @@ def startPlatform(const w:World,const sector:int[32],const type:int[32],const am
 		}
 	}else if type=PLATFORM_PERPETUAL{
 		high=larger(near[AR_HIGHFLOOR],floor);
-		(position,either):=random(pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+		(position,either):=random(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		status=either&1;
 	}
 	speed:=if changes then 32768:int[32] else if type=PLATFORM_DOWNWAITUP then 4*UNIT else if type=PLATFORM_BLAZE then 8*UNIT else 65536:int[32];
@@ -321,8 +321,8 @@ def startLight(const w:World,const sector:int[32],const kind:int[32])lifted:Worl
 	bright:=se[s+SE_LIGHT];
 	count:=0:int[32];
 	if kind=KIND_FLASH{
-		(position,early):=random(pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+		(position,early):=random(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		count=(early&64)+1;
 	}else if kind=KIND_FLICKER{
 		dark+=16;
@@ -343,8 +343,8 @@ def startStrobe(const w:World,const sector:int[32],const darkTime:int[32],const 
 	if dark=bright{ dark=0:int[32]; }
 	count:=1:int[32];
 	if !inStep{
-		(position,early):=random(pl[PL_RANDOM]);
-		pl[PL_RANDOM]=position;
+		(position,early):=random(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
 		count=(early&7)+1;
 	}
 	return startMover((pl,th,se,li,od,bl):World,KIND_STROBE,sector,0:int[32],0:int[32],0:int[32],dark,bright,darkTime,count)[0];
@@ -366,7 +366,7 @@ def startSector(const w:World,const sector:int[32])lifted:World{
 	if special=13{ return startStrobe(w,sector,15:int[32],true); }
 	if special=17{ return startLight(w,sector,KIND_FLICKER); }
 	(pl,th,se,li,od,bl):=dup(w);
-	if special=9{ pl[PL_TOTALSECRETS]+=1; }
+	if special=9{ pl[LV_TOTALSECRETS]+=1; }
 	if special=10||special=14{
 		// Doors that close after 30 seconds, or open after 5 minutes.
 		se[s+SE_SPECIAL]=0:int[32];

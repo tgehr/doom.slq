@@ -22,19 +22,38 @@ import src.game;
 // the program as it starts, with the title.
 def initialDoomState()lifted:DoomState{ return startGame(0:int[32],3:int[32]); }
 def titleDoomState()lifted:DoomState{ return startProgram(); }
+// A map and a skill level, from 1 to 5, for so many players, each at a seat of his own.
+def netDoomState(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{ return startNetGame(map,skill,players); }
 
-// What the step that has led to a state asks its caller for: nothing (0), to end
+// Every player of a network game has a computer, which computes the whole state from the
+// input words of all of them, and so they all have the same.  What it shows is the screen
+// of one seat; those have the numbers of their players, from 0 on.  Otherwise there is only
+// the first seat.  States of different computers differ in one thing only, which nobody
+// else can notice: what of the level has been seen, for the automap.
+def single(const input:Input)lifted:Inputs{
+	inputs:=vector(assetPlayers,0:uint[64]):Inputs;
+	inputs[0]=input;
+	return inputs;
+}
+// A state without that, for comparing it with others.
+def shared(const state:DoomState)lifted:DoomState{
+	((pl,th,se,li,od,bl),all):=dup(state);
+	for line in 0..assetLinePlaces{ li[LINE*line+LI_SWITCHED]&=~(8:int[32]); }
+	return ((pl,th,se,li,od,bl):World,all);
+}
+
+// What the step that has led to a state asks the caller at a seat for: nothing (0), to end
 // the program (REQUEST_QUIT), to keep a copy of the state as saved game n, from 0
 // to 5 (REQUEST_SAVE+n), or to go on from restored(copy,state) with the copy that
 // is saved game n (REQUEST_LOAD+n).
-def requestOf(const state:DoomState)lifted:uint[8]{ return narrow8(state[1][GA_REQUEST]); }
+def requestOf(const state:DoomState,const seat:!ℕ)lifted:uint[8]{ return narrow8(state[1][seat][GA_REQUEST]); }
 
 // A state whose menus offer a copy as saved game n, for a caller that has kept it
 // from an earlier run of the program.
 def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{
-	(w,g):=dup(state);
-	g[GA_SLOTS+n]=slotName(copy[0][0]);
-	return (w,g);
+	(w,all):=dup(state);
+	all[0][GA_SLOTS+n]=slotName(copy[0][0]);
+	return (w,all);
 }
 
 // What keys are for in a state.  A keyboard has more of them than an input word has
@@ -45,8 +64,8 @@ KEYS_MENU:=2:!uint[8];
 KEYS_QUESTION:=3:!uint[8]; // yes (fire) or no (use)
 KEYS_ANY:=4:!uint[8];      // any key brings up the menu, or takes a notice away
 KEYS_NONE:=5:!uint[8];     // none counts, since the screen melts
-def keysFor(const state:DoomState)lifted:uint[8]{
-	g:=state[1];
+def keysFor(const state:DoomState,const seat:!ℕ)lifted:uint[8]{
+	g:=state[1][seat];
 	if g[GA_MELT]≠0{ return KEYS_NONE; }
 	if g[GA_QUESTION]≠0{ return if g[GA_ANSWER]≠0 then KEYS_QUESTION else KEYS_ANY; }
 	if g[GA_MENU]≠0{ return KEYS_MENU; }
@@ -55,64 +74,83 @@ def keysFor(const state:DoomState)lifted:uint[8]{
 }
 // Whether the movement of a mouse means something in a state: not in the title sequence, unless
 // there is a menu, and not when the game is stopped.  Then a caller can let its pointer go.
-def usesMouse(const state:DoomState)lifted:𝔹{
-	g:=state[1];
+def usesMouse(const state:DoomState,const seat:!ℕ)lifted:𝔹{
+	g:=state[1][seat];
 	if g[GA_MENU]≠0||g[GA_QUESTION]≠0{ return true; }
 	return g[GA_DEMO]=0&&g[GA_STATE]≠ON_PAGE&&g[GA_PAUSED]=0;
 }
 
-// The numbers (SFX_) of the sounds that a tic starts, then zeros.
+// The numbers (SFX_) of the sounds that a tic starts, as far as they are for a seat, then
+// zeros.
 SOUNDSLOTS:=16;
-def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8]^SOUNDSLOTS{
+def soundEvents(const pl:Players,const seat:!ℕ)lifted:uint[8]^SOUNDSLOTS{
 	events:=vector(SOUNDSLOTS,0:uint[8]);
-	for i in 0..SOUNDSLOTS{
-		if i<pl[PL_EVENTS]{ events[i]=narrow8(pl[PL_EVENTLIST+3*i]); }
+	count:=0:int[32];
+	for i in 0..EVENTLIMIT{
+		if i<pl[LV_EVENTS]&&count<SOUNDSLOTS{
+			sound:=pl[LV_EVENTLIST+3*i];
+			if sound<256||sound div 256=seat+1{
+				events[count]=narrow8(sound);
+				count+=1;
+			}
+		}
 	}
 	return events;
 }
 
-// The input word that counts: while the screen melts, that of the tic which has
+// The input words that count: while the screen melts, those of the tic which has
 // started it.
-def countingInput(const state:DoomState,const input:Input)lifted:Input{
-	if state[1][GA_MELT]=0{ return dup(input); }
-	return ((state[1][GA_MELTINPUT] as 𝔹^32)~(state[1][GA_MELTINPUT2] as 𝔹^32)) as Input;
+def countingInputs(const state:DoomState,const inputs:Inputs)lifted:Inputs{
+	if state[1][0][GA_MELT]=0{ return dup(inputs); }
+	words:=dup(inputs);
+	for seat in 0..assetPlayers{
+		words[seat]=((state[1][seat][GA_MELTINPUT] as 𝔹^32)~(state[1][seat][GA_MELTINPUT2] as 𝔹^32)) as Input;
+	}
+	return words;
 }
 
-// One 35-Hz tic plus one frame: the next state, the frame, and for the sounds the
-// player's record and what is around the level after the tic.  While the screen
+// One 35-Hz tic plus one frame for a seat: the next state, the frame, and for the sounds
+// the players and what is around the level at that seat after the tic.  While the screen
 // melts from one picture to another, time stands still.
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
-def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×(int[32]^PL_SIZE×Game){
-	word:=countingInput(state,input);
-	played:=playKeys(state,word);
-	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,word);
-	return (next,presentFrame[colorEnabled](screen,palette),(played[0][0],played[1]));
+def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
+	const state:DoomState,const inputs:Inputs,const seat:!ℕ
+)lifted:DoomState×uint[8][]×(Players×Game){
+	words:=countingInputs(state,inputs);
+	played:=playKeys(state,words);
+	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,words,seat);
+	return (next,presentFrame[colorEnabled](screen,palette),(played[0][0],played[1][seat]));
 }
 
 // With the numbers of the sounds that start.
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×uint[8][]{
-	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
-	sounds:=soundEvents(pl);
+	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,single(input),0);
+	sounds:=soundEvents(pl,0);
 	// The sounds of a tic start with its first frame.
-	if !audioEnabled||state[1][GA_MELT]≠0{ sounds=vector(SOUNDSLOTS,0:uint[8]); }
+	if !audioEnabled||state[1][0][GA_MELT]≠0{ sounds=vector(SOUNDSLOTS,0:uint[8]); }
 	return (next,frame,sounds);
 }
 
 // With what is heard for as long as the frame shows: so many samples for each
 // side, left and right by turns.  315 are 11025 a second, and 1260 are 44100.
 def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×int[16][]{
-	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
-	return (next,frame,mixed[samples](pl,state[1][GA_MELT],vector(samples,0:int[32])));
+	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,single(input),0);
+	return (next,frame,mixed[samples](pl,0,state[1][0][GA_MELT],vector(samples,0:int[32])));
 }
 
-// The same with music.  The card that plays it has a state of its own, which starts
-// as newMusic() and does not matter for the game.
+// The same with music, for a seat of a game with several players.  The card that plays the
+// music has a state of its own, which starts as newMusic() and does not matter for the game.
+def netStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
+	const state:DoomState,const music:Music,const inputs:Inputs,const seat:!ℕ
+)lifted:DoomState×Music×uint[8][]×int[16][]{
+	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,inputs,seat);
+	(card,song):=musicPlayed[samples](music,g);
+	return (next,card,frame,mixed[samples](pl,seat,state[1][0][GA_MELT],song));
+}
 def musicStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
 	const state:DoomState,const music:Music,const input:Input
 )lifted:DoomState×Music×uint[8][]×int[16][]{
-	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
-	(card,song):=musicPlayed[samples](music,g);
-	return (next,card,frame,mixed[samples](pl,state[1][GA_MELT],song));
+	return netStep[width,height,samples,shading,colorEnabled](state,music,single(input),0);
 }

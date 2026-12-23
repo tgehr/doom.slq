@@ -129,12 +129,21 @@ def cast_tables() -> list[Table]:
 class Demo:
     map: int  # among the embedded maps, or -1 if it cannot be played
     skill: int  # 1 to 5
-    commands: list[int]  # per tic: forward, side, turn and buttons, a byte each
+    commands: list[int]  # of each player for every tic: forward, side, turn and buttons, a byte each
+    # A bit for each player, then the number of the one through whose eyes one looks, and
+    # from bit 6 on the kind of deathmatch.
+    who: int = 1
+
+    def players(self) -> int:
+        return (self.who & 15).bit_count()
 
 
-def read_demo(data: bytes, places: Sequence[tuple[int, int]]) -> Demo:
-    """A demo of version 1.9 for one player, on one of the embedded maps."""
-    if len(data) < 14 or data[0] != 109 or any(data[4:9]) or data[9] != 1 or any(data[10:13]):
+def read_demo(data: bytes, places: Sequence[tuple[int, int]], players: int = 1) -> Demo:
+    """A demo of version 1.9 for at most so many players, on one of the embedded maps."""
+    if len(data) < 14 or data[0] != 109 or any(data[5:8]) or data[4] > 2 or not data[9] or any(data[9 + players:13]):
+        return Demo(-1, 0, [])
+    present = [player for player in range(4) if data[9 + player]]
+    if data[8] not in present or data[4] and len(present) == 1:
         return Demo(-1, 0, [])
     # Demos of Doom II call it the first episode.
     place = (doom_screens.DOOM_2 if data[2] == 1 and (doom_screens.DOOM_2, data[3]) in places else data[2], data[3])
@@ -145,21 +154,24 @@ def read_demo(data: bytes, places: Sequence[tuple[int, int]]) -> Demo:
     while position + 4 <= len(data) and data[position] != 0x80:
         commands.append(int.from_bytes(data[position:position + 4], "little"))
         position += 4
-    return Demo(places.index(place), min(data[1], 4) + 1, commands)
+    del commands[len(commands) // len(present) * len(present):]
+    who = sum(1 << player for player in present) | data[8] << 4 | data[4] << 6
+    return Demo(places.index(place), min(data[1], 4) + 1, commands, who)
 
 
-def demo_tables(wad: Wad, places: Sequence[tuple[int, int]]) -> tuple[list[Table], list[Demo]]:
+def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1) -> tuple[list[Table], list[Demo]]:
     lumps = {lump.name: lump for lump in wad.lumps}
     demos = [
-        read_demo(wad.bytes(lumps[name]) if name in lumps else b"", places)
+        read_demo(wad.bytes(lumps[name]) if name in lumps else b"", places, players)
         for name in (f"DEMO{number}" for number in range(1, 5))
     ]
     i32 = "int[32]"
     return [
         ("assetDemoMap", i32, [demo.map for demo in demos]),
         ("assetDemoSkill", i32, [demo.skill for demo in demos]),
+        ("assetDemoPlayers", i32, [demo.who for demo in demos]),
         ("assetDemoFirst", i32, starts([len(demo.commands) for demo in demos])),
-        ("assetDemoTics", i32, [len(demo.commands) for demo in demos]),
+        ("assetDemoLength", i32, [len(demo.commands) for demo in demos]),
         ("assetDemoCommands", "uint[32]", [command for demo in demos for command in demo.commands] or [0]),
     ], demos
 

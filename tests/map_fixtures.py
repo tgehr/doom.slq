@@ -22,7 +22,7 @@ from tests.map_build import build_blockmap, build_reject, build_tree
 from tests.wad_fixtures import build_wad, make_palette, name
 from tools import doom_info
 from tools.doom_screens import CAST, DOOM_2
-from tools.level import place_of
+from tools.level import ONLY_NETGAMES, place_of
 
 BLOCKING = 1
 TWO_SIDED = 4
@@ -234,6 +234,8 @@ class Scene:
         }
         if "BOSSBRAIN" in kinds:  # after its death all monsters are shown
             kinds |= {kind for _, kind in CAST}
+        if any(2 <= thing.kind <= 4 for thing in self.things):  # there is somebody else to be seen
+            kinds |= {"PLAYER", "TFOG"}
         frames = set()
         for kind in doom_info.companions(kinds | {"PUFF", "BLOOD"}, set()):
             for state in doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[kind]]):
@@ -537,6 +539,27 @@ def courtyard(blocks: bool = False, peopled: bool = False) -> Scene:
         Thing(20, 60, 0, 54), Thing(-20, 120, 0, 2014), Thing(620, -90, 0, 2013), Thing(230, 0, 0, 63),
     ] if peopled else []
     return Scene(vertices, sectors, textures, flats, start=(-100, -50, 0), things=things)
+
+
+def together(scene: Scene, starts: list[tuple[int, int, int, int]], more: list[tuple[int, int, int, int]] = ()) -> Scene:
+    """A scene for several players, with where they start (x, y, angle and player), and ``more`` that is only there for them."""
+    scene.things = [
+        *(Thing(*start) for start in starts), *(Thing(*thing, 7 | ONLY_NETGAMES) for thing in more), *scene.things,
+    ]
+    return scene
+
+
+def company() -> Scene:
+    """Four players in the courtyard, and somebody else in the same colours."""
+    scene = courtyard()
+    scene.start = (-20, 20, 200)
+    scene.things = [Thing(35, -20, 20, 2), Thing(10, 70, 300, 3), Thing(-40, -100, 110, 4), Thing(60, 40, 90, 3004)]
+    art = scene.sprite_art()
+    scene.sprites = {
+        name: SpriteArt(Pattern(106 + number % 3 * 3, 32, 48, 8, True), each.left, each.top)
+        for number, (name, each) in enumerate(sorted(art.items()))
+    }
+    return scene
 
 
 def multitude() -> Scene:

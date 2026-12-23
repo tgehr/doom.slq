@@ -64,7 +64,7 @@ VI_BOTTOM:=5;
 VI_X:=6;
 VI_Y:=7;
 VI_LIGHT:=8;       // light level of its sector, or -1 to draw it unshaded
-VI_STYLE:=9;       // 1 for the blur of a partly invisible thing
+VI_STYLE:=9;       // 1 for the blur of a partly invisible thing; 2, 4 or 6 for other clothes
 VI_FROM:=10;       // its left edge, and the end of its right one, times the columns of the view
 VI_TO:=11;
 
@@ -534,6 +534,8 @@ def projectThing(
 	seen[VI_X]=wide(x);
 	seen[VI_Y]=wide(y);
 	seen[VI_LIGHT]=if assetStateBright[state]≠0 then -(1:int[64]) else wide(sectors[sectorRecord(things[t+MO_SECTOR])+SE_LIGHT]);
+	// All players but the first have clothes of another colour.
+	if assetPlayers>1{ seen[VI_STYLE]=wide(2*((things[t+MO_FLAGS] div 67108864)&3)); }
 	if (things[t+MO_FLAGS]&MF_SHADOW)≠0{ seen[VI_STYLE]=1:int[64]; }
 	seen[VI_FROM]=from;
 	seen[VI_TO]=to;
@@ -679,6 +681,12 @@ def spriteColumn(const list:int[64][],const s:int[64],const columns:int[64],cons
 	return u;
 }
 
+// R_InitTranslationTables: green becomes grey (2), brown (4) or red (6).
+def recolored(const color:uint[8],const style:int[64])lifted:uint[8]{
+	if assetPlayers=1||style=0||color<112||color>127{ return color; }
+	return color-(if style=2 then 16:uint[8] else if style=4 then 48:uint[8] else 80:uint[8]);
+}
+
 // Rows that the blur of a partly invisible thing is taken from: fuzzoffset.
 def fuzzBelow(const position:int[64])lifted:𝔹{
 	// One bit per entry of the original's table of 50, set for "one row down".
@@ -772,7 +780,7 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 					slope:=2*row+1-rows;
 					(color,opaque):=sampleSprite(sprite,u,(list[s+VI_TOP]-z0+(depth*slope) div columns) div 65536);
 					if opaque{
-						if list[s+VI_STYLE]≠0{
+						if list[s+VI_STYLE]=1{
 							// R_DrawFuzzColumn darkens a neighbouring pixel of what is there.
 							from:=row as int[64];
 							if fuzzBelow(row+7*column+wide(tic)){ from+=1; }else{ from-=1; }
@@ -780,9 +788,9 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 							if from>=rows{ from=rows-1; }
 							pixels[row]=colormapped(pixels[from],6:int[64]);
 						}else if list[s+VI_LIGHT]<0&&fixedMap=0{
-							pixels[row]=colormapped(color,0:int[64]);
+							pixels[row]=colormapped(recolored(color,list[s+VI_STYLE]),0:int[64]);
 						}else{
-							pixels[row]=colormapped(color,shade);
+							pixels[row]=colormapped(recolored(color,list[s+VI_STYLE]),shade);
 						}
 					}
 				}
@@ -802,9 +810,9 @@ def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
 )lifted:uint[8]^(width*height)×int[32]^lineEntries{
 	frame:=vector(width*height,0:uint[8]);
 	lines:=dup(w[3]);
-	map:=w[0][PL_MAP];
+	map:=w[0][LV_MAP];
 	start:=locateTriangle(map,eye[0],eye[1]);
-	sky:=narrow16(w[0][PL_SKY]);
+	sky:=narrow16(w[0][LV_SKY]);
 	(visible,list):=projectThings(columns,w[1],w[2],w[4],eye[0],eye[1],wide(sine(eye[3])),wide(cosine(eye[3])));
 	for column in 0..width{
 		if column<columns&&!(low&&column%2=1){
@@ -827,30 +835,30 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](const w:World,const eye:Eye
 	return renderWindow[width,height,shading](w,eye,width as int[64],height as int[64],false:𝔹)[0];
 }
 
-// R_DrawPlayerSprites: the weapon in the player's hands and its flash, in front
+// R_DrawPlayerSprites: the weapon in the hands of a player and its flash, in front
 // of a view.
 def withWeapon[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const view:uint[8]^(width*height),const w:World,const eye:Eye,const columns:int[64],const rows:int[64],const low:𝔹
+	const view:uint[8]^(width*height),const w:World,const own:Record,const eye:Eye,const columns:int[64],const rows:int[64],const low:𝔹
 )lifted:uint[8]^(width*height){
 	pixels:=dup(view);
-	(pl,th,se):=(w[0],w[1],w[2]);
+	(th,se):=(w[1],w[2]);
 	pair:=if low then 2:int[64] else 1:int[64];
 	across:=columns div pair; // viewwidth
 	scale:=narrow(65536*across div 320);
 	step:=20971520 div across;
-	hidden:=pl[PL_POWERS+2]>128||(pl[PL_POWERS+2]&8)≠0;
-	light:=wide(se[sectorRecord(th[THING*pl[PL_THING]+MO_SECTOR])+SE_LIGHT])+16*wide(eye[5]);
+	hidden:=own[PL_POWERS+2]>128||(own[PL_POWERS+2]&8)≠0;
+	light:=wide(se[sectorRecord(th[THING*own[PL_THING]+MO_SECTOR])+SE_LIGHT])+16*wide(eye[5]);
 	fixedMap:=wide(eye[6]);
 	near:=scaledShade[shading](columns,light,0:int[64],192512:int[64],fixedMap);
 	for part in 0..2{
-		state:=pl[(if part=0 then PL_GUN else PL_FLASH)];
+		state:=own[(if part=0 then PL_GUN else PL_FLASH)];
 		if state≠0&&int16(assetStateFrame[state])≠NONE{
 			frame:=int16(assetStateFrame[state]);
 			sprite:=assetFrameSprite[8*frame];
 			size:=assetSpriteWidth[sprite];
 			shade:=if assetStateBright[state]≠0&&fixedMap=0 then 0:int[64] else near;
-			x:=pl[(if part=0 then PL_GUN else PL_FLASH)+2]-(160+assetSpriteLeftOffset[sprite])*65536;
-			y:=pl[(if part=0 then PL_GUN else PL_FLASH)+3]-assetSpriteTopOffset[sprite]*65536;
+			x:=own[(if part=0 then PL_GUN else PL_FLASH)+2]-(160+assetSpriteLeftOffset[sprite])*65536;
+			y:=own[(if part=0 then PL_GUN else PL_FLASH)+3]-assetSpriteTopOffset[sprite]*65536;
 			left:=across div 2+wide(fixedMul(x,scale) div 65536);
 			right:=across div 2+wide(fixedMul(x+size*65536,scale) div 65536);
 			// Row 100 of the original's screen, as far as weapons are concerned, is
@@ -885,5 +893,5 @@ def withWeapon[width:!ℕ,height:!ℕ,shading:!𝔹](
 
 // The first embedded map as it starts, seen from anywhere.
 def renderStill[width:!ℕ,height:!ℕ,shading:!𝔹](const x:int[32],const y:int[32],const z:int[32],const angle:int[32],const tic:int[32])lifted:uint[8][]{
-	return renderView[width,height,shading](furnishedLevel(newPlayer(0:int[32],3:int[32])),(x,y,z,angle,tic,0,0):Eye);
+	return renderView[width,height,shading](furnishedLevel(newPlayers(0:int[32],3:int[32])),(x,y,z,angle,tic,0,0):Eye);
 }

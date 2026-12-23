@@ -2,10 +2,10 @@
 """Things to do in synthetic levels and around them, for comparing the port with the original.
 
 A scenario is a level, a skill, and one command per tic, or for the program as a
-whole one word of keys per tic.  What the original makes of it is recorded in
-tests/golden, as digests of the whole state and of the screen that take in all
-those before.  The levels are the maps of a few WADs, so the tests have only as
-many modules to build.
+whole one word of keys per tic.  Network games have one of them for each player.  What
+the original makes of it is recorded in tests/golden, as digests of the whole state and
+of the screen that take in all those before.  The levels are the maps of a few WADs, so
+the tests have only as many modules to build.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 import random
 
 from tests import reference
-from tests.map_fixtures import arena, battlefield, courtyard, game_wad, junction, obstacle_course, switchboard
+from tests.map_fixtures import arena, battlefield, courtyard, game_wad, junction, obstacle_course, switchboard, together
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
 from tools import doom_info, doom_screens
@@ -28,8 +28,8 @@ SCREEN = 5  # tics between two screens that are looked at (traceLevel in src/tra
 Commands = list[tuple[int, int, int, int]]  # forward, side, turn, buttons
 ATTACK, USE, CHANGE = 1, 2, 4
 # Bits of an input word (src/player.slq).
-UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS, STRAFE = (
-    1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15, 48)
+UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS, STRAFE, SPY, GONE = (
+    1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15, 48, 52, 53)
 )
 TURN_LEFT, TURN_RIGHT = 16, 32
 CLICK, CLICK_RIGHT, CLICK_MIDDLE = (1 << bit for bit in (49, 50, 51))
@@ -160,6 +160,14 @@ def click(seed: int, tics: int) -> list[int]:
     return found[:tics]
 
 
+def reckless(seed: int, tics: int) -> Commands:
+    """Fight with big weapons, and come back at once after every death."""
+    return [
+        (forward, side, turn, buttons if tic % 8 else USE)
+        for tic, (forward, side, turn, buttons) in enumerate(fight(seed, tics, BIG, 0.5))
+    ]
+
+
 def look_around(seed: int, tics: int) -> list[int]:
     """A new game, and there mostly keys for the automap."""
     chance = random.Random(seed)
@@ -255,25 +263,66 @@ def journey(route: str, seed: int) -> list[int]:
     return found
 
 
+def by_turns(*steps: tuple[int, list[int]], players: int = 4) -> list[list[int]]:
+    """Words for several players of whom only one does something at a time: who, and what."""
+    return [[word if each == player else 0 for each in range(players)] for player, words in steps for word in words]
+
+
+def journey_together() -> list[list[int]]:
+    """Through four levels, with somebody who is shot by his friend, comes back, and is shot again.
+
+    By turns somebody goes to the exit, or presses a button when all have waited for that.
+    """
+    shoot, go, secret, wait = [FIRE] * 260 + [0] * 5, [RUN | LEFT] * 22, [RUN | RIGHT] * 22, lambda tics: [0] * tics
+    return by_turns(
+        # The first one is dead for a while, and back when they leave.  All numbers are counted.
+        (3, shoot), (0, wait(40) + press(OPEN) + wait(10)), (1, go), (2, wait(700) + [FIRE] + wait(3)), (1, wait(50) + [FIRE]),
+        # Now he is dead when they leave, and the numbers are cut short.
+        (3, wait(20) + shoot), (2, secret), (0, wait(60) + [OPEN] + wait(20) + [FIRE] + wait(20)), (3, [FIRE] + wait(30)),
+        (2, wait(20)), (1, go), (1, wait(25) + [FIRE] + wait(2) + [FIRE] + wait(2) + [FIRE] + wait(60)),
+    )
+
+
 @dataclass(frozen=True)
 class Program:
-    """Input words for the program, from its title on."""
+    """Input words for the program, from its title on, or for a network game, which starts in a level.
+
+    With a ``seat`` it is a network game.  Then the words of a tic are a list with one for each
+    player, and the screen and the sounds are those of that player's computer.
+    """
 
     wad: str
-    words: list[int]
+    words: list
+    scene: str = ""
+    seat: int | None = None
+    skill: int = 3
 
 
 @dataclass(frozen=True)
 class Scenario:
+    """Commands in a level; with a ``seat`` in a network game, as above."""
+
     wad: str
     scene: str
-    commands: Commands
+    commands: list
     skill: int = 3
     specials: dict[int, int] = field(default_factory=dict)  # changes to make at the start: line -> special
+    seat: int | None = None
+
+
+def net_of(scenario: Scenario | Program) -> tuple[int, int] | None:
+    """The number of players of a network game, and the one whose computer is looked at."""
+    each = scenario.words if isinstance(scenario, Program) else scenario.commands
+    return None if scenario.seat is None else (len(each[0]), scenario.seat)
+
+
+def side_by_side(*players: list) -> list[list]:
+    """What several players do, as one list for each tic."""
+    return [list(tic) for tic in zip(*players, strict=True)]
 
 
 ZOMBIE, SERGEANT, IMP, DEMON, SPECTRE, BARON = 3004, 9, 3001, 3002, 58, 3003
-CACODEMON, SOUL, CYBERDEMON, SPIDER, BARREL = 3005, 3006, 16, 7, 2035
+CACODEMON, SOUL, CYBERDEMON, SPIDER, BARREL, PILLAR = 3005, 3006, 16, 7, 2035, 30
 # Of Doom II.
 GUNNER, REVENANT, KNIGHT, MANCUBUS, ARACHNOTRON, PAIN, VILE, SOLDIER, KEEN, BRAIN, SPITTER = 65, 66, 69, 67, 68, 71, 64, 84, 72, 88, 89
 # Rocket launcher, plasma gun, BFG, ammunition, and spheres to live longer.
@@ -336,10 +385,53 @@ SCENES = {
         marker: battlefield(*HALLS[number]) if number in HALLS else junction() for number, marker in enumerate(_markers(DOOM_2), 1)
     },
 }
+
+
+def _shared(scene, spots: list[tuple[float, float, int, int]], more: list[tuple[float, float, int, int]] = ()):
+    """A scene of squares for several players: starts and further things by column, row, angle and what it is."""
+    return together(scene, *([(*scene.place(*place), angle, kind) for *place, angle, kind in each] for each in (spots, more)))
+
+
+# For several players.  The second one has two bodies in the first of them, and starts
+# in a pillar in the last, so that he has to come back somewhere else.
+SCENES["together"] = {
+    "yard": together(
+        courtyard(peopled=True), [(-250, -100, 45, 2), (-60, 200, 270, 3), (230, 120, 180, 4), (240, -150, 90, 2)],
+        [(0, 0, 0, 2001), (-220, -150, 0, 2048), (-300, 60, 0, 2002)],
+    ),
+    "infantry": _shared(
+        arena([ZOMBIE] * 5 + [SERGEANT] * 4 + [IMP] * 5 + [DEMON] * 4 + [SPECTRE] * 3 + [BARREL] * 6, at_hand=(2002, 2048, 2048)),
+        [(10, 4.5, 90, 2), (6, 4.5, 90, 3), (12, 8.5, 180, 4)], [(9, 3.5, 0, 2003), (7, 3.5, 0, 2046)],
+    ),
+    "menagerie": _shared(
+        arena([ZOMBIE, SERGEANT, IMP, DEMON, SPECTRE, BARON, CACODEMON, SOUL, CYBERDEMON, SPIDER, BARREL, BARREL], turned=True, at_hand=HEAVY),
+        [(10, 4.5, 90, 2), (6, 4.5, 90, 3), (12, 8.5, 180, 4)],
+    ),
+    "switchboard": _shared(switchboard(), [(7.5, 6.5, 270, 2), (9.5, 6.5, 270, 3), (6.5, 6.5, 270, 4)]),
+    **{
+        name: _shared(junction(guests, HEAVY if guests else ()), [(2.5, 0.5, 90, 2), (4.5, 0.5, 90, 3), (3.5, 1.6, 270, 4)])
+        for name, guests in (("junction", None), ("crossing", None))
+    },
+    "pillar": _shared(
+        arena([IMP] * 3), [(9.5, 4.5, 90, 2), (6, 8.5, 90, 3), (12, 8.5, 180, 4)], [(9.5, 4.5, 0, PILLAR)],
+    ),
+    "end": _shared(junction([BARON], HEAVY), [(2.5, 0.5, 90, 2), (4.5, 0.5, 90, 3), (3.5, 1.6, 270, 4)]),
+    "secret": _shared(junction(), [(2.5, 0.5, 90, 2), (4.5, 0.5, 90, 3), (3.5, 1.6, 270, 4)]),
+}
+# And in Doom II: a fight, a level with a text after it, and the next one.
+SCENES["together2"] = {
+    "MAP01": _shared(
+        battlefield([VILE, REVENANT, PAIN, GUNNER, KNIGHT, CYBERDEMON, SERGEANT, ZOMBIE], HEAVIER), [(7.5, 0.5, 90, 2), (9.5, 0.5, 90, 3)], [(8.5, 4, 0, 2006)],
+    ),
+    "MAP06": _shared(junction(), [(2.5, 0.5, 90, 2), (4.5, 0.5, 90, 3)]),
+    "MAP07": _shared(battlefield([MANCUBUS, ARACHNOTRON, MANCUBUS], HEAVIER), [(7.5, 0.5, 90, 2), (9.5, 0.5, 90, 3)]),
+}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M8"],
+    "together": _markers(1),
 }
+PLAYERS = {"together": 4, "together2": 3}  # how many can play together, if that is more than one
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
 # after 331, and the second baron after 1318.
@@ -356,12 +448,17 @@ BATTLES = (
 )
 
 
-# What the title sequences play: skill, map and commands.
+# What the title sequences play: skill, map and commands, and of several players the one who has recorded it.
 DEMOS = {
     "shareware": {"DEMO1": (3, "E1M1", wander(21, 150)), "DEMO2": (4, "E1M7", fight(22, 200)), "DEMO3": (2, "E1M2", wander(23, 120))},
     "ultimate": {f"DEMO{number}": (number, f"E{5 - number}M{number}", wander(number, 30)) for number in range(1, 5)},
     # The rockets of revenants in the second go by the time since the start of the program.
     "doom2": {"DEMO1": (3, "MAP12", wander(31, 102)), "DEMO2": (4, "MAP02", fight(6, 150)), "DEMO3": (2, "MAP31", fight(33, 120))},
+    "together": {
+        "DEMO1": (4, "E1M2", side_by_side(*(fight(41 + player, 150) for player in range(3))), 2),
+        "DEMO2": (3, "E1M9", side_by_side(*(wander(51 + player, 60) for player in range(4))), 1),
+        "DEMO3": (2, "E1M1", fight(61, 80)),
+    },
 }
 
 
@@ -436,6 +533,66 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
     found["doom2-title"] = Program("doom2", [0] * 1500)
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
+    return found | network_games()
+
+
+def network_games() -> dict[str, Scenario | Program]:
+    """Several players, and what the computers of some of them show."""
+    found = {}
+    for scene, skill, seed, tics, players, seat in (
+        ("yard", 3, 21, 700, 4, 1), ("yard", 2, 31, 700, 2, 0), ("infantry", 4, 31, 900, 4, 3), ("infantry", 1, 1, 900, 3, 2),
+        ("menagerie", 3, 21, 1500, 4, 0), ("pillar", 4, 31, 1200, 4, 1), ("pillar", 5, 21, 1200, 3, 0),
+    ):
+        weapons = (BIG, 0.5) if scene == "menagerie" else ()
+        found[f"together-{scene}-{seat}"] = Scenario(
+            "together", scene, side_by_side(*(fight(seed + player, tics, *weapons) for player in range(players))), skill, seat=seat,
+        )
+    # The baron dies while the first player is dead, which counts as long as somebody lives.
+    found["together-baron"] = Scenario(
+        "together", "end", side_by_side(*(fight(15 + 100 * player, 300, BIG, 0.5) for player in range(4))), 3, closed("together", "end"), 1,
+    )
+    # They come back 40 times, and only the last 32 bodies stay.
+    found["together-reckless"] = Scenario(
+        "together", "menagerie", side_by_side(*(reckless(33 + player, 2600) for player in range(4))), 5, seat=2,
+    )
+    for number in (26, 32, 61, 97, 117):
+        found[f"together-special-{number}"] = Scenario(
+            "together", "switchboard", side_by_side(*(try_everything(100 * player + number, 400) for player in range(4))),
+            # Doors that open by hand look behind their line.
+            specials={line: number for line, each in enumerate(SCENES["together"]["switchboard"].lines) if each.tag == 1 and each.left}, seat=number % 4,
+        )
+    # Menus do not stop such a game, and some things in them are refused.  A pause is for all.
+    for scene, seed, players, seat in (("yard", 7, 3, 1), ("infantry", 13, 4, 0)):
+        found[f"together-hammer-{seat}"] = Program(
+            "together", side_by_side(*(hammer(seed + player, 700) for player in range(players))), scene, seat,
+        )
+    found["together-map"] = Program(
+        "together", side_by_side(look_around(5, 600), sweep(5, 600), hammer(6, 600), click(6, 600)), "infantry", 0, 4,
+    )
+    for seat in (0, 2):
+        found[f"together-journey-{seat}"] = Program("together", journey_together(), "junction", seat)
+    # Nobody has shot anybody, so the numbers for that are left out.
+    found["together-peace"] = Program("together", by_turns((1, [RUN | LEFT] * 22), (0, [0] * 420 + [FIRE] + [0] * 20), players=2), "junction", 1)
+    # The first one looks through the eyes of the others, of whom one leaves after the other.
+    walk = [UP | RUN] * 30 + [TURN_LEFT] * 10 + [UP] * 40 + [FIRE] * 30
+    found["together-leaving"] = Program("together", side_by_side(
+        (press(SPY) + [0] * 20) * 20, walk * 4, walk + [0] * 60 + walk + [GONE] * 160, [TURN_RIGHT] * 20 + walk + [GONE] * 310,
+    ), "infantry", 0)
+    found["together2-battle"] = Scenario(
+        "together2", "MAP01", side_by_side(*([(25, 0, 0, 0)] * 14 + fight(31 + player, 1100, BIG, 0.5) for player in range(3))), 3,
+        closed("together2", "MAP01"), 1,
+    )
+    # Anybody can end the text, if it has been there for a while.
+    found["together2-text"] = Program("together2", by_turns(
+        (1, [RUN | LEFT] * 22 + [0] * 60 + press(FIRE)), (0, [0] * 20 + press(FIRE) + [0] * 50), (2, press(FIRE) + [0] * 70 + press(FIRE) + [0] * 40), players=3,
+    ) + side_by_side(*(hammer(41 + player, 300) for player in range(3))), "MAP06", 0)
+    found["together-end"] = Program("together", by_turns((1, [RUN | LEFT] * 22), (0, [0] * 400), players=2), "end", 1)
+    # Whoever quits hears nothing.
+    found["together-quit"] = Program("together", by_turns((1, press(ESCAPE) + press(UP) + press(FIRE) * 2 + [0] * 20), players=2), "yard", 1)
+    # Demos of three players, seen by the third one, and of four, seen by the second.
+    found["together-title"] = Program("together", [0] * 1100)
+    # During the first of them a new game can begin, for one player.
+    found["together-alone"] = Program("together", [0] * 220 + press(ESCAPE) + press(FIRE) * 3 + [0] * 60 + hammer(8, 300))
     return found
 
 
@@ -446,16 +603,17 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     """One of the WADs, and the markers of its maps in the order of SCENES."""
     maps = MAPS[name]
     episodes = sorted({place_of(marker)[0] for marker in maps})
-    demos = {lump: demo(skill, marker, commands) for lump, (skill, marker, commands) in DEMOS.get(name, {}).items()}
+    demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
     wad = game_wad(
-        list(SCENES[name].values()), maps, name == "registered", screen_art(*episodes), weapon_art(DOOM_2 in episodes),
+        list(SCENES[name].values()), maps, name in ("registered", "together", "together2"), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
         screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes)},
     )
     return wad, maps
 
 
-def map_of(scenario: Scenario) -> int:
-    return list(SCENES[scenario.wad]).index(scenario.scene)
+def map_of(scenario: Scenario | Program) -> int:
+    """The number of the map that it starts in; a program that starts with its title has none."""
+    return list(SCENES[scenario.wad]).index(scenario.scene) if scenario.scene else 0
 
 
 def screens_of(scenario: Scenario | Program) -> int:
@@ -498,8 +656,10 @@ def original(
     program: Path, scenario: Scenario | Program, wad: bytes, metadata: dict, first: int = 1, last: int = 0
 ) -> reference.Trace:
     """What the original does, with the states of some tics."""
-    if isinstance(scenario, Program):
-        return reference.run(program, wad, metadata, "", 0, scenario.words[:last] if last >= first else scenario.words, first, last)
-    marker = MAPS[scenario.wad][map_of(scenario)]
-    commands = scenario.commands[:last] if last >= first else scenario.commands
-    return reference.run(program, wad, metadata, marker, scenario.skill, commands, first, last, specials=scenario.specials)
+    marker = MAPS[scenario.wad][map_of(scenario)] if scenario.scene else ""
+    keys = isinstance(scenario, Program)
+    each = scenario.words if keys else scenario.commands
+    return reference.run(
+        program, wad, metadata, marker, scenario.skill, each[:last] if last >= first else each, first, last,
+        specials=None if keys else scenario.specials, net=net_of(scenario), keys=keys,
+    )

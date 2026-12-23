@@ -17,6 +17,13 @@
 // tic.  If EPISODE is 0, the program starts with its title instead of a level,
 // and each line of COMMANDS is an input word of the port: the keys that are held.
 //
+// If the environment variable NET is "PLAYERS SEAT", this is a network game of so many
+// players, and what comes out is what the computer of one of them shows, counted from 0.
+// COMMANDS then has the commands of all of them in each line, or, if KEYS is set, their
+// input words.  With those there is a process for each player, and they exchange their
+// commands.  If the port has been built for SEVERAL players, the list says more
+// about them.
+//
 // NUMBERING names the flats and textures in the order in which the generated
 // module numbers them, and the messages for the player.
 // With FIRST and LAST, the states of those tics are listed, at most MOST
@@ -42,6 +49,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "d_event.h"
 #include "d_loop.h"
@@ -54,6 +65,7 @@
 #include "hu_stuff.h"
 #include "i_system.h"
 #include "i_video.h"
+#include "m_controls.h"
 #include "m_argv.h"
 #include "m_menu.h"
 #include "m_random.h"
@@ -82,7 +94,7 @@ extern int skytexture;
 extern void D_StartTitle(void);
 extern void D_DoAdvanceDemo(void);
 extern void M_Ticker(void);
-extern boolean advancedemo, sendpause, messageNeedsInput, inhelpscreens;
+extern boolean advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
 extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
 extern short itemOn;
 extern int saveStringEnter, saveSlot;
@@ -102,7 +114,7 @@ void DG_SetWindowTitle(const char *title) { (void)title; }
 // --- Numbering of flats and textures.
 static int *flat_number, *texture_number; // by the original's number
 static int flats_known, textures_known;
-static char messages[100][60]; // what the player can read, from number 1 on
+static char messages[120][60]; // what the player can read, from number 1 on
 static int messages_known;
 
 static void read_numbering(const char *path)
@@ -271,7 +283,7 @@ void __real_P_SetupLevel(int episode, int map, int playermask, skill_t skill);
 void __wrap_P_SetupLevel(int episode, int map, int playermask, skill_t skill)
 {
     __real_P_SetupLevel(episode, map, playermask, skill);
-    players[0].attacker = NULL;
+    for (int i = 0; i < MAXPLAYERS; i++) players[i].attacker = NULL;
     // Something for the automap: without a view, nobody sees any lines.
     for (int i = 0; i < numlines; i++) if (i % 3) lines[i].flags |= ML_MAPPED;
 }
@@ -285,10 +297,17 @@ void __wrap_I_Quit(void) { quit = 1; }
 
 // --- The message of a tic: HU_Ticker takes it away when it shows it.
 static const char *message;
+static int reader; // whose messages are shown, which stays so in the last tic of a demo
+void __real_HU_Start(void);
+void __wrap_HU_Start(void)
+{
+    reader = consoleplayer;
+    __real_HU_Start();
+}
 void __real_HU_Ticker(void);
 void __wrap_HU_Ticker(void)
 {
-    message = players[0].message;
+    message = players[reader].message;
     __real_HU_Ticker();
 }
 
@@ -362,6 +381,8 @@ static int32_t place(void *thinker)
 
 static int sector_number(sector_t *sector) { return sector - sectors; }
 
+static boolean several; // whether the port has been built for more than one player
+
 static short *first_upper, *first_middle, *first_lower;
 
 static void remember_textures(void)
@@ -399,7 +420,8 @@ static void describe_player(player_t *player)
         put(sprite->state ? sprite->state - states : 0);
         put(sprite->state ? sprite->tics : 0); put(sprite->state ? sprite->sx : 0); put(sprite->state ? sprite->sy : 0);
     }
-    put(player->didsecret != 0);
+    // Everybody's computer keeps in mind for himself whether he has been in the secret level.
+    put(player->didsecret && player == &players[consoleplayer]);
 }
 
 static void describe_thinker(thinker_t *thinker)
@@ -420,6 +442,7 @@ static void describe_thinker(thinker_t *thinker)
         put((mobj->flags & MF_NOBLOCKMAP) ? 0 : place(mobj->bnext));
         // Few have one.  An arch-vile keeps the address of its last fire, where something else can be by now.
         if (mobj->tracer && mobj->type != MT_VILE) put(place(mobj->tracer));
+        if (several) put(mobj->player ? mobj->player - players + 1 : 0);
     }
     else if (run == (actionf_v)T_VerticalDoor)
     {
@@ -533,7 +556,13 @@ static void describe_level(void)
     {
         if (!removed(each)) order[order_count++] = each;
     }
-    describe_player(&players[0]);
+    if (!several) describe_player(&players[0]);
+    else for (int i = 0; i < MAXPLAYERS; i++) if (playeringame[i])
+    {
+        put(i + 1);
+        describe_player(&players[i]);
+        for (int j = 0; j < MAXPLAYERS; j++) put(players[i].frags[j]);
+    }
     put(order_count);
     for (int i = 0; i < order_count; i++) describe_thinker(order[i]);
     put(numsectors);
@@ -622,7 +651,8 @@ static void finish_saving(void)
     fclose(file);
     saveStringEnter = 0;
     menuactive = false;
-    players[0].message = "game saved.";
+    if (netgame) G_SaveGame(saveSlot, name);
+    else players[0].message = "game saved.";
 }
 
 // The time that menus go by.
@@ -661,6 +691,7 @@ static void press_keys(long long before, long long now)
         press(key, keys[bit], down);
     }
     if ((before ^ now) >> 48 & 1) press(KEY_RALT, KEY_RALT, now >> 48 & 1);
+    if ((before ^ now) >> 52 & 1) press(KEY_F12, KEY_F12, now >> 52 & 1);
     int buttons = now >> 49 & 7;
     for (int motion = 0; motion < 2; motion++)
     {
@@ -671,18 +702,55 @@ static void press_keys(long long before, long long now)
     }
 }
 
+// --- Several players.
+static int present = 1, seat; // of those of a network game, whose computer this is
+static struct { pthread_barrier_t barrier; ticcmd_t commands[MAXPLAYERS]; } *shared; // by all of them
+
+// One process for each player; the first one goes on as the one that is asked for.
+static void meet(void)
+{
+    pthread_barrierattr_t among_processes;
+    shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    pthread_barrierattr_init(&among_processes);
+    pthread_barrierattr_setpshared(&among_processes, PTHREAD_PROCESS_SHARED);
+    pthread_barrier_init(&shared->barrier, &among_processes, present);
+    for (int i = 0, wanted = seat; i < present; i++) if (i != wanted && !fork()) { seat = i; return; }
+}
+static void exchange(ticcmd_t *commands)
+{
+    shared->commands[seat] = commands[seat];
+    pthread_barrier_wait(&shared->barrier);
+    memcpy(commands, shared->commands, present * sizeof(ticcmd_t));
+    pthread_barrier_wait(&shared->barrier);
+}
+
+// PlayerQuitGame of d_net.c.
+static void leave(int player)
+{
+    static char text[] = "Player 1 left the game";
+    if (!playeringame[player]) return;
+    text[7] = '1' + player;
+    playeringame[player] = false;
+    players[consoleplayer].message = text;
+}
+
 int main(int argc, char **argv)
 {
-    static ticcmd_t commands[4];
-    int first = 0, last = -1, most = 1 << 20, tic = 0;
+    static ticcmd_t commands[MAXPLAYERS];
+    int first = 0, last = -1, most = 1 << 20, tic = 0, wanted;
     if (argc < 7) { fprintf(stderr, "usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]\n"); return 2; }
     if (argc > 8) { first = atoi(argv[7]); last = atoi(argv[8]); }
     if (argc > 9) most = atoi(argv[9]);
     myargc = 1; myargv = argv;
+    several = getenv("SEVERAL") && atoi(getenv("SEVERAL")) > 1;
+    boolean net = getenv("NET") && sscanf(getenv("NET"), "%d %d", &present, &seat) == 2;
+    boolean keys = atoi(argv[3]) == 0 || getenv("KEYS");
+    wanted = seat;
+    if (net && keys) meet();
     // The original talks while it starts; the results go to the real output.
-    FILE *out = fdopen(dup(1), "w");
+    FILE *out = seat == wanted ? fdopen(dup(1), "w") : fopen("/dev/null", "w");
     freopen("/dev/null", "w", stdout);
-    FILE *screens = getenv("SCREENS") ? fopen(getenv("SCREENS"), "wb") : NULL;
+    FILE *screens = getenv("SCREENS") && seat == wanted ? fopen(getenv("SCREENS"), "wb") : NULL;
     view_every = getenv("VIEW") ? atoi(getenv("VIEW")) : 0;
 
     Z_Init();
@@ -698,6 +766,9 @@ int main(int argc, char **argv)
     R_Init();
     keep_known_switches();
     P_Init();
+    netgame = netdemo = net; // nobody checks whether the games of the players are the same
+    for (int i = 0; i < present; i++) playeringame[i] = true;
+    consoleplayer = displayplayer = seat;
     S_Init(sfxVolume * 8, musicVolume * 8);
     HU_Init();
     ST_Init();
@@ -705,17 +776,16 @@ int main(int argc, char **argv)
 
     netcmds = commands;
     ticdup = 1;
-    playeringame[0] = true;
-    consoleplayer = displayplayer = 0;
     precache = false;
-    // Next to the list of commands.
-    savegamedir = strdup(argv[6]);
-    *(strrchr(savegamedir, '/') + 1) = 0;
+    for (int i = 0; i < MAXPLAYERS; i++) key_multi_msgplayer[i] = 1 + i; // no key of the port
+    // Next to the list of commands, one for each player.
+    savegamedir = malloc(strlen(argv[6]) + 16);
+    sprintf(savegamedir, "%.*s/%d/", (int)(strrchr(argv[6], '/') - argv[6]), argv[6], seat);
+    mkdir(savegamedir, 0700);
     M_Init();
-    boolean program = atoi(argv[3]) == 0;
-    if (program)
+    melting = keys;
+    if (atoi(argv[3]) == 0)
     {
-        melting = true;
         D_StartTitle();
         gamestate = GS_DEMOSCREEN; // which the first tic does, too
     }
@@ -727,8 +797,8 @@ int main(int argc, char **argv)
     }
 
     FILE *script = fopen(argv[6], "r");
-    int forward, side, turn, buttons;
-    long long input, before_input = 0;
+    int forward, side, turn, buttons, read;
+    long long input = 0, before_input = 0;
     if (!script) I_Error("cannot read %s", argv[6]);
     while (fscanf(script, " special %d %d", &forward, &side) == 2) lines[forward].special = side;
     for (;;)
@@ -742,27 +812,38 @@ int main(int argc, char **argv)
         }
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
-        if (program ? fscanf(script, "%lld", &input) != 1
-                    : fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
+        boolean gone[MAXPLAYERS] = {false};
+        for (read = 0; read < present; read++)
+        {
+            long long word;
+            if (keys)
+            {
+                if (fscanf(script, "%lld", &word) != 1) break;
+                if (read == seat) input = word;
+                gone[read] = word >> 53 & 1;
+                continue;
+            }
+            if (fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
+            commands[read].forwardmove = forward;
+            commands[read].sidemove = side;
+            commands[read].angleturn = turn;
+            commands[read].buttons = buttons;
+        }
+        if (read < present) break;
         pass_tic();
         sound_count = 0;
         message = NULL;
         quit = 0;
-        if (program)
+        if (keys)
         {
             press_keys(before_input, input);
             before_input = input;
             finish_saving();
             M_Ticker();
-            build_command(&commands[0]);
+            build_command(&commands[seat]);
+            if (shared) exchange(commands);
         }
-        else
-        {
-            commands[0].forwardmove = forward;
-            commands[0].sidemove = side;
-            commands[0].angleturn = turn;
-            commands[0].buttons = buttons;
-        }
+        for (int i = 0; i < present; i++) if (gone[i]) leave(i);
         if (advancedemo) D_DoAdvanceDemo();
         int before = gamemap;
         boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;

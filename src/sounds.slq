@@ -2,13 +2,15 @@
 //
 // Which sounds play, how loud and from which side, and what they add up to.
 //
-// Which sound gets one of the eight channels, and how the player hears it,
+// Which sound gets one of the eight channels, and how a player hears it,
 // follows s_sound.c of the Doom source as distributed with doomgeneric, and the
 // volumes of the two sides i_sdlsound.c there (Copyright (C) 1993-1996 id
 // Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  The original leaves
-// the mixing to the sound hardware.  The channels are part of the player's
-// record (PL_CHANNELS in src/world.slq), because they change in the middle of a
+// the mixing to the sound hardware.  The channels are in the table of the
+// players (PL_CHANNELS in src/world.slq), because they change in the middle of a
 // tic.
+//
+// Every player of a network game sits at a seat of his own and hears something else.
 
 import generated.doom1_assets;
 import src.fixed;
@@ -18,19 +20,22 @@ import src.world;
 
 TICSAMPLES:=315; // what a tic takes of a sound, at 11025 samples a second
 
-// S_AdjustSoundParams: how loud the player hears something that is at a place, 0
-// if not at all, and from which side.
-def heardAt(const pl:int[32]^PL_SIZE,const th:int[32][],const x:int[32],const y:int[32])lifted:int[32]×int[32]{
-	t:=THING*pl[PL_THING];
+// Whoever sits at a seat hears what is around his body, which is in this slot.
+def earsOf(const pl:Players,const seat:!ℕ)lifted:int[32]{ return pl[LV_SIZE+PLAYER*playerAt(pl,seat)+PL_THING]; }
+
+// S_AdjustSoundParams: how loud something that is at a place is heard at a seat, 0 if not
+// at all, and from which side.
+def heardAt(const pl:Players,const seat:!ℕ,const th:int[32][],const x:int[32],const y:int[32])lifted:int[32]×int[32]{
+	t:=THING*earsOf(pl,seat);
 	(earX,earY,facing):=(th[t+MO_X],th[t+MO_Y],th[t+MO_ANGLE]);
 	distance:=distanceEstimate(earX-x,earY-y);
 	// On the eighth map, everything can be heard everywhere.
-	last:=assetMapNumber[pl[PL_MAP]]=8;
+	last:=assetMapNumber[pl[LV_MAP]]=8;
 	if !last&&distance>78643200{ return (0:int[32],128:int[32]); } // 1200 units
 	angle:=angleOf(x-earX,y-earY);
 	turn:=if unsigned(angle)>unsigned(facing) then angle-facing else angle-facing-1;
 	side:=128-fixedMul(6291456:int[32],sine(turn)) div 65536; // 96 to either side
-	volume:=pl[PL_VOLUME];
+	volume:=pl[recordOf(seat)+PL_VOLUME];
 	if distance<13107200{ return (volume,side); } // 200 units
 	nearness:=(78643200-smaller(distance,78643200:int[32])) div 65536;
 	if last{ return (15+quotient((volume-15)*nearness,1000:int[32]),side); }
@@ -39,11 +44,12 @@ def heardAt(const pl:int[32]^PL_SIZE,const th:int[32][],const x:int[32],const y:
 
 // S_StartSound for a sound whose volume is known: it takes a channel that is
 // free, or else that of a sound which does not matter more.
-def started(const pl:int[32]^PL_SIZE,const sound:int[32],const origin:int[32],const volume:int[32],const side:int[32])lifted:int[32]^PL_SIZE{
-	p:=silenced(pl,origin); // nothing makes two sounds at once
+def started(const pl:Players,const seat:!ℕ,const sound:int[32],const origin:int[32],const volume:int[32],const side:int[32])lifted:Players{
+	me:=recordOf(seat);
+	p:=silencedAt(pl,seat,origin); // nothing makes two sounds at once
 	(free,weak):=(-(1:int[32]),-(1:int[32]));
 	for k in 0..CHANNELS{
-		c:=(PL_CHANNELS+CHANNEL*k) as int[32];
+		c:=(me+PL_CHANNELS+CHANNEL*k) as int[32];
 		other:=p[c+CH_SOUND];
 		if other=0{
 			if free<0{ free=c; }
@@ -60,53 +66,77 @@ def started(const pl:int[32]^PL_SIZE,const sound:int[32],const origin:int[32],co
 	return p;
 }
 
-// The player's record with one more sound at the end of the list of this tic.
-def listed(const pl:int[32]^PL_SIZE,const sound:int[32],const x:int[32],const y:int[32])lifted:int[32]^PL_SIZE{
+// One more sound at the end of the list of this tic.
+def listed(const pl:Players,const sound:int[32],const x:int[32],const y:int[32])lifted:Players{
 	p:=dup(pl);
-	if p[PL_EVENTS]<EVENTLIMIT{
-		e:=PL_EVENTLIST+3*p[PL_EVENTS];
+	if p[LV_EVENTS]<EVENTLIMIT{
+		e:=LV_EVENTLIST+3*p[LV_EVENTS];
 		p[e]=sound;
 		p[e+1]=x;
 		p[e+2]=y;
-		p[PL_EVENTS]+=1;
+		p[LV_EVENTS]+=1;
 	}
 	return p;
 }
 
-// S_StartSound: a sound from nowhere in particular, and one from somewhere.
-def sounded(const pl:int[32]^PL_SIZE,const sound:int[32])lifted:int[32]^PL_SIZE{
-	if sound=SFX_NONE{ return pl; }
-	return started(listed(pl,sound,0:int[32],0:int[32]),sound,0:int[32],pl[PL_VOLUME],128:int[32]);
+// S_StartSound for a sound from nowhere in particular: at one seat, for one player, and
+// for everybody.
+def soundedAt(const pl:Players,const seat:!ℕ,const sound:int[32])lifted:Players{
+	if sound=SFX_NONE||!seated(pl,seat){ return pl; }
+	mark:=if assetPlayers=1 then 0:!int[32] else (256*(seat+1)) as !int[32];
+	return started(listed(pl,sound+mark,0:int[32],0:int[32]),seat,sound,0:int[32],pl[recordOf(seat)+PL_VOLUME],128:int[32]);
 }
-def heard(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const origin:int[32],const x:int[32],const y:int[32])lifted:int[32]^PL_SIZE{
+def soundedFor(const pl:Players,const player:!ℕ,const sound:int[32])lifted:Players{
+	p:=dup(pl);
+	for seat in 0..assetPlayers{ if playerAt(pl,seat)=player{ p=soundedAt(p,seat,sound); } }
+	return p;
+}
+def sounded(const pl:Players,const sound:int[32])lifted:Players{
+	if sound=SFX_NONE{ return pl; }
+	p:=listed(pl,sound,0:int[32],0:int[32]);
+	for seat in 0..assetPlayers{
+		if seated(p,seat){ p=started(p,seat,sound,0:int[32],p[recordOf(seat)+PL_VOLUME],128:int[32]); }
+	}
+	return p;
+}
+// The same for a sound from somewhere.
+def heard(const pl:Players,const sound:int[32],const th:int[32][],const origin:int[32],const x:int[32],const y:int[32])lifted:Players{
 	if sound=SFX_NONE{ return pl; }
 	p:=listed(pl,sound,x,y);
-	if origin=pl[PL_THING]+1{ return started(p,sound,origin,pl[PL_VOLUME],128:int[32]); }
-	(volume,side):=heardAt(p,th,x,y);
-	if volume<=0{ return p; }
-	t:=THING*pl[PL_THING];
-	return started(p,sound,origin,volume,if x=th[t+MO_X]&&y=th[t+MO_Y] then 128:int[32] else side);
+	for seat in 0..assetPlayers{
+		if seated(p,seat){
+			ears:=earsOf(p,seat);
+			if origin=ears+1{
+				p=started(p,seat,sound,origin,p[recordOf(seat)+PL_VOLUME],128:int[32]);
+			}else{
+				(volume,side):=heardAt(p,seat,th,x,y);
+				if volume>0{ p=started(p,seat,sound,origin,volume,if x=th[THING*ears+MO_X]&&y=th[THING*ears+MO_Y] then 128:int[32] else side); }
+			}
+		}
+	}
+	return p;
 }
 // From a thing, and from the middle of a sector's bounding box.
-def heardFrom(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const slot:int[32])lifted:int[32]^PL_SIZE{
+def heardFrom(const pl:Players,const sound:int[32],const th:int[32][],const slot:int[32])lifted:Players{
 	return heard(pl,sound,th,slot+1,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
 }
-def heardIn(const pl:int[32]^PL_SIZE,const sound:int[32],const th:int[32][],const sector:int[32])lifted:int[32]^PL_SIZE{
+def heardIn(const pl:Players,const sound:int[32],const th:int[32][],const sector:int[32])lifted:Players{
 	(x,y):=sectorCentre(sector);
 	return heard(pl,sound,th,-(sector+1),x,y);
 }
 
 // S_UpdateSounds, at the end of a tic: sounds that are over leave their channels,
-// and the others follow what makes them and the player.
-def soundsMoved(const pl:int[32]^PL_SIZE,const th:int[32][])lifted:int[32]^PL_SIZE{
+// and the others follow what makes them and who hears them.
+def soundsMoved(const pl:Players,const th:int[32][])lifted:Players{
 	p:=dup(pl);
-	for k in 0..CHANNELS{
-		c:=PL_CHANNELS+CHANNEL*k;
+	for each in 0..CHANNELS*assetPlayers{
+		seat:=each div CHANNELS;
+		c:=recordOf(seat)+PL_CHANNELS+CHANNEL*(each%CHANNELS);
 		(sound,origin):=(p[c+CH_SOUND],p[c+CH_ORIGIN]);
 		if sound≠0{
 			if p[c+CH_PLACE]>=assetSoundLength[sound]{
 				p[c+CH_SOUND]=0:int[32];
-			}else if origin≠0&&origin≠p[PL_THING]+1{
+			}else if origin≠0&&origin≠earsOf(p,seat)+1{
 				(x,y):=(0:int[32],0:int[32]);
 				if origin>0{
 					x=th[THING*(origin-1)+MO_X];
@@ -114,7 +144,7 @@ def soundsMoved(const pl:int[32]^PL_SIZE,const th:int[32][])lifted:int[32]^PL_SI
 				}else if origin>NOWHERE{
 					(x,y)=sectorCentre(-origin-1);
 				}
-				(volume,side):=heardAt(p,th,x,y);
+				(volume,side):=heardAt(p,seat,th,x,y);
 				if volume<=0{
 					p[c+CH_SOUND]=0:int[32];
 				}else{
@@ -128,10 +158,10 @@ def soundsMoved(const pl:int[32]^PL_SIZE,const th:int[32][])lifted:int[32]^PL_SI
 }
 
 // The sounds after so many tics in which they go on by themselves.
-def soundsPlayed(const pl:int[32]^PL_SIZE,const tics:int[32])lifted:int[32]^PL_SIZE{
+def soundsPlayed(const pl:Players,const tics:int[32])lifted:Players{
 	p:=dup(pl);
-	for k in 0..CHANNELS{
-		c:=PL_CHANNELS+CHANNEL*k;
+	for each in 0..CHANNELS*assetPlayers{
+		c:=recordOf(each div CHANNELS)+PL_CHANNELS+CHANNEL*(each%CHANNELS);
 		if p[c+CH_SOUND]≠0{ p[c+CH_PLACE]+=TICSAMPLES*tics; }
 	}
 	return p;
@@ -145,13 +175,13 @@ def clipped16(const x:int[32])lifted:int[16]{
 	return bits[0..16] as int[16];
 }
 
-// What can be heard in the first tic from here on, or a later one, together with
+// What is heard at a seat in the first tic from here on, or a later one, together with
 // music: so many samples for each side, left and right by turns.
-def mixed[samples:!ℕ](const pl:int[32]^PL_SIZE,const later:int[32],const music:int[32]^samples)lifted:int[16]^(2*samples){
+def mixed[samples:!ℕ](const pl:Players,const seat:!ℕ,const later:int[32],const music:int[32]^samples)lifted:int[16]^(2*samples){
 	sums:=vector(2*samples,0:int[32]);
 	for i in 0..2*samples{ sums[i]=music[i div 2]; }
 	for k in 0..CHANNELS{
-		c:=PL_CHANNELS+CHANNEL*k;
+		c:=recordOf(seat)+PL_CHANNELS+CHANNEL*k;
 		sound:=pl[c+CH_SOUND];
 		if sound≠0{
 			left:=smaller((254-pl[c+CH_SIDE])*pl[c+CH_VOLUME] div 127,255:int[32]);

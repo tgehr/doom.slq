@@ -12,11 +12,8 @@ from tests.map_fixtures import Pattern, SpriteArt
 from tools import doom_info, doom_screens
 from tools.level import place_of
 
-# What the original loads, but shows only in network games.
-UNUSED = [
-    "STFB0", "WIFRGS", "WIKILRS", "WIVCTMS", "WIMSTT", "WIOSTS",
-    *(f"STPB{player}" for player in range(4)), *(f"WIBP{player}" for player in range(1, 5)),
-]
+# What the original loads, but never shows.
+UNUSED = [f"WIBP{player}" for player in range(1, 5)]
 FULL = {
     "TITLEPIC", "CREDIT", "HELP1", "HELP2", "WIMAP0", "WIMAP1", "WIMAP2", "INTERPIC", "VICTORY2", "PFUB1", "PFUB2", "ENDPIC",
     "BOSSBACK",
@@ -27,7 +24,8 @@ _SIZES = (
     ("STTMINUS", 8, 6, 0, -5), ("STYSNUM", 4, 6), ("STGNUM", 4, 6), ("STKEYS", 7, 5), ("AMMNUM", 5, 6), ("BRDR", 8, 8),
     ("M_DOOM", 123, 50), ("M_PAUSE", 68, 15), ("M_SKULL", 20, 19), ("M_LS", 8, 12, 0, 7), ("M_THERMO", 5, 13), ("M_THERM", 8, 13),
     ("M_GD", 58, 12, -1, -1), ("M_MSGO", 44, 11, 0, -1),
-    ("WINUM", 11, 13), ("WICOLON", 5, 12), ("WIPCNT", 14, 12), ("WISUCKS", 90, 13),
+    ("WINUM", 11, 13), ("WICOLON", 5, 12), ("WIPCNT", 14, 12), ("WISUCKS", 90, 13), ("STPB", 33, 30),
+    ("WIOSTS", 50, 12), ("WIFRGS", 44, 11), ("WIKILRS", 10, 90, 1, 2), ("WIVCTMS", 100, 10), ("WIMSTT", 38, 12),
     # The first arrow does not fit at the southernmost places, so the second is needed.
     ("WIURH0", 50, 40, 4, -5), ("WIURH1", 40, 32, 20, 31), ("WISPLAT", 24, 20, 12, 10), ("END", 100, 60),
 )
@@ -87,10 +85,16 @@ def screen_flats(*episodes: int) -> dict[str, Pattern]:
     }
 
 
-def demo(skill: int, marker: str, commands: list[tuple[int, int, int, int]]) -> bytes:
-    """A demo of version 1.9 on a map; turns are rounded to what fits into it."""
+def demo(skill: int, marker: str, commands: list, console: int = 0) -> bytes:
+    """A demo of version 1.9 on a map; turns are rounded to what fits into it.
+
+    With several players there is a list of their commands for each tic, and ``console`` is the one
+    whose computer has recorded it.
+    """
     episode, number = place_of(marker)
-    header = bytes((109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, 0, 0, 0, 0, 0, 1, 0, 0, 0))
+    tics = [each if isinstance(each, list) else [each] for each in commands]
+    here = [int(player < len(tics[0])) for player in range(4)]
+    header = bytes((109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, 0, 0, 0, 0, console, *here))
     return header + b"".join(
-        bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for forward, side, turn, buttons in commands
+        bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for tic in tics for forward, side, turn, buttons in tic
     ) + b"\x80"

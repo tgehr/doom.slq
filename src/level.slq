@@ -2,31 +2,98 @@
 //
 // Entering a level.
 //
-// This follows P_SetupLevel, P_LoadThings (p_setup.c) and P_SpawnSpecials
-// (p_spec.c) of the Doom source as distributed with doomgeneric (Copyright (C)
-// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// This follows P_SetupLevel, P_LoadThings (p_setup.c), P_SpawnSpecials (p_spec.c),
+// G_CheckSpot and G_DoReborn (g_game.c) of the Doom source as distributed with
+// doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).
 
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
 import src.world;
+import src.sounds;
+import src.map;
 import src.sectors;
+import src.monsters;
 import src.weapons;
 
-// P_SetupLevel: the player's map at tic 0.
-def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
-	w:=furnishedLevel(player);
-	map:=player[PL_MAP];
+// P_SetupLevel: the players' map at tic 0.
+def enterLevel(const players:Players)lifted:World{
+	w:=furnishedLevel(players);
+	map:=players[LV_MAP];
 	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
 			sector:=assetMapSectorFirst[map]+i;
 			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
 		}
 	}
-	return drawWeapon(w);
+	for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } }
+	return w;
 }
 
 // A level at tic 0 of a new game.
 def startLevel(const map:int[32],const skill:int[32])lifted:World{
-	return enterLevel(newPlayer(map,skill));
+	return enterLevel(newPlayers(map,skill));
+}
+
+// --- Coming back in a network game, while the others go on.
+
+// P_SpawnPlayer: the player gets a new body at a start, which is one of the generated list.
+def embodiedAt(const w:World,const player:!ℕ,const start:int[32])lifted:World{
+	me:=recordOf(player);
+	(n,slot):=spawn(w,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER);
+	(pl,th,se,li,od,bl):=n;
+	pl=embodied(pl,me,slot);
+	t:=THING*slot;
+	th[t+MO_ANGLE]=spawnAngle(start);
+	body:=vector(THING,0:int[32]);
+	for k in 0..THING{ body[k]=th[t+k]; }
+	body=bodyFor(pl,body,player);
+	for k in 0..THING{ th[t+k]=body[k]; }
+	return drawWeapon((pl,th,se,li,od,bl):World,me);
+}
+
+// 20 times this far from a start fog appears, by the eighth of a circle that it faces.  For
+// the last four the original looks into the wrong table, that of the tangents.  So
+// whoever starts to the west comes silently: that fog is far away.
+fogAsideX:=([65535,46323,-25,-46358,25,65586,25,46358]:!int[32][]);
+fogAsideY:=([25,46358,65535,46323,-170910304,-65485,25,65586]:!int[32][]);
+
+// G_CheckSpot: whether there is room for the player at a start, as far as his old body can
+// tell.  Then that stays where it is, but only 32 of them do, and there is fog.
+def hasRoom(const w:World,const body:int[32],const start:int[32])lifted:World×𝔹{
+	(pl,th,se,li,od,bl):=dup(w);
+	(x,y):=(spawnX(start),spawnY(start));
+	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,body,x,y);
+	found[FO_FLOATS]=pl[LV_LASTFLOATS];
+	pl=noted(pl,body,found);
+	if !free{ return ((pl,th,se,li,od,bl):World,false); }
+	count:=pl[LV_BODYCOUNT];
+	place:=LV_BODIES+count%BODIES;
+	oldest:=if count>=BODIES then slotOf(th,pl[place]) else -(1:int[32]);
+	pl[place]=referenceTo(th,body);
+	pl[LV_BODYCOUNT]=count+1;
+	n:=(pl,th,se,li,od,bl):World;
+	if oldest>=0{ n=removed(n,oldest); }
+	way:=spawnEighth(start);
+	floor:=se[sectorRecord(sectorAt(n[0][LV_MAP],x,y))+SE_FLOOR];
+	(m,fog):=spawn(n,x+20*fogAsideX[way],y+20*fogAsideY[way],floor,MT_TFOG);
+	m[0]=heardFrom(m[0],SFX_TELEPT,m[1],fog);
+	return (m,true);
+}
+
+// G_DoReborn: the player comes back at his start, or at that of another one if something is in
+// the way there.
+def startedAgain(const w:World,const player:!ℕ)lifted:World{
+	n:=dup(w);
+	body:=n[0][recordOf(player)+PL_THING];
+	n[1][THING*body+MO_PLAYER]=0:int[32];
+	first:=assetMapStartFirst[n[0][LV_MAP]];
+	for try in 0..5{
+		start:=first+(if try=0 then player else try sub 1);
+		(m,free):=hasRoom(n,body,start);
+		n=m;
+		if free{ return embodiedAt(n,player,start); }
+	}
+	return embodiedAt(n,player,first+player);
 }

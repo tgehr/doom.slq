@@ -19,8 +19,9 @@ import src.render;
 import src.menu;
 import src.display;
 import src.game;
+import src.doom;
 
-TRACELIMIT:=192+29*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
+TRACELIMIT:=128+72*assetPlayers+30*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
@@ -41,19 +42,32 @@ def placeOf(const w:!World,const places:!int[32][],reference:!int[32]):!int[32]{
 	return places[slot];
 }
 
-def describePlayer(const w:!World,const places:!int[32][]):!int[32][]{
-	pl:=w[0];
-	list:=[pl[PL_LIFE],pl[PL_VIEWZ],pl[PL_VIEWHEIGHT],pl[PL_DELTAVIEW],pl[PL_BOB],pl[PL_HEALTH],pl[PL_ARMOR],pl[PL_ARMORTYPE]]:!int[32][];
-	for k in 0..6{ list~=[pl[PL_POWERS+k]]; }
-	for k in 0..6{ list~=[pl[PL_CARDS+k]]; }
-	list~=[pl[PL_BACKPACK],pl[PL_READY],pl[PL_PENDING]];
-	for k in 0..9{ list~=[pl[PL_OWNED+k]]; }
-	for k in 0..4{ list~=[pl[PL_AMMO+k],pl[PL_MAXAMMO+k]]; }
-	list~=[pl[PL_ATTACKDOWN],pl[PL_USEDOWN],pl[PL_REFIRE],pl[PL_KILLS],pl[PL_ITEMS],pl[PL_SECRETS],pl[PL_DAMAGE],pl[PL_BONUS]];
-	list~=[placeOf(w,places,pl[PL_ATTACKER]),pl[PL_EXTRALIGHT],pl[PL_COLORMAP]];
-	for k in 0..4{ list~=[if pl[PL_GUN]=0 then 0:!int[32] else pl[PL_GUN+k]]; }
-	for k in 0..4{ list~=[if pl[PL_FLASH]=0 then 0:!int[32] else pl[PL_FLASH+k]]; }
-	list~=[pl[PL_DIDSECRET]];
+// What others have seen matters only to them.
+def describePlayer(const w:!World,const places:!int[32][],player:!ℕ,looks:!𝔹):!int[32][]{
+	own:=recordFor(w[0],player as !int[32]);
+	list:=[own[PL_LIFE],own[PL_VIEWZ],own[PL_VIEWHEIGHT],own[PL_DELTAVIEW],own[PL_BOB],own[PL_HEALTH],own[PL_ARMOR],own[PL_ARMORTYPE]]:!int[32][];
+	for k in 0..6{ list~=[own[PL_POWERS+k]]; }
+	for k in 0..6{ list~=[own[PL_CARDS+k]]; }
+	list~=[own[PL_BACKPACK],own[PL_READY],own[PL_PENDING]];
+	for k in 0..9{ list~=[own[PL_OWNED+k]]; }
+	for k in 0..4{ list~=[own[PL_AMMO+k],own[PL_MAXAMMO+k]]; }
+	list~=[own[PL_ATTACKDOWN],own[PL_USEDOWN],own[PL_REFIRE],own[PL_KILLS],own[PL_ITEMS],own[PL_SECRETS],own[PL_DAMAGE],own[PL_BONUS]];
+	list~=[placeOf(w,places,own[PL_ATTACKER]),own[PL_EXTRALIGHT],own[PL_COLORMAP]];
+	for k in 0..4{ list~=[if own[PL_GUN]=0 then 0:!int[32] else own[PL_GUN+k]]; }
+	for k in 0..4{ list~=[if own[PL_FLASH]=0 then 0:!int[32] else own[PL_FLASH+k]]; }
+	list~=[if looks then own[PL_DIDSECRET] else 0:!int[32]];
+	return list;
+}
+// Where there can be several, each comes with his number and whom he has killed how often.
+def describePlayers(const w:!World,const places:!int[32][],looker:!int[32]):!int[32][]{
+	if assetPlayers=1{ return describePlayer(w,places,0,true); }
+	list:=[]:!int[32][];
+	for player in 0..assetPlayers{
+		if plays(w[0],player){
+			list~=[(player+1) as !int[32]]~describePlayer(w,places,player,looker=player);
+			for other in 0..4{ list~=[w[0][recordOf(player)+PL_FRAGS+other]]; }
+		}
+	}
 	return list;
 }
 
@@ -73,6 +87,7 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 		]:!int[32][];
 		// Few things have one.  The original does not know when the fire of an arch-vile has gone out.
 		if th[t+MO_TRACER]≠0&&th[t+MO_TYPE]≠MT_VILE{ list~=[placeOf(w,places,th[t+MO_TRACER])]; }
+		if assetPlayers>1{ list~=[th[t+MO_PLAYER]]; }
 	}
 	sector:=sectorPlace(w,th[t+MV_SECTOR]);
 	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
@@ -90,70 +105,75 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 }
 
 // The number of a sector within its map.
-def sectorPlace(const w:!World,sector:!int[32]):!int[32]{ return sector-assetMapSectorFirst[w[0][PL_MAP]]; }
+def sectorPlace(const w:!World,sector:!int[32]):!int[32]{ return sector-assetMapSectorFirst[w[0][LV_MAP]]; }
 
-// What there is around the level, headed by gamestate, gameaction, episode or sky, map,
-// skill, leveltime, prndindex and rndindex, and followed by the message of the
+// What there is around the level at a seat, headed by gamestate, gameaction, episode or
+// sky, map, skill, leveltime, prndindex and rndindex, and followed by the message of the
 // tic, a digest of its samples, the sounds that play, and those that have started.
-def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
-	(pl,g):=(state[0][0],state[1]);
+def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
+	(pl,g):=(state[0][0],state[1][seat]);
 	level:=g[GA_STATE]=ON_LEVEL;
 	// Doom II has no episodes, but skies that are not always those of their maps.
-	episode:=if assetCommercial=1 then pl[PL_SKY] else assetMapEpisode[pl[PL_MAP]];
+	episode:=if assetCommercial=1 then pl[LV_SKY] else assetMapEpisode[pl[LV_MAP]];
 	list:=[
-		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
-		if level then pl[PL_SKILL]-1 else 0:!int[32],if level then pl[PL_TIC] else 0:!int[32],pl[PL_RANDOM],g[GA_RANDOM],
+		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[LV_MAP]] else 0:!int[32],
+		if level then pl[LV_SKILL]-1 else 0:!int[32],if level then pl[LV_TIC] else 0:!int[32],pl[LV_RANDOM],g[GA_RANDOM],
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
 		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],g[GA_MUSICPAUSED],g[GA_SONGPAUSED],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
 		if level then messageOf(pl,g) else 0:!int[32],(samples as !𝔹^32) as !int[32]
 	]:!int[32][];
 	for k in 0..CHANNELS{
-		c:=PL_CHANNELS+CHANNEL*k;
+		c:=recordOf(seat)+PL_CHANNELS+CHANNEL*k;
 		busy:=pl[c+CH_SOUND]≠0;
 		for part in [CH_SOUND,CH_VOLUME,CH_SIDE,CH_PLACE]{ list~=[if busy then pl[c+part] else 0:!int[32]]; }
 	}
-	list~=[pl[PL_EVENTS]];
-	for i in 0..natural(pl[PL_EVENTS]){
-		for k in 0..3{ list~=[pl[PL_EVENTLIST+3*i+k]]; }
+	started:=0:!int[32];
+	events:=[]:!int[32][];
+	for i in 0..natural(pl[LV_EVENTS]){
+		e:=LV_EVENTLIST+3*i;
+		if pl[e]<256||pl[e] div 256=seat+1{
+			events~=[pl[e]&255,pl[e+1],pl[e+2]];
+			started+=1;
+		}
 	}
-	return list;
+	return list~[started]~events;
 }
-
 // The message that a tic had, whether it is shown now or has to wait.
-def messageOf(const pl:!int[32]^PL_SIZE,const g:!Game):!int[32]{
-	return if pl[PL_MESSAGE]≠0 then pl[PL_MESSAGE] else if g[GA_MESSAGETICS]=140 then g[GA_MESSAGE] else 0:!int[32];
+def messageOf(const pl:!Players,const g:!Game):!int[32]{
+	waiting:=recordFor(pl,g[GA_OWNER])[PL_MESSAGE];
+	return if waiting≠0 then waiting else if g[GA_MESSAGETICS]=140 then g[GA_MESSAGE] else 0:!int[32];
 }
 
-// The whole state.
-def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
-	(w,g):=state;
-	if g[GA_STATE]≠ON_LEVEL{ return describeGame(state,samples); }
+// The whole state, as it is at a seat.
+def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
+	w:=state[0];
+	if state[1][seat][GA_STATE]≠ON_LEVEL{ return describeGame(state,seat,samples); }
 	(pl,th,se,li,od,bl):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
 	list:=array(TRACELIMIT,0:!int[32]);
 	n:=0:!ℕ;
 	for part in 0..things+2{
-		more:=if part=0 then describeGame(state,samples) else if part=1 then describePlayer(w,places)~[things as !int[32]]
+		more:=if part=0 then describeGame(state,seat,samples) else if part=1 then describePlayers(w,places,playerAt(w[0],seat))~[things as !int[32]]
 			else describeThing(w,places,natural(od[OD_LIST+part-2]));
 		for k in 0..more.length{ list[n+k]=more[k]; }
 		n+=more.length;
 	}
-	sectors:=natural(assetMapSectors[pl[PL_MAP]]);
+	sectors:=natural(assetMapSectors[pl[LV_MAP]]);
 	list[n]=sectors as !int[32];
 	n+=1;
 	for i in 0..sectors{
-		s:=sectorRecord(assetMapSectorFirst[pl[PL_MAP]]+i);
+		s:=sectorRecord(assetMapSectorFirst[pl[LV_MAP]]+i);
 		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],if se[s+SE_MOVER]=0 then 0:!int[32] else places[se[s+SE_MOVER]-1],placeOf(w,places,se[s+SE_HEARD])]:!int[32][];
 		for k in 0..7{ list[n+k]=more[k]; }
 		n+=7;
 	}
-	lines:=natural(assetMapLines[pl[PL_MAP]]);
+	lines:=natural(assetMapLines[pl[LV_MAP]]);
 	list[n]=lines as !int[32];
 	n+=1;
 	for i in 0..lines{
-		l:=lineRecord(assetMapLineFirst[pl[PL_MAP]]+i);
+		l:=lineRecord(assetMapLineFirst[pl[LV_MAP]]+i);
 		list[n]=li[l+LI_SPECIAL];
 		list[n+1]=li[l+LI_SWITCHED]&7;
 		n+=2;
@@ -164,7 +184,7 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 		b:=buttonStart+BUTTON*i;
 		if li[b+BU_TIMER]≠0{
 			list[busy]+=1;
-			more:=[i as !int[32],li[b+BU_LINE]-assetMapLineFirst[pl[PL_MAP]],li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
+			more:=[i as !int[32],li[b+BU_LINE]-assetMapLineFirst[pl[LV_MAP]],li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
 			for k in 0..4{ list[n+k]=more[k]; }
 			n+=4;
 		}
@@ -180,7 +200,7 @@ def digestList(const list:!int[32][]):!uint[32]{
 }
 
 // The screen with a pattern in place of the view.
-def testScreen(const state:DoomState)lifted:uint[8][]{ return screenOf[320,200,true,true](state)[0]; }
+def testScreen(const state:DoomState,const seat:!ℕ)lifted:uint[8][]{ return screenOf[320,200,true,true](state,seat)[0]; }
 def digestScreen(const pixels:!uint[8][],palette:!int[32]):!uint[32]{
 	digest:=(2166136261+natural(palette)):!ℕ;
 	for index in 0..pixels.length{ digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296; }
@@ -199,37 +219,47 @@ def digestMore(digest:!uint[32],screen:!uint[32]):!uint[32]{
 // Set line specials at the start: a list of line and special, by turns.
 def withSpecials(const w:World,const changes:int[32][])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	first:=assetMapLineFirst[pl[PL_MAP]];
+	first:=assetMapLineFirst[pl[LV_MAP]];
 	for i in 0..changes.length div 2{ li[lineRecord(first+changes[2*i])+LI_SPECIAL]=changes[2*i+1]; }
 	return (pl,th,se,li,od,bl);
 }
 
-// Commands from a list of (times, forward, side, turn, buttons), by fives.
-def unrolled(const runs:!int[32][]):!int[32][]{
+// Commands from a list of times, and forward, side, turn and buttons for each player.
+def unrolled(const runs:!int[32][],players:!ℕ):!int[32][]{
+	size:=4*players;
 	total:=0:!ℕ;
-	for i in 0..runs.length div 5{ total+=natural(runs[5*i]); }
-	commands:=array(4*total,0:!int[32]);
+	for i in 0..runs.length div (size+1){ total+=natural(runs[(size+1)*i]); }
+	commands:=array(size*total,0:!int[32]);
 	n:=0:!ℕ;
-	for i in 0..runs.length div 5{
-		for turn in 0..natural(runs[5*i]){
-			for k in 0..4{ commands[n+k]=runs[5*i+1+k]; }
-			n+=4;
+	for i in 0..runs.length div (size+1){
+		for turn in 0..natural(runs[(size+1)*i]){
+			for k in 0..size{ commands[n+k]=runs[(size+1)*i+1+k]; }
+			n+=size;
 		}
 	}
 	return commands;
+}
+// Those for one tic.
+def commandsAt(const commands:!int[32][],players:!ℕ,tic:!ℕ):!Commands{
+	orders:=measure(noCommands()):!Commands;
+	for player in 0..players{
+		first:=4*(players*tic+player);
+		orders[player]=(commands[first],commands[first+1],commands[first+2],commands[first+3]):!int[32]^4;
+	}
+	return orders;
 }
 
 // The reference marks two of three lines as seen by the player when a level
 // starts, since it shows no view.
 def withSeenLines(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),g):=dup(state);
+	((pl,th,se,li,od,bl),all):=dup(state);
 	for i in 0..assetLineLimit{
-		if i<assetMapLines[pl[PL_MAP]]&&i%3≠0{
-			l:=lineRecord(assetMapLineFirst[pl[PL_MAP]]+i);
+		if i<assetMapLines[pl[LV_MAP]]&&i%3≠0{
+			l:=lineRecord(assetMapLineFirst[pl[LV_MAP]]+i);
 			li[l+LI_SWITCHED]=li[l+LI_SWITCHED]|8;
 		}
 	}
-	return ((pl,th,se,li,od,bl):World,g);
+	return ((pl,th,se,li,od,bl):World,all);
 }
 
 // What a trace collects: for every tic a digest of the state, and one of the
@@ -237,9 +267,9 @@ def withSeenLines(const state:DoomState)lifted:DoomState{
 // many numbers of it, and the last screen.
 Trace:=!uint[32][]×!uint[32][]×!int[32][][]×!uint[8][][];
 def noTrace():Trace{ return ([]:!uint[32][],[]:!uint[32][],[]:!int[32][][],[]:!uint[8][][]); }
-def tracedTic(const trace:Trace,const state:!DoomState,samples:!uint[32],screens:!uint[32],const screen:!uint[8][],wanted:!𝔹,most:!ℕ):Trace{
+def tracedTic(const trace:Trace,const state:!DoomState,seat:!ℕ,samples:!uint[32],screens:!uint[32],const screen:!uint[8][],wanted:!𝔹,most:!ℕ):Trace{
 	(digests,seen,lists,pictures):=trace;
-	list:=describe(state,samples);
+	list:=describe(state,seat,samples);
 	digests~=[digestList(list)];
 	seen~=[screens];
 	if wanted{
@@ -251,71 +281,96 @@ def tracedTic(const trace:Trace,const state:!DoomState,samples:!uint[32],screens
 
 // Play a list of commands (see unrolled) from the start of a level, which is
 // tic 0.  This looks at every fifth screen only, and does not let it melt.
-def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
-	commands:=unrolled(runs);
-	(w,g):=measure(startGame(map,skill)):!DoomState;
-	state:=measure((withSpecials(w,changes),g):DoomState):!DoomState;
+def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ):Trace{
+	commands:=unrolled(runs,players);
+	tics:=commands.length div (4*players);
+	state:=dup(start):!DoomState;
 	trace:=noTrace();
 	samples:=0:!uint[32];
-	for tic in 0..commands.length div 4+1{
+	for tic in 0..tics+1{
 		wanted:=first<=tic&&tic<=last;
 		screen:=[]:!uint[8][];
 		digest:=0:!uint[32];
 		if tic>0&&(tic%5=0||wanted){
-			screen=measure(testScreen(withSeenLines(state)));
-			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state)));
+			screen=measure(testScreen(withSeenLines(state),seat));
+			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state[0][0],state[1][seat])));
 		}
-		trace=tracedTic(trace,state,samples,digest,screen,wanted,most);
-		if tic<commands.length div 4{
-			command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
-			((pl,th,se,li,od,bl),h):=measure(playGame(state,command)):!DoomState;
-			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,0:!int[32],vector(315,0:!int[32])))));
+		trace=tracedTic(trace,state,seat,samples,digest,screen,wanted,most);
+		if tic<tics{
+			((pl,th,se,li,od,bl),all):=measure(playGame(state,commandsAt(commands,players,tic))):!DoomState;
+			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,seat,0:!int[32],vector(315,0:!int[32])))));
 			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,bl):!World;
-			state=(v,measure(displayed((v,h):!DoomState))):!DoomState;
+			state=(v,measure(displayed((v,all):!DoomState))):!DoomState;
 		}
 	}
 	return trace;
 }
+def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
+	(w,all):=measure(startGame(map,skill)):!DoomState;
+	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,1,0,runs,first,last,most);
+}
+// The same for a network game, as one of the players sees it.
+def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
+	(w,all):=measure(startNetGame(map,skill,players as !int[32])):!DoomState;
+	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,players,seat,runs,first,last,most);
+}
 
 // The screens after every so many tics of a level, with the view itself.
-def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
-	commands:=unrolled(runs);
-	state:=measure(startGame(map,skill)):!DoomState;
+def viewsFrom(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[32][],every:!ℕ){
+	commands:=unrolled(runs,players);
+	state:=dup(start):!DoomState;
 	screens:=[]:!uint[8][][];
-	for tic in 0..commands.length div 4{
-		command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
-		(w,h):=measure(playGame(state,command)):!DoomState;
-		state=(w,measure(displayed((w,h):!DoomState))):!DoomState;
-		if (tic+1)%every=0{ screens~=[measure(screenOf[320,200,true,false](state)[0]):!uint[8][]]; }
+	for tic in 0..commands.length div (4*players){
+		(w,all):=measure(playGame(state,commandsAt(commands,players,tic))):!DoomState;
+		state=(w,measure(displayed((w,all):!DoomState))):!DoomState;
+		if (tic+1)%every=0{ screens~=[measure(screenOf[320,200,true,false](state,seat)[0]):!uint[8][]]; }
 	}
 	return screens;
 }
+def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
+	return viewsFrom(measure(startGame(map,skill)):!DoomState,1,0,runs,every);
+}
+def traceNetViews(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const runs:!int[32][],every:!ℕ){
+	return viewsFrom(measure(startNetGame(map,skill,players as !int[32])):!DoomState,players,seat,runs,every);
+}
 
 // Run the program from its title with a list of times and input words, by turns.
-// While the screen melts, a tic has several.
-def traceProgram(const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
+// While the screen melts, a tic has several.  A network game has a word for each player.
+def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ):Trace{
 	words:=[]:!Input[];
-	for i in 0..runs.length div 2{ words~=array(runs[2*i] as !ℕ,runs[2*i+1]); }
-	state:=measure(startProgram()):!DoomState;
-	trace:=tracedTic(noTrace(),state,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
-	for tic in 1..words.length+1{
-		played:=measure(withSeenLines(playKeys(state,words[tic sub 1]))):!DoomState;
+	for i in 0..runs.length div (players+1){
+		for turn in 0..(runs[(players+1)*i] as !ℕ){
+			for player in 0..players{ words~=[runs[(players+1)*i+1+player]]; }
+		}
+	}
+	state:=dup(start):!DoomState;
+	trace:=tracedTic(noTrace(),state,seat,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
+	for tic in 1..words.length div players+1{
+		inputs:=measure(single(0:!uint[64])):!Inputs;
+		for player in 0..players{ inputs[player]=words[players*(tic sub 1)+player]; }
+		played:=measure(withSeenLines(playKeys(state,inputs))):!DoomState;
 		(digest,samples):=(0:!uint[32],0:!uint[32]);
 		picture:=[]:!uint[8][];
 		over:=false:!𝔹;
 		for frame in 0..60{
 			if !over{
-				(screen,palette,next,done):=measure(shown[320,200,true,true,true](state,played,words[tic sub 1]));
+				(screen,palette,next,done):=measure(shown[320,200,true,true,true](state,played,inputs,seat));
 				digest=digestMore(digest,digestScreen(screen,palette));
-				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],state[1][GA_MELT],vector(315,0:!int[32])))));
+				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],seat,state[1][0][GA_MELT],vector(315,0:!int[32])))));
 				state=next;
 				over=done;
 				picture=screen;
 			}
 		}
-		trace=tracedTic(trace,state,samples,digest,picture,first<=tic&&tic<=last,most);
+		trace=tracedTic(trace,state,seat,samples,digest,picture,first<=tic&&tic<=last,most);
 	}
 	return trace;
+}
+def traceProgram(const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
+	return traceInputs(measure(startProgram()):!DoomState,1,0,runs,first,last,most);
+}
+def traceNetProgram(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
+	return traceInputs(measure(startNetGame(map,skill,players as !int[32])):!DoomState,players,seat,runs,first,last,most);
 }
 
 // Play music without a game, from a list of tics, song, volume (0 to 15) and
@@ -344,14 +399,14 @@ def traceMusic[samples:!ℕ](const runs:!int[32][],first:!ℤ,last:!ℤ){
 
 // A state with more to see in it: a key, the shotgun, and a long message.
 def furnished(const state:DoomState)lifted:DoomState{
-	(w,g):=dup(state);
-	(pl,th,se,li,od,bl):=w;
-	pl[PL_CARDS+1]=1:int[32];
-	pl[PL_CARDS+5]=1:int[32];
-	pl[PL_OWNED+2]=1:int[32];
-	pl[PL_ARMOR]=207:int[32];
-	g[GA_MESSAGE]=MSG_PD_YELLOWO:int[32];
-	g[GA_MESSAGEON]=1:int[32];
-	g[GA_BARPATCHED]=4:int[32];
-	return ((pl,th,se,li,od,bl):World,g);
+	((pl,th,se,li,od,bl),all):=dup(state);
+	me:=recordOf(0);
+	pl[me+PL_CARDS+1]=1:int[32];
+	pl[me+PL_CARDS+5]=1:int[32];
+	pl[me+PL_OWNED+2]=1:int[32];
+	pl[me+PL_ARMOR]=207:int[32];
+	all[0][GA_MESSAGE]=MSG_PD_YELLOWO:int[32];
+	all[0][GA_MESSAGEON]=1:int[32];
+	all[0][GA_BARPATCHED]=4:int[32];
+	return ((pl,th,se,li,od,bl):World,all);
 }

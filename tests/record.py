@@ -30,7 +30,7 @@ def record_music(program: Path) -> None:
 def record_game(program: Path) -> None:
     for wad_name in scenarios.SCENES:
         wad, markers = scenarios.scenario_wad(wad_name)
-        metadata = emit_assets(Wad(wad, wad_name), markers)[1]
+        metadata = emit_assets(Wad(wad, wad_name), markers, players=scenarios.PLAYERS.get(wad_name, 1))[1]
         scenarios.write_golden(wad_name, {
             name: (scenarios.original(program, scenario, wad, metadata), scenarios.screens_of(scenario))
             for name, scenario in scenarios.SCENARIOS.items() if scenario.wad == wad_name

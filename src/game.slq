@@ -24,60 +24,104 @@ import src.tic;
 
 // --- Starting levels.
 
-// Who enters a level: whoever is dead has nothing any more, and nobody
-// remembers the things of the last level.
-def entering(const pl:Player,const map:int[32])lifted:Player{
-	p:=if pl[PL_LIFE]≠0 then newPlayer(map,pl[PL_SKILL]) else dup(pl);
-	p[PL_MAP]=map;
-	p[PL_VOLUME]=pl[PL_VOLUME];
-	p[PL_RANDOM]=pl[PL_RANDOM];
-	p[PL_ONGROUND]=pl[PL_ONGROUND];
-	p[PL_SKY]=pl[PL_SKY];
-	p[PL_BRAINTARGET]=pl[PL_BRAINTARGET];
-	p[PL_BRAINEASY]=pl[PL_BRAINEASY];
-	p[PL_PUNCHED]=pl[PL_PUNCHED];
-	p[PL_ATTACKER]=0:int[32];
-	p[PL_LASTTRY]=0:int[32];
-	p[PL_LASTLINE]=0:int[32];
+// Who enters a level: whoever is dead starts again there, and nobody remembers the
+// things of the last level.
+def entering(const pl:Players,const map:int[32])lifted:Players{
+	p:=dup(pl);
+	p[LV_MAP]=map;
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if p[me+PL_LIFE]≠0{ p[me+PL_LIFE]=2:int[32]; }
+		p[me+PL_ATTACKER]=0:int[32];
+		for other in 0..4{ p[me+PL_FRAGS+other]=0:int[32]; }
+	}
+	p[LV_LASTTRY]=0:int[32];
+	p[LV_LASTLINE]=0:int[32];
 	return p;
 }
 
-// G_DoLoadLevel: what changes around a level when it starts for this player.
-def levelBegun(const g:Game,const pl:Player)lifted:Game{
+// G_DoLoadLevel: what changes around a level when it starts, at a seat, and ...
+def levelBegunAt(const g:Game,const pl:Players,const seat:!ℕ)lifted:Game{
 	n:=dup(g);
 	n[GA_STATE]=ON_LEVEL:int[32];
 	n[GA_PAUSED]=0:int[32];
 	n[GA_SENDPAUSE]=0:int[32];
 	n[GA_MOUSEDOWN]=0:int[32];
+	n[GA_SENDSAVE]=0:int[32];
 	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }
 	n[GA_SONGPAUSED]=0:int[32];
-	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[PL_MAP]]]),pl); // S_Start
+	n[GA_WATCHED]=playerAt(pl,seat);
+	n[GA_OWNER]=n[GA_WATCHED];
+	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[LV_MAP]]]),recordFor(pl,n[GA_OWNER])); // S_Start
 }
-def levelLoaded(const pl:Player,const g:Game,const map:int[32])lifted:DoomState{
+// ... at all of them.
+def levelBegun(const games:Games,const pl:Players)lifted:Games{
+	all:=dup(games);
+	for seat in 0..assetPlayers{ if seated(pl,seat){ all[seat]=levelBegunAt(all[seat],pl,seat); } }
+	return all;
+}
+def levelLoaded(const pl:Players,const games:Games,const map:int[32])lifted:DoomState{
 	w:=enterLevel(entering(pl,map));
-	return (w,levelBegun(g,w[0]));
+	return (w,levelBegun(games,w[0]));
 }
 
 // G_InitNew.  Only here the sky is chosen.
-def gameStarted(const pl:Player,const g:Game,const map:int[32],const skill:int[32])lifted:DoomState{
+def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill:int[32])lifted:DoomState{
 	p:=dup(pl);
-	n:=if g[GA_PAUSED]≠0 then songPaused(g,0:int[32]) else dup(g);
-	p[PL_RANDOM]=0:int[32];
-	n[GA_RANDOM]=0:int[32];
-	p[PL_LIFE]=2:int[32];
-	p[PL_SKILL]=skill;
-	p[PL_SKY]=assetMapSky[map];
-	n[GA_PLAYING]=1:int[32];
-	n[GA_DEMO]=0:int[32];
-	n[AM_ON]=0:int[32];
-	return levelLoaded(p,n,map);
+	p[LV_RANDOM]=0:int[32];
+	for player in 0..assetPlayers{ p[recordOf(player)+PL_LIFE]=2:int[32]; }
+	p[LV_SKILL]=skill;
+	p[LV_SKY]=assetMapSky[map];
+	all:=dup(games);
+	for seat in 0..assetPlayers{
+		n:=if all[seat][GA_PAUSED]≠0 then songPaused(all[seat],0:int[32]) else dup(all[seat]);
+		n[GA_RANDOM]=0:int[32];
+		n[GA_PLAYING]=1:int[32];
+		n[GA_DEMO]=0:int[32];
+		n[AM_ON]=0:int[32];
+		all[seat]=n;
+	}
+	return levelLoaded(p,all,map);
 }
 
+// The first player alone, as at the beginning of G_DoNewGame and at the end of
+// G_CheckDemoStatus.
+def alone(const pl:Players)lifted:Players{
+	p:=dup(pl);
+	p[LV_NETGAME]=0:int[32];
+	p[LV_DEATHMATCH]=0:int[32];
+	for player in 0..assetPlayers{
+		here:=if player=0 then 1:int[32] else 0:int[32];
+		p[recordOf(player)+PL_HERE]=here;
+		p[recordOf(player)+PL_EARS]=here;
+	}
+	return p;
+}
+
+// What the program starts with at every seat.
+def newGames()lifted:Games{
+	all:=vector(assetPlayers,vector(GAME,0:int[32])):Games;
+	for seat in 0..assetPlayers{ all[seat]=newGame(); }
+	return all;
+}
 // A new game at tic 0 of a level, already on the screen.
-def startGame(const map:int[32],const skill:int[32])lifted:DoomState{
-	(w,g):=gameStarted(newPlayer(map,skill),newGame(),map,skill);
-	g[GA_SHOWN]=ON_LEVEL:int[32];
-	return (w,g);
+def begun(const pl:Players,const map:int[32],const skill:int[32])lifted:DoomState{
+	(w,all):=gameStarted(pl,newGames(),map,skill);
+	for seat in 0..assetPlayers{ all[seat][GA_SHOWN]=ON_LEVEL:int[32]; }
+	return (w,all);
+}
+def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map,skill),map,skill); }
+// The same for so many players, each at a seat of his own (D_CheckNetGame).
+def startNetGame(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{
+	p:=newPlayers(map,skill);
+	p[LV_NETGAME]=1:int[32];
+	for player in 0..assetPlayers{
+		if player<players{
+			p[recordOf(player)+PL_HERE]=1:int[32];
+			p[recordOf(player)+PL_EARS]=(player+1) as int[32];
+		}
+	}
+	return begun(p,map,skill);
 }
 
 // G_DoLoadGame: the game of a saved state in the place of the one that is going
@@ -86,9 +130,10 @@ def startGame(const map:int[32],const skill:int[32])lifted:DoomState{
 // for example whom the monsters are after; here nothing is lost.  The screen does
 // not melt, since the state has no picture of what was there before.
 def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
-	n:=if current[1][GA_PAUSED]≠0 then songPaused(current[1],0:int[32]) else dup(current[1]);
-	n[GA_ACTION]=saved[1][GA_ACTION];
-	n[GA_SECRETEXIT]=saved[1][GA_SECRETEXIT];
+	all:=dup(current[1]);
+	n:=if all[0][GA_PAUSED]≠0 then songPaused(all[0],0:int[32]) else dup(all[0]);
+	n[GA_ACTION]=saved[1][0][GA_ACTION];
+	n[GA_SECRETEXIT]=saved[1][0][GA_SECRETEXIT];
 	n[GA_ADVANCE]=0:int[32];
 	n[GA_DEMO]=0:int[32];
 	n[GA_PLAYING]=1:int[32];
@@ -99,32 +144,35 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 	n[GA_REQUEST]=0:int[32];
 	n[GA_MELT]=0:int[32];
 	n[GA_MELTINPUT]=0:int[32];
-	n=levelBegun(n,saved[0][0]);
+	n=levelBegunAt(n,saved[0][0],0);
 	n[GA_SHOWN]=ON_LEVEL:int[32];
+	all[0]=n;
 	(pl,th,se,li,od,bl):=dup(saved[0]);
-	pl[PL_SKY]=assetMapSky[pl[PL_MAP]];
-	pl[PL_MESSAGE]=0:int[32];
-	return ((allSilenced(pl),th,se,li,od,bl):World,n);
+	pl[LV_SKY]=assetMapSky[pl[LV_MAP]];
+	pl[recordOf(0)+PL_MESSAGE]=0:int[32];
+	return ((allSilenced(pl),th,se,li,od,bl):World,all);
 }
 
 // The program as it starts: before the title.
 def startProgram()lifted:DoomState{
-	p:=newPlayer(0:int[32],3:int[32]);
-	p[PL_LIFE]=0:int[32];
-	p[PL_SKY]=0:int[32];
+	p:=newPlayers(0:int[32],3:int[32]);
+	p[recordOf(0)+PL_LIFE]=0:int[32];
+	p[LV_SKY]=0:int[32];
+	all:=newGames();
 	g:=titleWanted(newGame()):Game;
 	g[GA_STATE]=ON_PAGE:int[32];
 	g[GA_SHOWN]=ON_PAGE:int[32];
-	return (emptyLevel(p),g);
+	all[0]=g;
+	return (emptyLevel(p),all);
 }
 
 // --- The title sequence.
 
 // D_DoAdvanceDemo: pages and demos by turns.
-def titleAdvanced(const pl:Player,const g:Game)lifted:Player×Game{
+def titleAdvanced(const pl:Players,const g:Game)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
-	p[PL_LIFE]=0:int[32];
+	p[recordOf(0)+PL_LIFE]=0:int[32];
 	n[GA_ADVANCE]=0:int[32];
 	n[GA_PLAYING]=0:int[32];
 	n[GA_PAUSED]=0:int[32];
@@ -155,19 +203,36 @@ def demoCommand(const place:int[32])lifted:Command{
 
 // --- Keys.
 
-// G_Responder, and before that the menu's.  What is left for the player are the
-// keys that nothing else has used when they went down: bits is what they are in
+// Whom somebody sees next who changes his point of view: another player, or himself.
+def nextEyes(const pl:Players,const watched:int[32],const own:int[32])lifted:int[32]{
+	who:=dup(watched);
+	for k in 0..4{
+		who=(who+1)&3;
+		if who=own{ return who; }
+		for player in 0..assetPlayers{ if who=player&&plays(pl,player){ return who; } }
+	}
+	return who;
+}
+
+// G_Responder at a seat, and before that the menu's.  What is left for the player are
+// the keys that nothing else has used when they went down: bits is what they are in
 // an input word.
 def keyChanged(
-	const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
-)lifted:Player×Game{
+	const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,
+	const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
+)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	used:=false:𝔹;
 	n[GA_KEYS]&=~bits;
 	if down{
-		(p,n,used)=menuPressed(p,n,key);
+		(p,n,used)=menuPressed(p,seat,n,key);
 		if used{ return (p,n); }
+	}
+	// Friends can look through each other's eyes.
+	if key=KEY_SPY&&down&&n[GA_STATE]=ON_LEVEL&&p[LV_DEATHMATCH]=0{
+		n[GA_WATCHED]=nextEyes(p,n[GA_WATCHED],playerAt(p,seat));
+		return (p,n);
 	}
 	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){
 		// Any key brings up the menu.
@@ -175,11 +240,11 @@ def keyChanged(
 		return (p,n);
 	}
 	if n[GA_STATE]=ON_LEVEL{
-		(p,n,used)=mapKey(p,th,n,key,down,special);
+		(p,n,used)=mapKey(p,seat,th,n,key,down,special);
 		if used{ return (p,n); }
 	}
 	// Any key kills whoever is on the stage.
-	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2&&down{ return castKilled(p,n); }
+	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2&&down{ return castKilled(p,seat,n); }
 	if down{
 		if key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }else{ n[GA_KEYS]=n[GA_KEYS]|bits; }
 	}
@@ -189,7 +254,7 @@ def keyChanged(
 // What M_Responder and G_Responder do with a mouse that has moved, or has other buttons
 // down.  In a menu every 31 steps count as a key, but not twice within 6 tics, and so do
 // two of the buttons, but not twice within 16.
-def mouseUsed(const pl:Player,const g:Game,const mouse:Mouse)lifted:Player×Game{
+def mouseUsed(const pl:Players,const seat:!ℕ,const g:Game,const mouse:Mouse)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	(down,right,ahead):=mouse;
@@ -214,7 +279,7 @@ def mouseUsed(const pl:Player,const g:Game,const mouse:Mouse)lifted:Player×Game
 	}
 	if key>=0{
 		used:=false:𝔹;
-		(p,n,used)=menuPressed(p,n,key);
+		(p,n,used)=menuPressed(p,seat,n,key);
 		if used{ return (p,n); }
 	}
 	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){
@@ -227,33 +292,33 @@ def mouseUsed(const pl:Player,const g:Game,const mouse:Mouse)lifted:Player×Game
 	return (p,n);
 }
 
-// D_ProcessEvents: every key that has gone up or down since the last tic, in
+// D_ProcessEvents at a seat: every key that has gone up or down since the last tic, in
 // the order of the bits, and then the mouse.
-def responded(const pl:Player,const th:int[32]^thingEntries,const g:Game,const input:Input)lifted:Player×Game{
+def responded(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const input:Input)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	before:=n[GA_INPUT];
 	(now,mouse):=inputParts(input);
 	special:=(now&INPUT_MAPKEYS)≠0;
-	for bit in 0..17{
+	for bit in 0..18{
 		if bit=9{
 			(old,new):=((before div INPUT_WEAPON)&7,(now div INPUT_WEAPON)&7);
 			if old≠new{
-				if old≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special); }
-				if new≠0{ (p,n)=keyChanged(p,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special); }
+				if old≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special); }
+				if new≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special); }
 			}
 		}
 		if bit<9||bit>=12&&bit≠15{
-			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special); }
+			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,seat,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special); }
 		}
 	}
 	n[GA_INPUT]=now;
 	(down,right,ahead):=mouse;
 	if down≠n[GA_MOUSEHELD]{
 		n[GA_MOUSEHELD]=down;
-		(p,n)=mouseUsed(p,n,(down,0:int[32],0:int[32]));
+		(p,n)=mouseUsed(p,seat,n,(down,0:int[32],0:int[32]));
 	}
-	if right≠0||ahead≠0{ (p,n)=mouseUsed(p,n,mouse); }
+	if right≠0||ahead≠0{ (p,n)=mouseUsed(p,seat,n,mouse); }
 	return (p,n);
 }
 
@@ -295,7 +360,11 @@ def commandFrom(const g:Game)lifted:Command×Game{
 	}
 	if n[GA_SENDPAUSE]≠0{
 		n[GA_SENDPAUSE]=0:int[32];
-		buttons=BT_SPECIAL+1;
+		buttons=BT_SPECIAL+BTS_PAUSE;
+	}
+	if n[GA_SENDSAVE]≠0{
+		buttons=BT_SPECIAL+BTS_SAVEGAME+4*(n[GA_SENDSAVE]-1);
+		n[GA_SENDSAVE]=0:int[32];
 	}
 	return ((forward,side,turn,buttons),n);
 }
@@ -303,140 +372,264 @@ def commandFrom(const g:Game)lifted:Command×Game{
 // --- Playing.
 
 // G_DoCompleted: from a level to the intermission, or to the end of the episode.
-def completed(const pl:Player,const g:Game)lifted:Player×Game{
+def completed(const pl:Players,const games:Games)lifted:Players×Games{
 	p:=dup(pl);
-	// G_PlayerFinishLevel.
-	for k in 0..6{
-		p[PL_POWERS+k]=0:int[32];
-		p[PL_CARDS+k]=0:int[32];
+	all:=dup(games);
+	last:=assetMapLevel[p[LV_MAP]];
+	number:=if assetCommercial=1 then 0:int[32] else assetMapNumber[p[LV_MAP]];
+	for player in 0..assetPlayers{
+		// G_PlayerFinishLevel.
+		me:=recordOf(player);
+		for k in 0..6{
+			p[me+PL_POWERS+k]=0:int[32];
+			p[me+PL_CARDS+k]=0:int[32];
+		}
+		p[me+PL_EXTRALIGHT]=0:int[32];
+		p[me+PL_COLORMAP]=0:int[32];
+		p[me+PL_DAMAGE]=0:int[32];
+		p[me+PL_BONUS]=0:int[32];
+		if number=9{ p[me+PL_DIDSECRET]=1:int[32]; }
 	}
-	p[PL_EXTRALIGHT]=0:int[32];
-	p[PL_COLORMAP]=0:int[32];
-	p[PL_DAMAGE]=0:int[32];
-	p[PL_BONUS]=0:int[32];
-	n:=dup(g);
-	n[AM_ON]=0:int[32];
-	last:=assetMapLevel[p[PL_MAP]];
-	if assetCommercial=0{
-		if assetMapNumber[p[PL_MAP]]=8{ return (p,endingStarted(n,last)); }
-		if assetMapNumber[p[PL_MAP]]=9{ p[PL_DIDSECRET]=1:int[32]; }
-	}
-	next:=if n[GA_SECRETEXIT]≠0 then assetLevelAfterSecret[last] else assetLevelAfter[last];
+	next:=if all[0][GA_SECRETEXIT]≠0 then assetLevelAfterSecret[last] else assetLevelAfter[last];
 	// Doom II has only two secret exits; from others the original goes on to where the
 	// last level has led.
-	if next=0{ next=larger(n[WI_NEXT],1:int[32]); }
-	return (p,betweenStarted(n,p,last,next));
+	if next=0{ next=larger(all[0][WI_NEXT],1:int[32]); }
+	for seat in 0..assetPlayers{
+		all[seat][AM_ON]=0:int[32];
+		if seated(p,seat){ all[seat]=if number=8 then endingStarted(all[seat],last) else betweenStarted(all[seat],p,seat,last,next); }
+	}
+	return (p,all);
+}
+
+// G_DoPlayDemo; a demo of a map that is not embedded ends at once.
+def demoStarted(const w:World,const games:Games)lifted:DoomState{
+	demo:=if games[0][GA_SEQUENCE]=6 then 3:int[32] else games[0][GA_SEQUENCE] div 2;
+	all:=dup(games);
+	if assetDemoMap[demo]<0{
+		all[0][GA_ADVANCE]=1:int[32];
+		return (w,all);
+	}
+	p:=alone(w[0]);
+	if assetPlayers>1{
+		// Who is in it, and through whose eyes one looks.
+		who:=assetDemoPlayers[demo]:int[32];
+		for player in 0..assetPlayers{ p[recordOf(player)+PL_HERE]=(who div 2^player)&1; }
+		p[recordOf(0)+PL_EARS]=((who div 16)&3)+1;
+		p[LV_NETGAME]=(who div 2)&1;
+		p[LV_DEATHMATCH]=who div 64;
+	}
+	n:=dup(w);
+	(n,all)=gameStarted(p,all,assetDemoMap[demo],assetDemoSkill[demo]);
+	all[0][GA_PLAYING]=0:int[32];
+	all[0][GA_DEMO]=demo+1;
+	all[0][GA_DEMOTIC]=0:int[32];
+	return (n,all);
 }
 
 // The actions that a tic can begin with.
-def acted(const w:World,const g:Game,const action:int[32])lifted:DoomState{
-	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],g,w[0][PL_MAP]); }
-	if action=ACT_NEWGAME{ return gameStarted(w[0],g,g[GA_NEWMAP],g[GA_NEWSKILL]); }
-	if action=ACT_WORLDDONE{ return levelLoaded(w[0],g,assetLevelMap[g[WI_NEXT]]); }
-	if action=ACT_PLAYDEMO{
-		// G_DoPlayDemo; a demo of a map that is not embedded ends at once.
-		demo:=if g[GA_SEQUENCE]=6 then 3:int[32] else g[GA_SEQUENCE] div 2;
-		n:=dup(g);
-		if assetDemoMap[demo]<0{
-			n[GA_ADVANCE]=1:int[32];
-			return (w,n);
-		}
-		(v,m):=gameStarted(w[0],n,assetDemoMap[demo],assetDemoSkill[demo]);
-		m[GA_PLAYING]=0:int[32];
-		m[GA_DEMO]=demo+1;
-		m[GA_DEMOTIC]=0:int[32];
-		return (v,m);
-	}
+def acted(const w:World,const games:Games,const action:int[32])lifted:DoomState{
+	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],games,w[0][LV_MAP]); }
+	if action=ACT_NEWGAME{ return gameStarted(alone(w[0]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL]); }
+	if action=ACT_WORLDDONE{ return levelLoaded(w[0],games,assetLevelMap[games[0][WI_NEXT]]); }
+	if action=ACT_PLAYDEMO{ return demoStarted(w,games); }
 	(pl,th,se,li,od,bl):=dup(w);
-	n:=dup(g);
-	if action=ACT_COMPLETED{ (pl,n)=completed(pl,n); }
-	return ((pl,th,se,li,od,bl):World,n);
+	all:=dup(games);
+	if action=ACT_COMPLETED{ (pl,all)=completed(pl,all); }
+	if action=ACT_SAVEGAME{
+		for seat in 0..assetPlayers{
+			if seated(pl,seat){
+				(p,n):=saved(pl,seat,all[seat],all[seat][GA_SAVESLOT]);
+				pl=p;
+				all[seat]=n;
+			}
+		}
+	}
+	return ((pl,th,se,li,od,bl):World,all);
 }
 
-// G_Ticker: one tic of the game with a player's command.
-def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
-	(w,g):=dup(state);
-	// Whoever is dead and has pressed use starts the level again.
-	action:=if w[0][PL_LIFE]=2 then ACT_LOADLEVEL:int[32] else g[GA_ACTION];
-	g[GA_ACTION]=0:int[32];
-	if action≠0{ (w,g)=acted(w,g,action); }
-	order:=dup(command);
-	if g[GA_DEMO]≠0{
-		demo:=g[GA_DEMO]-1;
-		if g[GA_DEMOTIC]<assetDemoTics[demo]{
-			order=demoCommand(assetDemoFirst[demo]+g[GA_DEMOTIC]);
-			g[GA_DEMOTIC]+=1;
-		}else{
-			// G_CheckDemoStatus.
-			g[GA_DEMO]=0:int[32];
-			g[GA_ADVANCE]=1:int[32];
+// G_ReadDemoTiccmd for everybody who is in the demo, or its end (G_CheckDemoStatus).  Only
+// the first player is left then, whatever he does.
+def demoRead(const pl:Players,const games:Games,const commands:Commands)lifted:Players×Games×Commands{
+	(p,all,orders):=(dup(pl),dup(games),dup(commands));
+	demo:=all[0][GA_DEMO]-1;
+	place:=all[0][GA_DEMOTIC];
+	if place>=assetDemoLength[demo]{
+		all[0][GA_DEMO]=0:int[32];
+		all[0][GA_ADVANCE]=1:int[32];
+		return (alone(p),all,orders);
+	}
+	for player in 0..assetPlayers{
+		if plays(p,player){
+			orders[player]=demoCommand(assetDemoFirst[demo]+place);
+			place+=1;
 		}
 	}
-	buttons:=order[3];
-	if (buttons&BT_SPECIAL)≠0&&(buttons&3)=1{
-		g[GA_PAUSED]=1-g[GA_PAUSED];
-		g=songPaused(g,g[GA_PAUSED]);
+	all[0][GA_DEMOTIC]=place;
+	return (p,all,orders);
+}
+
+// What the buttons of a command mean to the game itself: to stop it or to let it go on,
+// and to save it.
+def buttonsPressed(const games:Games,const buttons:int[32])lifted:Games{
+	all:=dup(games);
+	for seat in 0..assetPlayers{
+		n:=dup(all[seat]);
+		if (buttons&BTS_MASK)=BTS_PAUSE{
+			n[GA_PAUSED]=1-n[GA_PAUSED];
+			n=songPaused(n,n[GA_PAUSED]);
+		}
+		if (buttons&BTS_MASK)=BTS_SAVEGAME{
+			n[GA_SAVESLOT]=(buttons div 4)&7;
+			n[GA_ACTION]=ACT_SAVEGAME:int[32];
+		}
+		all[seat]=n;
 	}
-	if g[GA_STATE]=ON_LEVEL{
-		// A menu stops the player's own game, but not before its first tic.
-		if g[GA_PAUSED]=0&&!(g[GA_MENU]≠0&&g[GA_DEMO]=0&&w[0][PL_VIEWZ]≠1){
-			(pl,th,se,li,od,bl):=playTic(w,order,g[GA_TIC]);
-			// Nobody dies in front of the automap (P_KillMobj).
-			if pl[PL_LIFE]≠0&&w[0][PL_LIFE]=0{ g[AM_ON]=0:int[32]; }
-			if pl[PL_EXIT]≠0{
-				g[GA_ACTION]=ACT_COMPLETED:int[32];
-				g[GA_SECRETEXIT]=if assetHasSecretMaps=1 then pl[PL_EXIT]-1 else 0:int[32];
-				pl[PL_EXIT]=0:int[32];
+	return all;
+}
+
+// The level's part of a tic, and what it does to the seats: P_Ticker, ST_Ticker,
+// AM_Ticker and HU_Ticker.
+def levelTicked(const state:DoomState)lifted:DoomState{
+	(w,all):=dup(state);
+	// A menu stops the player's own game, but not before its first tic.
+	waits:=all[0][GA_MENU]≠0&&all[0][GA_DEMO]=0&&!isNetgame(w[0])&&w[0][recordOf(0)+PL_VIEWZ]≠1;
+	if all[0][GA_PAUSED]=0&&!waits{
+		before:=dup(w[0]);
+		w=playTic(w,all[0][GA_TIC]);
+		for seat in 0..assetPlayers{
+			if w[0][LV_EXIT]≠0{
+				all[seat][GA_ACTION]=ACT_COMPLETED:int[32];
+				all[seat][GA_SECRETEXIT]=if assetHasSecretMaps=1 then w[0][LV_EXIT]-1 else 0:int[32];
 			}
-			w=(pl,th,se,li,od,bl):World;
+			// P_KillMobj has closed the automap of whoever has died.
+			life:=LV_SIZE+PLAYER*playerAt(w[0],seat)+PL_LIFE;
+			if before[life]≠1&&w[0][life]=1{ all[seat][AM_ON]=0:int[32]; }
 		}
-		(n,read):=barTicked(mapTicked(w[0],w[1],g),w[0],w[1]);
-		if read{ w[0][PL_MESSAGE]=0:int[32]; }
-		return (w,n);
+		w[0][LV_EXIT]=0:int[32];
 	}
+	for seat in 0..assetPlayers{
+		if seated(w[0],seat){
+			owner:=all[seat][GA_OWNER];
+			own:=recordFor(w[0],owner);
+			(n,read):=barTicked(mapTicked(w[0][LV_MAP],own,w[1],all[seat]),own,w[1]);
+			all[seat]=n;
+			if read{ w[0]=toldTo(w[0],owner,0:int[32]); }
+		}
+	}
+	return (w,all);
+}
+
+// G_DoReborn in a network game: whoever has died starts again, while the others go on.
+def returned(const w:World,const games:Games,const player:!ℕ)lifted:DoomState{
+	n:=startedAgain(w,player);
+	all:=dup(games);
+	for seat in 0..assetPlayers{
+		if seated(n[0],seat)&&playerAt(n[0],seat)=player{
+			all[seat]=barStarted(all[seat],recordFor(n[0],player as int[32]));
+			all[seat][GA_OWNER]=player as int[32];
+		}
+	}
+	return (n,all);
+}
+
+// G_Ticker: one tic of the game with the commands of all players.
+def gameTicked(const state:DoomState,const commands:Commands)lifted:DoomState{
+	(w,all):=dup(state);
+	action:=all[0][GA_ACTION];
+	for seat in 0..assetPlayers{ all[seat][GA_ACTION]=0:int[32]; }
+	// Whoever is dead and has pressed use starts again: the level too, but not for others.
+	for player in 0..assetPlayers{
+		if plays(w[0],player)&&w[0][recordOf(player)+PL_LIFE]=2{
+			if isNetgame(w[0]){ (w,all)=returned(w,all,player); }else{ action=ACT_LOADLEVEL:int[32]; }
+		}
+	}
+	if action≠0{ (w,all)=acted(w,all,action); }
 	(pl,th,se,li,od,bl):=w;
-	// The intermission can lead to a text, which starts with the next tic.
-	what:=g[GA_STATE];
-	if what=ON_INTERMISSION{ (pl,g)=betweenTicked(pl,g,buttons); }
-	if what=ON_ENDING{ (pl,g)=endingTicked(pl,g,buttons); }
-	if what=ON_PAGE{
-		// D_PageTicker.
-		g[GA_PAGETICS]-=1;
-		if g[GA_PAGETICS]<0{ g[GA_ADVANCE]=1:int[32]; }
+	orders:=dup(commands);
+	if all[0][GA_DEMO]≠0{ (pl,all,orders)=demoRead(pl,all,orders); }
+	pl=withCommands(pl,orders);
+	pressed:=false:𝔹;
+	for player in 0..assetPlayers{
+		buttons:=pl[recordOf(player)+PL_BUTTONS];
+		if plays(pl,player)&&buttons≠0{
+			pressed=true;
+			if (buttons&BT_SPECIAL)≠0{ all=buttonsPressed(all,buttons); }
+		}
 	}
-	return ((pl,th,se,li,od,bl):World,g);
+	// The intermission can lead to a text, which starts with the next tic.
+	what:=all[0][GA_STATE];
+	if what=ON_LEVEL{ return levelTicked(((pl,th,se,li,od,bl):World,all):DoomState); }
+	hurry:=false:𝔹;
+	if what=ON_INTERMISSION{ (pl,hurry)=hurried(pl); }
+	for seat in 0..assetPlayers{
+		if seated(pl,seat){
+			(p,n):=(dup(pl),dup(all[seat]));
+			if what=ON_INTERMISSION{ (p,n)=betweenTicked(p,seat,n,hurry); }
+			if what=ON_ENDING{ (p,n)=endingTicked(p,seat,n,pressed); }
+			if what=ON_PAGE{
+				// D_PageTicker.
+				n[GA_PAGETICS]-=1;
+				if n[GA_PAGETICS]<0{ n[GA_ADVANCE]=1:int[32]; }
+			}
+			pl=p;
+			all[seat]=n;
+		}
+	}
+	return ((pl,th,se,li,od,bl):World,all);
+}
+
+// PlayerQuitGame: the others go on without somebody, and are told so.
+def without(const pl:Players,const player:!ℕ)lifted:Players{
+	p:=dup(pl);
+	p[recordOf(player)+PL_HERE]=0:int[32];
+	for seat in 0..assetPlayers{ if seated(p,seat){ p=told(p,seat,(MSG_PLAYERLEFT0+player) as int[32]); } }
+	return p;
 }
 
 // What is left over from the last tic goes: its list of sounds, and its request.
 def freshTic(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),g):=dup(state);
-	pl[PL_EVENTS]=0:int[32];
-	pl[PL_VOLUME]=8*g[GA_SOUNDVOLUME];
-	g[GA_REQUEST]=0:int[32];
-	g[GA_MELT]=0:int[32];
-	g[GA_MELTINPUT]=0:int[32];
-	return ((pl,th,se,li,od,bl):World,g);
+	((pl,th,se,li,od,bl),all):=dup(state);
+	pl[LV_EVENTS]=0:int[32];
+	for seat in 0..assetPlayers{
+		pl[recordOf(seat)+PL_VOLUME]=8*all[seat][GA_SOUNDVOLUME];
+		all[seat][GA_REQUEST]=0:int[32];
+		all[seat][GA_MELT]=0:int[32];
+		all[seat][GA_MELTINPUT]=0:int[32];
+	}
+	return ((pl,th,se,li,od,bl):World,all);
 }
 
 // What D_DoomLoop does after a tic, but for showing it.
 def ticOver(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),g):=dup(state);
+	((pl,th,se,li,od,bl),all):=dup(state);
 	pl=soundsMoved(pl,th);
-	g[GA_TIC]+=1;
-	return ((pl,th,se,li,od,bl):World,g);
+	for seat in 0..assetPlayers{ all[seat][GA_TIC]+=1; }
+	return ((pl,th,se,li,od,bl):World,all);
 }
 
-// One tic with a command, as in a demo.
-def playGame(const state:DoomState,const command:Command)lifted:DoomState{
-	return ticOver(gameTicked(freshTic(state),command));
+// One tic with a command for each player, as in a demo.
+def playGame(const state:DoomState,const commands:Commands)lifted:DoomState{
+	return ticOver(gameTicked(freshTic(state),commands));
 }
 
-// One tic with the keys that are held: menus, commands, and the game.
-def playKeys(const state:DoomState,const input:Input)lifted:DoomState{
-	((pl,th,se,li,od,bl),g):=freshTic(state);
-	(pl,g)=responded(pl,th,g,input);
-	command:=(0,0,0,0):int[32]^4;
-	(command,g)=commandFrom(menuTicked(g));
-	if g[GA_ADVANCE]≠0{ (pl,g)=titleAdvanced(pl,g); }
-	return ticOver(gameTicked(((pl,th,se,li,od,bl):World,g):DoomState,command));
+// One tic with the keys that are held at each seat: menus, commands, and the game.
+def playKeys(const state:DoomState,const inputs:Inputs)lifted:DoomState{
+	((pl,th,se,li,od,bl),all):=freshTic(state);
+	commands:=noCommands();
+	for seat in 0..assetPlayers{
+		if seated(pl,seat){
+			(p,n):=responded(pl,seat,th,all[seat],inputs[seat]);
+			pl=p;
+			(command,m):=commandFrom(menuTicked(n));
+			all[seat]=m;
+			commands[seat]=command;
+		}
+	}
+	for player in 0..assetPlayers{ if hasLeft(inputs[player])&&isNetgame(pl)&&plays(pl,player){ pl=without(pl,player); } }
+	if all[0][GA_ADVANCE]≠0{
+		(p,n):=titleAdvanced(pl,all[0]);
+		pl=p;
+		all[0]=n;
+	}
+	return ticOver(gameTicked(((pl,th,se,li,od,bl):World,all):DoomState,commands));
 }
