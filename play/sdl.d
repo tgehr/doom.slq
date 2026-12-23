@@ -14,9 +14,8 @@ struct SDL_Texture;
 struct SDL_Rect{ int x, y, w, h; }
 struct SDL_Keysym{ int scancode, sym; ushort mod; uint unused; }
 struct SDL_KeyboardEvent{ uint type, timestamp, windowID; ubyte state, repeat, padding2, padding3; SDL_Keysym keysym; }
-struct SDL_MouseMotionEvent{ uint type, timestamp, windowID, which, state; int x, y, xrel, yrel; }
 struct SDL_MouseButtonEvent{ uint type, timestamp, windowID, which; ubyte button, state, clicks, padding1; int x, y; }
-union SDL_Event{ uint type; SDL_KeyboardEvent key; SDL_MouseMotionEvent motion; SDL_MouseButtonEvent button; ubyte[128] padding; }
+union SDL_Event{ uint type; SDL_KeyboardEvent key; SDL_MouseButtonEvent button; ubyte[128] padding; }
 struct SDL_AudioSpec{ int freq; ushort format; ubyte channels, silence; ushort samples, padding; uint size; void* callback, userdata; }
 
 enum: uint{
@@ -24,7 +23,7 @@ enum: uint{
 	SDL_WINDOW_RESIZABLE=0x20, SDL_WINDOW_FULLSCREEN_DESKTOP=0x1001, SDL_WINDOW_ALLOW_HIGHDPI=0x2000,
 	SDL_WINDOWPOS_CENTERED=0x2FFF0000,
 	SDL_PIXELFORMAT_RGB24=0x17101803, SDL_TEXTUREACCESS_STREAMING=1,
-	SDL_QUIT=0x100, SDL_KEYDOWN=0x300, SDL_KEYUP=0x301, SDL_MOUSEMOTION=0x400, SDL_MOUSEBUTTONDOWN=0x401, SDL_MOUSEBUTTONUP=0x402,
+	SDL_QUIT=0x100, SDL_KEYDOWN=0x300, SDL_KEYUP=0x301, SDL_MOUSEBUTTONDOWN=0x401, SDL_MOUSEBUTTONUP=0x402,
 }
 version(LittleEndian) enum AUDIO_S16SYS=0x8010; else enum AUDIO_S16SYS=0x9010;
 enum KMOD_ALT=0x300;
@@ -55,6 +54,9 @@ extern(C) __gshared nothrow @nogc{
 	void function(SDL_Renderer* renderer) SDL_RenderPresent;
 	int function(int toggle) SDL_ShowCursor;
 	int function(int enabled) SDL_SetRelativeMouseMode;
+	uint function(int* x,int* y) SDL_GetRelativeMouseState;
+	void function(SDL_Window* window,int x,int y) SDL_WarpMouseInWindow;
+	void function(SDL_Window* window,int* w,int* h) SDL_GetWindowSize;
 	void function() SDL_StopTextInput;
 	int function(SDL_Event* event) SDL_PollEvent;
 	uint function(const char* device,int capture,const SDL_AudioSpec* wanted,SDL_AudioSpec* got,int changes) SDL_OpenAudioDevice;

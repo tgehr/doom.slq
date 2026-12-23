@@ -15,7 +15,9 @@ enum tic=nsecs(1_000_000_000/35);
 enum identity=import("identity");
 
 struct Options{
-	bool fullscreen, silent, noMouse, mouseWalks, digests;
+	bool fullscreen, silent, noMouse, noVert, digests;
+	double acceleration=Controls.init.acceleration;
+	int threshold=Controls.init.threshold;
 	string saves, record, replay;
 }
 
@@ -93,7 +95,7 @@ struct Times{
 void play(ref Game game,ref Slots slots,const ref Options options,const ulong[] recording,ref ulong[] words){
 	auto window=Window(game.width,game.height,options.fullscreen);
 	auto speaker=options.silent?Speaker.init:Speaker(game.samples,tic);
-	auto controls=Controls(noMouse: options.noMouse, mouseWalks: options.mouseWalks);
+	auto controls=Controls(noMouse: options.noMouse, noVert: options.noVert, acceleration: options.acceleration, threshold: options.threshold);
 	Times times;
 	scope(exit) times.report();
 	auto due=MonoTime.currTime;
@@ -106,9 +108,8 @@ void play(ref Game game,ref Slots slots,const ref Options options,const ulong[] 
 		if(!window.events(controls)||options.replay.length&&words.length==recording.length) break;
 		if(options.replay.length) words~=recording[words.length];
 		else{
-			const what=game.keysFor;
-			if(what!=For.none&&!options.noMouse) window.hold(what<=For.map);
-			words~=controls.word(what);
+			if(!options.noMouse) window.hold(game.usesMouse);
+			words~=controls.word(game.keysFor);
 		}
 		times.step(game,words[$-1]);
 		// The frames come at regular times, however long each has taken.
@@ -147,7 +148,9 @@ int main(string[] arguments){
 			"fullscreen","fill the screen from the start (Alt+Enter changes it)",&options.fullscreen,
 			"no-sound","keep quiet",&options.silent,
 			"no-mouse","leave the mouse alone",&options.noMouse,
-			"mouse-walks","let the mouse walk forward and back, too, as in the original",&options.mouseWalks,
+			"novert","let the mouse only turn, and not walk forward and back",&options.noVert,
+			"mouse-threshold",format("how far the mouse can move in a tic until more of it counts more (default: %s)",options.threshold),&options.threshold,
+			"mouse-acceleration",format("how many times it counts then (default: %s)",options.acceleration),&options.acceleration,
 			"saves","directory for the saved games of all builds (default: saves, or none with a recording)",&options.saves,
 			"record","write the input words to this file",&options.record,
 			"replay","take the input words from this file instead of keyboard and mouse",&options.replay,
@@ -159,6 +162,7 @@ int main(string[] arguments){
 		}
 		enforce(arguments.length==1,"unknown argument "~arguments[$-1]);
 		enforce(!options.digests||options.replay.length,"--digests is for --replay");
+		enforce(options.threshold>=0&&options.acceleration>=0,"the mouse can only be made faster or slower");
 		if(!options.saves.length&&!options.record.length&&!options.replay.length) options.saves="saves";
 		const recording=options.replay.length?wordsOf(readText(options.replay)):null;
 		auto game=Game.start();

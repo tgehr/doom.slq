@@ -24,3 +24,4 @@ def playRequest(const state:DoomState)lifted:uint[8]{ return requestOf(state); }
 def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
 def playKeysFor(const state:DoomState)lifted:uint[8]{ return keysFor(state); }
+def playUsesMouse(const state:DoomState)lifted:𝔹{ return usesMouse(state); }

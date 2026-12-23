@@ -30,6 +30,9 @@ KEY_ESCAPE:=12:!int[32];
 KEY_MAP:=13:!int[32];
 KEY_PAUSE:=14:!int[32];
 KEY_STRAFE:=16:!int[32];
+// What buttons of the mouse are in a menu.
+KEY_CLICK:=20:!int[32];
+KEY_CLICKBACK:=21:!int[32];
 KEY_WEAPON:=100:!int[32];
 
 // --- What the items do.
@@ -211,7 +214,7 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 		}
 		return (p,n,true);
 	}
-	if key=KEY_FIRE{
+	if key=KEY_FIRE||key=KEY_CLICK{
 		// A slot without a saved game cannot be chosen.
 		if assetItemAction[entry]≠0&&(menu≠MENU_LOAD||n[GA_SLOTS+item]≠0){
 			n[GA_MENULAST+menu]=item;
@@ -225,7 +228,7 @@ def menuPressed(const pl:Player,const g:Game,const key:int[32])lifted:Player×Ga
 		n[GA_MENU]=0:int[32];
 		return (sounded(p,SFX_SWTCHX),n,true);
 	}
-	if key=KEY_USE{
+	if key=KEY_USE||key=KEY_CLICKBACK{
 		n[GA_MENULAST+menu]=item;
 		if assetMenuPrevious[menu]>=0{
 			n=menuShown(n,assetMenuPrevious[menu]);

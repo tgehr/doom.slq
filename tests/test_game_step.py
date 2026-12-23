@@ -19,11 +19,11 @@ WIDTH, HEIGHT = 24, 15
 START, TITLE = "initialDoomState()", "titleDoomState()"
 STRAFING = 1 << 16  # where commandOf has the strafe key
 COMMANDS = [
-    (key, held, 0, 0) for held in (0, 4, 5, 30)
+    (key, held, 0, 0, 0) for held in (0, 4, 5, 30)
     for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095, STRAFING | 16, STRAFING | 296)
 ] + [
-    (key, 0, right, ahead) for key in (0, 1, 258, 8, 16, STRAFING, STRAFING | 260, STRAFING | 32)
-    for right, ahead in ((1, 0), (-7, 3), (24, -60), (-4096, 45873))
+    (key, 0, buttons, right, ahead) for key in (0, 1, 258, 8, 16, STRAFING, STRAFING | 260, STRAFING | 32)
+    for buttons, right, ahead in ((0, 1, 0), (0, -7, 3), (0, 24, -60), (0, -4096, 45873), (1, 0, 0), (2, 9, -9), (4, 5, 6), (7, -3, 1))
 ]
 
 
@@ -73,7 +73,7 @@ MIXED = [1, 17, 33, 5, 65, 129, 0, 257]
 ASKED = {
     "step": f"measure({step()})", "again": f"measure({step()})", "gray": f"measure({step(color='false')})",
     "silent": f"measure({step(audio='false')})", "start": f"measure({START})",
-    "commands": f"[{','.join(f'measure(commandOf({key}:int[32],{held}:int[32],({right}):int[32],({ahead}):int[32]))' for key, held, right, ahead in COMMANDS)}]",
+    "commands": f"[{','.join(f'measure(commandOf({key}:int[32],{held}:int[32],({buttons}:int[32],({right}):int[32],({ahead}):int[32])))' for key, held, buttons, right, ahead in COMMANDS)}]",
     "ahead": replay([1] * 5), "turned": replay([16] * 7 + [32]), "wall": replay([2 | 256] * 60),
     "mixed": replay(MIXED), "mixed again": replay(MIXED),
     "first frame": f"digestBytes(measure({step()}[1]))",
@@ -121,15 +121,16 @@ class GameStepTests(unittest.TestCase):
         self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(WIDTH * HEIGHT)])
 
     def test_input_words_become_commands(self):
-        def command(key: int, held: int, mouse_right: int, mouse_ahead: int) -> tuple:
+        def command(key: int, held: int, down: int, mouse_right: int, mouse_ahead: int) -> tuple:
             """G_BuildTiccmd for the arrow, strafe, fire, use, speed and weapon keys, and the mouse."""
             forward, back, left, right, turn_left, turn_right, fire, use, run = (key >> bit & 1 for bit in range(9))
+            fire, strafing, walking = fire | down & 1, key & STRAFING or down & 2, down >> 2
             turning = turn_left or turn_right
             held = held + 1 if turning else 0
             turn = 320 if held < 6 else (640, 1280)[run]
             buttons = fire | use << 1 | (4 | (key >> 9 & 7) - 1 << 3 if key >> 9 & 7 else 0)
-            ahead, aside = (25, 50)[run] * (forward - back) + mouse_ahead, (24, 40)[run] * (right - left)
-            if key & STRAFING:
+            ahead, aside = (25, 50)[run] * (forward - back + walking) + mouse_ahead, (24, 40)[run] * (right - left)
+            if strafing:
                 aside, angle = aside + (24, 40)[run] * (turn_right - turn_left) + 2 * mouse_right, 0
             else:
                 angle = turn * (turn_left - turn_right) - 8 * mouse_right

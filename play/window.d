@@ -52,11 +52,15 @@ struct Window{
 
 	/// Whether the game needs the mouse. If so, there is no pointer, and the mouse does not
 	/// stop at the edge of the screen; otherwise the pointer can leave the window, unless
-	/// that is all there is.
+	/// that is all there is. It comes back in a corner, as in Chocolate Doom.
 	void hold(bool needed){
 		if((needed||full)==holding) return;
 		holding=!holding;
 		SDL_SetRelativeMouseMode(holding);
+		int width, height;
+		SDL_GetWindowSize(window,&width,&height);
+		if(!holding) SDL_WarpMouseInWindow(window,width-16,height-16);
+		SDL_GetRelativeMouseState(null,null); // forget what that was
 	}
 
 	/// Tell the controls what has happened to the keys and the mouse. The result is
@@ -65,7 +69,6 @@ struct Window{
 		SDL_Event event;
 		while(SDL_PollEvent(&event)){
 			if(event.type==SDL_QUIT) return false;
-			if(event.type==SDL_MOUSEMOTION) controls.move(event.motion.xrel,-event.motion.yrel);
 			if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){
 				controls.put(SDL_Keysym(mouseButton+event.button.button),event.type==SDL_MOUSEBUTTONDOWN,false);
 			}
@@ -78,6 +81,10 @@ struct Window{
 				SDL_ShowCursor(!full);
 			}else controls.put(key,down,again);
 		}
+		// Not from the events: SDL divides those by how much larger than its picture the window is.
+		int right, down;
+		SDL_GetRelativeMouseState(&right,&down);
+		controls.move(right,-down);
 		return true;
 	}
 }

@@ -39,6 +39,7 @@ struct Game{
 	}
 	int request(){ return slq_playRequest(state).to!int; }
 	For keysFor(){ return slq_playKeysFor(state).to!int.to!For; }
+	bool usesMouse(){ return slq_playUsesMouse(state)!=0; }
 	void restore(State copy){ state=slq_playRestored(copy,state); }
 	void offer(State copy,int slot){ state=slq_playOffering(state,copy,slot); }
 

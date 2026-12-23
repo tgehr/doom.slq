@@ -632,7 +632,8 @@ static void pass_tic(void)
 }
 
 // Every key that has changed since the last word, in the order of the bits, and
-// then the mouse.
+// then the mouse, as I_GetEvent and I_ReadMouse of Chocolate Doom report it: first its
+// buttons, and then how far it has moved.
 static void press_keys(long long before, long long now)
 {
     static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, KEY_STRAFE_L, KEY_STRAFE_R, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
@@ -660,8 +661,14 @@ static void press_keys(long long before, long long now)
         press(key, keys[bit], down);
     }
     if ((before ^ now) >> 48 & 1) press(KEY_RALT, KEY_RALT, now >> 48 & 1);
-    event_t moved = {ev_mouse, 0, (short)(now >> 16), (short)(now >> 32)};
-    if ((moved.data2 || moved.data3) && !M_Responder(&moved)) G_Responder(&moved);
+    int buttons = now >> 49 & 7;
+    for (int motion = 0; motion < 2; motion++)
+    {
+        event_t used = {ev_mouse, buttons, motion ? (short)(now >> 16) : 0, motion ? (short)(now >> 32) : 0};
+        if (motion ? !used.data2 && !used.data3 : (before >> 49 & 7) == buttons) continue;
+        finish_saving();
+        if (!M_Responder(&used)) G_Responder(&used);
+    }
 }
 
 int main(int argc, char **argv)

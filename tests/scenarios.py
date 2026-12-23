@@ -32,6 +32,7 @@ UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS, ST
     1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15, 48)
 )
 TURN_LEFT, TURN_RIGHT = 16, 32
+CLICK, CLICK_RIGHT, CLICK_MIDDLE = (1 << bit for bit in (49, 50, 51))
 
 
 def wander(seed: int, tics: int) -> Commands:
@@ -130,6 +131,32 @@ def sweep(seed: int, tics: int) -> list[int]:
             found += [chance.choice((UP, UP | RUN, STRAFE | TURN_RIGHT, STRAFE | TURN_LEFT | RIGHT, FIRE, STRAFE))] * chance.randint(1, 9)
         else:
             found += [0] * chance.randint(1, 12)
+    return found[:tics]
+
+
+def click(seed: int, tics: int) -> list[int]:
+    """Use the buttons of the mouse: in the title, in the menus, and in a level, once, twice or for a while."""
+    chance = random.Random(seed)
+    # Any of them brings up the menu.  There the left one chooses, but not again at once.
+    found = [0] * 5 + [chance.choice((CLICK, CLICK_RIGHT, CLICK_MIDDLE))] * 3 + ([0] * 17 + [CLICK] * 2) * 2 + [0] * 17 + [CLICK]
+    # One that is down when the level starts counts from when the mouse moves.
+    found += [CLICK_MIDDLE] * 25 + [CLICK_MIDDLE | moved(1, 0)] * 9 + [0] * 25
+    # Two clicks with the use key between them are not a double click.
+    found += [CLICK_MIDDLE] * 3 + [0] * 3 + [OPEN] * 2 + [CLICK_MIDDLE] * 3 + [0] * 25
+    while len(found) < tics:
+        kind = chance.random()
+        button = chance.choice((CLICK, CLICK, CLICK_RIGHT, CLICK_RIGHT, CLICK_MIDDLE, CLICK_MIDDLE, CLICK | CLICK_RIGHT, CLICK_RIGHT | CLICK_MIDDLE))
+        keys = chance.choice((0, 0, 0, 0, UP, UP | RUN, RUN, STRAFE, TURN_LEFT, OPEN))
+        if kind < 0.45:
+            for _ in range(chance.choice((1, 2, 2, 3, 4))):
+                found += [keys | button] * chance.randint(1, 4) + [keys] * chance.choice((1, 2, 3, 5, 9, 18, 24))
+        elif kind < 0.75:
+            far = chance.choice((3, 12, 40))
+            found += [keys | button | moved(chance.randint(-far, far), chance.randint(-far, far)) for _ in range(chance.randint(2, 20))]
+        elif kind < 0.9:
+            found += press(ESCAPE) + [moved(0, chance.choice((-45, -45, 45)))] * chance.randint(0, 9)
+        else:
+            found += [keys] * chance.randint(1, 20)
     return found[:tics]
 
 
@@ -375,6 +402,7 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"hammer-{seed}"] = Program("shareware", hammer(seed, 900))
     for seed in (1, 2, 3):
         found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
+        found[f"click-{seed}"] = Program("shareware", click(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
     found["read-on"] = Program("shareware", read_on())

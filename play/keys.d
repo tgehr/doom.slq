@@ -7,12 +7,14 @@ module keys;
 
 import sdl;
 import std.algorithm: clamp, fold;
+import std.math: abs;
 
 /// The bits of an input word. Between them, from bit 16 on, there are 16 for how far the
 /// mouse has moved to the right, and 16 for how far ahead.
 enum Bit: ulong{
 	forward=1, back=2, strafeLeft=4, strafeRight=8, turnLeft=16, turnRight=32, fire=64, use=128, run=256,
 	weapon=512, menu=4096, map=8192, pause=16384, mapKeys=32768, strafe=1UL<<48,
+	mouseLeft=1UL<<49, mouseRight=1UL<<50, mouseMiddle=1UL<<51,
 }
 /// The bits of the weapon keys, which the keys for the automap share.
 enum ulong anyWeapon=7*Bit.weapon|Bit.mapKeys;
@@ -29,15 +31,12 @@ enum For{ player, map, menu, question, any, none }
 /// them, the others by their place on the keyboard.
 ulong meaning(SDL_Keysym key,For what){
 	const place=key.scancode;
-	if(place>=mouseButton){
-		if(what==For.any) return Bit.menu;
-		if(what==For.none||what==For.question) return 0;
-		switch(place-mouseButton){
-			case SDL_BUTTON_LEFT: return Bit.fire;
-			case SDL_BUTTON_RIGHT: return Bit.use;
-			case SDL_BUTTON_MIDDLE: return what==For.menu?0:Bit.forward;
-			default: return 0;
-		}
+	// The game knows itself what the buttons of the mouse are for.
+	if(place>=mouseButton) switch(place-mouseButton){
+		case SDL_BUTTON_LEFT: return Bit.mouseLeft;
+		case SDL_BUTTON_RIGHT: return Bit.mouseRight;
+		case SDL_BUTTON_MIDDLE: return Bit.mouseMiddle;
+		default: return 0;
 	}
 	const digit=place>=SDL_SCANCODE_1&&place<SDL_SCANCODE_0?place-SDL_SCANCODE_1+1:0;
 	if(what!=For.none&&place==SDL_SCANCODE_ESCAPE) return Bit.menu;
@@ -105,7 +104,11 @@ struct Controls{
 	private ulong[places] held; // what each key is in an input word
 	private int right, ahead; // how far the mouse has moved
 	bool noMouse; /// Whether what the mouse does means nothing.
-	bool mouseWalks; /// Whether the mouse also walks forward and back, or only turns.
+	bool noVert; /// Whether the mouse only turns, instead of walking forward and back, too.
+	/// What goes beyond the threshold in a step counts so many times, as with the drivers for DOS
+	/// (AccelerateMouse of Chocolate Doom, which has the same numbers).
+	double acceleration=2;
+	int threshold=10; /// ditto
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
 	/// there is something else to do.
@@ -124,9 +127,13 @@ struct Controls{
 	/// one word to the next, so a bit changes only once in a word, and what else has
 	/// happened to it waits: no key gets lost because it was too quick.
 	ulong word(For what){
-		const keys=keyWord(what), mouse=moved(clamp(right,short.min,short.max),what==For.menu||mouseWalks?clamp(ahead,short.min,short.max):0);
+		const keys=keyWord(what), mouse=moved(accelerated(right),what==For.menu||!noVert?accelerated(ahead):0);
 		right=ahead=0;
 		return what<=For.menu?keys|mouse:keys;
+	}
+	private int accelerated(int way){
+		const far=abs(way), more=far>threshold?(far-threshold)*acceleration+threshold:far;
+		return clamp(cast(int)(way<0?-more:more),short.min,short.max);
 	}
 	private ulong keyWord(For what){
 		static ulong all(ref const ulong[places] held){ return held[].fold!((a,b)=>a|b)(0UL); }
@@ -232,32 +239,48 @@ unittest{ // Keys wait while the screen melts.
 	k.expect(For.none,Bit.forward,Bit.forward,Bit.forward);
 	k.expect(For.player,Bit.forward|Bit.fire,0);
 }
-unittest{ // The mouse, whose buttons are keys like others.
+unittest{ // The mouse moves, and what goes beyond 10 in a step counts twice.
 	Controls k;
 	k.put(key(SDL_SCANCODE_LALT),true,false);
 	k.move(5,-1);
 	k.move(-7,0);
-	k.expect(For.player,Bit.strafe|0xfffe_0000,Bit.strafe);
+	k.expect(For.player,Bit.strafe|0xffff_fffe_0000,Bit.strafe);
 	k.put(key(SDL_SCANCODE_LALT),false,false);
-	k.move(1,-1);
-	k.expect(For.menu,0xffff_0001_0000,0);
-	k.mouseWalks=true;
-	k.move(100_000,-100_000);
-	k.expect(For.map,0x8000_7fff_0000,0);
+	foreach(way;[[10,10,-10],[11,12,-12],[-12,-14,14],[60,110,-110],[20_000,short.max,short.min],[-1_000_000,short.min,short.max]]){
+		k.move(way[0],-way[0]);
+		k.expect(For.map,moved(way[1],way[2]),0);
+	}
+	k.acceleration=1.5;
+	k.threshold=0;
+	k.move(-3,5);
+	k.expect(For.player,moved(-4,7));
+	// If it only turns, it still moves through menus.
+	k.noVert=true;
+	k.move(-3,5);
+	k.expect(For.player,moved(-4,0));
+	k.move(-3,5);
+	k.expect(For.menu,moved(-4,7));
 	foreach(what;[For.question,For.any,For.none]){
 		k.move(1,1);
 		k.expect(what,0);
 	}
+}
+unittest{ // Its buttons are always the same, but wait like keys.
+	Controls k;
 	const left=key(mouseButton+SDL_BUTTON_LEFT), right=key(mouseButton+SDL_BUTTON_RIGHT), middle=key(mouseButton+SDL_BUTTON_MIDDLE);
-	k.tap(left);
-	k.expect(For.any,Bit.menu,0);
-	k.tap(right);
-	k.expect(For.menu,Bit.use,0);
+	foreach(what;[For.player,For.map,For.menu,For.question,For.any]){
+		k.tap(right);
+		k.tap(right);
+		k.expect(what,Bit.mouseRight,0,Bit.mouseRight,0);
+	}
 	k.put(middle,true,false);
 	k.put(left,true,false);
-	k.expect(For.player,Bit.forward|Bit.fire);
+	k.expect(For.none,0);
+	k.expect(For.player,Bit.mouseMiddle|Bit.mouseLeft);
 	k.put(left,false,false);
-	k.expect(For.player,Bit.forward);
+	k.expect(For.player,Bit.mouseMiddle);
+	k.tap(key(mouseButton+4));
+	k.expect(For.player,Bit.mouseMiddle);
 }
 unittest{ // No mouse.
 	auto k=Controls(noMouse: true);

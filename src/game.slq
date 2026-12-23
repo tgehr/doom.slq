@@ -48,6 +48,7 @@ def levelBegun(const g:Game,const pl:Player)lifted:Game{
 	n[GA_STATE]=ON_LEVEL:int[32];
 	n[GA_PAUSED]=0:int[32];
 	n[GA_SENDPAUSE]=0:int[32];
+	n[GA_MOUSEDOWN]=0:int[32];
 	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }
 	n[GA_SONGPAUSED]=0:int[32];
 	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[PL_MAP]]]),pl); // S_Start
@@ -185,11 +186,13 @@ def keyChanged(
 	return (p,n);
 }
 
-// What M_Responder and G_Responder do with a mouse that has moved to the right and
-// ahead.  In a menu every 31 steps count as a key, but not twice within 6 tics.
-def mouseMoved(const pl:Player,const g:Game,const right:int[32],const ahead:int[32])lifted:Player×Game{
+// What M_Responder and G_Responder do with a mouse that has moved, or has other buttons
+// down.  In a menu every 31 steps count as a key, but not twice within 6 tics, and so do
+// two of the buttons, but not twice within 16.
+def mouseUsed(const pl:Player,const g:Game,const mouse:Mouse)lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
+	(down,right,ahead):=mouse;
 	time:=n[GA_TIC]+1;
 	key:=-(1:int[32]);
 	if n[GA_MARKERWAIT]<time{
@@ -203,14 +206,22 @@ def mouseMoved(const pl:Player,const g:Game,const right:int[32],const ahead:int[
 			key=if n[GA_MARKERRIGHT]>0 then KEY_RIGHT else KEY_LEFT;
 			n[GA_MARKERRIGHT]=0:int[32];
 		}
+		if key>=0{ n[GA_MARKERWAIT]=time+5; }
+		if (down&3)≠0{
+			key=if (down&2)≠0 then KEY_CLICKBACK else KEY_CLICK;
+			n[GA_MARKERWAIT]=time+15;
+		}
 	}
 	if key>=0{
-		n[GA_MARKERWAIT]=time+5;
 		used:=false:𝔹;
 		(p,n,used)=menuPressed(p,n,key);
 		if used{ return (p,n); }
 	}
-	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){ return (p,n); }
+	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){
+		if down≠0{ n=menuOpened(n); }
+		return (p,n);
+	}
+	n[GA_MOUSEDOWN]=down;
 	n[GA_MOUSERIGHT]=quotient(right*(n[GA_MOUSE]+5),10:int[32]);
 	n[GA_MOUSEAHEAD]=quotient(ahead*(n[GA_MOUSE]+5),10:int[32]);
 	return (p,n);
@@ -222,7 +233,7 @@ def responded(const pl:Player,const th:int[32]^thingEntries,const g:Game,const i
 	p:=dup(pl);
 	n:=dup(g);
 	before:=n[GA_INPUT];
-	(now,right,ahead):=inputParts(input);
+	(now,mouse):=inputParts(input);
 	special:=(now&INPUT_MAPKEYS)≠0;
 	for bit in 0..17{
 		if bit=9{
@@ -237,18 +248,51 @@ def responded(const pl:Player,const th:int[32]^thingEntries,const g:Game,const i
 		}
 	}
 	n[GA_INPUT]=now;
-	if right≠0||ahead≠0{ (p,n)=mouseMoved(p,n,right,ahead); }
+	(down,right,ahead):=mouse;
+	if down≠n[GA_MOUSEHELD]{
+		n[GA_MOUSEHELD]=down;
+		(p,n)=mouseUsed(p,n,(down,0:int[32],0:int[32]));
+	}
+	if right≠0||ahead≠0{ (p,n)=mouseUsed(p,n,mouse); }
 	return (p,n);
+}
+
+// The part of G_BuildTiccmd about double clicks, for the middle button (0) or the right one
+// (1): whether it has gone down twice, neither too slowly nor too fast.
+def clickedTwice(const g:Game,k:!ℕ,const down:int[32])lifted:Game×𝔹{
+	n:=dup(g);
+	if down=n[GA_CLICKSTATE+k]||n[GA_CLICKTIME+k]<=1{
+		n[GA_CLICKTIME+k]+=1;
+		if n[GA_CLICKTIME+k]>20{
+			n[GA_CLICKS+k]=0:int[32];
+			n[GA_CLICKSTATE+k]=0:int[32];
+		}
+		return (n,false);
+	}
+	n[GA_CLICKSTATE+k]=down;
+	n[GA_CLICKS+k]+=down;
+	if n[GA_CLICKS+k]=2{
+		n[GA_CLICKS+k]=0:int[32];
+		return (n,true);
+	}
+	n[GA_CLICKTIME+k]=0:int[32];
+	return (n,false);
 }
 
 // G_BuildTiccmd.
 def commandFrom(const g:Game)lifted:Command×Game{
 	n:=dup(g);
-	(command,held):=commandOf(n[GA_KEYS],n[GA_TURNHELD],n[GA_MOUSERIGHT],n[GA_MOUSEAHEAD]);
+	(command,held):=commandOf(n[GA_KEYS],n[GA_TURNHELD],(n[GA_MOUSEDOWN],n[GA_MOUSERIGHT],n[GA_MOUSEAHEAD]));
 	n[GA_TURNHELD]=held;
 	n[GA_MOUSERIGHT]=0:int[32];
 	n[GA_MOUSEAHEAD]=0:int[32];
 	(forward,side,turn,buttons):=command;
+	if (buttons&BT_USE)≠0{ n[GA_CLICKS]=0:int[32]; }
+	for k in 0..2{
+		twice:=false:𝔹;
+		(n,twice)=clickedTwice(n,k,if (n[GA_MOUSEDOWN]&(if k=0 then MOUSE_FORWARD else MOUSE_STRAFE))≠0 then 1:int[32] else 0:int[32]);
+		if twice{ buttons=buttons|BT_USE; }
+	}
 	if n[GA_SENDPAUSE]≠0{
 		n[GA_SENDPAUSE]=0:int[32];
 		buttons=BT_SPECIAL+1;

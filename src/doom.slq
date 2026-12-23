@@ -53,6 +53,13 @@ def keysFor(const state:DoomState)lifted:uint[8]{
 	if g[GA_DEMO]≠0||g[GA_STATE]=ON_PAGE{ return KEYS_ANY; }
 	return if g[GA_STATE]=ON_LEVEL&&g[AM_ON]≠0 then KEYS_MAP else KEYS_PLAYER;
 }
+// Whether the movement of a mouse means something in a state: not in the title sequence, unless
+// there is a menu, and not when the game is stopped.  Then a caller can let its pointer go.
+def usesMouse(const state:DoomState)lifted:𝔹{
+	g:=state[1];
+	if g[GA_MENU]≠0||g[GA_QUESTION]≠0{ return true; }
+	return g[GA_DEMO]=0&&g[GA_STATE]≠ON_PAGE&&g[GA_PAUSED]=0;
+}
 
 // The numbers (SFX_) of the sounds that a tic starts, then zeros.
 SOUNDSLOTS:=16;
