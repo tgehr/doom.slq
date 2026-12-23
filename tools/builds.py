@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -21,6 +22,10 @@ import subprocess
 import time
 from typing import Callable, Sequence
 
+# Options for the D compiler: those of slq2d, but without AVX-512.  With it, LLVM 21 makes
+# wrong code of some shifts: it puts two vectors together with an "or" although one of
+# them has bits of a sign where nothing is supposed to matter.
+FLAGS = "-O3 -mcpu=native" + (" -mattr=-avx512f" if platform.machine().lower() in ("x86_64", "amd64") else "")
 COUNT, DAYS = 10, 30  # how many builds of a kind stay, and for how long after they were used last
 HOUR = 3600
 # A kind if it is not a program, the hash, and while it is built the number of the process.
@@ -101,7 +106,7 @@ def evaluated(slq2d: str, expressions: Sequence[str], sources: Sequence[str], pr
     """
     runs = [f"--run={expressions[0]}", *(f"--and-run={each}" for each in expressions[1:])]
     process = subprocess.Popen(
-        [slq2d, *runs, *sources], cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        [slq2d, f"--dflags={FLAGS}", *runs, *sources], cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         env={**os.environ, "SLQ2D_CACHE": os.environ.get("SLQ2D_CACHE") or str(directory() / "slq2d")},
     )
     try:

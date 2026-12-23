@@ -24,7 +24,6 @@ if __package__ in (None, ""):  # run as a script: only tools/ itself is on the p
 from tools import builds, embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
-FLAGS = "-O3 -mcpu=native"  # those of slq2d
 ASSETS = "doom1_assets.slq"
 
 
@@ -143,7 +142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true", help="build it even if it has been built before")
     parser.add_argument("--clear-cache", action="store_true", help=f"remove all builds first, from {builds.directory()}; without a WAD, that is all")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
-    parser.add_argument("--dflags", default=FLAGS, help=f"options for the D compiler (default: {FLAGS})")
+    parser.add_argument("--dflags", default=builds.FLAGS, help=f"options for the D compiler (default: {builds.FLAGS})")
     # Not left to argparse: in Python 3.12.3 and older versions it calls a -- after the
     # options an error, whatever follows.
     argv = list(sys.argv[1:] if argv is None else argv)
