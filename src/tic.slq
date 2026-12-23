@@ -26,10 +26,10 @@ def runThings(const w:World)lifted:World{
 			t:=THING*slot;
 			kind:=th[t+TH_KIND];
 			if kind=KIND_OBJECT{
-				rests:=th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0&&th[t+MO_MOMZ]=0&&th[t+MO_Z]=th[t+MO_FLOORZ]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0;
+				still:=rests(th,slot);
 				// The copies that the general case makes of the world are the bulk of
 				// the work of a tic, so what happens most is done in place.
-				calm:=rests&&th[t+MO_TICS]>=1&&(pl[PL_SKILL]≠5||th[t+MO_TICS]≠-1);
+				calm:=still&&th[t+MO_TICS]>=1&&(pl[PL_SKILL]≠5||th[t+MO_TICS]≠-1);
 				next:=assetStateNext[th[t+MO_STATE]];
 				if calm&&th[t+MO_TICS]=1{
 					calm=next≠S_NULL&&ticsOf(pl[PL_SKILL],next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
@@ -46,14 +46,19 @@ def runThings(const w:World)lifted:World{
 							th[t+MO_LASTLOOK]=0:int[32];
 						}
 					}
-				}else if !rests||th[t+MO_TICS]≠-1||(pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
+				}else if !still||th[t+MO_TICS]≠-1||(pl[PL_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
 					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
 				}
+			}else if kind>=KIND_FLICKER{
+				place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
+				(light,direction,count,position):=lightMoved(th,slot,se[place],pl[PL_RANDOM]);
+				se[place]=light;
+				th[t+MV_DIRECTION]=direction;
+				th[t+MV_COUNT]=count;
+				pl[PL_RANDOM]=position;
 			}else if kind>KIND_OBJECT{
 				direction:=th[t+MV_DIRECTION];
-				waits:=if kind=KIND_DOOR then direction=0||direction=2 else if kind=KIND_PLATFORM then direction=PLAT_WAITING
-					else kind=KIND_FLICKER||kind=KIND_FLASH||kind=KIND_STROBE;
-				if waits&&th[t+MV_COUNT]>1{
+				if (if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING)&&th[t+MV_COUNT]>1{
 					th[t+MV_COUNT]=th[t+MV_COUNT]-1;
 				}else{
 					(pl,th,se,li,od,bl)=runMover((pl,th,se,li,od,bl):World,slot);

@@ -23,37 +23,33 @@ import src.doom2;
 // P_SetMobjState: a new state with its action, and those after it that take no
 // time or that the action asks for.
 def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World{
-	n:=dup(w);
-	t:=THING*slot;
+	if state=S_NULL{ return removed(w,slot); }
 	s:=dup(state);
-	for link in 0..STATECHAIN{
-		if s=S_NULL{ return removed(n,slot); }
-		(pl,th,se,li,od,bl):=n;
-		th[t+MO_STATE]=s;
-		th[t+MO_TICS]=ticsOf(pl[PL_SKILL],s);
-		n=(pl,th,se,li,od,bl):World;
-		action:=assetStateAction[s];
-		wanted:=SAME:int[32];
-		if action=A_EXPLODE{
-			n=blast(n,slot,slotOf(n[1],n[1][t+MO_TARGET]),128:int[32]);
-		}else if action=A_BFGSPRAY{
-			n=spray(n,slot);
-		}else if attacks(action){
-			n=attack(n,slot,action);
-		}else if assetCommercial=1&&isSpecial(action){
-			n=special(n,slot,action);
-		}else if action≠0{
-			(n,wanted)=quietAction[SOULS](n,slot,action);
-		}
+	(n,wanted):=enteredAny(w,slot,s);
+	for link in 1..STATECHAIN{
 		if wanted≠SAME{
 			s=wanted;
-		}else if n[1][t+MO_TICS]≠0{
+		}else if n[1][THING*slot+MO_TICS]≠0{
 			return n;
 		}else{
 			s=assetStateNext[s];
 		}
+		if s=S_NULL{ return removed(n,slot); }
+		(n,wanted)=enteredAny(n,slot,s);
 	}
 	return n;
+}
+// One of them, like entered in src/monsters.slq, with any action.
+def enteredAny(const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
+	action:=assetStateAction[state];
+	if action=A_EXPLODE||action=A_BFGSPRAY||attacks(action)||(assetCommercial=1&&isSpecial(action)){
+		n:=inState(w,slot,state);
+		if action=A_EXPLODE{ return (blast(n,slot,slotOf(n[1],n[1][THING*slot+MO_TARGET]),128:int[32]),SAME); }
+		if action=A_BFGSPRAY{ return (spray(n,slot),SAME); }
+		if attacks(action){ return (attack(n,slot,action),SAME); }
+		return (special(n,slot,action),SAME);
+	}
+	return entered[SOULS](w,slot,state);
 }
 
 def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
@@ -207,10 +203,17 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	return removed((pl,th,se,li,od,bl):World,slot);
 }
 
+// Whether something neither moves nor is about to.
+def rests(const th:int[32][],const slot:int[32])lifted:𝔹{
+	t:=THING*slot;
+	return th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0&&th[t+MO_MOMZ]=0&&th[t+MO_Z]=th[t+MO_FLOORZ]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0;
+}
+
 // P_MobjThinker.
 def runObject(const w:World,const slot:int[32])lifted:World{
-	n:=dup(w);
 	t:=THING*slot;
+	if rests(w[1],slot)&&w[1][t+MO_TICS]=1{ return enterState(w,slot,assetStateNext[w[1][t+MO_STATE]]); }
+	n:=dup(w);
 	if n[1][t+MO_MOMX]≠0||n[1][t+MO_MOMY]≠0||(n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		n=moveSideways(n,slot);
 		if n[1][t+TH_KIND]=0{ return n; }

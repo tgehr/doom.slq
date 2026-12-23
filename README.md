@@ -229,7 +229,7 @@ make play WAD=/path/to/doom1.wad
 
 builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
 
-A build takes about a minute and one to two gigabytes of memory for one episode, and for all of Freedoom's Phase 1 or Phase 2 two to three minutes and 4.8 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+A build takes about a minute and one to two gigabytes of memory for one episode, and for all of Freedoom's Phase 1 or Phase 2 two to three minutes and 4.9 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -258,17 +258,17 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
-One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole episode or all of Doom II, frames of 320×200, music, and 44,100 samples a second, in four runs each:
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole game, frames of 320×200, music, and 44,100 samples a second, in four runs each:
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 8 to 12 ms | 15 to 18 ms | 21 to 22 ms |
-| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 10 to 13 ms | 13 to 16 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 6 to 7 ms | 10 to 13 ms | 11 to 17 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 14 to 15 ms | 25 to 26 ms | 31 to 36 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 13 to 16 ms | 23 to 31 ms | 29 to 34 ms |
+| the title sequence with its three demos, 11,700 steps | 8 ms | 11 ms | 14 to 31 ms |
+| the automap of E1M1 for 400 steps, and the way there | 4 ms | 9 to 10 ms | 11 to 12 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 6 ms | 9 to 11 ms | 11 to 14 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 11 to 12 ms | 16 to 22 ms | 19 to 31 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 10 to 11 ms | 16 to 18 ms | 18 to 24 ms |
 
-In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 22 to 39 ms.
+In the title sequence, drawing takes about four fifths of this, and the rules of the game and the music less than 1 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 18 to 29 ms.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 

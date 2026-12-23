@@ -31,7 +31,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
 	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		// Whoever moves because of this leaves other heights behind.
-		(pl,th,se,li,od,bl)=strikeWithSkull[SOULS](noted((pl,th,se,li,od,bl):World,slot,found),slot,found[FO_HIT]-1);
+		(pl,th,se,li,od,bl)=strikeWithSkull[SOULS]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);
 		found[FO_FLOOR]=pl[PL_LASTFLOOR];
 		found[FO_CEILING]=pl[PL_LASTCEILING];
 	}
@@ -256,58 +256,37 @@ def runPlatform(const w:World,const slot:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow.
-def runLight(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+// T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow: what becomes of a light and of
+// the brightness that it has made.  The result is that brightness, the light's direction
+// and count, and the position in the table of random numbers.
+def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const position:int[32])lifted:int[32]^4{
 	t:=THING*slot;
-	kind:=th[t+TH_KIND];
-	place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
-	light:=se[place];
-	dark:=th[t+MV_LOW];
-	bright:=th[t+MV_HIGH];
+	(kind,dark,bright,direction,count):=(th[t+TH_KIND],th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_DIRECTION],th[t+MV_COUNT]);
 	if kind=KIND_GLOW{
-		light+=8*th[t+MV_DIRECTION];
-		if th[t+MV_DIRECTION]<0{
-			if light<=dark{ light+=8; th[t+MV_DIRECTION]=1:int[32]; }
-		}else{
-			if light>=bright{ light-=8; th[t+MV_DIRECTION]=-(1:int[32]); }
-		}
-		se[place]=light;
-		return (pl,th,se,li,od,bl);
+		next:=light+8*direction;
+		if direction<0&&next<=dark{ return (next+8,1:int[32],count,position); }
+		if direction>=0&&next>=bright{ return (next-8,-(1:int[32]),count,position); }
+		return (next,direction,count,position);
 	}
-	th[t+MV_COUNT]=th[t+MV_COUNT]-1;
-	if th[t+MV_COUNT]≠0{ return (pl,th,se,li,od,bl); }
+	if count≠1{ return (light,direction,count-1,position); }
 	if kind=KIND_STROBE{
-		if light=dark{
-			se[place]=bright;
-			th[t+MV_COUNT]=5:int[32];
-		}else{
-			se[place]=dark;
-			th[t+MV_COUNT]=th[t+MV_WAIT];
-		}
-		return (pl,th,se,li,od,bl);
+		if light=dark{ return (bright,direction,5:int[32],position); }
+		return (dark,direction,th[t+MV_WAIT],position);
 	}
-	(position,number):=random(pl[PL_RANDOM]);
-	pl[PL_RANDOM]=position;
+	(after,number):=random(position);
 	if kind=KIND_FLICKER{
 		amount:=(number&3)*16;
-		se[place]=if light-amount<dark then dark else bright-amount;
-		th[t+MV_COUNT]=4:int[32];
-	}else if light=bright{
-		se[place]=dark;
-		th[t+MV_COUNT]=(number&7)+1;
-	}else{
-		se[place]=bright;
-		th[t+MV_COUNT]=(number&64)+1;
+		return (if light-amount<dark then dark else bright-amount,direction,4:int[32],after);
 	}
-	return (pl,th,se,li,od,bl);
+	if light=bright{ return (dark,direction,(number&7)+1,after); }
+	return (bright,direction,(number&64)+1,after);
 }
 
+// Everything else that moves sectors.
 def runMover(const w:World,const slot:int[32])lifted:World{
 	kind:=w[1][THING*slot+TH_KIND];
 	if kind=KIND_DOOR{ return runDoor(w,slot); }
 	if kind=KIND_FLOOR{ return runFloor(w,slot); }
 	if kind=KIND_CEILING{ return runCeiling(w,slot); }
-	if kind=KIND_PLATFORM{ return runPlatform(w,slot); }
-	return runLight(w,slot);
+	return runPlatform(w,slot);
 }
