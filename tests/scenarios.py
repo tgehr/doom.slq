@@ -368,6 +368,8 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
+    # Whoever dies in front of the automap sees it, but can look at the map again.
+    found["die-on-the-map"] = Program("shareware", [0] * 5 + press(ESCAPE, FIRE, FIRE, DOWN, FIRE) + [0] * 5 + press(MAP) + [0] * 800 + press(MAP, MAP))
     # Through all levels; then the text, and in the third episode what follows it.
     found["first-episode"] = Program("episodes", travel(1, "nnsnnnnnn", 4, 3 * len(doom_screens.ENDINGS[1][0].text) + 300))
     found["second-episode"] = Program("episodes", travel(2, "nnnnsnnnk", 1, 300))

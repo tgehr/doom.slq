@@ -336,6 +336,8 @@ def gameTicked(const state:DoomState,const command:Command)lifted:DoomState{
 		// A menu stops the player's own game, but not before its first tic.
 		if g[GA_PAUSED]=0&&!(g[GA_MENU]≠0&&g[GA_DEMO]=0&&w[0][PL_VIEWZ]≠1){
 			(pl,th,se,li,od,bl):=playTic(w,order,g[GA_TIC]);
+			// Nobody dies in front of the automap (P_KillMobj).
+			if pl[PL_LIFE]≠0&&w[0][PL_LIFE]=0{ g[AM_ON]=0:int[32]; }
 			if pl[PL_EXIT]≠0{
 				g[GA_ACTION]=ACT_COMPLETED:int[32];
 				g[GA_SECRETEXIT]=if assetHasSecretMaps=1 then pl[PL_EXIT]-1 else 0:int[32];
