@@ -4,7 +4,7 @@ A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure
 
 It plays a whole episode of Doom, from the title and its demos through the menus, the levels and what is between them to the text at the end. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is every pixel of the screens that they compare, except in the view itself, which has a renderer of its own. The sounds are the same as well: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
 
-No Doom data is included. Supply your own `doom1.wad`; the shareware WAD is enough for the first episode. Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
+No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 To play it in a window, see [Playing](#playing).
 
@@ -193,11 +193,31 @@ Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `K
 
 ## Playing
 
+### Getting a WAD
+
+What is needed is an IWAD of Doom 1, the WAD file of a whole game, whose maps are called `E1M1` and so on:
+
+- `doom1.wad` of the shareware version, which has the first episode. Debian and Ubuntu have it as the package `doom-wad-shareware`, in `non-free` and in `multiverse`.
+- `doom.wad` of the registered version, with three episodes, or of The Ultimate Doom, with four.
+- `freedoom1.wad` of [Freedoom: Phase 1](https://freedoom.github.io/download.html), a free game with four episodes. It is in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
+- `lt1.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), a free game made from Freedoom, from its "Main build"; the "Demo build" is smaller and has a single episode. Neither has been tried here yet.
+
+The packages put these files into `/usr/share/games/doom`. A WAD can have any name:
+
+```sh
+make play WAD=/usr/share/games/doom/freedoom1.wad
+make play WAD=/usr/share/games/doom/freedoom1.wad EPISODE=2
+```
+
+WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Songs in MIDI format stay silent, and those of Freedoom are all of that kind. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+
+### Starting the game
+
 ```sh
 make play WAD=/path/to/doom1.wad
 ```
 
-builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. The first build takes a minute or two, and after that only what has changed is built again; `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. The first build takes a minute or two and up to 4 GB of memory, and after that only what has changed is built again; `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
 
 | Key | |
 |---|---|
@@ -225,15 +245,16 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
-One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with two cores of a 2.1 GHz Xeon, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in five to nine runs each:
+One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole episode, frames of 320×200, music, and 44,100 samples a second, in four or five runs each:
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 13 to 16 ms | 24 to 27 ms | 35 to 49 ms |
-| the automap of E1M1 for 400 steps, and the way there | 5 to 9 ms | 13 to 27 ms | 16 to 31 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 8 to 14 ms | 17 to 28 ms | 20 to 32 ms |
+| the title sequence with its three demos, 11,700 steps | 9 to 12 ms | 16 to 20 ms | 25 to 28 ms |
+| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 11 to 17 ms | 14 to 19 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 7 to 10 ms | 13 to 17 ms | 14 to 23 ms |
+| the title of Freedoom and its first demo, on E1M6, 2,500 steps | 13 to 18 ms | 25 to 30 ms | 30 to 43 ms |
 
-In the title sequence, drawing takes about half of this, the rules of the game about 2 ms, and the music about 1.5 ms. D's garbage collector takes another fifth, and is the only part that uses the second core. Frames of 640×400 take about three times as long.
+In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. On the largest maps of Freedoom, such as E4M7, the screen melts more slowly than it should, in steps of 30 to 56 ms, because each of them computes the start of the level again.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
@@ -275,6 +296,8 @@ DOOM1_WAD=/path/to/doom1.wad make test
 ```
 
 With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
+
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps, 1,500 tics of random commands lead to the same states and screens as in the original, and so does the one of its demos that has a single player. The views after every 100 of these tics differ by 0.23 % on average, and by 4.9 % at most.
 
 Known differences:
 
