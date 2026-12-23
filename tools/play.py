@@ -169,7 +169,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
         maps = ["--map", args.map] if args.map else ["--episode", str(args.episode)]
-        program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, args.dflags, args.no_cache)
+        flags = builds.safe(args.dflags)
+        program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1
