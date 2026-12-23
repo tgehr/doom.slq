@@ -16,7 +16,10 @@
 // ends the run.  After every tic this prints a digest of its samples, and with
 // DUMP in the environment also writes the samples to that file.
 //
-// Time runs in ticks of 1/140 s, four to a tic, instead of microseconds.
+// Time runs in ticks of 1/140 s, four to a tic, instead of microseconds: whatever
+// is due in between happens at the next.  What is due at the same time happens in
+// the order of the tracks of the song.  The driver rounds the time between two
+// events of a track to microseconds; here nothing is lost from one to the next.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,22 +30,45 @@
 
 int snd_samplerate = 49716;
 
-// --- The timer: what is due at which tick.
-enum { WAITING = 16 };
-static struct { long tick; opl_callback_t callback; void *data; } queue[WAITING];
+// --- The timer: what is due at which tick.  Of the events of a song, also when
+// exactly, counted from the tick in which it begins, in microseconds times
+// ticks_per_beat of the driver.
+enum { WAITING = 256 };
+typedef struct { long tick; int64_t due; opl_callback_t callback; void *data; } waiting_t;
+static waiting_t queue[WAITING];
 static int queued;
-static long now;
+static long now, beginning;
+static const waiting_t *current; // the event of the song that happens now
 static int paused;
 
+static long tick_of(int64_t due)
+{
+    int64_t second = INT64_C(1000000) * ticks_per_beat;
+    return beginning + (due * 140 + second - 1) / second;
+}
 void OPL_SetCallback(uint64_t us, opl_callback_t callback, void *data)
 {
     if (queued == WAITING) abort();
-    queue[queued].tick = now + (us * 140 + 999999) / 1000000;
-    queue[queued].callback = callback;
-    queue[queued++].data = data;
+    waiting_t next = {now + (us * 140 + 999999) / 1000000, 0, callback, data};
+    if (callback == TrackTimerCallback)
+    {
+        if (!current) beginning = now;
+        next.due = (current ? current->due : 0) + (int64_t)MIDI_GetDeltaTime(((opl_track_data_t *)data)->iter) * us_per_beat;
+        next.tick = tick_of(next.due);
+    }
+    queue[queued++] = next;
 }
 void OPL_ClearCallbacks(void) { queued = 0; }
-void OPL_AdjustCallbacks(float value) { (void)value; }
+// The time that is left of all waits is divided by this factor when the tempo changes.
+void OPL_AdjustCallbacks(float value)
+{
+    int64_t tempo = us_per_beat / (double)value + 0.5;
+    for (int i = 0; i < queued; i++)
+    {
+        queue[i].due = current->due + (queue[i].due - current->due) / us_per_beat * tempo;
+        queue[i].tick = tick_of(queue[i].due);
+    }
+}
 void OPL_SetPaused(int value) { paused = value; }
 void OPL_Lock(void) {}
 void OPL_Unlock(void) {}
@@ -51,14 +77,22 @@ void OPL_Shutdown(void) {}
 
 static void tick(void)
 {
-    for (int i = 0; i < queued;)
+    for (;;)
     {
-        if (queue[i].tick > now) { i++; continue; }
-        opl_callback_t callback = queue[i].callback;
-        void *data = queue[i].data;
-        memmove(&queue[i], &queue[i + 1], (--queued - i) * sizeof(queue[0]));
-        callback(data);
-        i = 0;
+        int first = -1;
+        for (int i = 0; i < queued; i++)
+        {
+            if (queue[i].tick > now) continue;
+            // The data of an event is its track, and those are in one array.
+            if (first < 0 || queue[i].due < queue[first].due
+                || queue[i].due == queue[first].due && (char *)queue[i].data < (char *)queue[first].data) first = i;
+        }
+        if (first < 0) break;
+        waiting_t next = queue[first];
+        queue[first] = queue[--queued];
+        current = next.callback == TrackTimerCallback ? &next : NULL;
+        next.callback(next.data);
+        current = NULL;
     }
     now++;
 }

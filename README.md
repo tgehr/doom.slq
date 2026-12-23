@@ -128,7 +128,9 @@ The samples are those of the WAD, which are played at 11025 a second and come in
 
 The music is that of an AdLib card. Its driver takes the events of a song, 140 times a second, and distributes the notes over nine voices, some instruments taking two; when there are not enough, notes of the later channels go first. The chip is a Yamaha YM3812 (OPL2). Each voice has two sines, of which one shifts the phase of the other or is heard next to it, and each of those has an envelope, one of four waveforms, and possibly tremolo and vibrato. The chip makes 49,716 samples a second; a sample that comes out is the mean of what it does in that time. All of this is integer arithmetic on 400 numbers, plus a table of sines and one of powers of two with 256 entries each, as on the chip.
 
-The driver follows `i_oplmusic.c` of Chocolate Doom, which behaves like the DMX library in the original, and the chip follows Nuked OPL3 in the version that Chocolate Doom has, Tony Gies's Nuked-OPL3-fast. Differences: the events of a song are aligned to the tics of the game, four times in each; the driver writes all registers of the chip at once, where the original waits a few microseconds after each; and a voice that is taken away from one note for another always starts anew. Songs in MIDI format, which some other WADs have, stay silent.
+The driver follows `i_oplmusic.c` of Chocolate Doom, which behaves like the DMX library in the original, and the chip follows Nuked OPL3 in the version that Chocolate Doom has, Tony Gies's Nuked-OPL3-fast. Differences: the events of a song are aligned to the tics of the game, four times in each; the driver writes all registers of the chip at once, where the original waits a few microseconds after each; and a voice that is taken away from one note for another always starts anew.
+
+A song can be in MUS format, like those of the original, or in MIDI format, like those of Freedoom. The tracks of the latter become one list of events when the module is generated, with the times that its tempos give, and each event happens at the first of the four times in a tic that is not before it.
 
 ## Assets
 
@@ -209,7 +211,7 @@ make play WAD=/usr/share/games/doom/freedoom1.wad
 make play WAD=/usr/share/games/doom/freedoom1.wad EPISODE=2
 ```
 
-WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Songs in MIDI format stay silent, and those of Freedoom are all of that kind. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
 
 ### Starting the game
 
@@ -281,7 +283,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - Commands in a level, 52,634 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom 1. Between them they go through 451 of the 455 states that these things and weapons can be in; the other four last no time, so no tic ends in them.
 - Keys for the program from its title on, 16,458 tics, of which every frame is compared, also those of the melting screen: the title sequence with its demos, keys pressed at random in the menus and on the automap, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode, with the secret ones and the endings.
 
-`tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, with changes of song and volume and with pauses, 5,084 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same.
+`tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 5,911 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
 `tests/golden/` has digests of what the original does, one for every 25 tics that takes in all tics before, so `make test` needs neither the original nor a C compiler.
 

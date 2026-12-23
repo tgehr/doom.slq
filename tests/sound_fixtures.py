@@ -109,6 +109,66 @@ def song(seed: str, steps: int) -> bytes:
     return b"MUS\x1a" + struct.pack("<HHHHHH", len(data), 16, len(channels), 0, 0, 0) + bytes(data)
 
 
+def midi_number(value: int) -> bytes:
+    data = bytes((value & 127,))
+    while value := value >> 7:
+        data = bytes((value & 127 | 128,)) + data
+    return data
+
+
+def midi_file(division: int, tracks: list[bytes], kind: int = 1) -> bytes:
+    """A song in MIDI format, of tracks that are complete but for their headers."""
+    chunks = b"".join(b"MTrk" + struct.pack(">I", len(track)) + track for track in tracks)
+    return b"MThd" + struct.pack(">IHHh", 6, kind, len(tracks), division) + chunks
+
+
+def midi_song(seed: str, division: int, tracks: int) -> bytes:
+    """A song that lasts a few seconds, in which many things happen at once in several tracks."""
+    chance = random.Random(seed)
+    beat = division if division > 0 else -(division // 256 + 1) * (division & 255)  # as the driver counts frames
+    found = []
+    for number in range(tracks):
+        channels = [chance.randrange(16)] if number % 3 else [9, chance.randrange(16), 15]
+        events = [(0, bytes((0xC0 | channel, chance.randrange(128)))) for channel in channels]
+        events.append((0, b"\xff\x03" + midi_number(9) + b"any title"))
+        for _ in range(chance.randint(20, 60)):
+            channel, kind = chance.choice(channels), chance.random()
+            time = chance.choice((beat // 4 * chance.randrange(24), chance.randrange(6 * beat)))  # often at the same time as others
+            if kind < 0.6:
+                key = chance.randint(30, 85) if channel == 9 else chance.choice((chance.randint(30, 90), chance.randrange(128)))
+                end = time + chance.choice((beat // 8, beat // 3, beat, 3 * beat))
+                events.append((time, bytes((0x90 | channel, key, chance.randint(40, 127)))))
+                events.append((end, chance.choice((bytes((0x80 | channel, key, 64)), bytes((0x90 | channel, key, 0))))))
+            elif kind < 0.7:
+                events.append((time, bytes((0xE0 | channel, chance.randrange(128), chance.randrange(128)))))
+            elif kind < 0.85:
+                control = chance.choice((7, 7, 7, 10, 64, 91, 121, 123))
+                events.append((time, bytes((0xB0 | channel, control, chance.randrange(128)))))
+            elif kind < 0.9:
+                events.append((time, b"\xff\x51\x03" + chance.randint(200_000, 900_000).to_bytes(3, "big")))
+            else:
+                events.append((time, chance.choice((
+                    bytes((0xC0 | channel, chance.randrange(128))), bytes((0xD0 | channel, 9)), bytes((0xA0 | channel, 60, 9)),
+                    b"\xf0\x03ab\xf7", b"\xff\x7f\x00", b"\xff\x51\x02ab",
+                ))))
+        data, before, status = bytearray(), 0, 0
+        for time, event in sorted(events, key=lambda each: each[0]):
+            data += midi_number(time - before)
+            # A status that is the same as the last one can be left out.
+            data += event[1:] if event[0] == status and status < 0xF0 and chance.random() < 0.7 else event
+            before, status = time, event[0]
+        found.append(bytes(data) + midi_number(chance.randrange(beat)) + b"\xff\x2f\x00")
+    return midi_file(division, found, kind=1 if tracks > 1 else 0)
+
+
+def midi_songs() -> dict[str, bytes]:
+    """Songs for places that the first episode leaves free."""
+    return {
+        "D_E2M1": midi_song("one track", 96, 1), "D_E2M2": midi_song("many tracks", 480, 14),
+        "D_E2M3": midi_song("an odd division", 89, 5), "D_E2M4": midi_song("frames", -25 * 256 + 40, 4),
+    }
+
+
 def songs(episode: int = 1) -> dict[str, bytes]:
     """Instruments and all songs that an episode plays, by lump."""
     return {"GENMIDI": instruments(), **{

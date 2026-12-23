@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The songs and instruments of a WAD as tables, and what the music synthesizer needs.
 
-What becomes of the events of a song follows mus2mid.c, and the tables of
-frequencies and volumes are those of i_oplmusic.c, both of Chocolate Doom
-(Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+What becomes of the events of a song follows mus2mid.c and midifile.c, and what they
+do and the tables of frequencies and volumes are those of i_oplmusic.c, all of
+Chocolate Doom (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014
+Simon Howard).
 """
 
 from __future__ import annotations
@@ -38,12 +39,10 @@ _FIXED, _DOUBLE = 1, 4
 class Event:
     kind: int
     channel: int = 0
-    first: int = 0  # the key, the value, or how many ticks of 1/140 s to wait
+    first: int = 0  # the key, the value, how many ticks of 1/140 s to wait, or how many events to go back at the end
     second: int = 0  # the volume of a note
 
     def packed(self) -> int:
-        if self.kind == WAIT:
-            return WAIT | self.first << 8
         return self.kind | self.channel << 4 | self.first << 8 | self.second << 16
 
 
@@ -54,8 +53,12 @@ def song_lumps(episode: int, numbers: list[int]) -> set[str]:
 
 
 def read_song(data: bytes) -> list[Event]:
-    """The events of a song in MUS format; none if it is anything else, or damaged."""
-    if len(data) < 16 or data[:4] != b"MUS\x1a":
+    """The events of a song in MUS or MIDI format; none if it is anything else, or damaged."""
+    return read_midi(data) if data[:4] == b"MThd" else read_mus(data) if data[:4] == b"MUS\x1a" else []
+
+
+def read_mus(data: bytes) -> list[Event]:
+    if len(data) < 16:
         return []
     place = struct.unpack_from("<H", data, 6)[0]
     channels: dict[int, int] = {}
@@ -112,7 +115,7 @@ def read_song(data: bytes) -> list[Event]:
                 elif number == 3:
                     events.append(Event(VOLUME, channel, min(value, 127)))
             elif kind == 6:
-                return [*events, Event(END)]
+                return [*events, Event(END, 0, len(events) + 1)]
             else:
                 return []
             if head & 128:
@@ -126,6 +129,113 @@ def read_song(data: bytes) -> list[Event]:
                     events.append(Event(WAIT, 0, wait & 0xFFFFFF))
     except IndexError:
         return []
+
+
+def read_midi(data: bytes) -> list[Event]:
+    """All tracks as one list; of what happens at the same time, the first track comes first.
+
+    Songs in MUS format have times in 1/140 s, and those of MIDI become such times,
+    too: whatever happens in between happens at the next.  When a song begins again,
+    it keeps the last tempo until it sets another one, so it can have another round
+    behind the first, which is the one that is repeated.
+    """
+    events: list[tuple[int, int, int, int, int]] = []  # time, track, status and two numbers
+
+    def number(place: int) -> tuple[int, int]:
+        value = 0
+        for place in range(place, place + 4):
+            value = value << 7 | data[place] & 127
+            if data[place] < 128:
+                return value, place + 1
+        raise ValueError("a number of more than four bytes")
+
+    try:
+        size, kind, tracks, division = struct.unpack_from(">IHHh", data, 4)
+        if division < 0:  # frames a second, and parts of a frame
+            division = -int(division / 256) * (division & 255)
+        if size != 6 or kind > 1 or not tracks or not division:
+            return []
+        place, over = 14, 0
+        for track in range(tracks):
+            if data[place:place + 4] != b"MTrk":
+                return []
+            place += 8
+            time = status = 0
+            while True:
+                wait, place = number(place)
+                time += wait
+                if data[place] & 128:
+                    status = data[place]
+                    place += 1
+                if status in range(0x80, 0xF0):
+                    values = 1 if status >> 4 in (0xC, 0xD) else 2
+                    events.append((time, track, status, data[place], data[place + values - 1]))
+                    place += values
+                    continue
+                if status not in (0xF0, 0xF7, 0xFF):
+                    return []
+                meaning = data[place] if status == 0xFF else -1
+                length, place = number(place + (status == 0xFF))
+                if meaning == 0x51 and length == 3:
+                    events.append((time, track, status, int.from_bytes(data[place:place + 3], "big"), 0))
+                place += length
+                if meaning == 0x2F:
+                    break
+            over = max(over, time)
+    except (IndexError, ValueError, struct.error):
+        return []
+
+    events.sort(key=lambda event: event[:2])
+    first, tempo = _midi_round(events, over, division, 500_000)
+    again, _ = _midi_round(events, over, division, tempo)
+    if again == first:
+        return [*first, Event(END, 0, len(first) + 1)]
+    return [*first, Event(END, 0, 0), *again, Event(END, 0, len(again) + 1)]
+
+
+def _midi_round(events: list[tuple[int, int, int, int, int]], over: int, division: int, tempo: int) -> tuple[list[Event], int]:
+    """The events of a song with the times between them, and the tempo at the end, in microseconds a beat."""
+    found: list[Event] = []
+    before = reached = played = 0  # a time, the same in parts of a microsecond, and in ticks
+
+    def advance(time: int) -> None:
+        nonlocal before, reached
+        reached += (time - before) * tempo
+        before = time
+
+    def wait() -> None:
+        nonlocal played
+        tick = -(-reached * 140 // (1_000_000 * division))
+        if tick > played:
+            found.append(Event(WAIT, 0, tick - played))
+            played = tick
+
+    for time, _, status, first, second in events:
+        advance(time)
+        if status == 0xFF:
+            tempo = first
+            continue
+        kind, channel = status >> 4, {9: PERCUSSION, PERCUSSION: 9}.get(status & 15, status & 15)
+        first, second = first & 127, second & 127
+        if kind == 8 or kind == 9 and second == 0:
+            event = Event(OFF, channel, first)
+        elif kind == 9 and (channel != PERCUSSION or first in DRUMS):
+            event = Event(ON, channel, first, second)
+        elif kind == 11 and first == 7:
+            event = Event(VOLUME, channel, second)
+        elif kind == 11 and first == 123:
+            event = Event(SILENCE, channel)
+        elif kind == 12:
+            event = Event(PROGRAM, channel, first)
+        elif kind == 14:
+            event = Event(BEND, channel, second)
+        else:
+            continue
+        wait()
+        found.append(event)
+    advance(over)
+    wait()
+    return found, tempo
 
 
 def longest_burst(events: list[Event]) -> int:

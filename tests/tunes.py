@@ -10,7 +10,7 @@ import random
 from tests import reference
 from tests.map_fixtures import courtyard, episode_wad
 from tests.scenarios import GOLDEN
-from tests.sound_fixtures import songs
+from tests.sound_fixtures import midi_songs, songs
 from tools import music
 from tools.embed_wad import Wad, emit_assets
 
@@ -53,7 +53,7 @@ def tunes(numbers: list[int]) -> dict[str, Tune]:
 
 
 def own_wad() -> Wad:
-    return Wad(episode_wad([courtyard()], numbers=[1], extra=songs()), "music.wad")
+    return Wad(episode_wad([courtyard()], numbers=[1], extra={**songs(), **midi_songs()}), "music.wad")
 
 
 def playable(wad: Wad) -> dict[int, bytes]:

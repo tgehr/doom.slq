@@ -301,10 +301,9 @@ def channelVolume(const m:Music,const channel:int[32],const volume:int[32],const
 	return n;
 }
 
-// From the first event on, with all channels as InitChannel leaves them.
-def fromTheTop(const m:Music)lifted:Music{
+// A song begins, or begins again, with all channels as InitChannel leaves them.
+def withFreshChannels(const m:Music)lifted:Music{
 	n:=dup(m);
-	n[MU_PLACE]=assetSongFirst[n[MU_SONG]];
 	n[MU_STARTVOLUME]=n[MU_VOLUME];
 	for channel in 0..MUSICCHANNELS{
 		c:=MU_CHANNELS+MC*channel;
@@ -321,7 +320,8 @@ def songStarted(const m:Music,const song:int[32])lifted:Music{
 	n:=dup(m);
 	for channel in 0..MUSICCHANNELS{ n=channelReleased(n,channel as int[32],-(1:int[32])); }
 	n[MU_SONG]=song;
-	n=fromTheTop(n);
+	n=withFreshChannels(n);
+	n[MU_PLACE]=assetSongFirst[song];
 	n[MU_WAIT]=0:int[32];
 	n[MU_OVER]=if n[MU_PLACE]<0 then 1:int[32] else 0:int[32];
 	n[MU_PAUSED]=0:int[32];
@@ -356,7 +356,9 @@ def musicTicked(const m:Music)lifted:Music{
 				if n[MU_SONG]=MUS_INTRO||n[MU_SONG]=MUS_BUNNY{
 					n[MU_OVER]=1:int[32];
 				}else{
-					n=fromTheTop(n);
+					// It says how many events to go back.
+					n=withFreshChannels(n);
+					n[MU_PLACE]-=event div 256;
 					n[MU_WAIT]=1:int[32];
 				}
 			}
