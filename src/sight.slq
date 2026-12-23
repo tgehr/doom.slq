@@ -45,7 +45,7 @@ def throughSubsector(
 	top:=dup(top0);
 	bottom:=dup(bottom0);
 	first:=assetSubsectorFirst[subsector];
-	for i in 0..assetSubsectorSegsMax(){
+	for i in 0..assetSubsectorSegsMax{
 		if i>=assetSubsectorSegs[subsector]{ return (true,top,bottom); }
 		line:=assetSegLine[first+i];
 		(lx,ly,ldx,ldy):=(assetLineX[line]:int[32],assetLineY[line]:int[32],assetLineDX[line]:int[32],assetLineDY[line]:int[32]);
@@ -73,8 +73,8 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 	a:=THING*looker;
 	b:=THING*target;
 	from:=th[a+MO_SECTOR];
-	to:=th[b+MO_SECTOR]&(assetSectorStride()-1);
-	if assetReject[from*(assetSectorStride() div 64)+to div 64][to&63]{ return false; }
+	to:=th[b+MO_SECTOR]&(assetSectorStride-1);
+	if assetReject[from*(assetSectorStride div 64)+to div 64][to&63]{ return false; }
 	(x,y):=(th[a+MO_X],th[a+MO_Y]);
 	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
 	dx:=th[b+MO_X]-x;
@@ -84,7 +84,7 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 	stack:=vector(STACK,0:int[32]);
 	stack[0]=assetMapRoot[map]:int[32];
 	depth:=1:int[32];
-	for step in 0..assetNodeLimit(){
+	for step in 0..assetNodeLimit{
 		if depth=0{ return true; }
 		depth-=1;
 		node:=stack[depth];
@@ -112,22 +112,22 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 def noise(const w:World,const maker:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	map:=pl[PL_MAP];
-	base:=map*assetSectorStride();
+	base:=map*assetSectorStride;
 	who:=referenceTo(th,maker);
 	start:=th[THING*maker+MO_SECTOR]-base;
 	// 1: reached without passing such a line, 2: behind one.
-	level:=vector(assetSectorLimit()+17,0:int[32]);
+	level:=vector(assetSectorLimit+17,0:int[32]);
 	level[start]=1:int[32];
-	queue:=vector(2*assetSectorLimit()+17,0:int[32]);
+	queue:=vector(2*assetSectorLimit+17,0:int[32]);
 	queue[0]=start;
 	count:=1:int[32];
-	for turn in 0..2*assetSectorLimit(){
+	for turn in 0..2*assetSectorLimit{
 		if turn>=count{ return (pl,th,se,li,od,bl); }
 		here:=queue[turn];
 		behind:=level[here];
 		se[SECTOR*here+SE_HEARD]=who;
 		first:=assetSectorLineFirst[base+here];
-		for i in 0..assetSectorLinesMax(){
+		for i in 0..assetSectorLinesMax{
 			if i<assetSectorLineCount[base+here]{
 				line:=assetSectorLines[first+i];
 				if (assetLineFlags[line]&TWOSIDED)≠0&&backSector(line)≠NONE{

@@ -122,8 +122,8 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 	if action=DO_READTHIS{ return (p,menuShown(n,MENU_READ1)); }
 	if action=DO_QUIT{ return (p,asked(n,TEXT_QUIT0+n[GA_TIC]%8,DO_QUIT)); }
 	if action=DO_EPISODE{
-		if item+1=assetEpisode(){ return (p,menuShown(n,MENU_SKILLS)); }
-		return (p,menuShown(asked(n,if assetShareware()=1 then TEXT_SHAREWARE else TEXT_NOTHERE,0:int[32]),MENU_READ1));
+		if item+1=assetEpisode{ return (p,menuShown(n,MENU_SKILLS)); }
+		return (p,menuShown(asked(n,if assetShareware=1 then TEXT_SHAREWARE else TEXT_NOTHERE,0:int[32]),MENU_READ1));
 	}
 	if action=DO_SKILL{
 		if item=4{ return (p,asked(n,TEXT_NIGHTMARE,DO_SKILL)); }
@@ -143,7 +143,7 @@ def itemDone(const pl:Player,const g:Game,const action:int[32],const item:int[32
 		p[PL_MESSAGE]=if n[GA_DETAIL]=0 then MSG_DETAILHI:int[32] else MSG_DETAILLO:int[32];
 	}
 	if action=DO_SOUND{ return (p,menuShown(n,MENU_SOUND)); }
-	if action=DO_READ2{ return (p,menuShown(n,if assetRetail()=1 then MENU_MAIN else MENU_READ2)); }
+	if action=DO_READ2{ return (p,menuShown(n,if assetRetail=1 then MENU_MAIN else MENU_READ2)); }
 	if action=DO_READDONE{ return (p,menuShown(n,MENU_MAIN)); }
 	change:=2*up-1;
 	if action=DO_SIZE{ n[GA_BLOCKS]=larger(3:int[32],smaller(11:int[32],n[GA_BLOCKS]+change)); }
@@ -310,7 +310,7 @@ def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 		l=withSlider(l,80:int[32],80:int[32],16,g[GA_SOUNDVOLUME]);
 		l=withSlider(l,80:int[32],112:int[32],16,g[GA_MUSICVOLUME]);
 	}
-	if menu=MENU_READ1{ l=placed(l,if assetRetail()=1 then PIC_HELP1 else PIC_HELP2,0:int[32],0:int[32]); }
+	if menu=MENU_READ1{ l=placed(l,if assetRetail=1 then PIC_HELP1 else PIC_HELP2,0:int[32],0:int[32]); }
 	if menu=MENU_READ2{ l=placed(l,PIC_HELP1,0:int[32],0:int[32]); }
 	if menu=MENU_LOAD||menu=MENU_SAVE{
 		l=withSlots(placed(l,if menu=MENU_LOAD then PIC_M_LOADG else PIC_M_SAVEG,72:int[32],28:int[32]),g);

@@ -26,7 +26,7 @@ def motionsStarted(const g:Game)lifted:Game{
 	n:=dup(g);
 	for k in 0..MOTIONS{
 		n[WI_PICTURE+k]=-(1:int[32]);
-		if k<assetMotionCount(){
+		if k<assetMotionCount{
 			n[WI_TURN+k]=n[WI_TIC]+1;
 			if assetMotionLevel[k]<0{
 				chance:=0:int[32];
@@ -42,7 +42,7 @@ def motionsStarted(const g:Game)lifted:Game{
 def motionsTicked(const g:Game)lifted:Game{
 	n:=dup(g);
 	for k in 0..MOTIONS{
-		if k<assetMotionCount()&&n[WI_TURN+k]=n[WI_TIC]{
+		if k<assetMotionCount&&n[WI_TURN+k]=n[WI_TIC]{
 			if assetMotionLevel[k]<0{
 				n[WI_PICTURE+k]=(n[WI_PICTURE+k]+1)%assetMotionPictures[k];
 				n[WI_TURN+k]=n[WI_TIC]+assetMotionTics[k];
@@ -216,7 +216,7 @@ def centred(const list:Pictures,const picture:int[32],const y:int[32])lifted:Pic
 def betweenPictures(const g:Game)lifted:Pictures{
 	l:=placed(noPictures(),PIC_BETWEEN,0:int[32],0:int[32]);
 	for k in 0..MOTIONS{
-		if k<assetMotionCount()&&g[WI_PICTURE+k]>=0{
+		if k<assetMotionCount&&g[WI_PICTURE+k]>=0{
 			l=placed(l,assetMotionFirst[k]+g[WI_PICTURE+k],assetMotionX[k],assetMotionY[k]);
 		}
 	}
@@ -229,12 +229,12 @@ def betweenPictures(const g:Game)lifted:Pictures{
 		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_SHOWN+1]);
 		l=withPercent(placed(l,PIC_WISCRT2,50:int[32],50+2*step),270:int[32],50+2*step,g[WI_SHOWN+2]);
 		l=withTime(placed(l,PIC_WITIME,16:int[32],168:int[32]),144:int[32],168:int[32],g[WI_SHOWN+3]);
-		if assetEpisode()<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+4]); }
+		if assetEpisode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+4]); }
 		return l;
 	}
 	// WI_drawShowNextLoc.
 	next:=g[WI_NEXT]-1;
-	if assetEpisode()<4{
+	if assetEpisode<4{
 		done:=if g[WI_LAST]=9 then next-1 else g[WI_LAST]-1;
 		for k in 0..9{ if k<=done{ l=withSpot(l,k as int[32],PIC_WISPLAT,-(1:int[32])); } }
 		if g[WI_DIDSECRET]≠0{ l=withSpot(l,8:int[32],PIC_WISPLAT,-(1:int[32])); }

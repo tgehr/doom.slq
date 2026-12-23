@@ -68,8 +68,8 @@ VI_FROM:=10;       // its left edge, and the end of its right one, times the col
 VI_TO:=11;
 
 // The records of a sector and a line, as sectorRecord and lineRecord have them.
-def sectorPlace(const sector:int[64])lifted:int[64]{ return SECTOR*(sector&(assetSectorStride()-1)); }
-def linePlace(const line:int[64])lifted:int[64]{ return LINE*(line&(assetLineStride()-1)); }
+def sectorPlace(const sector:int[64])lifted:int[64]{ return SECTOR*(sector&(assetSectorStride-1)); }
+def linePlace(const line:int[64])lifted:int[64]{ return LINE*(line&(assetLineStride-1)); }
 
 // Which texture of a side is showing: a switch has two faces.
 def shownTexture(const lines:int[32][],const side:int[64],const texture:uint[16],const part:int[32])lifted:uint[16]{
@@ -99,7 +99,7 @@ def locateTriangle(const map:int[32],const px:int[32],const py:int[32])lifted:in
 	y:=wide(py);
 	first:=wide(assetMapTriangleFirst[map]);
 	count:=wide(assetMapTriangles[map]);
-	for i in 0..assetTriangleLimit(){
+	for i in 0..assetTriangleLimit{
 		if i>=count{ return 65535:int[64]; }
 		if insideTriangle(x,y,first+i){ return first+i; }
 	}
@@ -165,7 +165,7 @@ def isInvisible(const sectors:int[32][],const front:int[64],const back:int[64],c
 }
 
 def isSky(const flat:uint[16])lifted:𝔹{
-	if assetHasSky()=0{ return false; }
+	if assetHasSky=0{ return false; }
 	return assetFlatIsSky[flat]≠0;
 }
 
@@ -317,8 +317,8 @@ def crossingRecord(
 def castRay(
 	const rows:int[64],const sectors:int[32][],const lines:int[32][],const tic:int[32],const start:int[64],
 	const x0:int[64],const y0:int[64],const z0:int[64],const dx:int[64],const dy:int[64]
-)lifted:int[64]×int[64]^(REC*assetRaySides()){
-	records:=vector(REC*assetRaySides(),0:int[64]);
+)lifted:int[64]×int[64]^(REC*assetRaySides){
+	records:=vector(REC*assetRaySides,0:int[64]);
 	count:=0:int[64];
 	tie:=dy>0||(dy=0&&dx<0);
 	base:=firstEdge(start,x0,y0,dx,dy,tie);
@@ -336,13 +336,13 @@ def castRay(
 		cR=dx*(ry*65536-y0)-dy*(rx*65536-x0);
 		cL=dx*(ly*65536-y0)-dy*(lx*65536-x0);
 	}
-	for step in 0..assetRaySteps(){
+	for step in 0..assetRaySteps{
 		if alive{
 			link:=wide(assetTriLink[base]);
 			next:=link div 4;
 			side:=wide(assetTriEdgeSide[base]);
 			if side>=0{
-				if count>=assetRaySides(){
+				if count>=assetRaySides{
 					alive=false;
 				}else{
 					record:=crossingRecord(
@@ -417,7 +417,7 @@ def shadePlane[shading:!𝔹](const color:uint[8],const light:int[64],const dist
 // index plus 1 for its ceiling, 2 floor, 3 one-sided wall, 4 upper or 5 lower
 // texture; 0 if no record covers the row.
 def resolveRow(const records:int[64][],const count:int[64],const row:!ℕ)lifted:int[64]{
-	for i in 0..assetRaySides(){
+	for i in 0..assetRaySides{
 		if i>=count{ return 0:int[64]; }
 		flags:=records[REC*i+RE_FLAGS];
 		if row<records[REC*i+RE_CEIL]{
@@ -541,14 +541,14 @@ def leftIsNext(
 // The places of so many records by their depths, farthest first; equal ones keep
 // their order.  Runs of 1, 2, 4 and so on are merged by twos.
 def farthestFirst(const list:int[64][],const count:int[64])lifted:int[64][]{
-	order:=array(assetThingLimit()+1,0:int[64]);
-	for n in 0..assetThingLimit()+1{ order[n]=n as int[64]; }
+	order:=array(assetThingLimit+1,0:int[64]);
+	for n in 0..assetThingLimit+1{ order[n]=n as int[64]; }
 	run:=1:int[64];
 	for pass in 0..16{
 		if run<count{
 			before:=dup(order);
 			(left,leftEnd,right,rightEnd):=(0:int[64],0:int[64],0:int[64],0:int[64]);
-			for n in 0..assetThingLimit(){
+			for n in 0..assetThingLimit{
 				if n<count{
 					if n=rightEnd{
 						left=dup(rightEnd);
@@ -582,9 +582,9 @@ def projectThings(
 	const columns:int[64],const things:int[32][],const sectors:int[32][],const running:int[32][],
 	const x0:int[32],const y0:int[32],const sine0:int[64],const cosine0:int[64]
 )lifted:int[64]×int[64][]{
-	found:=array(VIS*(assetThingLimit()+1),0:int[64]);
+	found:=array(VIS*(assetThingLimit+1),0:int[64]);
 	count:=0:int[64];
-	for i in 0..assetThingLimit(){
+	for i in 0..assetThingLimit{
 		if i<running[OD_COUNT]{
 			t:=THING*running[OD_LIST+running[OD_COUNT]-1-i];
 			depth:=depthOfThing(things,t,x0,y0,sine0,cosine0);
@@ -598,8 +598,8 @@ def projectThings(
 		}
 	}
 	order:=farthestFirst(found,count);
-	list:=array(VIS*(assetThingLimit()+1),0:int[64]);
-	for n in 0..assetThingLimit(){
+	list:=array(VIS*(assetThingLimit+1),0:int[64]);
+	for n in 0..assetThingLimit{
 		if n<count{ for f in 0..VIS{ list[VIS*n+f]=found[VIS*order[n]+f]; } }
 	}
 	return (count,list);
@@ -634,7 +634,7 @@ def thingWindow(
 )lifted:int[64]×int[64]{
 	(top,bottom):=(0:int[64],dup(rows));
 	(topKnown,bottomKnown):=(false:𝔹,false:𝔹);
-	for k in 0..assetRaySides(){
+	for k in 0..assetRaySides{
 		i:=count-1-k;
 		if i<0||(topKnown&&bottomKnown){ return (top,bottom); }
 		if !lineIsBehind(records[REC*i+RE_EDGE],list[s+VI_DEPTH],list[s+VI_X],list[s+VI_Y],x0,y0,sine0,cosine0){
@@ -655,7 +655,7 @@ def thingWindow(
 // number of things if there is none.  The offset says which column, as in viewColumn.
 def nextInColumn(const visible:int[64],const list:int[64][],const from:int[64],const offset:int[64])lifted:int[64]{
 	n:=dup(from);
-	for k in 0..assetThingLimit()+1{
+	for k in 0..assetThingLimit+1{
 		if n>=visible{ return visible; }
 		across:=list[VIS*n+VI_DEPTH]*offset;
 		if list[VIS*n+VI_FROM]<=across&&across<list[VIS*n+VI_TO]{ return n; }
@@ -683,7 +683,7 @@ def fuzzBelow(const position:int[64])lifted:𝔹{
 def viewColumn[height:!ℕ,shading:!𝔹](
 	const columns:int[64],const rows:int[64],const offset:int[64],const sectors:int[32][],const lines:int[32][],const eye:Eye,const start:int[64],const sky:uint[16],
 	const visible:int[64],const list:int[64][],const column:!ℕ
-)lifted:uint[8]^height×int[64]×int[64]^assetRaySides(){
+)lifted:uint[8]^height×int[64]×int[64]^assetRaySides{
 	(x,y,z,angle,tic,extra,colors):=eye;
 	x0:=wide(x);
 	y0:=wide(y);
@@ -697,10 +697,10 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 	dy:=sine0*columns-cosine0*offset;
 	(count,records):=castRay(rows,sectors,lines,tic,start,x0,y0,z0,dx,dy);
 	skyColumn:=0:int[64];
-	if assetHasSky()≠0{ skyColumn=wideUnsigned(angleOf(narrow(dx),narrow(dy))) div 4194304; }
-	met:=vector(assetRaySides(),0:int[64]);
+	if assetHasSky≠0{ skyColumn=wideUnsigned(angleOf(narrow(dx),narrow(dy))) div 4194304; }
+	met:=vector(assetRaySides,0:int[64]);
 	masked:=false:𝔹;
-	for i in 0..assetRaySides(){
+	for i in 0..assetRaySides{
 		if i<count{
 			if (records[REC*i+RE_FLAGS]&8)≠0{ masked=true; }
 			light:=wide(sectors[sectorPlace(records[REC*i+RE_SECTOR])+SE_LIGHT])+extraLight*16;
@@ -720,14 +720,14 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 
 	// Far to near.  Before each thing come the masked textures behind it, and
 	// after the last thing those that are left.
-	drawn:=array(assetRaySides(),false:𝔹);
+	drawn:=array(assetRaySides,false:𝔹);
 	n:=nextInColumn(visible,list,0:int[64],offset);
-	for step in 0..assetThingLimit()+1{
+	for step in 0..assetThingLimit+1{
 		s:=VIS*n;
 		(top,bottom):=(0:int[64],0:int[64]);
 		if n<visible{ (top,bottom)=thingWindow(rows,records,count,list,s,x0,y0,sine0,cosine0); }
 		if masked&&(n=visible||top<bottom){
-			for k in 0..assetRaySides(){
+			for k in 0..assetRaySides{
 				i:=count-1-k;
 				if i>=0{
 					if (records[REC*i+RE_FLAGS]&8)≠0&&!drawn[i]{
@@ -790,7 +790,7 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 // has met: they are what the original marks as seen for the automap.
 def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
 	const w:World,const eye:Eye,const columns:int[64],const rows:int[64],const low:𝔹
-)lifted:uint[8]^(width*height)×int[32]^lineEntries(){
+)lifted:uint[8]^(width*height)×int[32]^lineEntries{
 	frame:=vector(width*height,0:uint[8]);
 	lines:=dup(w[3]);
 	map:=w[0][PL_MAP];
@@ -807,7 +807,7 @@ def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
 					if low&&column+1<columns{ frame[row*width+column+1]=pixels[row]; }
 				}
 			}
-			for i in 0..assetRaySides(){
+			for i in 0..assetRaySides{
 				if i<count{ lines[met[i]+LI_SWITCHED]=lines[met[i]+LI_SWITCHED]|8; }
 			}
 		}

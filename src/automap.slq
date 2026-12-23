@@ -71,7 +71,7 @@ def mapScaled(const g:Game,const scale:int[32])lifted:Game{
 }
 
 // AM_Start, with AM_LevelInit if this is the first time in this level.
-def mapOpened(const pl:Player,const th:int[32]^thingEntries(),const g:Game)lifted:Game{
+def mapOpened(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:Game{
 	n:=dup(g);
 	map:=pl[PL_MAP];
 	if n[AM_LEVEL]≠map+1{
@@ -101,7 +101,7 @@ def mapOpened(const pl:Player,const th:int[32]^thingEntries(),const g:Game)lifte
 }
 
 // AM_Responder.  The last part of the result says whether the key is used up.
-def mapKey(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game×𝔹{
+def mapKey(const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:int[32],const down:𝔹,const special:𝔹)lifted:Player×Game×𝔹{
 	p:=dup(pl);
 	n:=dup(g);
 	if n[AM_ON]=0{
@@ -178,7 +178,7 @@ def mapKey(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const ke
 }
 
 // AM_Ticker.
-def mapTicked(const pl:Player,const th:int[32]^thingEntries(),const g:Game)lifted:Game{
+def mapTicked(const pl:Player,const th:int[32]^thingEntries,const g:Game)lifted:Game{
 	if g[AM_ON]=0{ return g; }
 	n:=dup(g);
 	map:=pl[PL_MAP];
@@ -270,7 +270,7 @@ def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)
 // This takes what it needs from the tables of the level without a copy of any: it
 // runs a few thousand times for a frame.
 GRIDLINES:=560;
-def mapLines():!ℕ ⇒ GRIDLINES+assetLineLimit()+7;
+mapLines:=GRIDLINES+assetLineLimit+7;
 def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 	nothing:=vector(4,0:int[32]);
 	map:=w[0][PL_MAP];
@@ -288,11 +288,11 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		if upright{ return ((at,g[AM_Y],at,top):int[32]^4,104:int[32]); }
 		return ((g[AM_X],at,right,at):int[32]^4,104:int[32]);
 	}
-	if n<GRIDLINES+assetLineLimit(){
+	if n<GRIDLINES+assetLineLimit{
 		// AM_drawWalls.
 		i:=n sub GRIDLINES;
 		if i>=assetMapLines[map]{ return (nothing,none); }
-		line:=map*assetLineStride()+i;
+		line:=map*assetLineStride+i;
 		flags:=assetLineFlags[line];
 		if (flags&128)≠0{ return (nothing,none); }
 		ends:=(assetLineX[line],assetLineY[line],assetLineX[line]+assetLineDX[line],assetLineY[line]+assetLineDY[line]):int[32]^4;
@@ -309,7 +309,7 @@ def mapLine(const w:World,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 		return (ends,none);
 	}
 	// AM_drawPlayers: an arrow; 1198372 is 8/7 of the player's radius.
-	part:=n sub (GRIDLINES+assetLineLimit());
+	part:=n sub (GRIDLINES+assetLineLimit);
 	(ax,bx,by):=if part=0 then (-1048576:int[32],1198372:int[32],0:int[32])
 		else if part<=2 then (1198372:int[32],599186:int[32],299593:int[32])
 		else if part<=4 then (-1048576:int[32],-1348168:int[32],299593:int[32])
@@ -332,7 +332,7 @@ def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
 // given size, of which the map takes so many rows.
 def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const g:Game)lifted:uint[8]^(width*height){
 	pixels:=vector(width*height,0:uint[8]);
-	for n in 0..mapLines(){
+	for n in 0..mapLines{
 		(line,color):=mapLine(w,g,n);
 		if color>=0{
 			(ends,visible):=clipped[width,height,rows](g,line);

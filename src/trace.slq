@@ -20,15 +20,15 @@ import src.menu;
 import src.display;
 import src.game;
 
-def TRACELIMIT():!ℕ ⇒ 192+28*(assetThingLimit()+1)+7*assetSectorLimit()+2*assetLineLimit()+4*BUTTONS+64+3*EVENTLIMIT;
+TRACELIMIT:=192+28*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
 // The places of all slots in the running order.
 def placesOf(const w:!World):!int[32][]{
 	(th,od):=(w[1],w[4]);
-	places:=array(assetThingLimit()+1,(-1):!int[32]);
-	for i in 0..assetThingLimit(){
+	places:=array(assetThingLimit+1,(-1):!int[32]);
+	for i in 0..assetThingLimit{
 		if i<(od[OD_COUNT] as !ℤ){ places[od[OD_LIST+i]]=(i+1) as !int[32]; }
 	}
 	return places;
@@ -88,8 +88,8 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 }
 
 // The number of a sector within its map.
-def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride(); }
-def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride(); }
+def sectorPlace(sector:!int[32]):!int[32]{ return sector%assetSectorStride; }
+def linePlaceOf(line:!int[32]):!int[32]{ return line%assetLineStride; }
 
 // What there is around the level, headed by gamestate, gameaction, episode, map,
 // skill, leveltime, prndindex and rndindex, and followed by the message of the
@@ -98,7 +98,7 @@ def describeGame(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(pl,g):=(state[0][0],state[1]);
 	level:=g[GA_STATE]=ON_LEVEL;
 	list:=[
-		g[GA_STATE],g[GA_ACTION],if level then assetEpisode() as !int[32] else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
+		g[GA_STATE],g[GA_ACTION],if level then assetEpisode as !int[32] else 0:!int[32],if level then assetMapNumber[pl[PL_MAP]] else 0:!int[32],
 		if level then pl[PL_SKILL]-1 else 0:!int[32],if level then pl[PL_TIC] else 0:!int[32],pl[PL_RANDOM],g[GA_RANDOM],
 		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
@@ -124,7 +124,7 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	(pl,th,se,li,od,bl):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
-	list:=array(TRACELIMIT(),0:!int[32]);
+	list:=array(TRACELIMIT,0:!int[32]);
 	n:=0:!ℕ;
 	for part in 0..things+2{
 		more:=if part=0 then describeGame(state,samples) else if part=1 then describePlayer(w,places)~[things as !int[32]]
@@ -152,7 +152,7 @@ def describe(const state:!DoomState,samples:!uint[32]):!int[32][]{
 	busy:=n;
 	n+=1;
 	for i in 0..BUTTONS{
-		b:=buttonStart()+BUTTON*i;
+		b:=buttonStart+BUTTON*i;
 		if li[b+BU_TIMER]≠0{
 			list[busy]+=1;
 			more:=[i as !int[32],linePlaceOf(li[b+BU_LINE]),li[b+BU_PART],li[b+BU_TIMER]]:!int[32][];
@@ -213,7 +213,7 @@ def unrolled(const runs:!int[32][]):!int[32][]{
 // starts, since it shows no view.
 def withSeenLines(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),g):=dup(state);
-	for i in 0..assetLineLimit(){
+	for i in 0..assetLineLimit{
 		if i%3≠0{ li[LINE*i+LI_SWITCHED]=li[LINE*i+LI_SWITCHED]|8; }
 	}
 	return ((pl,th,se,li,od,bl):World,g);

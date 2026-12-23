@@ -51,7 +51,7 @@ def turnedFace(const from:int[32],const own:int[32])lifted:int[32]{
 }
 
 // ST_updateFaceWidget: reasons of higher rank keep the face from changing.
-def faceTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries(),const chance:int[32])lifted:Game{
+def faceTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries,const chance:int[32])lifted:Game{
 	n:=dup(g);
 	pain:=painOffset(pl[PL_HEALTH]);
 	hurtMuch:=pl[PL_HEALTH]-n[GA_OLDHEALTH]>20; // the wrong way round in the original, too
@@ -127,7 +127,7 @@ def barStarted(const g:Game,const pl:int[32]^PL_SIZE)lifted:Game{
 }
 
 // ST_Ticker, then HU_Ticker: what the bar and the messages do after a tic.
-def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries())lifted:Game{
+def barTicked(const g:Game,const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries)lifted:Game{
 	(n,chance):=drawnRandom(g);
 	n=faceTicked(n,pl,th,chance);
 	n[GA_OLDHEALTH]=pl[PL_HEALTH];

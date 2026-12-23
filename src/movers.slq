@@ -75,7 +75,7 @@ def heightsChanged(const w:World,const sector:int[32],const crush:𝔹)lifted:Wo
 	top:=assetSectorBlocks[4*sector+3];
 	by:=bottom:int[32];
 	next:=if bx<=right&&by<=top then blockFirst(map,n[5],bx,by) else 0:int[32];
-	for step in 0..assetThingLimit()+assetBlockStride(){
+	for step in 0..assetThingLimit+assetBlockStride{
 		if next=0{
 			by+=1;
 			if by>top{ by=bottom:int[32]; bx+=1; }

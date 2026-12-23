@@ -27,7 +27,7 @@ import src.tic;
 // S_Start: the song of a level.  Those of the fourth episode are borrowed.
 def levelSong(const map:int[32])lifted:int[32]{
 	number:=assetMapNumber[map];
-	if assetEpisode()<4{ return (assetEpisode() sub 1)*9+number; }
+	if assetEpisode<4{ return (assetEpisode sub 1)*9+number; }
 	return if number=1 then 22:int[32] else if number=2 then 20:int[32] else if number=3 then 21:int[32]
 		else if number=4 then 5:int[32] else if number=5 then 16:int[32] else if number=6 then 13:int[32]
 		else if number=7 then 15:int[32] else if number=8 then 14:int[32] else 9:int[32];
@@ -129,13 +129,13 @@ def titleAdvanced(const pl:Player,const g:Game)lifted:Player×Game{
 	n[GA_PLAYING]=0:int[32];
 	n[GA_PAUSED]=0:int[32];
 	n[GA_ACTION]=0:int[32];
-	part:=(n[GA_SEQUENCE]+1)%(if assetRetail()=1 then 7 else 6);
+	part:=(n[GA_SEQUENCE]+1)%(if assetRetail=1 then 7 else 6);
 	n[GA_SEQUENCE]=part;
 	if part%2=1||part=6{
 		n[GA_ACTION]=ACT_PLAYDEMO:int[32];
 	}else{
 		n[GA_STATE]=ON_PAGE:int[32];
-		n[GA_PAGE]=if part=0 then PIC_TITLEPIC:int[32] else if part=2||assetRetail()=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
+		n[GA_PAGE]=if part=0 then PIC_TITLEPIC:int[32] else if part=2||assetRetail=1 then PIC_CREDIT:int[32] else PIC_HELP2:int[32];
 		n[GA_PAGETICS]=if part=0 then 170:int[32] else 200:int[32];
 		if part=0{ n=songChanged(n,MUS_INTRO); }
 	}
@@ -158,7 +158,7 @@ def demoCommand(const place:int[32])lifted:Command{
 // keys that nothing else has used when they went down: bits is what they are in
 // an input word.
 def keyChanged(
-	const pl:Player,const th:int[32]^thingEntries(),const g:Game,const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
+	const pl:Player,const th:int[32]^thingEntries,const g:Game,const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
 )lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
@@ -185,7 +185,7 @@ def keyChanged(
 
 // D_ProcessEvents: every key that has gone up or down since the last tic, in
 // the order of the bits.
-def responded(const pl:Player,const th:int[32]^thingEntries(),const g:Game,const input:uint[16])lifted:Player×Game{
+def responded(const pl:Player,const th:int[32]^thingEntries,const g:Game,const input:uint[16])lifted:Player×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	before:=n[GA_INPUT];

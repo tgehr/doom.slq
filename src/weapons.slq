@@ -59,7 +59,7 @@ def loaded(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE×𝔹{
 	kind:=assetWeaponAmmo[p[PL_READY]];
 	if kind>=4{ return (p,true); }
 	if p[PL_AMMO+kind]>=(if p[PL_READY]=BFG then 40:int[32] else 1:int[32]){ return (p,true); }
-	paid:=assetShareware()=0;
+	paid:=assetShareware=0;
 	best:=FIST:int[32];
 	if p[PL_OWNED+5]≠0&&p[PL_AMMO+2]≠0&&paid{ best=PLASMA:int[32]; }
 	else if p[PL_OWNED+3]≠0&&p[PL_AMMO]≠0{ best=CHAINGUN:int[32]; }

@@ -81,7 +81,7 @@ def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:in
 // Where the lines of a block are listed, and how many there are.
 def blockLines(const map:int[32],const bx:int[32],const by:int[32])lifted:int[32]×int[32]{
 	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return (0:int[32],0:int[32]); }
-	block:=map*assetBlockStride()+by*assetMapBlockWidth[map]+bx;
+	block:=map*assetBlockStride+by*assetMapBlockWidth[map]+bx;
 	return (assetBlockFirst[block],assetBlockCount[block]);
 }
 
@@ -119,7 +119,7 @@ def checkThings(
 	bx:=(x-radius-assetMapBlockX[map]-MAXRADIUS) div BLOCKSIZE;
 	by:=dup(first);
 	next:=blockFirst(map,bl,bx,by);
-	for step in 0..assetThingLimit()+36{
+	for step in 0..assetThingLimit+36{
 		if next=0{
 			by+=1;
 			if by>last{ by=dup(first); bx+=1; }
@@ -178,7 +178,7 @@ def checkLines(
 	bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
 	by:=dup(first);
 	(place,left):=blockLines(map,bx,by);
-	for step in 0..9*(assetBlockLinesMax()+1){
+	for step in 0..9*(assetBlockLinesMax+1){
 		if left=0{
 			by+=1;
 			if by>last{ by=dup(first); bx+=1; }
@@ -311,7 +311,7 @@ def pathThrough[things:!𝔹](
 	count:=0:int[32];
 	fractions:=vector(PATHLIMIT+1,0:int[32]);
 	what:=vector(PATHLIMIT+1,0:int[32]);
-	seen:=vector(assetLineStride() div 64+17,0:uint[64]);
+	seen:=vector(assetLineStride div 64+17,0:uint[64]);
 	x1:=if ((fromX-assetMapBlockX[map])&(BLOCKSIZE-1))=0 then fromX+65536 else dup(fromX);
 	y1:=if ((fromY-assetMapBlockY[map])&(BLOCKSIZE-1))=0 then fromY+65536 else dup(fromY);
 	pdx:=x2-x1;
@@ -337,14 +337,14 @@ def pathThrough[things:!𝔹](
 	visited:=0:int[32];
 	(place,left):=blockLines(map,bx,by);
 	next:=if things then blockFirst(map,bl,bx,by) else 0:int[32];
-	for step in 0..64*(assetBlockLinesMax()+1)+assetThingLimit(){
+	for step in 0..64*(assetBlockLinesMax+1)+assetThingLimit{
 		fraction:=-(1:int[32]);
 		found:=0:int[32];
 		if left≠0{
 			line:=assetBlockLines[place];
 			place+=1;
 			left-=1;
-			word:=(line&(assetLineStride()-1)) div 64;
+			word:=(line&(assetLineStride-1)) div 64;
 			bit:=line&63;
 			if !seen[word][bit]{
 				bits:=seen[word];

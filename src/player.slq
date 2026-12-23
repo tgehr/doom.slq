@@ -96,7 +96,7 @@ def viewed(const pl:int[32]^PL_SIZE,const body:int[32][])lifted:int[32]^PL_SIZE{
 	return p;
 }
 
-def bodyOf(const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries())lifted:int[32]^THING{
+def bodyOf(const pl:int[32]^PL_SIZE,const th:int[32]^thingEntries)lifted:int[32]^THING{
 	body:=vector(THING,0:int[32]);
 	for k in 0..THING{ body[k]=th[THING*pl[PL_THING]+k]; }
 	return body;
@@ -239,7 +239,7 @@ def chosen(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
 	weapon:=(p[PL_BUTTONS] div 8)&7;
 	// The fist's key takes the chain saw, unless both are wanted.
 	if weapon=FIST&&p[PL_OWNED+7]≠0&&!(p[PL_READY]=CHAINSAW&&p[PL_POWERS+1]≠0){ weapon=CHAINSAW; }
-	if p[PL_OWNED+weapon]≠0&&weapon≠p[PL_READY]&&(assetShareware()=0||(weapon≠PLASMA&&weapon≠BFG)){ p[PL_PENDING]=weapon; }
+	if p[PL_OWNED+weapon]≠0&&weapon≠p[PL_READY]&&(assetShareware=0||(weapon≠PLASMA&&weapon≠BFG)){ p[PL_PENDING]=weapon; }
 	return p;
 }
 

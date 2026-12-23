@@ -513,9 +513,9 @@ class FileTests(unittest.TestCase):
     def test_raw_embedding_is_an_exact_round_trip(self):
         data = gallery().wad()
         source = emit_raw(Wad(data, "gallery.wad"), 256)
-        chunks = re.findall(r"def rawWadChunk\d+\(\):!uint\[8\]\[\] \{\s*return \(\[(.*?)\]", source, re.S)
+        chunks = re.findall(r"^rawWadChunk\d+:=\(\[(.*?)\]", source, re.S | re.M)
         self.assertEqual(bytes(int(value) for chunk in chunks for value in re.findall(r"\d+", chunk)), data)
-        self.assertIn(f"def rawWadSize():!ℕ ⇒ {len(data)};", source)
+        self.assertIn(f"rawWadSize:={len(data)};", source)
 
     def test_command_line(self):
         wad = Wad(episode_wad([courtyard(), courtyard(peopled=True)]), "both.wad")

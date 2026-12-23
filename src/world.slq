@@ -169,7 +169,7 @@ BU_LINE:=0;
 BU_PART:=1;        // 1, 2 or 4, as in LI_SWITCHED
 BU_SAVED:=2;       // the bit as it was
 BU_TIMER:=3;       // tics that are left; 0: not in use
-def buttonStart():!ℕ ⇒ LINE*assetLineLimit();
+buttonStart:=LINE*assetLineLimit;
 
 // --- Order: the slots of the things in the order in which they run (the
 // original's thinker list), then a queue of the slots that are not in use.
@@ -177,20 +177,20 @@ OD_COUNT:=0;       // things in the list
 OD_NEXTFREE:=1;    // head of the queue
 OD_FREE:=2;        // its length
 OD_LIST:=8;
-def queueStart():!ℕ ⇒ OD_LIST+2*assetThingLimit();
+queueStart:=OD_LIST+2*assetThingLimit;
 
 // --- Blocks: the first thing of the chain in each block, as slot+1, or 0.
 
 // Table sizes.
-def thingEntries():!ℕ ⇒ THING*(assetThingLimit()+1);
-def sectorEntries():!ℕ ⇒ SECTOR*assetSectorLimit();
-def lineEntries():!ℕ ⇒ buttonStart()+BUTTON*BUTTONS;
-def orderEntries():!ℕ ⇒ OD_LIST+3*assetThingLimit();
-def blockEntries():!ℕ ⇒ assetBlockStride();
+thingEntries:=THING*(assetThingLimit+1);
+sectorEntries:=SECTOR*assetSectorLimit;
+lineEntries:=buttonStart+BUTTON*BUTTONS;
+orderEntries:=OD_LIST+3*assetThingLimit;
+blockEntries:=assetBlockStride;
 
 // player, things, sectors, lines, order, blocks
-World:=int[32]^PL_SIZE×int[32]^thingEntries()×int[32]^sectorEntries()×
-	int[32]^lineEntries()×int[32]^orderEntries()×int[32]^blockEntries();
+World:=int[32]^PL_SIZE×int[32]^thingEntries×int[32]^sectorEntries×
+	int[32]^lineEntries×int[32]^orderEntries×int[32]^blockEntries;
 
 // What a player starts a game with (G_PlayerReborn).
 def newPlayer(const map:int[32],const skill:int[32])lifted:int[32]^PL_SIZE{
@@ -216,8 +216,8 @@ def newPlayer(const map:int[32],const skill:int[32])lifted:int[32]^PL_SIZE{
 
 // The record of a sector or a line, whose numbers run through all embedded
 // maps, in the state of the level that is being played.
-def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorStride()-1)); }
-def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLineStride()-1)); }
+def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorStride-1)); }
+def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLineStride-1)); }
 
 // Height arguments of spawn that stand for the floor and the ceiling there.
 ONFLOOR:=(-2147483648):!int[32];
@@ -247,7 +247,7 @@ def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{
 // R_PointInSubsector: the subsector that holds a point.
 def subsectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
 	node:=assetMapRoot[map]:int[32];
-	for depth in 0..assetNodeDepth(){
+	for depth in 0..assetNodeDepth{
 		if node<32768{ node=assetNodeChild[2*node+nodeSide(x,y,node)]; }
 	}
 	return node-32768;
@@ -314,10 +314,10 @@ def allSilenced(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
 // object goes to a spare record at the end of the table, which nothing reads.
 def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=dup(w);
-	slot:=assetThingLimit() as int[32];
+	slot:=assetThingLimit as int[32];
 	if od[OD_FREE]>0{
-		slot=od[queueStart()+od[OD_NEXTFREE]];
-		od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit();
+		slot=od[queueStart+od[OD_NEXTFREE]];
+		od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
 		od[OD_FREE]-=1;
 		last:=OD_LIST+od[OD_COUNT];
 		od[last]=slot;
@@ -329,7 +329,7 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	th[t+TH_KIND]=KIND_OBJECT;
 	th[t+TH_STAMP]=stamp;
 	flags:=assetTypeFlags[kind];
-	if slot=assetThingLimit(){ th[t+TH_KIND]=0:int[32]; flags=flags|MF_NOBLOCKMAP|MF_NOSECTOR; }
+	if slot=assetThingLimit{ th[t+TH_KIND]=0:int[32]; flags=flags|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	th[t+MO_TYPE]=kind;
 	th[t+MO_X]=x;
 	th[t+MO_Y]=y;
@@ -368,9 +368,9 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 // P_UnsetThingPosition and P_SetThingPosition around a change of place: the
 // table of things and the first things of the blocks afterwards.
 def relocated(
-	const map:int[32],const th:int[32]^thingEntries(),const bl:int[32]^blockEntries(),
+	const map:int[32],const th:int[32]^thingEntries,const bl:int[32]^blockEntries,
 	const slot:int[32],const x:int[32],const y:int[32]
-)lifted:int[32]^thingEntries()×int[32]^blockEntries(){
+)lifted:int[32]^thingEntries×int[32]^blockEntries{
 	n:=dup(th);
 	b:=dup(bl);
 	t:=THING*slot;
@@ -470,11 +470,11 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 	pl[PL_TOTALITEMS]=0:int[32];
 	pl[PL_TOTALSECRETS]=0:int[32];
 	pl[PL_VIEWZ]=if pl[PL_LIFE]=2 then 0:int[32] else 1:int[32];
-	th:=vector(thingEntries(),0:int[32]);
-	se:=vector(sectorEntries(),0:int[32]);
-	for i in 0..assetSectorLimit(){
+	th:=vector(thingEntries,0:int[32]);
+	se:=vector(sectorEntries,0:int[32]);
+	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			s:=map*assetSectorStride()+i;
+			s:=map*assetSectorStride+i;
 			se[SECTOR*i+SE_FLOOR]=assetSectorFloor[s];
 			se[SECTOR*i+SE_CEILING]=assetSectorCeiling[s];
 			se[SECTOR*i+SE_LIGHT]=assetSectorLight[s];
@@ -482,14 +482,14 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 			se[SECTOR*i+SE_SPECIAL]=assetSectorSpecial[s];
 		}
 	}
-	li:=vector(lineEntries(),0:int[32]);
-	for i in 0..assetLineLimit(){
-		if i<assetMapLines[map]{ li[LINE*i+LI_SPECIAL]=assetLineSpecial[map*assetLineStride()+i]; }
+	li:=vector(lineEntries,0:int[32]);
+	for i in 0..assetLineLimit{
+		if i<assetMapLines[map]{ li[LINE*i+LI_SPECIAL]=assetLineSpecial[map*assetLineStride+i]; }
 	}
-	od:=vector(orderEntries(),0:int[32]);
-	od[OD_FREE]=assetThingLimit() as int[32];
-	for slot in 0..assetThingLimit(){ od[queueStart()+slot]=slot as int[32]; }
-	bl:=vector(blockEntries(),0:int[32]);
+	od:=vector(orderEntries,0:int[32]);
+	od[OD_FREE]=assetThingLimit as int[32];
+	for slot in 0..assetThingLimit{ od[queueStart+slot]=slot as int[32]; }
+	bl:=vector(blockEntries,0:int[32]);
 	return (pl,th,se,li,od,bl);
 }
 
@@ -500,7 +500,7 @@ def furnishedLevel(const player:int[32]^PL_SIZE)lifted:World{
 	skill:=player[PL_SKILL];
 	// Easy, medium and hard games have different things.
 	present:=if skill<=2 then 1:int[32] else if skill=3 then 2:int[32] else 4:int[32];
-	for i in 0..assetSpawnLimit(){
+	for i in 0..assetSpawnLimit{
 		if i<assetMapSpawns[map]{
 			index:=assetMapSpawnFirst[map]+i;
 			if (assetSpawnOptions[index]&present)≠0{ w=spawnFromMap(w,index); }

@@ -340,7 +340,7 @@ EV_END:=7;
 def musicTicked(const m:Music)lifted:Music{
 	n:=dup(m);
 	if n[MU_WAIT]>0{ n[MU_WAIT]-=1; }
-	for k in 0..assetSongBurst(){
+	for k in 0..assetSongBurst{
 		if n[MU_OVER]=0&&n[MU_WAIT]=0{
 			event:=assetSongEvents[n[MU_PLACE]];
 			n[MU_PLACE]+=1;

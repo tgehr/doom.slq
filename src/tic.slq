@@ -20,7 +20,7 @@ import src.player;
 // end; the slots of things that were removed are free from the next tic on.
 def runThings(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	for i in 0..assetThingLimit(){
+	for i in 0..assetThingLimit{
 		if i<od[OD_COUNT]{
 			slot:=od[OD_LIST+i];
 			t:=THING*slot;
@@ -63,14 +63,14 @@ def runThings(const w:World)lifted:World{
 	}
 	kept:=0:int[32];
 	count:=od[OD_COUNT];
-	for i in 0..assetThingLimit(){
+	for i in 0..assetThingLimit{
 		if i<count{
 			slot:=od[OD_LIST+i];
 			if th[THING*slot+TH_KIND]≠0{
 				od[OD_LIST+kept]=slot;
 				kept+=1;
 			}else{
-				end:=queueStart()+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit();
+				end:=queueStart+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit;
 				od[end]=slot;
 				od[OD_FREE]+=1;
 			}

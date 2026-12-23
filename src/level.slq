@@ -16,9 +16,9 @@ import src.weapons;
 def enterLevel(const player:int[32]^PL_SIZE)lifted:World{
 	w:=furnishedLevel(player);
 	map:=player[PL_MAP];
-	for i in 0..assetSectorLimit(){
+	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			if w[2][SECTOR*i+SE_SPECIAL]≠0{ w=startSector(w,map*assetSectorStride()+i); }
+			if w[2][SECTOR*i+SE_SPECIAL]≠0{ w=startSector(w,map*assetSectorStride+i); }
 		}
 	}
 	return drawWeapon(w);

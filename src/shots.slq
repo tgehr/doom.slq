@@ -166,7 +166,7 @@ def blast(const w:World,const spot:int[32],const source:int[32],const amount:int
 	by:=(y-reach-assetMapBlockY[map]) div BLOCKSIZE;
 	bx:=dup(first);
 	next:=blockFirst(map,n[5],bx,by);
-	for step in 0..assetThingLimit()+36{
+	for step in 0..assetThingLimit+36{
 		if next=0{
 			bx+=1;
 			if bx>right{ bx=dup(first); by+=1; }

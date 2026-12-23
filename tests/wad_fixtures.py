@@ -41,7 +41,7 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
 def read_tables(source: str) -> dict[str, int | list[int]]:
     """Everything a generated module defines, by name."""
     found: dict[str, int | list[int]] = {
-        match[1]: int(match[2]) for match in re.finditer(r"^def (\w+)\(\):!ℕ ⇒ (\d+);", source, re.M)
+        match[1]: int(match[2]) for match in re.finditer(r"^(\w+):=(\d+);", source, re.M)
     }
     for match in re.finditer(r"^(\w+):=\(?\[([^\]]*)\]:![\w\[\]]+\[\]\)?;", source, re.M):
         found[match[1]] = [int(value) for value in re.findall(r"-?\d+", match[2])]

@@ -23,7 +23,7 @@ import src.sectors;
 // P_ActivateInStasisCeiling), or stop it (EV_StopPlat, EV_CeilingCrushStop).
 def setResting(const w:World,const kind:int[32],const tag:int[32],const rest:𝔹)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	for i in 0..assetThingLimit(){
+	for i in 0..assetThingLimit{
 		if i<od[OD_COUNT]{
 			t:=THING*od[OD_LIST+i];
 			if th[t+MV_TAG]=tag{
@@ -45,9 +45,9 @@ def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32
 	(pl,th,se,li,od,bl):=dup(w);
 	map:=pl[PL_MAP];
 	bright:=dup(amount);
-	for i in 0..assetSectorLimit(){
+	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]{
-			sector:=map*assetSectorStride()+i;
+			sector:=map*assetSectorStride+i;
 			if assetSectorTag[sector]=tag{
 				if off{
 					se[SECTOR*i+SE_LIGHT]=around(se,sector)[AR_DARKEST];
@@ -84,9 +84,9 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 	map:=w[0][PL_MAP];
 	any:=false:𝔹;
 	after:=NOBODY:int[32];
-	for i in 0..assetSectorLimit(){
+	for i in 0..assetSectorLimit{
 		if i<assetMapSectors[map]&&i>after{
-			sector:=map*assetSectorStride()+i;
+			sector:=map*assetSectorStride+i;
 			if assetSectorTag[sector]=tag&&n[2][SECTOR*i+SE_MOVER]=0{
 				any=true:𝔹;
 				if effect=EFFECT_DOOR{
@@ -101,7 +101,7 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 					// The search goes on behind the last step.
 					(m,last):=startStairs(n,sector,kind);
 					n=m;
-					after=last&(assetSectorStride()-1);
+					after=last&(assetSectorStride-1);
 				}else if effect=EFFECT_STROBE{
 					n=startStrobe(n,sector,35:int[32],false);
 				}else if effect=EFFECT_DONUT{
@@ -143,7 +143,7 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 	part:=if upper≤middle&&upper≤lower then 1:int[32] else if middle≤lower then 2:int[32] else 4:int[32];
 	if upper=NONE&&middle=NONE&&lower=NONE{ return (pl,th,se,li,od,bl); }
 	// The original lets the first button in its list make the sound.
-	b:=buttonStart();
+	b:=buttonStart;
 	if li[b+BU_TIMER]≠0{
 		pl=heardIn(pl,SFX_SWTCHN,th,frontSector(li[b+BU_LINE]));
 	}else{
@@ -176,7 +176,7 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 def popButtons(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	for i in 0..BUTTONS{
-		e:=buttonStart()+BUTTON*i;
+		e:=buttonStart+BUTTON*i;
 		if li[e+BU_TIMER]≠0{
 			li[e+BU_TIMER]=li[e+BU_TIMER]-1;
 			if li[e+BU_TIMER]=0{
@@ -206,7 +206,7 @@ def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32
 	by:=dup(first);
 	next:=blockFirst(map,n[5],bx,by);
 	done:=false:𝔹;
-	for step in 0..assetThingLimit()+36{
+	for step in 0..assetThingLimit+36{
 		if !done{
 			if next=0{
 				by+=1;
@@ -239,7 +239,7 @@ def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
 	map:=w[0][PL_MAP];
 	best:=NOBODY:int[32];
 	within:=HIGHEST:int[32];
-	for i in 0..assetThingLimit(){
+	for i in 0..assetThingLimit{
 		if i<w[4][OD_COUNT]{
 			slot:=w[4][OD_LIST+i];
 			t:=THING*slot;

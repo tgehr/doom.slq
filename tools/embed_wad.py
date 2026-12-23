@@ -16,7 +16,7 @@ import struct
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -454,21 +454,6 @@ def check_range(name: str, values: Sequence[int], silq_type: str) -> None:
         raise WadError(f"{name} has numbers from {min(values)} to {max(values)}, which do not fit {silq_type}")
 
 
-def silq_array_function(name: str, values: Sequence[int], silq_type: str) -> str:
-    check_range(name, values, silq_type)
-    lines = [f"def {name}():!{silq_type}[] {{"]
-    if not values:
-        lines.append(f"\treturn []:!{silq_type}[];")
-    else:
-        lines.append("\treturn ([")
-        for start in range(0, len(values), 16):
-            chunk = ",".join(str(value) for value in values[start : start + 16])
-            lines.append(f"\t\t{chunk},")
-        lines.append(f"\t]:!{silq_type}[]);")
-    lines.append("}")
-    return "\n".join(lines)
-
-
 def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
     """Emit a global classical array, avoiding reconstruction at every lookup."""
     check_range(name, values, silq_type)
@@ -482,9 +467,9 @@ def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
     return "\n".join(lines)
 
 
-def scalar(name: str, value: int, silq_type: str = "!ℕ") -> str:
-    literal = str(value) if silq_type in ("!ℕ", "!ℤ") else f"({value}:{silq_type})"
-    return f"def {name}():{silq_type} ⇒ {literal};"
+def scalars(values: Iterable[tuple[str, int]]) -> str:
+    """Natural numbers as global constants, which can also be part of a type."""
+    return "\n".join(f"{name}:={value};" for name, value in values)
 
 
 def tangent_angle_table() -> list[int]:
@@ -674,19 +659,23 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
 """
     parts = [
         header,
-        scalar("assetWadSize", len(wad.data)),
-        *(scalar(name, value) for name, value in level_scalars(levels)),
-        *(scalar(name, value) for name, value in ray_bounds),
-        scalar("assetTextureCount", len(textures)),
-        scalar("assetFlatCount", len(flats)),
-        scalar("assetFrameCount", len(embedded_frames)),
-        scalar("assetSpriteCount", len(sprites)),
-        scalar("assetColormapCount", len(colormap) // 256),
-        scalar("assetHasSky", int(has_sky)),
-        scalar("assetHasTextureAnimation", int(bool(texture_animations))),
-        scalar("assetHasFlatAnimation", int(bool(flat_animations))),
-        # What the original finds under texture number 0, its "no texture".
-        scalar("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
+        scalars((
+            ("assetWadSize", len(wad.data)),
+            *level_scalars(levels),
+            *ray_bounds,
+            ("assetTextureCount", len(textures)),
+            ("assetFlatCount", len(flats)),
+            ("assetFrameCount", len(embedded_frames)),
+            ("assetSpriteCount", len(sprites)),
+            ("assetColormapCount", len(colormap) // 256),
+            ("assetHasSky", int(has_sky)),
+            ("assetHasTextureAnimation", int(bool(texture_animations))),
+            ("assetHasFlatAnimation", int(bool(flat_animations))),
+            # What the original finds under texture number 0, its "no texture".
+            ("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
+            ("assetMotionCount", len(doom_screens.ANIMATIONS.get(episode, ()))),
+            ("assetSongBurst", max(1, *map(music.longest_burst, songs))),
+        )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episode)),
@@ -698,8 +687,6 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
             ("FLAT_ENDING", flat_indices.get(ending, MESH_NONE)),
             ("FLAT_BORDER", flat_indices.get(doom_screens.BORDER_FLAT, MESH_NONE)),
         )),
-        scalar("assetMotionCount", len(doom_screens.ANIMATIONS.get(episode, ()))),
-        scalar("assetSongBurst", max(1, *map(music.longest_burst, songs))),
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
@@ -804,21 +791,19 @@ def emit_raw(wad: Wad, chunk_size: int) -> str:
 // SHA-256: {wad.sha256}
 // Bytes are chunked to avoid a single multi-million-element Silq literal.
 """,
-        scalar("rawWadSize", len(wad.data)),
-        scalar("rawWadChunkSize", chunk_size),
-        scalar("rawWadChunkCount", len(chunks)),
+        scalars((("rawWadSize", len(wad.data)), ("rawWadChunkSize", chunk_size), ("rawWadChunkCount", len(chunks)))),
     ]
     for index, chunk in enumerate(chunks):
-        parts.append(silq_array_function(f"rawWadChunk{index}", list(chunk), "uint[8]"))
+        parts.append(silq_array(f"rawWadChunk{index}", list(chunk), "uint[8]"))
     dispatch = ["def rawWadChunk(index:!ℕ):!uint[8][] {"]
     for index in range(len(chunks)):
-        dispatch.append(f"\tif index={index} {{ return rawWadChunk{index}(); }}")
+        dispatch.append(f"\tif index={index} {{ return rawWadChunk{index}; }}")
     dispatch.extend(("\tassert(false);", "\treturn [];"))
     dispatch.append("}")
     parts.append("\n".join(dispatch))
     parts.append("""def rawWadByte(index:!ℕ):!uint[8] {
-	assert(index<rawWadSize());
-	return rawWadChunk(index div rawWadChunkSize())[index%rawWadChunkSize()];
+	assert(index<rawWadSize);
+	return rawWadChunk(index div rawWadChunkSize)[index%rawWadChunkSize];
 }""")
     return "\n\n".join(parts) + "\n"
 

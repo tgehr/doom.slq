@@ -43,10 +43,10 @@ def endingTicked(const pl:Player,const g:Game)lifted:Player×Game{
 			n[FI_STAGE]=1:int[32];
 			n[FI_TICS]=0:int[32];
 			n[GA_SHOWN]=-(1:int[32]);
-			if assetEpisode()=3{ n=songChanged(n,MUS_BUNNY); }
+			if assetEpisode=3{ n=songChanged(n,MUS_BUNNY); }
 		}
 	}
-	if assetEpisode()=3&&n[FI_STAGE]=1&&n[FI_TICS]>=1130{
+	if assetEpisode=3&&n[FI_STAGE]=1&&n[FI_TICS]>=1130{
 		if n[FI_TICS]<1180{ n[FI_SHOT]=0:int[32]; }else{
 			shot:=smaller((n[FI_TICS]-1180) div 5,6:int[32]);
 			if shot>n[FI_SHOT]{
@@ -88,7 +88,7 @@ def endingText(const g:Game)lifted:Pictures{
 // F_ArtScreenDrawer; the third episode's picture scrolls into another one, on
 // which then something happens.
 def endingPictures(const g:Game)lifted:Pictures{
-	if assetEpisode()≠3{ return placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]); }
+	if assetEpisode≠3{ return placed(noPictures(),PIC_ENDING,0:int[32],0:int[32]); }
 	scrolled:=320-quotient(g[FI_TICS]-230,2:int[32]);
 	scrolled=larger(0:int[32],smaller(320:int[32],scrolled));
 	other:=PIC_ENDING+1;

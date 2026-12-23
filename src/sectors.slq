@@ -40,7 +40,7 @@ def around(const se:int[32][],const sector:int[32])lifted:Around{
 	own:=se[s+SE_FLOOR];
 	(low,high,next,ceiling,top,dark,bright):=(own,-500*UNIT,HIGHEST:int[32],HIGHEST:int[32],0:int[32],se[s+SE_LIGHT],0:int[32]);
 	first:=assetSectorLineFirst[sector];
-	for i in 0..assetSectorLinesMax(){
+	for i in 0..assetSectorLinesMax{
 		if i<assetSectorLineCount[sector]{
 			other:=beyond(assetSectorLines[first+i],sector);
 			if other≠NONE{
@@ -69,9 +69,9 @@ def startMover(
 	const low:int[32],const high:int[32],const wait:int[32],const count:int[32]
 )lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=dup(w);
-	if od[OD_FREE]=0{ return ((pl,th,se,li,od,bl):World,assetThingLimit() as int[32]); }
-	slot:=od[queueStart()+od[OD_NEXTFREE]];
-	od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit();
+	if od[OD_FREE]=0{ return ((pl,th,se,li,od,bl):World,assetThingLimit as int[32]); }
+	slot:=od[queueStart+od[OD_NEXTFREE]];
+	od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
 	od[OD_FREE]-=1;
 	last:=OD_LIST+od[OD_COUNT];
 	od[last]=slot;
@@ -118,14 +118,14 @@ def startDoor(const w:World,const sector:int[32],const type:int[32])lifted:World
 def shortestTexture(const sector:int[32])lifted:int[32]{
 	least:=HIGHEST:int[32];
 	first:=assetSectorLineFirst[sector];
-	for i in 0..assetSectorLinesMax(){
+	for i in 0..assetSectorLinesMax{
 		if i<assetSectorLineCount[sector]{
 			line:=assetSectorLines[first+i];
 			if (assetLineFlags[line]&TWOSIDED)≠0{
 				for which in 0..2{
 					// The original takes "no texture" for its texture number 0.
 					texture:=assetSideLower[2*line+which];
-					height:=if int16(texture)=NONE then assetNoTextureHeight()*UNIT else assetTextureHeight[texture]*UNIT;
+					height:=if int16(texture)=NONE then assetNoTextureHeight*UNIT else assetTextureHeight[texture]*UNIT;
 					if height<least{ least=height; }
 				}
 			}
@@ -177,7 +177,7 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 		th[t+MV_NEWFLAT]=se[s+SE_FLOORFLAT];
 		done:=false:𝔹;
 		first:=assetSectorLineFirst[sector];
-		for i in 0..assetSectorLinesMax(){
+		for i in 0..assetSectorLinesMax{
 			if i<assetSectorLineCount[sector]&&!done{
 				other:=beyond(assetSectorLines[first+i],sector);
 				if other≠NONE{
@@ -252,7 +252,7 @@ def startStairs(const w:World,const start:int[32],const type:int[32])lifted:Worl
 	height:=w[2][sectorRecord(start)+SE_FLOOR]+size;
 	n:=stairStep8(w,start,speed,height);
 	sector:=dup(start);
-	for step in 0..assetSectorLimit(){
+	for step in 0..assetSectorLimit{
 		(next,top):=nextStair(n[2],sector,flat,height,size);
 		if next=NONE{ return (n,sector); }
 		height=top;
@@ -274,7 +274,7 @@ def stairStep8(const w:World,const sector:int[32],const speed:int[32],const heig
 def nextStair(const se:int[32][],const sector:int[32],const flat:int[32],const before:int[32],const size:int[32])lifted:int[32]×int[32]{
 	height:=dup(before);
 	first:=assetSectorLineFirst[sector];
-	for i in 0..assetSectorLinesMax(){
+	for i in 0..assetSectorLinesMax{
 		if i>=assetSectorLineCount[sector]{ return (NONE:int[32],height); }
 		line:=assetSectorLines[first+i];
 		if (assetLineFlags[line]&TWOSIDED)≠0&&frontSector(line)=sector{
@@ -294,7 +294,7 @@ def startDonut(const w:World,const pillar:int[32])lifted:World{
 	ring:=beyond(assetSectorLines[assetSectorLineFirst[pillar]],pillar);
 	if ring=NONE{ return dup(w); }
 	first:=assetSectorLineFirst[ring];
-	for i in 0..assetSectorLinesMax(){
+	for i in 0..assetSectorLinesMax{
 		if i<assetSectorLineCount[ring]{
 			outside:=backSector(assetSectorLines[first+i]);
 			if outside≠pillar&&outside≠NONE{
