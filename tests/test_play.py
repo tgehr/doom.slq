@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from tests.map_fixtures import courtyard, episode_wad
-from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, RUN, TURN_LEFT, UP, press
+from tests.scenarios import DOWN, ESCAPE, FIRE, LEFT, RUN, STRAFE, TURN_LEFT, UP, moved, press
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
 from tests.sound_fixtures import songs, sounds
@@ -21,7 +21,7 @@ from tools import play
 from tools.embed_wad import Wad, emit_assets
 
 WIDTH, HEIGHT, SAMPLES = 32, 20, 315
-WALK = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + [0] * 4
+WALK = [UP | RUN] * 9 + [TURN_LEFT] * 4 + [moved(-99, 40)] + [FIRE] * 3 + [LEFT] * 9 + [STRAFE | moved(-12, 0)] * 3 + [0] * 4
 # The menu remembers what has been chosen last: saving is the fourth item, loading the third.
 BEFORE = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 50 + [UP] * 6 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + WALK
 FIRST = BEFORE + press(ESCAPE, UP, FIRE, DOWN) + [FIRE] + WALK
@@ -51,7 +51,7 @@ class PlayTests(unittest.TestCase):
         cls.program = cls.path / "play" / "doom"
         (cls.path / "courtyard.wad").write_bytes(wad)
         cls.started = cls.start("--", "--help")
-        start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[16][]"
+        start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[64][]"
         cls.steps, cls.track = cls.project.evaluate(
             [f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})"],
             ["src/doom.slq", "src/replay.slq"],

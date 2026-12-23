@@ -24,7 +24,9 @@ BT_CHANGE:=4:!int[32];
 BT_SPECIAL:=128:!int[32];
 ANG5:=59652323:!int[32]; // ANG90 / 18
 
-// Bits of an input word.
+// An input word has 64 bits.  Those below are for keys, then come how far the mouse has
+// moved to the right and how far forward, 16 bits each with a sign, and in bit 48 whether
+// the strafe key is held, which counts here as if it was bit 16.  The rest is not used.
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
 INPUT_STRAFE_LEFT:=4;
@@ -39,27 +41,38 @@ INPUT_MENU:=4096;  // opens and closes the menu
 INPUT_MAP:=8192;   // shows and hides the automap
 INPUT_PAUSE:=16384;
 INPUT_MAPKEYS:=32768; // makes the weapon keys work on the automap
+INPUT_STRAFE:=65536;  // turn keys and mouse go to the side instead
 
-// G_BuildTiccmd for the keyboard: the command, and for how long a turn key
-// has been held.
-def commandOf(const input:int[32],const held:int[32])lifted:Command×int[32]{
+// The keys of an input word, and how far the mouse has moved.
+def inputParts(const input:uint[64])lifted:int[32]^3{
+	bits:=input as 𝔹^64;
+	return ((bits[0..16]~(bits[48],)~vector(15,0:𝔹)) as int[32],signed(bits[16..32]),signed(bits[32..48]));
+}
+
+// G_BuildTiccmd for the keyboard and the mouse: the command, and for how long a turn
+// key has been held.  The mouse has moved to the right and ahead, as far as its
+// sensitivity makes that count.
+def commandOf(const input:int[32],const held:int[32],const right:int[32],const ahead:int[32])lifted:Command×int[32]{
 	run:=(input&INPUT_RUN)≠0;
+	strafing:=(input&INPUT_STRAFE)≠0;
 	turning:=(input&(INPUT_TURN_LEFT+INPUT_TURN_RIGHT))≠0;
 	long:=if turning then smaller(held+1,1000:int[32]) else 0:int[32];
 	// The first tics of a turn are slow, for aiming.
 	turn:=if long<6 then 320:int[32] else if run then 1280:int[32] else 640:int[32];
-	ahead:=if run then 50:int[32] else 25:int[32];
+	walk:=if run then 50:int[32] else 25:int[32];
 	aside:=if run then 40:int[32] else 24:int[32];
 	forward:=0:int[32];
 	side:=0:int[32];
 	angle:=0:int[32];
 	buttons:=0:int[32];
-	if (input&INPUT_TURN_RIGHT)≠0{ angle-=turn; }
-	if (input&INPUT_TURN_LEFT)≠0{ angle+=turn; }
-	if (input&INPUT_FORWARD)≠0{ forward+=ahead; }
-	if (input&INPUT_BACK)≠0{ forward-=ahead; }
+	toRight:=(if (input&INPUT_TURN_RIGHT)≠0 then 1:int[32] else 0:int[32])-(if (input&INPUT_TURN_LEFT)≠0 then 1:int[32] else 0:int[32]);
+	if strafing{ side+=toRight*aside+2*right; }else{ angle-=toRight*turn+8*right; }
+	if (input&INPUT_FORWARD)≠0{ forward+=walk; }
+	if (input&INPUT_BACK)≠0{ forward-=walk; }
 	if (input&INPUT_STRAFE_LEFT)≠0{ side-=aside; }
 	if (input&INPUT_STRAFE_RIGHT)≠0{ side+=aside; }
+	forward=smaller(larger(forward+ahead,-(50:int[32])),50:int[32]);
+	side=smaller(larger(side,-(50:int[32])),50:int[32]);
 	if (input&INPUT_FIRE)≠0{ buttons=buttons|BT_ATTACK; }
 	if (input&INPUT_USE)≠0{ buttons=buttons|BT_USE; }
 	weapon:=(input div INPUT_WEAPON)&7;

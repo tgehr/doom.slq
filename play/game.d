@@ -30,7 +30,7 @@ struct Game{
 		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playStart(),slq_playMusic());
 	}
 	/// One tic and one frame.
-	void step(ushort input){
+	void step(ulong input){
 		auto next=slq_playStep(state,music,input);
 		state=next.f0;
 		music=next.f1;

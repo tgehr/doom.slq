@@ -66,8 +66,9 @@ def soundEvents(const pl:int[32]^PL_SIZE)lifted:uint[8]^SOUNDSLOTS{
 
 // The input word that counts: while the screen melts, that of the tic which has
 // started it.
-def countingInput(const state:DoomState,const input:uint[16])lifted:uint[16]{
-	return if state[1][GA_MELT]=0 then dup(input) else narrow16(state[1][GA_MELTINPUT]);
+def countingInput(const state:DoomState,const input:Input)lifted:Input{
+	if state[1][GA_MELT]=0{ return dup(input); }
+	return ((state[1][GA_MELTINPUT] as 𝔹^32)~(state[1][GA_MELTINPUT2] as 𝔹^32)) as Input;
 }
 
 // One 35-Hz tic plus one frame: the next state, the frame, and for the sounds the
@@ -76,7 +77,7 @@ def countingInput(const state:DoomState,const input:uint[16])lifted:uint[16]{
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
-def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×(int[32]^PL_SIZE×Game){
+def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×(int[32]^PL_SIZE×Game){
 	word:=countingInput(state,input);
 	played:=playKeys(state,word);
 	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,word);
@@ -84,7 +85,7 @@ def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const sta
 }
 
 // With the numbers of the sounds that start.
-def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×uint[8][]{
+def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×uint[8][]{
 	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
 	sounds:=soundEvents(pl);
 	// The sounds of a tic start with its first frame.
@@ -94,7 +95,7 @@ def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnable
 
 // With what is heard for as long as the frame shows: so many samples for each
 // side, left and right by turns.  315 are 11025 a second, and 1260 are 44100.
-def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:uint[16])lifted:DoomState×uint[8][]×int[16][]{
+def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const state:DoomState,const input:Input)lifted:DoomState×uint[8][]×int[16][]{
 	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
 	return (next,frame,mixed[samples](pl,state[1][GA_MELT],vector(samples,0:int[32])));
 }
@@ -102,7 +103,7 @@ def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!�
 // The same with music.  The card that plays it has a state of its own, which starts
 // as newMusic() and does not matter for the game.
 def musicStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
-	const state:DoomState,const music:Music,const input:uint[16]
+	const state:DoomState,const music:Music,const input:Input
 )lifted:DoomState×Music×uint[8][]×int[16][]{
 	(next,frame,(pl,g)):=framedTic[width,height,shading,colorEnabled](state,input);
 	(card,song):=musicPlayed[samples](music,g);

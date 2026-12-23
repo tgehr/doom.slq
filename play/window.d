@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The picture, the keys and the loudspeakers, through SDL.
+// The picture, the keys, the mouse and the loudspeakers, through SDL.
 module window;
 
 import sdl;
-import keys: Keyboard;
+import keys: Controls, mouseButton;
 import core.time: Duration;
 import std.algorithm: clamp, max, min;
 import std.exception: enforce;
@@ -15,7 +15,7 @@ private string problem(){ return SDL_GetError().fromStringz.idup; }
 
 struct Window{
 	private int width;
-	private bool full;
+	private bool full, holding; // whether it fills the screen, and has the mouse for itself
 	private SDL_Window* window;
 	private SDL_Renderer* renderer;
 	private SDL_Texture* texture;
@@ -50,12 +50,25 @@ struct Window{
 		SDL_RenderPresent(renderer);
 	}
 
-	/// Tell the keyboard what has happened to the keys. The result is whether the window
-	/// is still open.
-	bool events(ref Keyboard keyboard){
+	/// Whether the game needs the mouse. If so, there is no pointer, and the mouse does not
+	/// stop at the edge of the screen; otherwise the pointer can leave the window, unless
+	/// that is all there is.
+	void hold(bool needed){
+		if((needed||full)==holding) return;
+		holding=!holding;
+		SDL_SetRelativeMouseMode(holding);
+	}
+
+	/// Tell the controls what has happened to the keys and the mouse. The result is
+	/// whether the window is still open.
+	bool events(ref Controls controls){
 		SDL_Event event;
 		while(SDL_PollEvent(&event)){
 			if(event.type==SDL_QUIT) return false;
+			if(event.type==SDL_MOUSEMOTION) controls.move(event.motion.xrel,-event.motion.yrel);
+			if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){
+				controls.put(SDL_Keysym(mouseButton+event.button.button),event.type==SDL_MOUSEBUTTONDOWN,false);
+			}
 			if(event.type!=SDL_KEYDOWN&&event.type!=SDL_KEYUP) continue;
 			const down=event.type==SDL_KEYDOWN, again=event.key.repeat!=0, key=event.key.keysym;
 			if(down&&key.scancode==SDL_SCANCODE_RETURN&&key.mod&KMOD_ALT){
@@ -63,7 +76,7 @@ struct Window{
 				full=!full;
 				SDL_SetWindowFullscreen(window,full?SDL_WINDOW_FULLSCREEN_DESKTOP:0);
 				SDL_ShowCursor(!full);
-			}else keyboard.put(key,down,again);
+			}else controls.put(key,down,again);
 		}
 		return true;
 	}

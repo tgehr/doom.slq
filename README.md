@@ -55,15 +55,15 @@ To play it in a window, see [Playing](#playing).
 
 ```silq
 def gameStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](
-    const state:DoomState,const input:uint[16]
+    const state:DoomState,const input:uint[64]
 )lifted:DoomState×uint[8][]×uint[8][]   // next state, frame, numbers of the sounds that start
 
 def soundStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
-    const state:DoomState,const input:uint[16]
+    const state:DoomState,const input:uint[64]
 )lifted:DoomState×uint[8][]×int[16][]   // next state, frame, samples
 
 def musicStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
-    const state:DoomState,const music:Music,const input:uint[16]
+    const state:DoomState,const music:Music,const input:uint[64]
 )lifted:DoomState×Music×uint[8][]×int[16][]   // the same with music
 ```
 
@@ -85,7 +85,9 @@ One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle 
 | 32 | turn right; more in a menu | 16384 | pause |
 | 64 | fire; choose or yes in a menu | 32768 | weapon keys work on the automap |
 
-Keys are the bits that change from one word to the next. One that a menu or the automap has used does not reach the player, however long it is held, until it goes down again. With the last bit held, the weapon keys do on the automap: 1 follow the player or not, 2 grid, 3 mark a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level. If the map does not follow the player, the movement keys move it. `commandOf` turns an input word into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
+The bits after these are for a mouse: 16 to 31 (counted from 0) say how far it has moved to the right since the last word, and 32 to 47 how far ahead, both as signed numbers. That turns the player and makes him walk, more or less so according to the options, and in a menu more than 30 one way count as a key. Bit 48 is a key again; while it is held, what turns the player lets him step to the side instead.
+
+Keys are the bits that change from one word to the next. One that a menu or the automap has used does not reach the player, however long it is held, until it goes down again. With the last bit held, the weapon keys do on the automap: 1 follow the player or not, 2 grid, 3 mark a place, 4 clear the marks, 5 and 6 closer and farther, 7 all of the level. If the map does not follow the player, the movement keys move it. `commandOf` turns keys and mouse into Doom's own command, with the keyboard's speeds, including the slow start of a turn. `playGame(state,command)` takes such a command, which is what demos consist of, and does the tic without a frame.
 
 When the screen melts from one picture to another, time stands still for 34 to 43 frames. No picture is part of the state, so until the melting is over a step returns the old state with a count, and does the same tic again for every frame. The numbers of the sounds come with the first one; the samples go on.
 
@@ -174,7 +176,7 @@ By hand:
 
 ```sh
 python3 tools/embed_wad.py /path/to/doom1.wad --map E1M1
-slq2d/build/slq2d --run='runReplay[320,200,true,true,true]([1,1,17,64]:!uint[16][])' src/replay.slq
+slq2d/build/slq2d --run='runReplay[320,200,true,true,true]([1,1,17,64]:!uint[64][])' src/replay.slq
 python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 ```
 
@@ -237,17 +239,18 @@ A build takes about a minute and one to two gigabytes of memory, for all of Free
 | Ctrl | fire |
 | Space, E | use |
 | Shift | run |
+| Alt | step to the side instead of turning, with the arrows and the mouse |
 | 1 to 7 | weapons, where 3 goes back and forth between the two shotguns of Doom II; places for saved games |
 | Tab | automap, and on it: F follow the player or not, G grid, M mark a place, C clear the marks, + and − (or the two keys before Backspace) closer and farther, 0 all of the level |
 | Escape | menu; there Enter chooses, Backspace goes back, and Y and N answer questions |
 | P, Pause | pause |
 | Alt+Enter | fill the screen, or go back to a window |
 
-There is no mouse, because an input word has no place for how far it has moved.
+The mouse turns the player. Its left button fires, the middle one walks, and the right one uses. In a menu it moves the marker, and the left button chooses, while the right one goes back. The window keeps the pointer only while somebody plays, so the menu sets it free. With `--mouse-walks` the mouse also walks forward and back, as in the original, and with `--no-mouse` it does nothing.
 
 Saved games are states, written to a directory in `saves/` (`--saves DIR`) that is named by a hash of what gives them their meaning: the generated assets, `src/world.slq` and `src/state.slq`, without comments. So builds that differ in something else, such as the size of a frame, go on from each other's saved games, and all others, such as those with another WAD, have their own and leave these alone.
 
-`--record FILE` writes the input words of a run, and `--replay FILE` takes them from there instead of the keyboard. Together with `--digests` it opens no window and does not wait, but prints digests of the level, the state, the frame and the samples of every step. So one can play for a while and then have another build repeat it, for example one whose code has gone through another compiler, and compare:
+`--record FILE` writes the input words of a run, and `--replay FILE` takes them from there instead of keyboard and mouse. Together with `--digests` it opens no window and does not wait, but prints digests of the level, the state, the frame and the samples of every step. So one can play for a while and then have another build repeat it, for example one whose code has gone through another compiler, and compare:
 
 ```sh
 build/play/doom --record keys.txt
@@ -267,7 +270,7 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 22 to 39 ms.
 
-slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
 ## Tests
 
@@ -291,7 +294,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 `tests/scenarios.py` has two kinds of scenarios:
 
 - Commands in a level, 69,477 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, and fights on all skill levels with every monster, weapon and item of Doom and of Doom II. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
-- Keys for the program from its title on, 27,088 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode and of Doom II, with the secret ones, the texts and the endings.
+- Keys for the program from its title on, 29,788 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves and turns at random there and in a level, keys that stay down after a menu has used them, and journeys through all levels of the second, the third and the fourth episode and of Doom II, with the secret ones, the texts and the endings.
 
 `tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 6,141 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
@@ -318,6 +321,7 @@ Known differences:
 - A lost soul that a pain elemental has spat out takes steps while it flies, and if one of them hits another one of its kind, that can do the same at once, and so on. Here this ends after two.
 - In a view that is smaller or has low detail, the weapon is scaled by this port's own rule; the tests leave it out there, and wherever it is blurred.
 - Keys that are held when a level starts go on counting. The original forgets them, and then the keyboard repeats the one that was pressed last.
+- Double clicks mean nothing. In the original, one of a button that walks or steps to the side uses.
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
 - Cheats, the function keys, gamma correction, the text screen after quitting, and everything for more than one player are left out.

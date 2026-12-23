@@ -65,7 +65,7 @@ class ScreenTests(unittest.TestCase):
         state = "furnished(initialDoomState())"
         pictures = f"partPlaced(overBackground({state}),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
         title = "painted[96,64](vector(96*64,0:uint[8]),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]))"
-        opened = "withSeenLines(playKeys(initialDoomState(),8192:uint[16]))"
+        opened = "withSeenLines(playKeys(initialDoomState(),8192:uint[64]))"
         expressions = {
             "pictures": f"measure({pictures})", "title": f"measure({title})",
             **{("pictures", size): f"measure(painted[{size[0]},{size[1]}](vector({size[0]}*{size[1]},77:uint[8]),{pictures}))" for size in SIZES},

@@ -288,9 +288,9 @@ def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
 
 // Run the program from its title with a list of times and input words, by turns.
 // While the screen melts, a tic has several.
-def traceProgram(const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
-	words:=[]:!uint[16][];
-	for i in 0..runs.length div 2{ words~=array(natural(runs[2*i]),narrow16(runs[2*i+1])); }
+def traceProgram(const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
+	words:=[]:!Input[];
+	for i in 0..runs.length div 2{ words~=array(runs[2*i] as !ℕ,runs[2*i+1]); }
 	state:=measure(startProgram()):!DoomState;
 	trace:=tracedTic(noTrace(),state,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
 	for tic in 1..words.length+1{

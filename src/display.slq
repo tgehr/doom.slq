@@ -205,7 +205,7 @@ def screenPalette(const state:DoomState)lifted:int[32]{
 // one frame.  Until the last of them the old state stays, and the tic is done
 // again for every frame, so that no picture has to be kept.  Sounds go on meanwhile.
 def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,testing:!𝔹](
-	const state:DoomState,const played:DoomState,const input:uint[16]
+	const state:DoomState,const played:DoomState,const input:Input
 )lifted:uint[8]^(width*height)×int[32]×DoomState×𝔹{
 	changes:=played[1][GA_STATE]≠played[1][GA_SHOWN];
 	(screen,(w,g)):=screenOf[width,height,shading,testing]((played[0],displayed(played)):DoomState);
@@ -219,11 +219,13 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,testing:!𝔹](
 		over=meltOver(position,tics);
 		if over{
 			g[GA_RANDOM]=(position+64)&255;
+			g[GA_MARKERWAIT]=0:int[32];
 		}else{
 			(w,g)=dup(state);
 			g[GA_REQUEST]=0:int[32];
 			g[GA_MELT]=tics;
-			g[GA_MELTINPUT]=int16(input);
+			g[GA_MELTINPUT]=((input as 𝔹^64)[0..32]) as int[32];
+			g[GA_MELTINPUT2]=((input as 𝔹^64)[32..64]) as int[32];
 		}
 	}
 	if over{

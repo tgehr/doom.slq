@@ -17,9 +17,13 @@ from tools.embed_wad import Wad, emit_assets, grayscale_palette
 FIXED = 65536
 WIDTH, HEIGHT = 24, 15
 START, TITLE = "initialDoomState()", "titleDoomState()"
+STRAFING = 1 << 16  # where commandOf has the strafe key
 COMMANDS = [
-    (key, held) for held in (0, 4, 5, 30)
-    for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095)
+    (key, held, 0, 0) for held in (0, 4, 5, 30)
+    for key in (*(1 << bit for bit in range(9)), *(n << 9 for n in range(1, 8)), 0, 257, 3, 12, 48, 294, 4095, STRAFING | 16, STRAFING | 296)
+] + [
+    (key, 0, right, ahead) for key in (0, 1, 258, 8, 16, STRAFING, STRAFING | 260, STRAFING | 32)
+    for right, ahead in ((1, 0), (-7, 3), (24, -60), (-4096, 45873))
 ]
 
 
@@ -39,11 +43,11 @@ class Step(NamedTuple):
 
 
 def step(audio: str = "true", color: str = "true") -> str:
-    return f"gameStep[{WIDTH},{HEIGHT},{audio},true,{color}]({START},1:uint[16])"
+    return f"gameStep[{WIDTH},{HEIGHT},{audio},true,{color}]({START},1:uint[64])"
 
 
 def words(script: list[int]) -> str:
-    return f"[{','.join(map(str, script))}]:!uint[16][]"
+    return f"[{','.join(map(str, script))}]:!uint[64][]"
 
 
 def track(start: str, script: list[int]) -> str:
@@ -69,7 +73,7 @@ MIXED = [1, 17, 33, 5, 65, 129, 0, 257]
 ASKED = {
     "step": f"measure({step()})", "again": f"measure({step()})", "gray": f"measure({step(color='false')})",
     "silent": f"measure({step(audio='false')})", "start": f"measure({START})",
-    "commands": f"[{','.join(f'measure(commandOf({key}:int[32],{held}:int[32]))' for key, held in COMMANDS)}]",
+    "commands": f"[{','.join(f'measure(commandOf({key}:int[32],{held}:int[32],({right}):int[32],({ahead}):int[32]))' for key, held, right, ahead in COMMANDS)}]",
     "ahead": replay([1] * 5), "turned": replay([16] * 7 + [32]), "wall": replay([2 | 256] * 60),
     "mixed": replay(MIXED), "mixed again": replay(MIXED),
     "first frame": f"digestBytes(measure({step()}[1]))",
@@ -78,9 +82,9 @@ ASKED = {
     "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + PLAY),
     "nothing to load": session(TITLE, CHOOSE),
     "offered": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
-    "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[16]))",
-    "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[16]))",
-    "musical step": f"measure(musicStep[{WIDTH},{HEIGHT},315,true,true]({START},newMusic(),{ESCAPE}:uint[16]))",
+    "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[64]))",
+    "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[64]))",
+    "musical step": f"measure(musicStep[{WIDTH},{HEIGHT},315,true,true]({START},newMusic(),{ESCAPE}:uint[64]))",
     "music alone": "measure(musicPlayed[315](newMusic(),initialDoomState()[1]))",
     "menu sounds": track(START, [0, ESCAPE, 0, 0, DOWN] + [0] * 30),
     "melting sounds": track(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 30),
@@ -117,17 +121,22 @@ class GameStepTests(unittest.TestCase):
         self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(WIDTH * HEIGHT)])
 
     def test_input_words_become_commands(self):
-        def command(key: int, held: int) -> tuple:
-            """G_BuildTiccmd for the arrow, strafe, fire, use, speed and weapon keys."""
+        def command(key: int, held: int, mouse_right: int, mouse_ahead: int) -> tuple:
+            """G_BuildTiccmd for the arrow, strafe, fire, use, speed and weapon keys, and the mouse."""
             forward, back, left, right, turn_left, turn_right, fire, use, run = (key >> bit & 1 for bit in range(9))
             turning = turn_left or turn_right
             held = held + 1 if turning else 0
             turn = 320 if held < 6 else (640, 1280)[run]
             buttons = fire | use << 1 | (4 | (key >> 9 & 7) - 1 << 3 if key >> 9 & 7 else 0)
-            return ((25, 50)[run] * (forward - back), (24, 40)[run] * (right - left), turn * (turn_left - turn_right), buttons), held
+            ahead, aside = (25, 50)[run] * (forward - back) + mouse_ahead, (24, 40)[run] * (right - left)
+            if key & STRAFING:
+                aside, angle = aside + (24, 40)[run] * (turn_right - turn_left) + 2 * mouse_right, 0
+            else:
+                angle = turn * (turn_left - turn_right) - 8 * mouse_right
+            return (*(max(-50, min(50, way)) for way in (ahead, aside)), angle, buttons), held
 
-        for (key, held), value in zip(COMMANDS, self.got["commands"], strict=True):
-            self.assertEqual((tuple(value[0]), value[1]), command(key, held), (key, held))
+        for case, value in zip(COMMANDS, self.got["commands"], strict=True):
+            self.assertEqual((tuple(value[0]), value[1]), command(*case), case)
 
     def test_walking_and_looking(self):
         (x, y, z, angle, health, tic, _), frames, sounds = self.got["ahead"]

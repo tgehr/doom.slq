@@ -43,7 +43,7 @@ def summary(const state:!DoomState){
 
 // Run exactly one gameStep per input.  Frames and sounds become digests; each
 // state is measured once its successor exists.
-def replayFrom[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][]){
+def replayFrom[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!Input[]){
 	state:=dup(start):DoomState;
 	frames:=[]:!ℕ[];
 	sounds:=[]:!ℕ[];
@@ -57,10 +57,10 @@ def replayFrom[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnab
 	return (summary(measure(state)),frames,sounds);
 }
 // From the start of the first level, or from the title of the program.
-def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
+def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[]){
 	return replayFrom[width,height,audioEnabled,shading,colorEnabled](measure(initialDoomState()),script);
 }
-def runProgram[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][]){
+def runProgram[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[]){
 	return replayFrom[width,height,audioEnabled,shading,colorEnabled](measure(titleDoomState()),script);
 }
 
@@ -68,7 +68,7 @@ def runProgram[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnab
 // them, and stop when the player quits.  For every step this gives the request,
 // how far the screen has melted, x, y, angle and tic, digests of the level and of
 // all of the state, one of the frame, and the number of sounds.
-def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!uint[16][]){
+def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]){
 	state:=dup(start):!DoomState;
 	saved:=vector(6,start):!DoomState^6;
 	steps:=[]:!ℤ[][];
@@ -95,7 +95,7 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!uint[16
 
 // What is heard, to listen to (tools/preview.py): the samples of all steps, with
 // or without music.
-def soundsFrom[samples:!ℕ,music:!𝔹](const start:!DoomState,const script:!uint[16][]){
+def soundsFrom[samples:!ℕ,music:!𝔹](const start:!DoomState,const script:!Input[]){
 	(state,card):=(dup(start),measure(newMusic())):!DoomState×!Music;
 	track:=[]:!int[16][][];
 	for index in 0..script.length{
@@ -113,11 +113,11 @@ def soundsFrom[samples:!ℕ,music:!𝔹](const start:!DoomState,const script:!ui
 	}
 	return track;
 }
-def soundsOfReplay[samples:!ℕ,music:!𝔹](const script:!uint[16][]){ return soundsFrom[samples,music](measure(initialDoomState()),script); }
-def soundsOfProgram[samples:!ℕ,music:!𝔹](const script:!uint[16][]){ return soundsFrom[samples,music](measure(titleDoomState()),script); }
+def soundsOfReplay[samples:!ℕ,music:!𝔹](const script:!Input[]){ return soundsFrom[samples,music](measure(initialDoomState()),script); }
+def soundsOfProgram[samples:!ℕ,music:!𝔹](const script:!Input[]){ return soundsFrom[samples,music](measure(titleDoomState()),script); }
 
 // The frames after every so many steps, to look at (tools/preview.py).
-def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!uint[16][],every:!ℕ){
+def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!Input[],every:!ℕ){
 	state:=dup(start):DoomState;
 	frames:=[]:!uint[8][][];
 	for index in 0..script.length{
@@ -130,16 +130,16 @@ def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const star
 	last:=measure(state);
 	return frames;
 }
-def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
+def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[],every:!ℕ){
 	return filmFrom[width,height,shading,colorEnabled](measure(initialDoomState()),script,every);
 }
-def filmProgram[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!uint[16][],every:!ℕ){
+def filmProgram[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[],every:!ℕ){
 	return filmFrom[width,height,shading,colorEnabled](measure(titleDoomState()),script,every);
 }
 
 def main(){
 	// Keep the default smoke run small; callers can supply longer scripts and
 	// larger compile-time frame dimensions through runReplay.
-	script:=[1,64]:!uint[16][];
+	script:=[1,64]:!Input[];
 	return runReplay[2,2,true,false,true](script);
 }

@@ -62,7 +62,7 @@ def evaluate(project: Path, slq2d: str, expression: str) -> list[list[int]]:
 
 
 def words(keys: Sequence[int]) -> str:
-    return f"[{','.join(map(str, keys))}]:!uint[16][]"
+    return f"[{','.join(map(str, keys))}]:!uint[64][]"
 
 
 def film(

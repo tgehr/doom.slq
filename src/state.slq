@@ -41,6 +41,8 @@ GA_TIC:=23;         // gametic
 GA_INPUT:=24;       // the input word of the last tic
 GA_KEYS:=115;       // gamekeydown: what of it is for the player
 GA_TURNHELD:=25;    // tics for which a turn key has been held
+GA_MOUSERIGHT:=180; // mousex, mousey: how far the mouse has moved for the next command
+GA_MOUSEAHEAD:=181;
 GA_PLAYING:=26;     // usergame: this is a game of the player's own
 GA_PAUSED:=27;
 GA_SENDPAUSE:=28;   // the pause key has gone down
@@ -62,7 +64,8 @@ GA_DEMOTIC:=39;     // its next command
 // While the screen melts, the state stays as it was before the tic that has
 // changed it, with how far the melting has come, and the input word of that tic.
 GA_MELT:=170;
-GA_MELTINPUT:=171;
+GA_MELTINPUT:=171;  // and 179: its two halves
+GA_MELTINPUT2:=179;
 
 // The menus.
 GA_MENU:=40;        // menuactive
@@ -73,11 +76,14 @@ GA_SKULLTICS:=44;   // until the other
 GA_QUESTION:=45;    // the text of a question or a notice in front of the menu, or 0
 GA_ANSWER:=46;      // what yes does: the number of a menu item's action, or 0 if any key will do
 GA_MENULAST:=48;    // 9: the item of each menu that was chosen last
+GA_MARKERRIGHT:=182; // mousex and mousey of M_Responder: how far the mouse has moved towards
+GA_MARKERAHEAD:=183; // the next item or the next step of a slider
+GA_MARKERWAIT:=184;  // mousewait: when it counts again
 // The options.
 GA_SHOWMESSAGES:=58;
 GA_DETAIL:=59;      // 1 for low
 GA_BLOCKS:=60;      // size of the view: 3 to 11
-GA_MOUSE:=61;
+GA_MOUSE:=61;       // mouseSensitivity
 GA_SOUNDVOLUME:=62;
 GA_MUSICVOLUME:=63;
 GA_SLOTS:=64;       // 6: the text that names each saved game, or 0
@@ -160,6 +166,7 @@ MUS_DM2INT:=66:!int[32];
 Game:=int[32]^GAME;
 Player:=int[32]^PL_SIZE;
 DoomState:=World×Game;
+Input:=uint[64]; // an input word; src/player.slq says what the bits are
 
 // S_ChangeMusic: another song, which does not wait, unless it is the same.
 def songChanged(const g:Game,const song:int[32])lifted:Game{

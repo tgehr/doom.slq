@@ -93,7 +93,7 @@ extern char *P_SaveGameFile(int slot);
 // --- What doomgeneric asks of a platform.
 void DG_Init(void) {}
 void DG_DrawFrame(void) {}
-static uint32_t clock_ms = 1; // only waiting takes time
+static uint32_t clock_ms = 1; // waiting takes time, and every tic that is not over at once
 void DG_SleepMs(uint32_t ms) { clock_ms += ms; }
 uint32_t DG_GetTicksMs(void) { return clock_ms; }
 int DG_GetKey(int *pressed, unsigned char *key) { (void)pressed; (void)key; return 0; }
@@ -626,8 +626,15 @@ static void finish_saving(void)
     players[0].message = "game saved.";
 }
 
-// Every key that has changed since the last word, in the order of the bits.
-static void press_keys(int before, int now)
+// The time that menus go by.
+static void pass_tic(void)
+{
+    for (int now = I_GetTime(); I_GetTime() == now;) clock_ms++;
+}
+
+// Every key that has changed since the last word, in the order of the bits, and
+// then the mouse.
+static void press_keys(long long before, long long now)
 {
     static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, KEY_STRAFE_L, KEY_STRAFE_R, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
                                  KEY_RSHIFT, 0, 0, 0, KEY_ESCAPE, KEY_TAB, KEY_PAUSE};
@@ -653,6 +660,9 @@ static void press_keys(int before, int now)
         if (key == KEY_USE && menuactive) key = messageToPrint && messageNeedsInput ? 'n' : KEY_BACKSPACE;
         press(key, keys[bit], down);
     }
+    if ((before ^ now) >> 48 & 1) press(KEY_RALT, KEY_RALT, now >> 48 & 1);
+    event_t moved = {ev_mouse, 0, (short)(now >> 16), (short)(now >> 32)};
+    if ((moved.data2 || moved.data3) && !M_Responder(&moved)) G_Responder(&moved);
 }
 
 int main(int argc, char **argv)
@@ -711,7 +721,8 @@ int main(int argc, char **argv)
     }
 
     FILE *script = fopen(argv[6], "r");
-    int forward, side, turn, buttons, input, before_input = 0;
+    int forward, side, turn, buttons;
+    long long input, before_input = 0;
     if (!script) I_Error("cannot read %s", argv[6]);
     while (fscanf(script, " special %d %d", &forward, &side) == 2) lines[forward].special = side;
     for (;;)
@@ -725,8 +736,9 @@ int main(int argc, char **argv)
         }
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
-        if (program ? fscanf(script, "%d", &input) != 1
+        if (program ? fscanf(script, "%lld", &input) != 1
                     : fscanf(script, "%d %d %d %d", &forward, &side, &turn, &buttons) != 4) break;
+        pass_tic();
         sound_count = 0;
         message = NULL;
         quit = 0;

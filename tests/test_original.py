@@ -41,7 +41,7 @@ def program_call(scenario: scenarios.Program, first: int = 1, last: int = 0) -> 
             found[-1][0] += 1
         else:
             found.append([1, word])
-    return f"traceProgram([{','.join(str(value) for each in found for value in each)}]:!int[32][],{first},{last},1000000)"
+    return f"traceProgram([{','.join(str(value) for each in found for value in each)}]:!uint[64][],{first},{last},1000000)"
 
 
 def trace_call(place: int, scenario: scenarios.Scenario | scenarios.Program, first: int = 1, last: int = 0) -> str:

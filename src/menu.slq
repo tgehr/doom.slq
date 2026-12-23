@@ -6,8 +6,8 @@
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
 // Howard).  What the menus consist of comes from the generated module.
 //
-// The movement keys move through a menu; fire chooses, and use goes back, like
-// the buttons of the original's joystick.  Fire also says yes to a question, and
+// The movement keys and the mouse move through a menu; fire chooses, and use goes
+// back, like the buttons of the original's mouse and joystick.  Fire also says yes to a question, and
 // use says no.
 
 import generated.doom1_assets;
@@ -29,6 +29,7 @@ KEY_USE:=7:!int[32];
 KEY_ESCAPE:=12:!int[32];
 KEY_MAP:=13:!int[32];
 KEY_PAUSE:=14:!int[32];
+KEY_STRAFE:=16:!int[32];
 KEY_WEAPON:=100:!int[32];
 
 // --- What the items do.

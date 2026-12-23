@@ -28,7 +28,9 @@ SCREEN = 5  # tics between two screens that are looked at (traceLevel in src/tra
 Commands = list[tuple[int, int, int, int]]  # forward, side, turn, buttons
 ATTACK, USE, CHANGE = 1, 2, 4
 # Bits of an input word (src/player.slq).
-UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS = (1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15))
+UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS, STRAFE = (
+    1 << bit for bit in (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15, 48)
+)
 TURN_LEFT, TURN_RIGHT = 16, 32
 
 
@@ -74,6 +76,11 @@ def try_everything(seed: int, tics: int) -> Commands:
     return found[:tics]
 
 
+def moved(right: int, ahead: int) -> int:
+    """What an input word has for a mouse that has moved so far."""
+    return (right & 0xFFFF) << 16 | (ahead & 0xFFFF) << 32
+
+
 def press(*keys: int) -> list[int]:
     """Words that press one key after the other."""
     return [word for key in keys for word in (key, 0)]
@@ -96,6 +103,33 @@ def hammer(seed: int, tics: int) -> list[int]:
         else:
             word = chance.getrandbits(15)
         found += [word] * chance.choice([1, 1, 1, 2, 3, 12]) + [0] * chance.choice([0, 1, 1, 2, 6])
+    return found[:tics]
+
+
+def sweep(seed: int, tics: int) -> list[int]:
+    """Move the mouse: over the menus and their sliders, and in a level, with all that a hand does meanwhile."""
+    chance = random.Random(seed)
+    # First it gets less sensitive, or more.
+    found = [0] * 5 + press(ESCAPE, DOWN, FIRE, *[DOWN] * 4, *[TURN_LEFT if seed % 2 else TURN_RIGHT] * (seed + 1), ESCAPE)
+    # The menu waits a little after a move, but not any more when the screen has melted.
+    found += press(ESCAPE, UP, FIRE, FIRE) + [moved(0, 40), FIRE, 0, ESCAPE, moved(0, -40), *press(0, ESCAPE), *[0] * 20]
+    while len(found) < tics:
+        kind, far = chance.random(), chance.choice((3, 12, 12, 40, 200, 32767))
+        if kind < 0.45:
+            # In one direction, not quite evenly.
+            right, ahead = (chance.randint(-far, far) if chance.random() < 0.7 else 0 for _ in range(2))
+            shake = min(far // 4, 100)
+            keys = chance.choice((0, 0, 0, UP, UP | RUN, FIRE, STRAFE, STRAFE | TURN_LEFT, STRAFE | RUN | TURN_RIGHT, TURN_LEFT, LEFT | RUN))
+            found += [
+                keys | moved(*(max(-32768, min(32767, way + chance.randint(-shake, shake))) for way in (right, ahead)))
+                for _ in range(chance.choice((1, 2, 6, 15)))
+            ]
+        elif kind < 0.75:
+            found += press(chance.choice((FIRE, FIRE, FIRE, DOWN, DOWN, UP, OPEN, ESCAPE, ESCAPE)))
+        elif kind < 0.9:
+            found += [chance.choice((UP, UP | RUN, STRAFE | TURN_RIGHT, STRAFE | TURN_LEFT | RIGHT, FIRE, STRAFE))] * chance.randint(1, 9)
+        else:
+            found += [0] * chance.randint(1, 12)
     return found[:tics]
 
 
@@ -319,6 +353,8 @@ def scenarios() -> dict[str, Scenario | Program]:
     # With these seeds games are started, saved, left and quit, and most options changed.
     for seed in (4, 19):
         found[f"hammer-{seed}"] = Program("shareware", hammer(seed, 900))
+    for seed in (1, 2, 3):
+        found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
     # Through all levels; then the text, and in the third episode what follows it.

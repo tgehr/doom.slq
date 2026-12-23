@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Doom in a window. This is the caller of the pure function in src/doom.slq, and has
-// what is not the game's business: the clock, the keys, and the saved games.
+// what is not the game's business: the clock, the keys, the mouse, and the saved games.
 module main;
 
 import game, keys, window;
@@ -15,7 +15,7 @@ enum tic=nsecs(1_000_000_000/35);
 enum identity=import("identity");
 
 struct Options{
-	bool fullscreen, silent, digests;
+	bool fullscreen, silent, noMouse, mouseWalks, digests;
 	string saves, record, replay;
 }
 
@@ -61,20 +61,20 @@ struct Slots{
 }
 
 /// Input words in the notation of tools/preview.py, such as 1*35,17*8.
-ushort[] wordsOf(string list){
-	ushort[] words;
+ulong[] wordsOf(string list){
+	ulong[] words;
 	foreach(part;list.strip.splitter(',')){
 		auto run=part.findSplit("*");
-		words~=run[0].to!ushort.repeat(run[1].length?run[2].to!size_t:1).array;
+		words~=run[0].to!ulong.repeat(run[1].length?run[2].to!size_t:1).array;
 	}
 	return words;
 }
-string listOf(const ushort[] words){ return words.group.map!(run=>run[1]>1?text(run[0],"*",run[1]):text(run[0])).join(",")~"\n"; }
+string listOf(const ulong[] words){ return words.group.map!(run=>run[1]>1?text(run[0],"*",run[1]):text(run[0])).join(",")~"\n"; }
 
 /// How long the steps have taken.
 struct Times{
 	private double[] steps; // in ms
-	void step(ref Game game,ushort input){
+	void step(ref Game game,ulong input){
 		const begin=MonoTime.currTime;
 		game.step(input);
 		steps~=(MonoTime.currTime-begin).total!"usecs"/1000.0;
@@ -89,11 +89,11 @@ struct Times{
 }
 
 /// Play in a window, with the input words of a recording if there is one, or else with
-/// the keyboard. All words are added to a list.
-void play(ref Game game,ref Slots slots,const ref Options options,const ushort[] recording,ref ushort[] words){
+/// keyboard and mouse. All words are added to a list.
+void play(ref Game game,ref Slots slots,const ref Options options,const ulong[] recording,ref ulong[] words){
 	auto window=Window(game.width,game.height,options.fullscreen);
 	auto speaker=options.silent?Speaker.init:Speaker(game.samples,tic);
-	Keyboard keyboard;
+	auto controls=Controls(noMouse: options.noMouse, mouseWalks: options.mouseWalks);
 	Times times;
 	scope(exit) times.report();
 	auto due=MonoTime.currTime;
@@ -102,8 +102,14 @@ void play(ref Game game,ref Slots slots,const ref Options options,const ushort[]
 		if(now<due) Thread.sleep(due-now);
 		else if(now-due>4*tic) due=now; // do not try to make up for it
 	}
-	while(window.events(keyboard)&&(!options.replay.length||words.length<recording.length)){
-		words~=options.replay.length?recording[words.length]:keyboard.word(game.keysFor);
+	while(true){
+		if(!window.events(controls)||options.replay.length&&words.length==recording.length) break;
+		if(options.replay.length) words~=recording[words.length];
+		else{
+			const what=game.keysFor;
+			if(what!=For.none&&!options.noMouse) window.hold(what<=For.map);
+			words~=controls.word(what);
+		}
 		times.step(game,words[$-1]);
 		// The frames come at regular times, however long each has taken.
 		wait();
@@ -123,7 +129,7 @@ void play(ref Game game,ref Slots slots,const ref Options options,const ushort[]
 
 /// Play a recording as fast as it goes, and print digests of the level, of the whole
 /// state, of the frame and of the samples for each step, as src/replay.slq has them.
-void printDigests(ref Game game,ref Slots slots,const ushort[] recording){
+void printDigests(ref Game game,ref Slots slots,const ulong[] recording){
 	Times times;
 	foreach(count,input;recording){
 		times.step(game,input);
@@ -140,9 +146,11 @@ int main(string[] arguments){
 		auto help=arguments.getopt(
 			"fullscreen","fill the screen from the start (Alt+Enter changes it)",&options.fullscreen,
 			"no-sound","keep quiet",&options.silent,
+			"no-mouse","leave the mouse alone",&options.noMouse,
+			"mouse-walks","let the mouse walk forward and back, too, as in the original",&options.mouseWalks,
 			"saves","directory for the saved games of all builds (default: saves, or none with a recording)",&options.saves,
 			"record","write the input words to this file",&options.record,
-			"replay","take the input words from this file instead of the keyboard",&options.replay,
+			"replay","take the input words from this file instead of keyboard and mouse",&options.replay,
 			"digests","with --replay: open no window, and print digests of what each step gives",&options.digests,
 		);
 		if(help.helpWanted){
@@ -157,7 +165,7 @@ int main(string[] arguments){
 		auto slots=Slots(game,options.saves);
 		if(options.digests) printDigests(game,slots,recording);
 		else{
-			ushort[] words;
+			ulong[] words;
 			scope(exit) if(options.record.length) write(options.record,listOf(words));
 			play(game,slots,options,recording,words);
 		}
