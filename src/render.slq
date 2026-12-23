@@ -340,8 +340,8 @@ def castRay(
 		if alive{
 			link:=wide(assetTriLink[base]);
 			next:=link div 4;
-			side:=wide16(assetTriEdgeSide[base]);
-			if side≠65535{
+			side:=wide(assetTriEdgeSide[base]);
+			if side>=0{
 				if count>=assetRaySides(){
 					alive=false;
 				}else{

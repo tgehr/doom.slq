@@ -19,7 +19,7 @@ from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
     Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
-    pack_flat, pack_texture_opacity, resolve_sprite_frame, tangent_angle_table,
+    pack_flat, pack_texture_opacity, resolve_sprite_frame, silq_array, tangent_angle_table,
 )
 from tools.level import fine_sine, spawn_angle
 
@@ -322,6 +322,13 @@ class ImageTests(unittest.TestCase):
         plain = resolve_sprite_frame(["STIMA0"], "STIM", "A")
         self.assertEqual((plain.names, plain.flips, plain.rotating), (("STIMA0",) * 8, (False,) * 8, False))
         self.assertIsNone(resolve_sprite_frame(["SOULA0"], "STIM", "A"))
+
+    def test_numbers_have_to_fit_the_type_of_their_table(self):
+        for values, kind in (([0, 65535], "uint[16]"), ([-128, 127], "int[8]"), ([], "uint[8]"), ([2 ** 64 - 1], "uint[64]")):
+            self.assertEqual(read_tables(silq_array("table", values, kind))["table"], values)
+        for values, kind in (([65536], "uint[16]"), ([-1], "uint[16]"), ([0, 128], "int[8]"), ([-129, 0], "int[8]")):
+            with self.subTest(values=values, kind=kind), self.assertRaisesRegex(WadError, "table has numbers .* do not fit"):
+                silq_array("table", values, kind)
 
     def test_packing_is_lossless(self):
         flat = bytes((x * 7 + y * 13) % 256 for y in range(64) for x in range(64))

@@ -6,10 +6,12 @@ from __future__ import annotations
 from fractions import Fraction
 import random
 import unittest
+from unittest.mock import patch
 
-from tests.map_fixtures import cell, courtyard, gallery
+from tests.map_fixtures import cell, courtyard, episode_wad, gallery
 from tests.wad_fixtures import read_tables
-from tools.embed_wad import Wad, emit_assets
+from tools.embed_wad import Wad, emit_assets, mesh_tables, silq_array
+from tools.level import Level
 from tools.map_mesh import NONE, MeshError, Triangulation, build_map_mesh, orient
 
 SCENES = {"courtyard": courtyard, "gallery": gallery, "cell": cell}
@@ -200,7 +202,18 @@ class MapMeshTests(unittest.TestCase):
             if mesh.neighbor[place] != NONE:
                 self.assertEqual(link % 4, mesh.neighbor_edge[place])
             line, which = (None, 0) if mesh.edge_side[place] == NONE else mesh.sides[mesh.edge_side[place]]
-            self.assertEqual(tables["assetTriEdgeSide"][place], NONE if line is None else 2 * line + which)
+            self.assertEqual(tables["assetTriEdgeSide"][place], -1 if line is None else 2 * line + which)
+
+    def test_sides_of_large_maps_need_more_than_sixteen_bits(self):
+        # Lines are numbered through all maps, each of which has as many places as the largest needs.
+        wad = Wad(episode_wad([cell(), cell()]), "cells.wad")
+        with patch("tools.embed_wad.level_scalars", return_value=[("assetLineStride", 1 << 15), ("assetSectorStride", 64)]):
+            tables = {name: (kind, values) for name, kind, values in mesh_tables([Level(wad, "E1M1"), Level(wad, "E1M2")])[1]}
+        kind, sides = tables["assetTriEdgeSide"]
+        first, second = sides[:len(sides) // 2], sides[len(sides) // 2:]
+        self.assertEqual(second, [side if side < 0 else side + 65536 for side in first])
+        self.assertTrue(-1 in first and max(first) > 0)
+        self.assertEqual(read_tables(silq_array("sides", sides, kind))["sides"], sides)
 
 
 if __name__ == "__main__":

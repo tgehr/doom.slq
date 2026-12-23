@@ -446,7 +446,16 @@ def pack_texture_opacity(opaque: bytes) -> list[int]:
     ]
 
 
+def check_range(name: str, values: Sequence[int], silq_type: str) -> None:
+    """Silq would take the low bits of a number that does not fit."""
+    kind, bits = re.fullmatch(r"(u?int)\[(\d+)\]", silq_type).groups()
+    least = 0 if kind == "uint" else -(1 << int(bits) - 1)
+    if values and not least <= min(values) <= max(values) < least + (1 << int(bits)):
+        raise WadError(f"{name} has numbers from {min(values)} to {max(values)}, which do not fit {silq_type}")
+
+
 def silq_array_function(name: str, values: Sequence[int], silq_type: str) -> str:
+    check_range(name, values, silq_type)
     lines = [f"def {name}():!{silq_type}[] {{"]
     if not values:
         lines.append(f"\treturn []:!{silq_type}[];")
@@ -462,6 +471,7 @@ def silq_array_function(name: str, values: Sequence[int], silq_type: str) -> str
 
 def silq_array(name: str, values: Sequence[int], silq_type: str) -> str:
     """Emit a global classical array, avoiding reconstruction at every lookup."""
+    check_range(name, values, silq_type)
     if not values:
         return f"{name}:=[]:!{silq_type}[];"
     lines = [f"{name}:=(["]
@@ -565,7 +575,7 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tu
             for other, edge in zip(mesh.neighbor, mesh.neighbor_edge)
         ]
         names = [2 * (line_stride * number + line) + which for line, which in mesh.sides]
-        sides += [MESH_NONE if side == MESH_NONE else names[side] for side in mesh.edge_side]
+        sides += [-1 if side == MESH_NONE else names[side] for side in mesh.edge_side]
         offsets += mesh.edge_offset
         lengths += mesh.edge_length
         sectors += [sector_stride * number + sector for sector in mesh.sector]
@@ -585,7 +595,7 @@ def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[tu
         ("assetTriX", "int[32]", x),
         ("assetTriY", "int[32]", y),
         ("assetTriLink", "int[32]", links),
-        ("assetTriEdgeSide", "uint[16]", sides),
+        ("assetTriEdgeSide", "int[32]", sides),
         ("assetTriEdgeOffset", "int[32]", offsets),
         ("assetTriEdgeLength", "int[32]", lengths),
         ("assetTriSector", "uint[16]", sectors),
