@@ -75,6 +75,8 @@ VIEWS = {
         view(-20.3, 128.4, 73, 0.2, 96, 60, shading=True), view(90.2, 90.6, 41, 0.4, 96, 60, shading=True),
         view(-120.6, 230.3, 41, 0.9, 96, 60),
         view(12.37, 208.61, 10, 0.79, 96, 60), view(29.37, 172.61, 25, 0.57, 96, 60),
+        # What hangs beyond the edge of the step covers it, grating or not.
+        view(-20.3, 128.4, 73, 0.1, 64, 64),
     ],
     # More things ahead than the original can draw at once, though not than it sees.
     "multitude": [

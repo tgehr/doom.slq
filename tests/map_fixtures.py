@@ -14,7 +14,7 @@ without any real artwork.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 import struct
 
@@ -549,7 +549,8 @@ def gallery(furnished: bool = False) -> Scene:
 
     A 3-4-5 room with a closed door recess, a step whose riser is unpegged, and
     offsets on some sides.  Furnished, it has gratings on both edges of the
-    step, one hanging and one standing, and things on and around it.
+    step, one hanging and one standing, and things on and around it, one of which
+    hangs from the ceiling and reaches down below the step.
     """
     vertices = [
         (0, 0), (320, 240), (140, 480), (-180, 240),       # 0-3 room: sides 400, 300, 400, 300
@@ -584,9 +585,13 @@ def gallery(furnished: bool = False) -> Scene:
             overrides[edge] = {**overrides.get(edge, {}), **change}
         things = [
             Thing(20, 200, 200, 3004), Thing(-40, 130, 45, 2035), Thing(110, 260, 0, 2012),
-            Thing(-60, 200, 90, 9), Thing(24, 152, 300, 3001), Thing(180, 200, 10, 2028),
+            Thing(-60, 200, 90, 9), Thing(24, 152, 300, 3001), Thing(180, 200, 10, 2028), Thing(40, 173, 0, 63),
         ]
-    return Scene(vertices, sectors, textures, flats, start=(60, 260, 270), overrides=overrides, things=things)
+    scene = Scene(vertices, sectors, textures, flats, start=(60, 260, 270), overrides=overrides, things=things)
+    if furnished:
+        art = scene.sprite_art()
+        scene.sprites = {**art, "GOR1A0": SpriteArt(replace(art["GOR1A0"].pattern, height=112), 16, 68)}
+    return scene
 
 
 def moving_pictures() -> Scene:

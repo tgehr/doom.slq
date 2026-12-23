@@ -252,12 +252,16 @@ def openRecord(
 			else (if ceilF<ceilB then ceilF else ceilB));
 	}
 	// Which things beyond this line it can hide: the silhouettes of
-	// R_StoreWallRange.  A closed line hides all of them.
+	// R_StoreWallRange.  A masked texture makes it hide all of them where its floors
+	// or ceilings have nothing to say, and a closed line hides them anyway.
 	hideTop:=wide(HIGHEST);
 	hideBottom:=wide(LOWEST);
 	if floorF>floorB{ hideBottom=dup(floorF); }else if floorB>z0{ hideBottom=wide(HIGHEST); }
 	if ceilF<ceilB{ hideTop=dup(ceilF); }else if ceilB<z0{ hideTop=wide(LOWEST); }
-	if middle≠65535{ hideTop=wide(LOWEST); hideBottom=wide(HIGHEST); }
+	if middle≠65535{
+		if hideTop=wide(HIGHEST){ hideTop=wide(LOWEST); }
+		if hideBottom=wide(LOWEST){ hideBottom=wide(HIGHEST); }
+	}
 	if ceilB<=floorF||floorB>=ceilF{
 		flags+=16;
 		openTop=0:int[64];

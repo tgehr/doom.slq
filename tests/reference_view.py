@@ -203,7 +203,8 @@ class ReferenceView:
             hide_top = front.ceiling if front.ceiling < back.ceiling else -math.inf if back.ceiling < self.pz else math.inf
             hide_bottom = front.floor if front.floor > back.floor else math.inf if back.floor > self.pz else -math.inf
             if side.middle != "-":
-                hide_top, hide_bottom = -math.inf, math.inf
+                hide_top = -math.inf if hide_top == math.inf else hide_top
+                hide_bottom = math.inf if hide_bottom == -math.inf else hide_bottom
             closed = back.ceiling <= front.floor or back.floor >= front.ceiling
             if closed:
                 hide_top, hide_bottom = -math.inf, math.inf
