@@ -24,7 +24,8 @@
 // view itself: that is a pattern here, with the weapon in front of it.  With an
 // EPISODE of 0 it takes in every frame that is shown while the screen melts.  If the
 // environment variable SCREENS names a file, the screens of the tics from FIRST
-// to LAST are written there, one byte per pixel.
+// to LAST are written there, one byte per pixel.  If VIEW is a number, the view is
+// drawn as well, and the screens are those after every so many tics.
 
 // The sound logic belongs to this file: what it does can be seen from here, and
 // starting a sound or a level goes through the functions below first.
@@ -309,8 +310,12 @@ static void show(void)
     helped = inhelpscreens;
 }
 
+static int view_every; // the environment variable VIEW
+
+void __real_R_RenderPlayerView(player_t *player);
 void __wrap_R_RenderPlayerView(player_t *player)
 {
+    if (view_every) { __real_R_RenderPlayerView(player); return; }
     R_SetupFrame(player);
     for (int y = 0; y < viewheight; y++) for (int x = 0; x < scaledviewwidth; x++)
     {
@@ -655,6 +660,7 @@ int main(int argc, char **argv)
     FILE *out = fdopen(dup(1), "w");
     freopen("/dev/null", "w", stdout);
     FILE *screens = getenv("SCREENS") ? fopen(getenv("SCREENS"), "wb") : NULL;
+    view_every = getenv("VIEW") ? atoi(getenv("VIEW")) : 0;
 
     Z_Init();
     V_Init();
@@ -705,7 +711,10 @@ int main(int argc, char **argv)
         if (tic) show();
         describe();
         fprintf(out, "%d %u %u", tic, digest(), screen);
-        if (screens && tic && first <= tic && tic <= last) fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, screens);
+        if (screens && tic && (view_every ? tic % view_every == 0 : first <= tic && tic <= last))
+        {
+            fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, screens);
+        }
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
         if (program ? fscanf(script, "%d", &input) != 1

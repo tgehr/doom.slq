@@ -264,6 +264,20 @@ def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!
 	return trace;
 }
 
+// The screens after every so many tics of a level, with the view itself.
+def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
+	commands:=unrolled(runs);
+	state:=measure(startGame(map,skill)):!DoomState;
+	screens:=[]:!uint[8][][];
+	for tic in 0..commands.length div 4{
+		command:=(commands[4*tic],commands[4*tic+1],commands[4*tic+2],commands[4*tic+3]):!int[32]^4;
+		(w,h):=measure(playGame(state,command)):!DoomState;
+		state=(w,measure(displayed((w,h):!DoomState))):!DoomState;
+		if (tic+1)%every=0{ screens~=[measure(screenOf[320,200,true,false](state)[0]):!uint[8][]]; }
+	}
+	return screens;
+}
+
 // Run the program from its title with a list of times and input words, by turns.
 // While the screen melts, a tic has several.
 def traceProgram(const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){

@@ -10,6 +10,7 @@ returns their values, so a test that needs many frames pays for one build.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +33,8 @@ def find_slq2d() -> str:
 
 def parse(text: str):
     """A printed value; Silq writes tuples in parentheses and arrays in brackets."""
+    if text.startswith("[") and "(" not in text:
+        return json.loads(text)  # with little memory, which matters for lists of frames
     return ast.literal_eval(text)
 
 

@@ -149,8 +149,12 @@ class Trace:
 
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
-        specials: dict[int, int] | None = None) -> Trace:
-    """Play commands in a level, or without a marker input words from the title on."""
+        specials: dict[int, int] | None = None, view: int = 0) -> Trace:
+    """Play commands in a level, or without a marker input words from the title on.
+
+    The pictures are those of the tics from first to last, with a pattern in place
+    of the view, or, with the view, those after every ``view`` tics.
+    """
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         (directory / "game.wad").write_bytes(wad)
@@ -162,7 +166,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         ran = subprocess.run(
             [program, directory / "game.wad", directory / "numbering", marker[1:2] or "0", marker[3:4] or "0", str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
-            env={**os.environ, "SCREENS": str(directory / "screens")},
+            env={**os.environ, "SCREENS": str(directory / "screens"), "VIEW": str(view)},
         )
         if ran.returncode:
             raise RuntimeError(f"the reference failed with status {ran.returncode}: {ran.stderr[-2000:]}")
@@ -174,7 +178,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         trace.screens.append(screen)
         if values:
             trace.states[tic] = values
-    seen = [tic for tic in trace.states if tic]
+    seen = range(view, len(trace.digests), view) if view else [tic for tic in trace.states if tic]
     trace.pictures = {tic: drawn[64000 * place:64000 * (place + 1)] for place, tic in enumerate(seen)}
     return trace
 
@@ -240,6 +244,27 @@ def differences(wanted: list[int], got: list[int], ignore=lambda name: False) ->
         f"{name}: original {a.get(name)}, port {b.get(name)}"
         for name in dict.fromkeys([*a, *b]) if a.get(name) != b.get(name) and not ignore(name)
     ]
+
+
+def unlike(wanted: bytes, got: bytes, palette: bytes, width: int = 320, height: int = 168) -> float:
+    """The share of the pixels of two views that have nothing like them near their place in the other one.
+
+    Every renderer takes the pixels of a texture at places of its own, so they are
+    often one off; what is missing, moved or painted wrongly has no such neighbour.
+    """
+    colours = [palette[3 * index:3 * index + 3] for index in range(256)]
+    like = [bytes(sum((a - b) ** 2 for a, b in zip(one, other)) <= 48 ** 2 for other in colours) for one in colours]
+    count = 0
+    for row in range(height):
+        rows = range(max(row - 1, 0), min(row + 2, height))
+        for column in range(width):
+            place = 320 * row + column
+            a, b = wanted[place], got[place]
+            if like[a][b]:
+                continue
+            near = [320 * y + x for y in rows for x in range(max(column - 1, 0), min(column + 2, width))]
+            count += not (any(like[a][got[each]] for each in near) and any(like[b][wanted[each]] for each in near))
+    return count / (width * height)
 
 
 def music_program() -> Path | None:

@@ -118,7 +118,7 @@ Doom finds what is visible by walking a BSP tree and keeping clip ranges per col
 
 `renderView[width,height,shading](world,eye)` returns one palette index per pixel for an eye given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map; `renderStill` is the same for the first map as it starts; `presentFrame[colorEnabled]` turns palette indices into bytes. `screenOf[width,height,shading,false](state)` is the whole screen, with the state in which the lines seen are marked.
 
-Differences from Doom's own renderer: every pixel is sampled through its middle in 64-bit arithmetic, so textures do not swim or slip by a texel the way Doom's do; wall texture columns use line lengths rounded to whole units, as Doom's segs do; the pattern of the blur depends on row, column and tic instead of running on from pixel to pixel; and nothing overflows for lack of visplanes, drawsegs, openings or sprites.
+Differences from Doom's own renderer: every pixel is sampled through its middle in 64-bit arithmetic, so textures do not swim or slip by a texel the way Doom's do; wall texture columns use line lengths rounded to whole units, as Doom's segs do, but not the rounded distances at which the nodes of a map split a line, so that a texture can be one texel off; the pattern of the blur depends on row, column and tic instead of running on from pixel to pixel; and nothing overflows for lack of visplanes, drawsegs, openings or sprites.
 
 ## Sound
 
@@ -273,6 +273,8 @@ DOOMGENERIC=doomgeneric CHOCOLATE_DOOM=chocolate-doom make test
 DOOMGENERIC=doomgeneric CHOCOLATE_DOOM=chocolate-doom make golden
 DOOM1_WAD=/path/to/doom1.wad make test
 ```
+
+With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
 
 Known differences:
 
