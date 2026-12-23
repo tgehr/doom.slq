@@ -46,9 +46,9 @@ class PlayTests(unittest.TestCase):
         cls.compiler = play.compiler_of(cls.project.slq2d)
         if shutil.which(cls.compiler) is None:
             raise unittest.SkipTest(f"there is no D compiler at {cls.compiler}")
-        cls.path = cls.project.path / "play"
-        cls.program = cls.path / "doom"
-        (cls.project.path / "courtyard.wad").write_bytes(wad)
+        cls.path = cls.project.path
+        cls.program = cls.path / "play" / "doom"
+        (cls.path / "courtyard.wad").write_bytes(wad)
         cls.started = cls.start("--", "--help")
         start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[16][]"
         cls.steps, cls.track = cls.project.evaluate(
@@ -62,25 +62,43 @@ class PlayTests(unittest.TestCase):
 
     @classmethod
     def start(cls, *options: str) -> subprocess.CompletedProcess:
-        """What `make play` does, but for the size."""
+        """What `make play` does, but for the size, and with nothing in the cache at first."""
         return subprocess.run(
-            [sys.executable, ROOT / "tools" / "play.py", cls.project.path / "courtyard.wad", "--map", "E1M1", "--size", f"{WIDTH}x{HEIGHT}",
-             "--rate", str(35 * SAMPLES), "--output", cls.path, "--slq2d", cls.project.slq2d, "--dflags=-O", *options],
-            cwd=ROOT, text=True, capture_output=True, timeout=900,
+            [sys.executable, ROOT / "tools" / "play.py", cls.path / "courtyard.wad", "--map", "E1M1", "--size", f"{WIDTH}x{HEIGHT}",
+             "--rate", str(35 * SAMPLES), "--output", cls.path / "play", "--slq2d", cls.project.slq2d, "--dflags=-O", *options],
+            cwd=ROOT, text=True, capture_output=True, timeout=900, env={**os.environ, "DOOM_SLQ_CACHE": str(cls.path / "cache")},
         )
 
     def test_the_command_that_builds_and_starts_it(self):
         self.assertEqual((self.started.returncode, self.started.stderr), (0, ""), self.started.stdout)
         self.assertIn("--digests", self.started.stdout)
-        # Without options for the program, a -- comes last.  Nothing is built again.
-        built = self.program.stat().st_mtime_ns
+        # Without options for the program, a -- comes last.
         for options in (["--build-only", "--"], ["--build-only"]):
             again = self.start(*options)
             self.assertEqual((again.returncode, again.stdout, again.stderr), (0, f"{self.program}\n", ""), options)
-        self.assertEqual(self.program.stat().st_mtime_ns, built)
         played = self.start("--", "--replay", str(self.path / "missing.txt"), "--digests")
         self.assertEqual((played.returncode, played.stdout), (1, ""))
         self.assertIn("missing.txt", played.stderr)
+
+    def test_builds_are_kept(self):
+        first = self.program.resolve()
+        self.assertEqual(first.parents[1], self.path / "cache")
+        built = first.stat().st_mtime_ns
+        try:
+            other = self.start("--size", "16x10", "--build-only")
+            self.assertEqual((other.returncode, other.stderr), (0, ""), other.stdout)
+            self.assertNotEqual(self.program.resolve(), first)
+        finally:
+            back = self.start("--build-only")
+        self.assertEqual((back.stdout, self.program.resolve(), first.stat().st_mtime_ns), (f"{self.program}\n", first, built))
+        # Both have been made from the same assets.
+        kept = sorted(place.name.partition("-")[0] for place in (self.path / "cache").iterdir() if "-" in place.name)
+        self.assertEqual(kept, ["assets"])
+        # What is not a link stays as it is.
+        refused = self.start("--output", str(self.path / "src"), "--build-only")
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("in the way", refused.stderr)
+        self.assertTrue((self.path / "src" / "play.slq").exists())
 
     def run_program(self, words: list[int], *options: str, **environment: str) -> subprocess.CompletedProcess:
         (self.path / "keys.txt").write_text(list_of(words))
@@ -121,7 +139,7 @@ class PlayTests(unittest.TestCase):
         # Without them there is nothing to load, and those of another build are no use.
         self.assertNotEqual([step[0] for step in self.digests(SECOND)[0]], [step[0] for step in second])
         save = self.path / "saves" / "doom1.save"
-        save.write_bytes(save.read_bytes().replace((self.path / "identity").read_bytes(), b"0" * 64))
+        save.write_bytes(save.read_bytes().replace((self.path / "play" / "identity").read_bytes(), b"0" * 40))
         third, complaint = self.digests(SECOND, "--saves", "saves")
         self.assertIn("another build", complaint)
         self.assertEqual(third, self.digests(SECOND)[0])

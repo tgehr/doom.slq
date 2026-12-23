@@ -189,7 +189,8 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make play` | build the game as a program with a window, and start it with `ARGS` |
-| `make clean` | remove everything generated |
+| `make clean` | remove everything generated here |
+| `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
 Variables: `WAD`, `MAP`, `EPISODE` (all maps of an episode instead of `MAP`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
@@ -219,7 +220,9 @@ WADs of Doom II do not work, which goes for `freedoom2.wad` and FreeDM, too. Fre
 make play WAD=/path/to/doom1.wad
 ```
 
-builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. The first build takes a minute or two and up to 4 GB of memory, and after that only what has changed is built again; `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+builds a program and starts it. It has all of the first episode; `EPISODE` or `MAP` choose something else, `SIZE` the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+
+A build takes a minute or two and up to 4 GB of memory, but it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 40 to 100 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -271,6 +274,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, and saving, loading and quitting.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
+- `test_builds.py` checks which builds are kept, and what happens when one fails.
 - `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, and opens its window on SDL's dummy drivers if there is SDL 2.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 

@@ -17,7 +17,7 @@ ARGS ?=
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play clean slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play clean clean-cache slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -68,8 +68,8 @@ verify-real: test check smoke
 preview-real: require-slq2d generate
 	$(PYTHON) tools/preview.py --slq2d "$(SLQ2D)" --keys "$(KEYS)" --size "$(SIZE)" --every 38 --output test-output/$(or $(EPISODE:%=E%),$(MAP)).png
 
-# Build the game as a program with a window (play/), as far as that has not been
-# done, and start it.  It has episode 1, unless EPISODE or MAP is given.
+# Build the game as a program with a window (play/), unless that build is still
+# there, and start it.  It has episode 1, unless EPISODE or MAP is given.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
 	$(PYTHON) tools/play.py "$(WAD)" $(if $(EPISODE),--episode $(EPISODE),$(if $(filter file,$(origin MAP)),,--map $(MAP))) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
@@ -77,3 +77,8 @@ play: require-slq2d
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq
 	rm -rf tests/__pycache__ tools/__pycache__ test-output build/play
+
+# The builds of `make play` and what slq2d keeps for the tests; tools/builds.py
+# says where that is.
+clean-cache:
+	$(PYTHON) tools/play.py --clear-cache

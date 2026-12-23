@@ -3,43 +3,49 @@
 """Build the game as a program with a window, and start it.
 
 slq2d translates src/play.slq to D, and the D compiler that it uses itself builds
-that together with play/.  What has not changed since the last time stays as it is.
+that together with play/.  Builds are kept (see tools/builds.py), and build/play is
+a link to the one that has been asked for last.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import sys
-from typing import Callable, Sequence
+from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import embed_wad
+from tools import builds, embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
 FLAGS = "-O3 -mcpu=native"  # those of slq2d
-
-
-def digest(*parts: object) -> str:
-    """One for everything that a build depends on: files by what is in them, the rest as text."""
-    found = hashlib.sha256()
-    for part in parts:
-        data = part.read_bytes() if isinstance(part, Path) else str(part).encode()
-        found.update(b"%d:" % len(data) + data)
-    return found.hexdigest()
+ASSETS = "doom1_assets.slq"
 
 
 def compiler_of(slq2d: str) -> str:
     """The D compiler that slq2d calls: $DC, or the one that it has been built with."""
     config = Path(slq2d).resolve().parent / "config" / "slq2d_config.txt"
     return os.environ.get("DC") or (config.read_text().splitlines()[1] if config.exists() else "ldmd2")
+
+
+def identity_of(compiler: str, flags: str) -> str:
+    """What tells it from one that was there before, and for what is built for this processor what that is."""
+    found = Path(shutil.which(compiler) or compiler)
+    parts = [str(found), flags]
+    if found.exists():
+        parts += [str(found.stat().st_size), str(found.stat().st_mtime_ns)]
+    if "=native" in flags:
+        described = Path("/proc/cpuinfo")
+        lines = described.read_text().splitlines() if described.exists() else []
+        parts += sorted({line for line in lines if line.startswith(("model name", "flags", "Features", "CPU part"))})
+        parts.append(platform.processor())
+    return "\n".join(parts)
 
 
 def run(command: list, directory: Path) -> None:
@@ -61,53 +67,65 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
     run([slq2d, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
     # A saved game fits as long as the state has the same layout and the same maps.
     parts = [project / "generated" / "doom1_assets.slq", *(project / "src" / f"{name}.slq" for name in ("world", "state"))]
-    (project / "identity").write_text(digest(*parts))
+    (project / "identity").write_text(builds.digest(*parts))
+
+
+def shared(file: Path, copy: Path) -> None:
+    """One file in two places, where there can be such a thing."""
+    try:
+        os.link(file, copy)
+    except OSError:
+        shutil.copy2(file, copy)
 
 
 def compile_game(project: Path, slq2d: str, flags: str) -> None:
-    run([compiler_of(slq2d), *flags.split(), "-c", "-of=slqmain.o", "slqmain.d"], project)
+    """Of the D code only the declarations are kept, which the rest of the program needs."""
+    run([compiler_of(slq2d), *flags.split(), "-c", "-H", "-Hf=slqmain.di", "-of=slqmain.o", "slqmain.d"], project)
+    (project / "slqmain.d").unlink()
 
 
 def link(project: Path, slq2d: str, flags: str) -> None:
-    sources = sorted(map(str, (ROOT / "play").glob("*.d")))
-    run([compiler_of(slq2d), *flags.split(), "-w", "-I.", "-J.", "-od=objects", "-of=doom", *sources, "slqmain.o"], project)
+    """Add the rest of the program, unless it is there and has not changed."""
+    sources = sorted((ROOT / "play").glob("*.d"))
+    version, built = builds.digest(*sources), project / "version"
+    if not built.exists() or built.read_text() != version:
+        run([compiler_of(slq2d), *flags.split(), "-w", "-I.", "-J.", "-od=objects", "-of=doom.new", *sources, "slqmain.o"], project)
+        shutil.rmtree(project / "objects")
+        (project / "doom.new").replace(project / "doom")
+        built.write_text(version)
 
 
-def update(project: Path, slq2d: str, wad: Path, maps: list[str], size: tuple[int, int], rate: int, flags: str) -> Path:
-    """The program for a WAD, with only those steps repeated for which something has changed."""
-    project.mkdir(parents=True, exist_ok=True)
-    memory = project / "built.json"
-    built = json.loads(memory.read_text()) if memory.exists() else {}
-    if not (project / "doom").exists():
-        built.pop("program", None)
-
-    def step(name: str, key: str, work: Callable[[], object]) -> None:
-        if built.get(name) == key:
-            return
-        built.pop(name, None)  # so that it is done again if something goes wrong
-        memory.write_text(json.dumps(built))
-        work()
-        built[name] = key
-        memory.write_text(json.dumps(built))
-
-    assets = project / "generated" / "doom1_assets.slq"
-
-    def embed() -> None:
-        if embed_wad.main([str(wad), *maps, "--output", str(assets)]):
+def update(
+    output: Path, slq2d: str, wad: Path, maps: list[str], size: tuple[int, int], rate: int, flags: str, again: bool = False,
+) -> Path:
+    """The program for a WAD, as part of a build that ``output`` links to; only what is not there yet is built."""
+    def embed(place: Path) -> None:
+        if embed_wad.main([str(wad), *maps, "--output", str(place / ASSETS)]):
             raise RuntimeError(f"cannot use {wad}")
 
-    def compile_all() -> None:
+    def build(place: Path) -> None:
         print("translating and compiling the game, which takes a minute or two", flush=True)
-        shutil.rmtree(project / "src", ignore_errors=True)
-        shutil.copytree(ROOT / "src", project / "src")
-        translate(project, slq2d, *size, rate // 35)
-        compile_game(project, slq2d, flags)
+        shutil.copytree(ROOT / "src", place / "src")
+        (place / "generated").mkdir()
+        for file in generated.iterdir():
+            shared(file, place / "generated" / file.name)
+        translate(place, slq2d, *size, rate // 35)
+        compile_game(place, slq2d, flags)
+        link(place, slq2d, flags)
 
-    step("assets", digest(maps, wad, *sorted((ROOT / "tools").glob("*.py"))), embed)
-    code = digest(assets, size, rate, flags, compiler_of(slq2d), Path(slq2d), *sorted((ROOT / "src").glob("*.slq")))
-    step("code", code, compile_all)
-    step("program", digest(code, *sorted((ROOT / "play").glob("*.d"))), lambda: link(project, slq2d, flags))
-    return project / "doom"
+    if output.exists() and not output.is_symlink():
+        raise RuntimeError(f"{output} is in the way of the link to the build; please remove it")
+    this = Path(__file__)
+    generator = [file for file in sorted(this.parent.glob("*.py")) if file.name not in ("play.py", "preview.py", "builds.py")]
+    assets = builds.digest(maps, wad, *generator)
+    generated = builds.kept(f"assets-{assets}", embed, again)
+    code = [size, rate, identity_of(compiler_of(slq2d), flags), Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
+    project = builds.kept(builds.digest(assets, *code), build, again)
+    link(project, slq2d, flags)  # another version of play/ does not make another build
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.unlink(missing_ok=True)
+    output.symlink_to(project)
+    return output / "doom"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -115,13 +133,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__, epilog="What follows after -- are options for the program; -- --help lists them.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("wad", type=Path, help="a Doom WAD such as doom1.wad")
+    parser.add_argument("wad", type=Path, nargs="?", help="a Doom WAD such as doom1.wad")
     parser.add_argument("--episode", type=int, default=1, help="the episode to embed (default: 1)")
     parser.add_argument("--map", help="only this map instead, which is quicker to build")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
-    parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="where to build")
+    parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
     parser.add_argument("--build-only", action="store_true", help="do not start the program")
+    parser.add_argument("--no-cache", action="store_true", help="build it even if it has been built before")
+    parser.add_argument("--clear-cache", action="store_true", help=f"remove all builds first, from {builds.directory()}; without a WAD, that is all")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
     parser.add_argument("--dflags", default=FLAGS, help=f"options for the D compiler (default: {FLAGS})")
     # Not left to argparse: in Python 3.12.3 and older versions it calls a -- after the
@@ -129,13 +149,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     own = argv[:argv.index("--")] if "--" in argv else argv
     args = parser.parse_args(own)
+    if args.clear_cache:
+        print(f"play: {builds.clear()}", file=sys.stderr)
+        if args.wad is None:
+            return 0
+    if args.wad is None:
+        parser.error("which WAD?")
     width, height = map(int, args.size.split("x"))
     slq2d = shutil.which(args.slq2d)
     try:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
         maps = ["--map", args.map] if args.map else ["--episode", str(args.episode)]
-        program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, args.dflags)
+        program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, args.dflags, args.no_cache)
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1

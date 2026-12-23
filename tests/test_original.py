@@ -97,7 +97,7 @@ class OriginalTests(unittest.TestCase):
         project = Project(source)
         try:
             results = project.evaluate(
-                [self.call(each) for each in chosen.values()], "src/trace.slq", timeout=900
+                [self.call(each) for each in chosen.values()], "src/trace.slq"
             )
             for (name, scenario), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
@@ -155,7 +155,7 @@ class OriginalTests(unittest.TestCase):
                     f"traceViews({place}:!int[32],{each.skill}:!int[32],[{runs(each.commands)}]:!int[32][],{VIEWS})"
                     for place, _, each in chosen.values()
                 ]
-            results = project.evaluate(calls, "src/trace.slq", timeout=900)
+            results = project.evaluate(calls, "src/trace.slq")
             for (name, (_, marker, each)), views in zip(chosen.items(), results[len(chosen):]):
                 with self.subTest(name, compared="views"):
                     self.compare_views(name, views, wad, marker, each, metadata)

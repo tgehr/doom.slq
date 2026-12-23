@@ -31,7 +31,7 @@ class MusicTests(unittest.TestCase):
             results = project.evaluate([
                 f"traceMusic[{tune.samples}]([{','.join(str(value) for change in tune.changes for value in change)}]:!int[32][],1,0)"
                 for tune in chosen.values()
-            ], "src/trace.slq", timeout=900)
+            ], "src/trace.slq")
         finally:
             project.close()
         for (name, tune), (digests, _) in zip(chosen.items(), results):

@@ -3,8 +3,9 @@
 
 A ``Project`` is a temporary directory laid out like this repository: the
 sources of the port next to a generated asset module of the caller's choice.
-``Project.evaluate`` builds one program for any number of expressions and
-returns their values, so a test that needs many frames pays for one build.
+``Project.evaluate`` has slq2d make one program for any number of expressions,
+so a test that needs many frames pays for one build, and for none if there is
+that program already (see tools/builds.py).
 """
 
 from __future__ import annotations
@@ -13,10 +14,11 @@ import ast
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from tools import builds
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +47,6 @@ class Project:
         self.path = Path(self._directory.name)
         shutil.copytree(ROOT / "src", self.path / "src")
         (self.path / "generated").mkdir()
-        self._count = 0
         if assets is not None:
             self.use(assets)
 
@@ -56,37 +57,11 @@ class Project:
         """Make ``assets`` the generated module that the sources import."""
         (self.path / "generated" / "doom1_assets.slq").write_text(assets, encoding="utf-8")
 
-    def build(self, expressions: list[str], sources: str | list[str], timeout: int = 900) -> Path:
-        """Compile a program that prints each expression on a line of its own."""
-        self._count += 1
-        binary = self.path / f"program{self._count}"
-        runs = [f"--run={expressions[0]}", *(f"--and-run={each}" for each in expressions[1:])]
-        built = subprocess.run(
-            [self.slq2d, f"--exe={binary}", *runs, *([sources] if isinstance(sources, str) else sources)],
-            cwd=self.path, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=timeout, check=False,
-        )
-        if built.returncode:
-            raise AssertionError(f"slq2d exited with status {built.returncode}:\n{built.stdout[-4000:]}")
-        return binary
-
-    def evaluate(self, expressions: list[str], sources: str | list[str], timeout: int = 300) -> list:
+    def evaluate(self, expressions: list[str], sources: str | list[str], timeout: int = 1800) -> list:
         """The values of the expressions, evaluated where the source files are imported.
 
         A result of quantum type has to be measured by the expression: an
         unmeasured one is printed as a state, not as a value.
         """
-        binary = self.build(expressions, sources)
-        try:
-            ran = subprocess.run(
-                [str(binary)], cwd=self.path, text=True, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, timeout=timeout, check=False,
-            )
-        finally:
-            binary.unlink()
-        if ran.returncode:
-            raise AssertionError(f"the program exited with status {ran.returncode}:\n{ran.stderr[-4000:]}")
-        lines = ran.stdout.splitlines()
-        if len(lines) != len(expressions):
-            raise AssertionError(f"expected {len(expressions)} values, got {ran.stdout[-2000:]!r}")
-        return [parse(line) for line in lines]
+        sources = [sources] if isinstance(sources, str) else sources
+        return [parse(line) for line in builds.evaluated(self.slq2d, expressions, sources, self.path, timeout)]

@@ -10,16 +10,19 @@ the bytes.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import struct
-import subprocess
 import sys
-import tempfile
 from typing import Sequence
 import wave
 import zlib
+
+if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import builds
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,17 +58,7 @@ def png(width: int, height: int, channels: int, pixels: bytes, scale: int = 1) -
 
 def evaluate(project: Path, slq2d: str, expression: str) -> list[list[int]]:
     """The arrays in the array that an expression of src/replay.slq gives."""
-    with tempfile.TemporaryDirectory() as directory:
-        binary = Path(directory) / "film"
-        built = subprocess.run(
-            [slq2d, f"--exe={binary}", f"--run={expression}", "src/replay.slq"], cwd=project, text=True, capture_output=True,
-        )
-        if built.returncode:
-            raise RuntimeError(f"slq2d failed:\n{built.stderr}{built.stdout}")
-        ran = subprocess.run([binary], text=True, capture_output=True)
-    if ran.returncode:
-        raise RuntimeError(f"the replay failed:\n{ran.stderr}")
-    return [[int(value) for value in each.split(",")] for each in re.findall(r"\[([-\d,]+)\]", ran.stdout)]
+    return json.loads(builds.evaluated(slq2d, [expression], ["src/replay.slq"], project)[0])
 
 
 def words(keys: Sequence[int]) -> str:
