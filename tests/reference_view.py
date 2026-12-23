@@ -115,9 +115,9 @@ class ReferenceView:
         return painted
 
     def project_things(self) -> list[dict]:
-        """What each thing looks like from here, farthest first."""
+        """What each thing looks like from here, farthest first; of those in one place, the last that is placed."""
         seen = []
-        for thing in self.scene.things:
+        for thing in reversed(self.scene.things):
             kind = doom_info.TYPES[doom_info.TYPE_OF_THING[thing.kind]]
             state = doom_info.STATES[doom_info.STATE_NUMBER[kind.spawn]]
             sector = self.scene.sectors[self.scene.sector_at(thing.x, thing.y)]

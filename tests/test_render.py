@@ -10,7 +10,7 @@ from __future__ import annotations
 from fractions import Fraction
 import unittest
 
-from tests.map_fixtures import cell, courtyard, gallery, haunted, moving_pictures
+from tests.map_fixtures import cell, courtyard, gallery, haunted, moving_pictures, multitude
 from tests.reference_view import ReferenceView, fine_sine
 from tests.silq_runner import Project
 from tests.wad_fixtures import make_palette
@@ -20,7 +20,7 @@ TURN = 1 << 32
 SCENES = {
     "courtyard": courtyard, "grounds": lambda: courtyard(blocks=True), "gallery": gallery, "cell": cell,
     "crowd": lambda: courtyard(peopled=True), "gratings": lambda: gallery(furnished=True),
-    "pictures": moving_pictures, "haunted": haunted,
+    "pictures": moving_pictures, "haunted": haunted, "multitude": multitude,
 }
 # fuzzoffset in r_draw.c: whether a blurred pixel comes from below or above.
 FUZZ = "+-+-++-++-+++-+++----+--++++-+-++--++----++++-++-+"
@@ -75,6 +75,11 @@ VIEWS = {
         view(-20.3, 128.4, 73, 0.2, 96, 60, shading=True), view(90.2, 90.6, 41, 0.4, 96, 60, shading=True),
         view(-120.6, 230.3, 41, 0.9, 96, 60),
         view(12.37, 208.61, 10, 0.79, 96, 60), view(29.37, 172.61, 25, 0.57, 96, 60),
+    ],
+    # More things ahead than the original can draw at once, though not than it sees.
+    "multitude": [
+        view(-250.4, -100.6, 41, 0.04, 96, 60), view(-20.3, -170.7, 41, 0.17, 96, 60),
+        view(-120.7, 40.2, 41, 0.03, 96, 60), view(700.2, -20.4, 41, 0.49, 96, 60), view(100.4, 200.3, 41, 0.53, 96, 60),
     ],
 }
 

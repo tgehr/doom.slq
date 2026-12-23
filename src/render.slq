@@ -53,7 +53,7 @@ RE_HIDEBOTTOM:=17; // bsilheight: hides bottoms of things below this height
 RE_SHADE:=18;      // which colour map its textures are drawn with
 
 // A thing as it appears on the screen.
-VIS:=20;
+VIS:=12;
 VI_DEPTH:=0;       // 16.16
 VI_LEFT:=1;        // offset of its left edge to the right of the view axis
 VI_SPRITE:=2;
@@ -64,7 +64,8 @@ VI_X:=6;
 VI_Y:=7;
 VI_LIGHT:=8;       // light level of its sector, or -1 to draw it unshaded
 VI_STYLE:=9;       // 1 for the blur of a partly invisible thing
-def visibleLimit():!ℕ ⇒ 128; // MAXVISSPRITES
+VI_FROM:=10;       // its left edge, and the end of its right one, times the columns of the view
+VI_TO:=11;
 
 // The records of a sector and a line, as sectorRecord and lineRecord have them.
 def sectorPlace(const sector:int[64])lifted:int[64]{ return SECTOR*(sector&(assetSectorStride()-1)); }
@@ -473,67 +474,129 @@ def scenePixel[shading:!𝔹](
 	return colormapped(color,records[r+RE_SHADE]);
 }
 
-// R_ProjectSprite for one thing: its record, with depth 0 if it cannot be seen.
+// How far in front of the eye a thing is, or 0 if it is not, has nothing to show, or
+// is too far off to a side (the first part of R_ProjectSprite).
+def depthOfThing(
+	const things:int[32][],const t:int[32],const x0:int[32],const y0:int[32],const sine0:int[64],const cosine0:int[64]
+)lifted:int[64]{
+	if things[t+TH_KIND]≠KIND_OBJECT||(things[t+MO_FLAGS]&MF_NOSECTOR)≠0{ return 0:int[64]; }
+	if int16(assetStateFrame[things[t+MO_STATE]])=NONE{ return 0:int[64]; }
+	dx:=wide(things[t+MO_X]-x0);
+	dy:=wide(things[t+MO_Y]-y0);
+	depth:=(dx*cosine0+dy*sine0) div 65536;
+	across:=(dx*sine0-dy*cosine0) div 65536;
+	if depth<4*65536||across>4*depth||across<-(4*depth){ return 0:int[64]; }
+	return depth;
+}
+
+// The record of a thing at that depth (the rest of it); its own depth is 0 if it
+// does not reach into the view.
 def projectThing(
-	const things:int[32][],const sectors:int[32][],const t:!ℕ,
+	const columns:int[64],const things:int[32][],const sectors:int[32][],const t:int[32],const depth:int[64],
 	const x0:int[32],const y0:int[32],const sine0:int[64],const cosine0:int[64]
 )lifted:int[64]^VIS{
 	seen:=vector(VIS,0:int[64]);
-	if things[t+TH_KIND]≠KIND_OBJECT||(things[t+MO_FLAGS]&MF_NOSECTOR)≠0{ return seen; }
 	state:=things[t+MO_STATE];
 	frame:=int16(assetStateFrame[state]);
-	if frame=NONE{ return seen; }
 	x:=things[t+MO_X];
 	y:=things[t+MO_Y];
-	dx:=wide(x-x0);
-	dy:=wide(y-y0);
-	depth:=(dx*cosine0+dy*sine0) div 65536;
-	if depth<4*65536{ return seen; }
-	across:=(dx*sine0-dy*cosine0) div 65536;
-	if across>4*depth||across<-(4*depth){ return seen; }
 	turn:=0:int[32];
 	if assetFrameRotates[frame]≠0{
 		// Which of eight sides faces the eye.
 		turn=((((angleOf(x-x0,y-y0)-things[t+MO_ANGLE]+ANG45 div 2*9) as 𝔹^32)[29..32])~vector(29,0:𝔹)) as int[32];
 	}
 	sprite:=assetFrameSprite[8*frame+turn];
-	top:=wide(things[t+MO_Z])+wide(assetSpriteTopOffset[sprite])*65536;
+	left:=(wide(x-x0)*sine0-wide(y-y0)*cosine0) div 65536-wide(assetSpriteLeftOffset[sprite])*65536;
+	from:=left*columns;
+	to:=(left+wide(assetSpriteWidth[sprite])*65536)*columns;
+	if from>=depth*columns||to<=-(depth*columns){ return seen; }
 	seen[VI_DEPTH]=depth;
-	seen[VI_LEFT]=across-wide(assetSpriteLeftOffset[sprite])*65536;
+	seen[VI_LEFT]=left;
 	seen[VI_SPRITE]=wide16(sprite);
 	seen[VI_FLIP]=wide8(assetFrameFlip[8*frame+turn]);
-	seen[VI_TOP]=top;
+	seen[VI_TOP]=wide(things[t+MO_Z])+wide(assetSpriteTopOffset[sprite])*65536;
 	seen[VI_BOTTOM]=wide(things[t+MO_Z]);
 	seen[VI_X]=wide(x);
 	seen[VI_Y]=wide(y);
 	seen[VI_LIGHT]=if assetStateBright[state]≠0 then -(1:int[64]) else wide(sectors[sectorRecord(things[t+MO_SECTOR])+SE_LIGHT]);
 	if (things[t+MO_FLAGS]&MF_SHADOW)≠0{ seen[VI_STYLE]=1:int[64]; }
+	seen[VI_FROM]=from;
+	seen[VI_TO]=to;
 	return seen;
 }
 
-// Every thing in front of the eye, farthest first; their number and records.
-// Beyond the limit the original forgets things, too.
-def projectThings(
-	const things:int[32][],const sectors:int[32][],const x0:int[32],const y0:int[32],const sine0:int[64],const cosine0:int[64]
-)lifted:int[64]×int[64][]{
-	list:=array(VIS*(visibleLimit()+1),0:int[64]);
-	count:=0:int[64];
-	for slot in 0..assetThingLimit(){
-		seen:=projectThing(things,sectors,THING*slot,x0,y0,sine0,cosine0);
-		if seen[VI_DEPTH]>0&&count<visibleLimit(){
-			// Insertion from the near end; equal depths keep their order.
-			at:=dup(count);
-			for k in 0..visibleLimit(){
-				if at>0{
-					if list[VIS*(at-1)+VI_DEPTH]<seen[VI_DEPTH]{
-						for f in 0..VIS{ list[VIS*at+f]=list[VIS*(at-1)+f]; }
-						at-=1;
+// Whether the next one is from the left of two runs that are being merged.
+def leftIsNext(
+	const list:int[64][],const order:int[64][],const left:int[64],const leftEnd:int[64],const right:int[64],const rightEnd:int[64]
+)lifted:𝔹{
+	if left>=leftEnd{ return false; }
+	if right>=rightEnd{ return true; }
+	return list[VIS*order[left]+VI_DEPTH]>=list[VIS*order[right]+VI_DEPTH];
+}
+
+// The places of so many records by their depths, farthest first; equal ones keep
+// their order.  Runs of 1, 2, 4 and so on are merged by twos.
+def farthestFirst(const list:int[64][],const count:int[64])lifted:int[64][]{
+	order:=array(assetThingLimit()+1,0:int[64]);
+	for n in 0..assetThingLimit()+1{ order[n]=n as int[64]; }
+	run:=1:int[64];
+	for pass in 0..16{
+		if run<count{
+			before:=dup(order);
+			(left,leftEnd,right,rightEnd):=(0:int[64],0:int[64],0:int[64],0:int[64]);
+			for n in 0..assetThingLimit(){
+				if n<count{
+					if n=rightEnd{
+						left=dup(rightEnd);
+						leftEnd=left+run;
+						right=left+run;
+						rightEnd=right+run;
+						if leftEnd>count{ leftEnd=dup(count); }
+						if rightEnd>count{ rightEnd=dup(count); }
+					}
+					if leftIsNext(list,before,left,leftEnd,right,rightEnd){
+						order[n]=before[left];
+						left+=1;
+					}else{
+						order[n]=before[right];
+						right+=1;
 					}
 				}
 			}
-			for f in 0..VIS{ list[VIS*at+f]=seen[f]; }
-			count+=1;
+			run=run+run;
 		}
+	}
+	return order;
+}
+
+// Everything that reaches into the view, in front of a wall or behind it, farthest
+// first: how many, and their records.  The original keeps 128 at most, but takes
+// only those in sectors that it draws, which are not known yet here.  Of things at
+// the same distance, such as those in the same place, the newest comes first, as in
+// the original, where it heads the list of its sector.
+def projectThings(
+	const columns:int[64],const things:int[32][],const sectors:int[32][],const running:int[32][],
+	const x0:int[32],const y0:int[32],const sine0:int[64],const cosine0:int[64]
+)lifted:int[64]×int[64][]{
+	found:=array(VIS*(assetThingLimit()+1),0:int[64]);
+	count:=0:int[64];
+	for i in 0..assetThingLimit(){
+		if i<running[OD_COUNT]{
+			t:=THING*running[OD_LIST+running[OD_COUNT]-1-i];
+			depth:=depthOfThing(things,t,x0,y0,sine0,cosine0);
+			if depth>0{
+				seen:=projectThing(columns,things,sectors,t,depth,x0,y0,sine0,cosine0);
+				if seen[VI_DEPTH]>0{
+					for f in 0..VIS{ found[VIS*count+f]=seen[f]; }
+					count+=1;
+				}
+			}
+		}
+	}
+	order:=farthestFirst(found,count);
+	list:=array(VIS*(assetThingLimit()+1),0:int[64]);
+	for n in 0..assetThingLimit(){
+		if n<count{ for f in 0..VIS{ list[VIS*n+f]=found[VIS*order[n]+f]; } }
 	}
 	return (count,list);
 }
@@ -558,30 +621,49 @@ def lineIsBehind(
 	return (lx-rx) div 65536*(y-ry)-(ly-ry) div 65536*(x-rx)>0;
 }
 
-// The rows of a column in which a thing is not hidden by lines in front of it.
+// The rows of a column in which a thing is not hidden by lines in front of it.  The
+// farthest of those whose silhouette reaches the thing counts, so what is behind
+// the last wall needs one look.
 def thingWindow(
 	const rows:int[64],const records:int[64][],const count:int[64],const list:int[64][],const s:int[64],
 	const x0:int[64],const y0:int[64],const sine0:int[64],const cosine0:int[64]
 )lifted:int[64]×int[64]{
-	top:=0:int[64];
-	bottom:=dup(rows);
-	for i in 0..assetRaySides(){
-		if i>=count{ return (top,bottom); }
+	(top,bottom):=(0:int[64],dup(rows));
+	(topKnown,bottomKnown):=(false:𝔹,false:𝔹);
+	for k in 0..assetRaySides(){
+		i:=count-1-k;
+		if i<0||(topKnown&&bottomKnown){ return (top,bottom); }
 		if !lineIsBehind(records[REC*i+RE_EDGE],list[s+VI_DEPTH],list[s+VI_X],list[s+VI_Y],x0,y0,sine0,cosine0){
-			// The farthest line in front whose silhouette reaches the thing counts.
-			if list[s+VI_BOTTOM]<records[REC*i+RE_HIDEBOTTOM]{ bottom=records[REC*i+RE_BOTTOM]; }
-			if list[s+VI_TOP]>records[REC*i+RE_HIDETOP]{ top=records[REC*i+RE_TOP]; }
+			if !bottomKnown&&list[s+VI_BOTTOM]<records[REC*i+RE_HIDEBOTTOM]{
+				bottom=records[REC*i+RE_BOTTOM];
+				bottomKnown=true;
+			}
+			if !topKnown&&list[s+VI_TOP]>records[REC*i+RE_HIDETOP]{
+				top=records[REC*i+RE_TOP];
+				topKnown=true;
+			}
 		}
 	}
 	return (top,bottom);
 }
 
-// The column of a thing's sprite that a column of the view shows, or -1.
+// The next thing that a column of the view meets, from a place in the list on; the
+// number of things if there is none.  The offset says which column, as in viewColumn.
+def nextInColumn(const visible:int[64],const list:int[64][],const from:int[64],const offset:int[64])lifted:int[64]{
+	n:=dup(from);
+	for k in 0..assetThingLimit()+1{
+		if n>=visible{ return visible; }
+		across:=list[VIS*n+VI_DEPTH]*offset;
+		if list[VIS*n+VI_FROM]<=across&&across<list[VIS*n+VI_TO]{ return n; }
+		n+=1;
+	}
+	return visible;
+}
+
+// The column of a thing's sprite that such a column of the view shows.
 def spriteColumn(const list:int[64][],const s:int[64],const columns:int[64],const offset:int[64])lifted:int[64]{
 	u:=((list[s+VI_DEPTH]*offset) div columns-list[s+VI_LEFT]) div 65536;
-	size:=wide(assetSpriteWidth[list[s+VI_SPRITE]]);
-	if u<0||u>=size{ return -(1:int[64]); }
-	if list[s+VI_FLIP]≠0{ return size-1-u; }
+	if list[s+VI_FLIP]≠0{ return wide(assetSpriteWidth[list[s+VI_SPRITE]])-1-u; }
 	return u;
 }
 
@@ -613,8 +695,10 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 	skyColumn:=0:int[64];
 	if assetHasSky()≠0{ skyColumn=wideUnsigned(angleOf(narrow(dx),narrow(dy))) div 4194304; }
 	met:=vector(assetRaySides(),0:int[64]);
+	masked:=false:𝔹;
 	for i in 0..assetRaySides(){
 		if i<count{
+			if (records[REC*i+RE_FLAGS]&8)≠0{ masked=true; }
 			light:=wide(sectors[sectorPlace(records[REC*i+RE_SECTOR])+SE_LIGHT])+extraLight*16;
 			contrast:=wide8(assetLineContrast[records[REC*i+RE_SIDE] div 2])-1;
 			records[REC*i+RE_SHADE]=scaledShade[shading](columns,light,contrast,records[REC*i+RE_SCALE],fixedMap);
@@ -633,13 +717,15 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 	// Far to near.  Before each thing come the masked textures behind it, and
 	// after the last thing those that are left.
 	drawn:=array(assetRaySides(),false:𝔹);
-	for n in 0..visibleLimit()+1{
-		s:=(VIS*n) as int[64];
-		u:=if n<visible then spriteColumn(list,s,columns,offset) else -(1:int[64]);
-		if n=visible||u>=0{
+	n:=nextInColumn(visible,list,0:int[64],offset);
+	for step in 0..assetThingLimit()+1{
+		s:=VIS*n;
+		(top,bottom):=(0:int[64],0:int[64]);
+		if n<visible{ (top,bottom)=thingWindow(rows,records,count,list,s,x0,y0,sine0,cosine0); }
+		if masked&&(n=visible||top<bottom){
 			for k in 0..assetRaySides(){
-				i:=(assetRaySides()-1-k) as int[64];
-				if i<count{
+				i:=count-1-k;
+				if i>=0{
 					if (records[REC*i+RE_FLAGS]&8)≠0&&!drawn[i]{
 						behind:=true:𝔹;
 						if n<visible{
@@ -662,8 +748,9 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 				}
 			}
 		}
-		if u>=0{
-			(top,bottom):=thingWindow(rows,records,count,list,s,x0,y0,sine0,cosine0);
+		if n=visible{ return (pixels,count,met); }
+		if top<bottom{
+			u:=spriteColumn(list,s,columns,offset);
 			sprite:=((list[s+VI_SPRITE] as 𝔹^64)[0..16]) as uint[16];
 			depth:=list[s+VI_DEPTH];
 			shade:=scaledShade[shading](columns,list[s+VI_LIGHT]+extraLight*16,0:int[64],(columns*2147483648) div depth,fixedMap);
@@ -688,6 +775,7 @@ def viewColumn[height:!ℕ,shading:!𝔹](
 				}
 			}
 		}
+		n=nextInColumn(visible,list,n+1,offset);
 	}
 	return (pixels,count,met);
 }
@@ -704,7 +792,7 @@ def renderWindow[width:!ℕ,height:!ℕ,shading:!𝔹](
 	map:=w[0][PL_MAP];
 	start:=locateTriangle(map,eye[0],eye[1]);
 	sky:=narrow16(assetMapSky[map]);
-	(visible,list):=projectThings(w[1],w[2],eye[0],eye[1],wide(sine(eye[3])),wide(cosine(eye[3])));
+	(visible,list):=projectThings(columns,w[1],w[2],w[4],eye[0],eye[1],wide(sine(eye[3])),wide(cosine(eye[3])));
 	for column in 0..width{
 		if column<columns&&!(low&&column%2=1){
 			offset:=2*column+(if low then 2:int[64] else 1:int[64])-columns;

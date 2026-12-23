@@ -526,6 +526,17 @@ def courtyard(blocks: bool = False, peopled: bool = False) -> Scene:
     return Scene(vertices, sectors, textures, flats, start=(-100, -50, 0), things=things)
 
 
+def multitude() -> Scene:
+    """The peopled courtyard with more things in the places that it has, and with more
+    than 300 in the yard, half of them placed before the others and half after them.
+    Walls hide those from most places."""
+    scene = courtyard(peopled=True)
+    yard = [Thing(x, y, 0, 2014) for x in range(545, 721, 12) for y in range(-168, 121, 12) if scene.sector_at(x, y) == 3]
+    again = [Thing(20, 60, 0, 2028), Thing(-180, 130, 0, 2035), Thing(20, 60, 0, 2012)]
+    scene.things = [*yard[::2], *scene.things, *again, *yard[1::2]]
+    return scene
+
+
 def haunted() -> Scene:
     """A demon on easy and a spectre in its place on hard; nobody on medium."""
     scene = courtyard(blocks=True)
