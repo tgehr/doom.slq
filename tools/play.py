@@ -25,6 +25,17 @@ from tools import builds, embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = "doom1_assets.slq"
+FLAGS = "-O3 -mcpu=native"  # options for the D compiler, those of slq2d
+
+
+def safe(flags: str) -> str:
+    """The options, after the one that slq2d puts in front of them for what it builds itself.
+
+    It keeps LLVM 21 to 23 from making wrong code on x86, where signed numbers that are
+    taken out of the tables could become -1: https://github.com/llvm/llvm-project/issues/241253
+    """
+    x86 = platform.machine().lower() in ("x86_64", "amd64")
+    return f"-disable-slp-vectorization {flags}" if x86 else flags
 
 
 def compiler_of(slq2d: str) -> str:
@@ -151,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true", help="build it even if it has been built before")
     parser.add_argument("--clear-cache", action="store_true", help=f"remove all builds first, from {builds.directory()}; without a WAD, that is all")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
-    parser.add_argument("--dflags", default=builds.FLAGS, help=f"options for the D compiler (default: {builds.FLAGS})")
+    parser.add_argument("--dflags", default=FLAGS, help=f"options for the D compiler (default: {FLAGS})")
     # Not left to argparse: in Python 3.12.3 and older versions it calls a -- after the
     # options an error, whatever follows.
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -169,7 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
         maps = ["--map", args.map] if args.map else ["--episode", args.episode]
-        flags = builds.safe(args.dflags)
+        flags = safe(args.dflags)
         program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)

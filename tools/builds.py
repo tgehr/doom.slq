@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import signal
@@ -22,7 +21,6 @@ import subprocess
 import time
 from typing import Callable, Sequence
 
-FLAGS = "-O3 -mcpu=native"  # options for the D compiler, those of slq2d
 COUNT, DAYS = 10, 30  # how many builds of a kind stay, and for how long after they were used last
 HOUR = 3600
 # A kind if it is not a program, the hash, and while it is built the number of the process.
@@ -45,19 +43,6 @@ def digest(*parts: object) -> str:
         data = part.read_bytes() if isinstance(part, Path) else str(part).encode()
         found.update(b"%d:" % len(data) + data)
     return found.hexdigest()[:40]
-
-
-def safe(flags: str) -> str:
-    """Options for the D compiler, after one that keeps LLVM from making wrong code.
-
-    On x86 it may put two vectors together with an "or" although one of them has bits
-    of a sign in a place that is not supposed to matter.  The vectorizer that is turned
-    off leaves such vectors when signed numbers are taken out of a word, as they are
-    out of the tables.  That goes for LDC 1.42 and 1.43, that is, LLVM 21 and 22; see
-    https://github.com/llvm/llvm-project/issues/241253.
-    """
-    x86 = platform.machine().lower() in ("x86_64", "amd64")
-    return f"-disable-slp-vectorization {flags}" if x86 else flags
 
 
 def kept(name: str, make: Callable[[Path], None], again: bool = False) -> Path:
@@ -116,7 +101,7 @@ def evaluated(slq2d: str, expressions: Sequence[str], sources: Sequence[str], pr
     """
     runs = [f"--run={expressions[0]}", *(f"--and-run={each}" for each in expressions[1:])]
     process = subprocess.Popen(
-        [slq2d, f"--dflags={safe(FLAGS)}", *runs, *sources], cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        [slq2d, *runs, *sources], cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         env={**os.environ, "SLQ2D_CACHE": os.environ.get("SLQ2D_CACHE") or str(directory() / "slq2d")},
     )
     try:
