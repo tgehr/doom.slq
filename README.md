@@ -263,9 +263,9 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 | the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 10 to 13 ms | 13 to 16 ms |
 | a short visit to E1M1 with menus and a saved game, 547 steps | 6 to 7 ms | 10 to 13 ms | 11 to 17 ms |
 | the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 14 to 15 ms | 25 to 26 ms | 31 to 36 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 13 to 15 ms | 23 to 31 ms | 29 to 34 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 13 to 16 ms | 23 to 31 ms | 29 to 34 ms |
 
-In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. On the largest maps of Freedoom, such as E4M7, the screen melts more slowly than it should, in steps of 50 to 80 ms, because each of them computes the start of the level again.
+In the title sequence, drawing takes two thirds of this, and the rules of the game and the music about 1.5 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 22 to 39 ms.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `window.d` with the picture, the keys and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 

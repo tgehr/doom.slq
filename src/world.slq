@@ -320,6 +320,39 @@ def allSilenced(const pl:int[32]^PL_SIZE)lifted:int[32]^PL_SIZE{
 	return p;
 }
 
+// P_SpawnMobj without the tables that it changes: the record of a new object, which is
+// not in a block yet.  Two bits of a random number say who it looks for first.
+def newObject(
+	const pl:int[32]^PL_SIZE,const se:int[32]^sectorEntries,const x:int[32],const y:int[32],const z:int[32],
+	const kind:int[32],const stamp:int[32],const look:int[32]
+)lifted:int[32]^THING{
+	r:=vector(THING,0:int[32]);
+	r[TH_KIND]=KIND_OBJECT;
+	r[TH_STAMP]=stamp;
+	r[MO_TYPE]=kind;
+	r[MO_X]=x;
+	r[MO_Y]=y;
+	r[MO_RADIUS]=assetTypeRadius[kind];
+	r[MO_HEIGHT]=assetTypeHeight[kind];
+	r[MO_FLAGS]=assetTypeFlags[kind];
+	r[MO_HEALTH]=assetTypeHealth[kind];
+	if pl[PL_SKILL]≠5{ r[MO_REACTION]=assetTypeReaction[kind]; }
+	r[MO_LASTLOOK]=look&3;
+	// Not through the state change of a running object: no action yet.
+	state:=assetTypeSpawnState[kind];
+	r[MO_STATE]=state;
+	r[MO_TICS]=assetStateTics[state];
+
+	sector:=sectorAt(pl[PL_MAP],x,y);
+	floor:=se[sectorRecord(sector)+SE_FLOOR];
+	ceiling:=se[sectorRecord(sector)+SE_CEILING];
+	r[MO_SECTOR]=sector;
+	r[MO_FLOORZ]=floor;
+	r[MO_CEILINGZ]=ceiling;
+	r[MO_Z]=if z=ONFLOOR then floor else if z=ONCEILING then ceiling-assetTypeHeight[kind] else z;
+	return r;
+}
+
 // P_SpawnMobj: a new object at the end of the running order, and its slot.
 //
 // The original allocates without limit.  Here, when every slot is in use, the
@@ -336,36 +369,12 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 		od[OD_COUNT]+=1;
 	}
 	t:=THING*slot;
-	stamp:=(th[t+TH_STAMP]+1)&32767;
-	for k in 0..THING{ th[t+k]=0:int[32]; }
-	th[t+TH_KIND]=KIND_OBJECT;
-	th[t+TH_STAMP]=stamp;
-	flags:=assetTypeFlags[kind];
-	if slot=assetThingLimit{ th[t+TH_KIND]=0:int[32]; flags=flags|MF_NOBLOCKMAP|MF_NOSECTOR; }
-	th[t+MO_TYPE]=kind;
-	th[t+MO_X]=x;
-	th[t+MO_Y]=y;
-	th[t+MO_RADIUS]=assetTypeRadius[kind];
-	th[t+MO_HEIGHT]=assetTypeHeight[kind];
-	th[t+MO_FLAGS]=flags;
-	th[t+MO_HEALTH]=assetTypeHealth[kind];
-	if pl[PL_SKILL]≠5{ th[t+MO_REACTION]=assetTypeReaction[kind]; }
 	(position,look):=random(pl[PL_RANDOM]);
 	pl[PL_RANDOM]=position;
-	th[t+MO_LASTLOOK]=look&3;
-	// Not through the state change of a running object: no action yet.
-	state:=assetTypeSpawnState[kind];
-	th[t+MO_STATE]=state;
-	th[t+MO_TICS]=assetStateTics[state];
-
-	sector:=sectorAt(pl[PL_MAP],x,y);
-	floor:=se[sectorRecord(sector)+SE_FLOOR];
-	ceiling:=se[sectorRecord(sector)+SE_CEILING];
-	th[t+MO_SECTOR]=sector;
-	th[t+MO_FLOORZ]=floor;
-	th[t+MO_CEILINGZ]=ceiling;
-	th[t+MO_Z]=if z=ONFLOOR then floor else if z=ONCEILING then ceiling-assetTypeHeight[kind] else z;
-	if (flags&MF_NOBLOCKMAP)=0{
+	r:=newObject(pl,se,x,y,z,kind,(th[t+TH_STAMP]+1)&32767,look);
+	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
+	for k in 0..THING{ th[t+k]=r[k]; }
+	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[PL_MAP],x,y);
 		if block>=0{
 			first:=bl[block];
@@ -436,19 +445,20 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which
-// leaves out what no single-player game has.
-def spawnFromMap(const w:World,const index:int[32])lifted:World{
+// P_SpawnMapThing and P_SpawnPlayer for one entry of the generated list, which leaves
+// out what no single-player game has: its record in a slot, and the player afterwards.
+def objectOfMap(const player:int[32]^PL_SIZE,const se:int[32]^sectorEntries,const index:int[32],const slot:int[32])lifted:int[32]^THING×int[32]^PL_SIZE{
+	pl:=dup(player);
 	kind:=spawnType(index);
-	(n,slot):=spawn(w,spawnX(index),spawnY(index),
-		if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
-	(pl,th,se,li,od,bl):=n;
-	t:=THING*slot;
-	th[t+MO_ANGLE]=spawnAngle(index);
-	th[t+MO_SPAWN]=index+1;
+	(position,look):=random(pl[PL_RANDOM]);
+	pl[PL_RANDOM]=position;
+	z:=if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR;
+	r:=newObject(pl,se,spawnX(index),spawnY(index),z,kind,1:int[32],look);
+	r[MO_ANGLE]=spawnAngle(index);
+	r[MO_SPAWN]=index+1;
 	if kind=MT_PLAYER{
 		pl[PL_THING]=slot;
-		th[t+MO_HEALTH]=pl[PL_HEALTH];
+		r[MO_HEALTH]=pl[PL_HEALTH];
 		pl[PL_LIFE]=0:int[32];
 		pl[PL_REFIRE]=0:int[32];
 		pl[PL_MESSAGE]=0:int[32];
@@ -458,16 +468,16 @@ def spawnFromMap(const w:World,const index:int[32])lifted:World{
 		pl[PL_COLORMAP]=0:int[32];
 		pl[PL_VIEWHEIGHT]=2686976:int[32];
 	}else{
-		if th[t+MO_TICS]>0{
-			(position,delay):=random(pl[PL_RANDOM]);
-			pl[PL_RANDOM]=position;
-			th[t+MO_TICS]=1+delay%th[t+MO_TICS];
+		if r[MO_TICS]>0{
+			(after,delay):=random(pl[PL_RANDOM]);
+			pl[PL_RANDOM]=after;
+			r[MO_TICS]=1+delay%r[MO_TICS];
 		}
 		if (assetTypeFlags[kind]&MF_COUNTKILL)≠0{ pl[PL_TOTALKILLS]+=1; }
 		if (assetTypeFlags[kind]&MF_COUNTITEM)≠0{ pl[PL_TOTALITEMS]+=1; }
-		if (spawnOptions(index)&8)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_AMBUSH; }
+		if (spawnOptions(index)&8)≠0{ r[MO_FLAGS]=r[MO_FLAGS]|MF_AMBUSH; }
 	}
-	return (pl,th,se,li,od,bl);
+	return (r,pl);
 }
 
 // The player's map as it is before anything has been put into it.
@@ -510,17 +520,40 @@ def emptyLevel(const player:int[32]^PL_SIZE)lifted:World{
 }
 
 // P_LoadThings: the player's map with everything in it, but nothing running yet.
+//
+// This could call spawn for one thing after the other.  But each call would copy all
+// tables, a thousand times on the largest maps, and while the screen melts a level
+// starts again for every frame.
 def furnishedLevel(const player:int[32]^PL_SIZE)lifted:World{
-	w:=emptyLevel(player);
+	(pl,th,se,li,od,bl):=emptyLevel(player);
 	map:=player[PL_MAP];
 	skill:=player[PL_SKILL];
 	// Easy, medium and hard games have different things.
 	present:=if skill<=2 then 1:int[32] else if skill=3 then 2:int[32] else 4:int[32];
+	count:=0:int[32];
 	for i in 0..assetSpawnLimit{
 		if i<assetMapSpawns[map]{
 			index:=assetMapSpawnFirst[map]+i;
-			if (spawnOptions(index)&present)≠0{ w=spawnFromMap(w,index); }
+			if (spawnOptions(index)&present)≠0{
+				// Nothing has been removed, so the slots are used in their order.
+				(r,after):=objectOfMap(pl,se,index,count);
+				pl=after;
+				t:=THING*count;
+				for k in 0..THING{ th[t+k]=r[k]; }
+				od[OD_LIST+count]=count;
+				count+=1;
+				block:=blockAt(map,r[MO_X],r[MO_Y]);
+				if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{
+					first:=bl[block];
+					th[t+MO_BNEXT]=first;
+					if first≠0{ th[THING*(first-1)+MO_BPREV]=count; }
+					bl[block]=count;
+				}
+			}
 		}
 	}
-	return w;
+	od[OD_COUNT]=count;
+	od[OD_NEXTFREE]=count%assetThingLimit;
+	od[OD_FREE]-=count;
+	return (pl,th,se,li,od,bl);
 }
