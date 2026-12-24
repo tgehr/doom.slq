@@ -19,6 +19,7 @@ import termios
 import time
 import unittest
 
+from tests import network
 from tests.map_fixtures import courtyard, game_wad, together
 from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, options, press, typing
 from tests.screen_fixtures import screen_art, weapon_art
@@ -189,8 +190,10 @@ class PlayTests(unittest.TestCase):
         self.assertIn("another build", complaint)
         self.assertEqual(third, nothing)
 
-    def play_together(self, place: str, words: list[list[int]], *options: str, **environment: str) -> list[tuple[int, str, str]]:
-        """What becomes of a program for each player, all of them on this computer: status, output and complaints."""
+    def play_together(
+        self, place: str, words: list[list[int]], *options: str, line: network.Network | None = None, **environment: str,
+    ) -> list[tuple[int, str, str]]:
+        """What becomes of a program for each player: status, output and complaints.  Without a ``line`` between them, all are on this computer."""
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
             free.bind(("", 0))
             port = free.getsockname()[1]
@@ -200,11 +203,12 @@ class PlayTests(unittest.TestCase):
                 directory = self.path / place / f"player{seat + 1}"
                 directory.mkdir(parents=True, exist_ok=True)
                 (directory / "keys.txt").write_text(list_of(own))
-                role = ["--join", f"localhost:{port}", "--player", str(seat + 1)] if seat else ["--host", str(len(words)), "--port", str(port), "--delay", str(DELAY)]
+                there = network.address(0) if line else "localhost"
+                role = ["--join", f"{there}:{port}", "--player", str(seat + 1)] if seat else ["--host", str(len(words)), "--port", str(port), "--delay", str(DELAY)]
+                command = [self.program, *role, "--replay", "keys.txt", *options]
                 with (directory / "output.txt").open("w") as output, (directory / "errors.txt").open("w") as errors:
-                    running.append(subprocess.Popen(
-                        [self.program, *role, "--replay", "keys.txt", *options], cwd=directory, stdout=output, stderr=errors, env={**os.environ, **environment},
-                    ))
+                    ways = {"cwd": directory, "stdout": output, "stderr": errors, "env": {**os.environ, **environment}}
+                    running.append(line.start(seat, command, **ways) if line else subprocess.Popen(command, **ways))
             for seat, each in enumerate(running):
                 each.wait(timeout=120)
                 ended.append((each.returncode, *((self.path / place / f"player{seat + 1}" / name).read_text() for name in ("output.txt", "errors.txt"))))
@@ -245,6 +249,19 @@ class PlayTests(unittest.TestCase):
             )
             self.assertEqual(ran.returncode, 1)
             self.assertIn(message, ran.stderr)
+
+    def test_playing_between_computers(self):
+        """The same game when everybody has a network stack of his own, and the lines between them are bad."""
+        if not network.available():
+            self.skipTest("this takes Linux and the rights of root")
+        with network.Network(5, delay=(0.005, 0.05), lost=0.05, doubled=0.05) as line:
+            ended = self.play_together("far", THREE, "--digests", line=line)
+        self.assertEqual([status for status, *_ in ended], [0] * 3, ended)
+        for seat, (_, output, _) in enumerate(ended):
+            got = [[int(value, 16) for value in each.split()[1:]] for each in output.splitlines()]
+            self.assertEqual(got, [[common, common, frame, samples] for _, _, common, _, frame, samples in self.seats[seat][:len(THREE[0])]])
+        for count in (line.passed, line.lost, line.doubled, line.overtaking):
+            self.assertGreater(count, 0)
 
     def test_a_deathmatch(self):
         rules = ["--deathmatch", "2", "--timer", "1", "--fast", "--no-monsters"]
