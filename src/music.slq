@@ -544,7 +544,10 @@ def chipPlayed(const m:Music,const samples:int[32])lifted:Music×int[32]^CHIPLIM
 			time:=start+k;
 			count:=(time div 2+8191)&8191;
 			rest:=dup(count);
-			for bit in 0..13{ if evenness[k]=0&&(rest&2^bit)≠0{ evenness[k]=(bit+1) as int[32]; } }
+			for bit in 0..13{
+				if evenness[k]=0&&(rest&1)≠0{ evenness[k]=(bit+1) as int[32]; }
+				rest=rest div 2;
+			}
 			position:=(time div 64)%210;
 			tremolos[k]=(if position<105 then position else 210-position) div 16;
 		}
