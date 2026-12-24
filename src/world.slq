@@ -65,10 +65,17 @@ LV_BOMBSPOT:=LV_BULLETSLOPE+1;
 LV_BOMBSOURCE:=LV_BOMBSPOT+1;
 LV_BOMBDAMAGE:=LV_BOMBSPOT+2;
 LV_LINETARGET:=LV_BOMBSPOT+3;
-LV_SIZE:=LV_BOMBSPOT+4;
+// How fast demons and the missiles of some monsters are.  When a fast game starts, the original changes
+// that in its tables, and it changes it back when the next one is not on the highest skill level any
+// more, but not after a demo of a fast game.  From bit 0 on, how often the times of demons have been
+// halved and not doubled again, from bit 5 on, how often at most, since a number that is halved
+// loses its last bit for good, and from bit 10 on, 1 if the missiles are fast and 2 if they are slow
+// again.
+LV_PACE:=LV_BOMBSPOT+4;
+LV_SIZE:=LV_PACE+1;
 // Options for a game.  On the highest skill level it has the first two in any case.
 OPTION_RESPAWN:=1:!int[32]; // dead monsters come back
-OPTION_FAST:=2:!int[32];    // demons and the shots of some monsters are faster ...
+OPTION_FAST:=2:!int[32];    // demons and the shots of some monsters are faster (LV_PACE) ...
 OPTION_NOMONSTERS:=4:!int[32];
 OPTION_EAGER:=8:!int[32];   // ... and all of them shoot whenever they can, but for the end of a demo
 
@@ -283,14 +290,30 @@ def optionsOn(const skill:int[32],const options:int[32])lifted:int[32]{
 	given:=if skill=5 then options|OPTION_RESPAWN|OPTION_FAST else dup(options);
 	return if (given&OPTION_FAST)≠0 then given|OPTION_EAGER else given;
 }
-// The tics of a state, and the speed of a thing, with these options: on the highest skill level,
-// demons are twice as fast, and so are some missiles, nearly.
-def ticsOf(const options:int[32],const state:int[32])lifted:int[32]{
-	if (options&OPTION_FAST)≠0&&S_SARG_RUN1<=state&&state<=S_SARG_PAIN2{ return assetStateTics[state] div 2; }
-	return assetStateTics[state];
+// G_InitNew: the pace of a game, which can be a fast one, after a game on another skill level.
+def paced(const pace:int[32],const before:int[32],const skill:int[32],const fast:𝔹)lifted:int[32]{
+	(halved,most):=(((pace+16)&31)-16,(pace div 32)&31);
+	if fast||skill=5&&before≠5{
+		halved=smaller(halved+1,15:int[32]);
+		return (halved&31)+32*larger(most,halved)+1024;
+	}
+	if skill≠5&&before=5{ return (larger(halved-1,-(15:int[32]))&31)+32*most+2048; }
+	return dup(pace);
 }
-def speedOf(const options:int[32],const kind:int[32])lifted:int[32]{
-	if (options&OPTION_FAST)≠0&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 1310720:int[32]; } // 20 units
+// The tics of a state, and the speed of a thing, at such a pace.
+def ticsOf(const pace:int[32],const state:int[32])lifted:int[32]{
+	tics:=assetStateTics[state]:int[32];
+	if pace=0||state<S_SARG_RUN1||state>S_SARG_PAIN2{ return tics; }
+	(halved,most):=(((pace+16)&31)-16,(pace div 32)&31);
+	for k in 0..15{ if k<most{ tics=tics div 2; } }
+	for k in 0..30{ if k<most-halved{ tics=2*tics; } }
+	return tics;
+}
+def speedOf(const pace:int[32],const kind:int[32])lifted:int[32]{
+	if pace>=1024&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){
+		units:=if pace<2048 then 20:int[32] else if kind=MT_BRUISERSHOT then 15:int[32] else 10:int[32];
+		return 65536*units;
+	}
 	return assetTypeSpeed[kind];
 }
 
@@ -311,12 +334,12 @@ def reborn(const pl:Players,const me:!ℕ)lifted:Players{
 	return p;
 }
 
-// The table for a new game of the first player, before there is a level.
-def newPlayers(const map:int[32],const skill:int[32])lifted:Players{
+// The table for a new game of the first player, before there is a level.  The program starts on the
+// first skill level.
+def newPlayers(const map:int[32])lifted:Players{
 	pl:=vector(LV_SIZE+PLAYER*assetPlayers,0:int[32]);
 	pl[LV_MAP]=map;
-	pl[LV_SKILL]=skill;
-	pl[LV_OPTIONS]=optionsOn(skill,0:int[32]);
+	pl[LV_SKILL]=1:int[32];
 	pl[LV_SKY]=assetMapSky[map];
 	pl[recordOf(0)+PL_HERE]=1:int[32];
 	pl[recordOf(0)+PL_EARS]=1:int[32];
@@ -469,7 +492,7 @@ def newObject(
 	// Not through the state change of a running object: no action yet.
 	state:=assetTypeSpawnState[kind];
 	r[MO_STATE]=state;
-	r[MO_TICS]=ticsOf(pl[LV_OPTIONS],state);
+	r[MO_TICS]=ticsOf(pl[LV_PACE],state);
 
 	sector:=sectorAt(pl[LV_MAP],x,y);
 	floor:=se[sectorRecord(sector)+SE_FLOOR];

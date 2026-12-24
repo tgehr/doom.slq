@@ -73,6 +73,7 @@ def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill
 	p:=dup(pl);
 	p[LV_RANDOM]=0:int[32];
 	for player in 0..assetPlayers{ p[recordOf(player)+PL_LIFE]=2:int[32]; }
+	p[LV_PACE]=paced(p[LV_PACE],p[LV_SKILL],skill,(options&OPTION_FAST)≠0);
 	p[LV_SKILL]=skill;
 	p[LV_OPTIONS]=optionsOn(skill,options);
 	p[LV_SKY]=assetMapSky[map];
@@ -114,14 +115,14 @@ def begun(const pl:Players,const map:int[32],const skill:int[32],const options:i
 	for seat in 0..assetPlayers{ all[seat][GA_SHOWN]=ON_LEVEL:int[32]; }
 	return (w,all);
 }
-def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map,skill),map,skill,0:int[32]); }
+def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map),map,skill,0:int[32]); }
 
 // What the players of a network game have agreed on: the kind of deathmatch or 0, the
 // options (OPTION_), and after how many minutes a level of a deathmatch ends, or 0.
 Rules:=int[32]^3;
 // The same for so many players, each at a seat of his own (D_CheckNetGame).
 def startNetGame(const map:int[32],const skill:int[32],const players:int[32],const rules:Rules)lifted:DoomState{
-	p:=newPlayers(map,skill);
+	p:=newPlayers(map);
 	p[LV_NETGAME]=1:int[32];
 	p[LV_DEATHMATCH]=rules[0];
 	p[LV_TIMER]=rules[2];
@@ -165,7 +166,7 @@ def restored(const saved:DoomState,const current:DoomState)lifted:DoomState{
 
 // The program as it starts: before the title.
 def startProgram()lifted:DoomState{
-	p:=newPlayers(0:int[32],3:int[32]);
+	p:=newPlayers(0:int[32]);
 	p[recordOf(0)+PL_LIFE]=0:int[32];
 	p[LV_SKY]=0:int[32];
 	all:=newGames();

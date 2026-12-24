@@ -56,9 +56,9 @@ def wantsToShoot(
 }
 
 // Where a step in a direction leads.
-def ahead(const options:int[32],const th:int[32][],const slot:int[32],const direction:int[32])lifted:int[32]×int[32]{
+def ahead(const pace:int[32],const th:int[32][],const slot:int[32],const direction:int[32])lifted:int[32]×int[32]{
 	t:=THING*slot;
-	speed:=speedOf(options,th[t+MO_TYPE]);
+	speed:=speedOf(pace,th[t+MO_TYPE]);
 	return (th[t+MO_X]+speed*STEPX[direction],th[t+MO_Y]+speed*STEPY[direction]);
 }
 
@@ -67,7 +67,7 @@ def ahead(const options:int[32],const th:int[32][],const slot:int[32],const dire
 // caller need not call stepOn, which does what was found possible.
 def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]×int[32]^FOUND{
 	if direction=NODIR{ return (0:int[32],vector(FOUND,0:int[32])); }
-	(x,y):=ahead(w[0][LV_OPTIONS],w[1],slot,direction);
+	(x,y):=ahead(w[0][LV_PACE],w[1],slot,direction);
 	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
 	found[FO_FLOATS]=floats as int[32];
 	if goes{ return (1:int[32],found); }
@@ -282,7 +282,7 @@ def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 	map:=pl[LV_MAP];
 	direction:=th[THING*slot+MO_MOVEDIR];
 	if direction=NODIR{ return ((pl,th,se,li,od,bl):World,NOBODY:int[32]); }
-	(x,y):=ahead(pl[LV_OPTIONS],th,slot,direction);
+	(x,y):=ahead(pl[LV_PACE],th,slot,direction);
 	first:=(y-assetMapBlockY[map]-2*MAXRADIUS) div BLOCKSIZE;
 	last:=(y-assetMapBlockY[map]+2*MAXRADIUS) div BLOCKSIZE;
 	right:=(x-assetMapBlockX[map]+2*MAXRADIUS) div BLOCKSIZE;
@@ -338,7 +338,7 @@ def burnOn(const w:World,const slot:int[32])lifted:World{
 def inState(const w:World,const slot:int[32],const state:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	th[THING*slot+MO_STATE]=state;
-	th[THING*slot+MO_TICS]=ticsOf(pl[LV_OPTIONS],state);
+	th[THING*slot+MO_TICS]=ticsOf(pl[LV_PACE],state);
 	return (pl,th,se,li,od,bl);
 }
 

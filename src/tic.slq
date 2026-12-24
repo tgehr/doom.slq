@@ -20,8 +20,8 @@ import src.player;
 // end; the slots of things that were removed are free from the next tic on.
 def runThings(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	options:=pl[LV_OPTIONS];
-	comeBack:=(options&OPTION_RESPAWN)≠0;
+	pace:=pl[LV_PACE];
+	comeBack:=(pl[LV_OPTIONS]&OPTION_RESPAWN)≠0;
 	for i in 0..assetThingLimit{
 		if i<od[OD_COUNT]{
 			slot:=od[OD_LIST+i];
@@ -35,7 +35,7 @@ def runThings(const w:World)lifted:World{
 				next:=assetStateNext[th[t+MO_STATE]];
 				place:=0:int[32]; // where it looks next time
 				if calm&&th[t+MO_TICS]=1{
-					calm=next≠S_NULL&&ticsOf(options,next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
+					calm=next≠S_NULL&&ticsOf(pace,next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
 					if calm&&assetStateAction[next]=A_LOOK{ (calm,place)=looksInVain(pl,th,se,slot); }
 				}
 				if calm{
@@ -43,7 +43,7 @@ def runThings(const w:World)lifted:World{
 						th[t+MO_TICS]=th[t+MO_TICS]-1;
 					}else{
 						th[t+MO_STATE]=next;
-						th[t+MO_TICS]=ticsOf(options,next);
+						th[t+MO_TICS]=ticsOf(pace,next);
 						if assetStateAction[next]=A_LOOK{
 							th[t+MO_THRESHOLD]=0:int[32];
 							th[t+MO_LASTLOOK]=place;

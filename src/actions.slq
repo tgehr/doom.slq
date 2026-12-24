@@ -65,6 +65,9 @@ def enter[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 		if s=S_NULL{ return removed(n,slot); }
 		(n,wanted)=entered[depth](n,slot,s);
 	}
+	// The original does not get out of states that go round without taking any time.  Here each of
+	// them has taken one tic now.
+	if n[1][THING*slot+TH_KIND]≠0&&n[1][THING*slot+MO_TICS]=0{ n[1][THING*slot+MO_TICS]=assetStateChain as int[32]; }
 	return n;
 }
 // The same in the middle of another action.  At the bottom, nothing that could lead to more
@@ -502,7 +505,7 @@ def stepOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 	t:=THING*slot;
 	flies:=(w[1][t+MO_FLAGS]&MF_FLOAT)≠0;
 	if outcome=1{
-		(x,y):=ahead(w[0][LV_OPTIONS],w[1],slot,direction);
+		(x,y):=ahead(w[0][LV_PACE],w[1],slot,direction);
 		(pl,th,se,li,od,bl):=moveTo[depth](w,slot,x,y,found);
 		th[t+MO_MOVEDIR]=direction;
 		th[t+MO_FLAGS]&=~MF_INFLOAT;
@@ -734,7 +737,7 @@ def launch[depth:!ℕ](const w:World,const source:int[32],const kind:int[32],con
 			direction+=difference*1048576;
 		}
 	}
-	speed:=speedOf(pl[LV_OPTIONS],kind);
+	speed:=speedOf(pl[LV_PACE],kind);
 	th[t+MO_ANGLE]=direction;
 	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
 	th[t+MO_MOMX]=dx;
@@ -759,7 +762,7 @@ def thrown[depth:!ℕ](const w:World,const source:int[32],const target:int[32],c
 	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
 	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
 	(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
-	tics:=larger(quotient(distanceEstimate(dx,dy),speedOf(w[0][LV_OPTIONS],kind)),1:int[32]);
+	tics:=larger(quotient(distanceEstimate(dx,dy),speedOf(w[0][LV_PACE],kind)),1:int[32]);
 	return launch[depth](w,source,kind,angleOf(dx,dy),quotient(z-th[s+MO_Z],tics),target);
 }
 def throwAt[depth:!ℕ](const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown[depth](w,source,target,kind)[0]; }
@@ -1029,7 +1032,7 @@ def spitCube[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 	// So many states later it arrives.
 	step:=th[c+MO_MOMY];
 	if step≠0{
-		th[c+MO_REACTION]=quotient(quotient(th[THING*target+MO_Y]-th[THING*slot+MO_Y],step),ticsOf(pl[LV_OPTIONS],th[c+MO_STATE]));
+		th[c+MO_REACTION]=quotient(quotient(th[THING*target+MO_Y]-th[THING*slot+MO_Y],step),ticsOf(pl[LV_PACE],th[c+MO_STATE]));
 	}
 	return (sounded(pl,SFX_BOSPIT),th,se,li,od,bl);
 }

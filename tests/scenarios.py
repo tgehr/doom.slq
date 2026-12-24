@@ -740,7 +740,7 @@ DEMOS = {
         "DEMO2": (3, "E1M9", side_by_side(*(wander(51 + player, 60) for player in range(4))), 1),
         "DEMO3": (2, "E1M1", fight(61, 80)),
     },
-    # Demons stay fast in the original after a demo in which they are, so that is the last one.
+    # Demons stay fast after a demo in which they are.  A second one would leave their steps no time at all, and the original stuck.
     "duels": {
         "DEMO1": (3, "E1M5", side_by_side(*(fight(71 + player, 200) for player in range(3))), 2, (1, 4)),
         "DEMO2": (2, "E1M3", side_by_side(*(fight(81 + player, 150) for player in range(4))), 1, (2, 1)),
@@ -1018,6 +1018,14 @@ def duels() -> dict[str, Scenario | Program]:
     found["duels-look-up"] = Program("duels", side_by_side(*(look_up(81 + player, 700) for player in range(3))), "hall", 1, 3, (1, 0, 0))
     found["duels-cheat"] = Program("duels", side_by_side(press(MAP) + typing("iddt") + [UP] * 40, [UP] * 46), "hall", 0, 3, (1, 0, 0))
     found["duels-title"] = Program("duels", [0] * 1250)
+    # The last demo of the title sequence leaves fast monsters behind for a new game.  One on the highest level does that, too, but
+    # the next one is as usual again.
+    again = typing(ESCAPE_KEY, ENTER, ENTER, ENTER) + [0] * 5
+    fast = typing(ESCAPE_KEY, ENTER, ENTER) + press(DOWN, DOWN) + typing(ENTER, "y") + [0] * 5
+    walk = [UP | RUN] * 30 + [TURN_LEFT] * 10 + [UP] * 40 + [FIRE] * 30
+    there = typing("idclev15", "iddqd") + walk * 2
+    found["duels-in-haste"] = Program("duels", [0] * 1240 + again + there)
+    found["duels-out-of-haste"] = Program("duels", [0] * 5 + fast + walk + again + there)
     return found
 
 
