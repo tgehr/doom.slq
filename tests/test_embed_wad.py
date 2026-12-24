@@ -12,7 +12,7 @@ import struct
 import tempfile
 import unittest
 
-from tests.map_fixtures import SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures
+from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import sound_lump
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
@@ -93,6 +93,18 @@ class MapTableTests(unittest.TestCase):
             for axis, table in enumerate(("sectorCentreX", "sectorCentreY")):
                 values = [point[axis] for point in points]
                 self.assertEqual(tables[table][number], (min(values) + max(values)) * FIXED // 2)
+
+    def test_what_stands_for_no_texture(self):
+        plain, marked = gallery(), gallery()
+        for number, line in enumerate(marked.lines):
+            for side in (line.right, line.left):
+                for part in ("upper", "lower", "middle"):
+                    if side is not None and getattr(side, part) == "-":
+                        setattr(side, part, (NO_TEXTURE, "-NOTHING", "-")[number % 3])
+        self.assertIn(NO_TEXTURE, {line.right.upper for line in marked.lines})
+        here, there = (emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1") for scene in (plain, marked))
+        self.assertEqual(read_tables(here[0]), read_tables(there[0]))
+        self.assertEqual(here[1]["texture_names"], there[1]["texture_names"])
 
     def test_wall_contrast_follows_the_axes(self):
         # Doom brightens walls that run north-south and darkens those that run east-west.
@@ -307,7 +319,7 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(tables["assetMapSky"], [metadata["texture_names"].index(SKY_TEXTURE)])
         self.assertEqual(
             [(group["start"], group["basepic"], group["numpics"], group["speed"]) for group in metadata["texture_animations"]],
-            [("SLADRIP1", 5, 3, 8), ("BLODRIP1", 0, 4, 8)],
+            [("SLADRIP1", 6, 3, 8), ("BLODRIP1", 1, 4, 8)],
         )
         self.assertEqual([group["start"] for group in metadata["flat_animations"]], ["NUKAGE1"])
         # An animation that the map does not use stays out, and so does an unused frame's group.
@@ -726,7 +738,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual([each["linedefs"] for each in metadata["maps"]], [475, 1033, 1026, 830, 825, 1352, 958, 333, 653])
         self.assertEqual([each["sectors"] for each in metadata["maps"]], [85, 200, 177, 139, 143, 250, 170, 74, 147])
         self.assertEqual(
-            [metadata[kind] for kind in ("textures", "flats", "sprites", "frames", "colormaps")], [117, 53, 401, 215, 34]
+            [metadata[kind] for kind in ("textures", "flats", "sprites", "frames", "colormaps")], [116, 53, 401, 215, 34]
         )
         # S_LIGHTDONE lasts no time and names a frame that does not exist.
         self.assertEqual(metadata["missing_frames"], ["SHTGE"])

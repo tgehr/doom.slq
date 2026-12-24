@@ -21,7 +21,7 @@ if __package__ in (None, ""):  # run as a script: only tools/ itself is on the p
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import doom_info, doom_screens, music, screens, sounds
 from tools.level import (
-    MARKER, Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables, marker_of,
+    MARKER, Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables, marker_of, read_texture_order,
 )
 from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
 from tools.tables import Table, packed, packed_list, scalars, silq_array, starts
@@ -146,28 +146,6 @@ def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int,
             position += length + 4
         columns.append(posts)
     return width, height, columns
-
-
-def read_texture_order(wad: Wad) -> list[str]:
-    """Return original absolute indices in TEXTURE1-then-TEXTURE2 order."""
-    texture_lumps = [wad.first("TEXTURE1")]
-    try:
-        texture_lumps.append(wad.first("TEXTURE2"))
-    except WadError:
-        pass
-    ordered = []
-    for lump in texture_lumps:
-        data = wad.bytes(lump)
-        checked_slice(data, 0, 4, f"{lump.name} header")
-        count = struct.unpack_from("<i", data)[0]
-        if count < 0:
-            raise WadError(f"{lump.name} has a negative texture count")
-        checked_slice(data, 4, count * 4, f"{lump.name} directory")
-        offsets = struct.unpack_from(f"<{count}I", data, 4) if count else ()
-        for offset in offsets:
-            header = checked_slice(data, offset, 22, f"{lump.name} texture header")
-            ordered.append(name_bytes(header[:8]))
-    return ordered
 
 
 def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:

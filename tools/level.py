@@ -30,7 +30,7 @@ from typing import Sequence
 
 from tools import doom_info, doom_screens
 from tools.tables import Table, packed, packed_list, starts
-from tools.wad import Wad, WadError, name_bytes, records
+from tools.wad import Wad, WadError, checked_slice, name_bytes, records
 
 NONE = 0xFFFF
 SUBSECTOR = 0x8000
@@ -116,6 +116,28 @@ def spawn_angle(raw: int) -> int:
     return ANG45 * (-octants if angle < 0 else octants) & 0xFFFFFFFF
 
 
+def read_texture_order(wad: Wad) -> list[str]:
+    """Return original absolute indices in TEXTURE1-then-TEXTURE2 order."""
+    texture_lumps = [wad.first("TEXTURE1")]
+    try:
+        texture_lumps.append(wad.first("TEXTURE2"))
+    except WadError:
+        pass
+    ordered = []
+    for lump in texture_lumps:
+        data = wad.bytes(lump)
+        checked_slice(data, 0, 4, f"{lump.name} header")
+        count = struct.unpack_from("<i", data)[0]
+        if count < 0:
+            raise WadError(f"{lump.name} has a negative texture count")
+        checked_slice(data, 4, count * 4, f"{lump.name} directory")
+        offsets = struct.unpack_from(f"<{count}I", data, 4) if count else ()
+        for offset in offsets:
+            header = checked_slice(data, offset, 22, f"{lump.name} texture header")
+            ordered.append(name_bytes(header[:8]))
+    return ordered
+
+
 class Level:
     """A map, for games of up to so many players."""
 
@@ -141,8 +163,15 @@ class Level:
             SectorDef(floor, ceiling, name_bytes(low), name_bytes(high), light, special, tag)
             for floor, ceiling, low, high, light, special, tag in read("SECTORS", 26, "<hh8s8shhh")
         ]
+        nothing = read_texture_order(wad)[:1]
+
+        def texture(raw: bytes) -> str:
+            """A hyphen stands for no texture, whatever follows it, and so does number 0, which the first texture has."""
+            name = name_bytes(raw)
+            return "-" if name.startswith("-") or name in nothing else name
+
         self.sides = [
-            SideDef(x, y, name_bytes(upper), name_bytes(lower), name_bytes(middle), sector)
+            SideDef(x, y, texture(upper), texture(lower), texture(middle), sector)
             for x, y, upper, lower, middle, sector in read("SIDEDEFS", 30, "<hh8s8s8sH")
         ]
         self.lines = [

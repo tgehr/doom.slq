@@ -30,6 +30,7 @@ UPPER_UNPEGGED = 8
 LOWER_UNPEGGED = 16
 SKY_FLAT = "F_SKY1"
 SKY_TEXTURE = "SKY1"
+NO_TEXTURE = "AADUMMY"  # comes first, and the original does not draw the first texture
 
 
 @dataclass(frozen=True)
@@ -330,7 +331,7 @@ def game_wad(
     the sizes have to agree, since the game can depend on them.
     """
     # The original does not start without a sky, whether or not a map shows it.
-    textures: dict[str, Pattern] = {}
+    textures: dict[str, Pattern] = {NO_TEXTURE: Pattern(255)}
     flats: dict[str, Pattern] = dict(extra_flats or {})
     sprites: dict[str, SpriteArt] = {}
     maps = maps or [f"E1M{number}" for number in range(1, len(scenes) + 1)]

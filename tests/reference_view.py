@@ -19,7 +19,7 @@ from __future__ import annotations
 from fractions import Fraction
 import math
 
-from tests.map_fixtures import LOWER_UNPEGGED, SKY_FLAT, SKY_TEXTURE, UPPER_UNPEGGED, Scene, Thing
+from tests.map_fixtures import LOWER_UNPEGGED, NO_TEXTURE, SKY_FLAT, SKY_TEXTURE, UPPER_UNPEGGED, Scene, Thing
 from tools import doom_info
 from tools.embed_wad import FLAT_ANIMATIONS, TEXTURE_ANIMATIONS
 
@@ -50,7 +50,7 @@ class ReferenceView:
         self.sine = fine_sine(angle >> 19)
         self.cosine = fine_sine((angle >> 19) + 2048)
         self.width, self.height, self.shading = width, height, shading
-        self.textures = self.animated(scene.textures, TEXTURE_ANIMATIONS, tic)
+        self.textures = self.animated({NO_TEXTURE: None, **scene.textures}, TEXTURE_ANIMATIONS, tic)
         self.flats = self.animated(scene.flats, FLAT_ANIMATIONS, tic)
         self._columns: dict[Fraction, list] = {}
         self._windows: dict[Fraction, list] = {}
