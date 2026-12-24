@@ -224,6 +224,18 @@ def chatter(seed: int, tics: int) -> list[int]:
     return found[:tics]
 
 
+def notes() -> list[int]:
+    """Marks on the automap that move to where messages are written, and messages meanwhile."""
+    follow, grid, mark = (press(MAP_KEYS | number * WEAPON) for number in (1, 2, 3))
+    found = new_game(2) + [0] * 45 + press(MAP) + follow
+    for way, back in ((TURN_RIGHT | DOWN, TURN_LEFT | UP), (TURN_RIGHT | UP, TURN_LEFT | DOWN)):
+        found += mark + [way] * 20 + [way & (TURN_LEFT | TURN_RIGHT)] * 11
+        for _ in range(9):
+            found += grid + [way & (TURN_LEFT | TURN_RIGHT)] + [0] * 2
+        found += [back] * 20 + [back & (TURN_LEFT | TURN_RIGHT)] * 20
+    return found
+
+
 def names() -> list[int]:
     """Saved games: their names, and all that the function keys have to do with them."""
     # Before there is a game, most of that is refused.
@@ -735,6 +747,7 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
         found[f"click-{seed}"] = Program("shareware", click(seed, 900))
     found["names"] = Program("shareware", names())
+    found["notes"] = Program("shareware", notes())
     for seed in (1, 2, 3):
         found[f"clatter-{seed}"] = Program("shareware", clatter(seed, 900))
     found["cheat-by-cheat"] = Program("shareware", cheat_by_cheat([*CHEATS, "idspispopd"], "17"))

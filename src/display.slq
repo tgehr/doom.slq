@@ -114,11 +114,12 @@ def overBackground(const pl:Players,const g:Game)lifted:Pictures{
 	list:=noPictures();
 	(x,y,width,height):=viewPlace(g);
 	if g[GA_STATE]=ON_LEVEL{
+		if g[AM_ON]≠0{ list=withMarks(list,g); }
 		if showsBar(g){ list=withBar(list,g,pl); }
 		if g[GA_BORDERON]=0{ list=withMessage(list,g); }
 		// The border hides what is written, too, but that can reach into the view.
 		if assetPlayers>1{ if g[GA_CHATON]≠0{ list=withChat(list,g,if g[GA_BORDERON]=0 then (0,0,320,200):int[32]^4 else (x,y,width,height):int[32]^4); } }
-		if g[AM_ON]≠0{ list=withMapNotes(list,g,pl); }
+		if g[AM_ON]≠0{ list=withLevelName(list,pl); }
 	}
 	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g,pl,g[GA_OWNER]); }
 	// The cast is painted before this.

@@ -409,7 +409,7 @@ def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,con
 }
 
 // AM_drawMarks, and the name of the level.
-def withMapNotes(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
+def withMarks(const list:Pictures,const g:Game)lifted:Pictures{
 	l:=dup(list);
 	for k in 0..10{
 		if g[AM_MARKS+2*k]≠-1{
@@ -418,6 +418,9 @@ def withMapNotes(const list:Pictures,const g:Game,const pl:Players)lifted:Pictur
 			if x>=0&&x<=315&&y>=0&&y<=162{ l=placed(l,PIC_AMMNUM0+k,narrow(x),narrow(y)); }
 		}
 	}
+	return l;
+}
+def withLevelName(const list:Pictures,const pl:Players)lifted:Pictures{
 	name:=TEXT_LEVEL1-1+assetMapLevel[pl[LV_MAP]];
-	return written(l,lineOf(assetTextLine[name]),0:int[32],167-assetPictureHeight[PIC_STCFN033],false);
+	return written(list,lineOf(assetTextLine[name]),0:int[32],167-assetPictureHeight[PIC_STCFN033],false);
 }
