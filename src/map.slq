@@ -81,12 +81,13 @@ FO_CEILING:=1;      // tmceilingz: lowest ceiling touched
 FO_DROPOFF:=2;      // tmdropoffz: lowest floor touched
 FO_CEILINGLINE:=3;  // the line that lowered the ceiling last, plus 1
 FO_HIT:=4;          // what a flying missile or skull hits, as slot+1
-FO_TOUCHED:=5;      // number of pickups touched
+FO_TOUCHED:=5;      // number of pickups touched, or one more than there is room for
 FO_CROSSED:=6;      // number of special lines touched
 FO_FLOATS:=7;       // floatok, which step in src/monsters.slq keeps here
 FO_TOUCHLIST:=8;    // their slots
 FO_CROSSLIST:=32;   // the lines
 LISTLIMIT:=24;
+FO_SKIP:=56;        // so many pickups are left out at first
 
 // PIT_CheckThing for everything near (x, y): whether nothing is in the way.
 // The original damages what a missile or a skull hits, and collects pickups,
@@ -138,10 +139,14 @@ def checkThings(
 						if (what&MF_SOLID)≠0{ return (false,found); }
 					}
 				}else{
-					if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0&&found[FO_TOUCHED]<LISTLIMIT{
-						place:=FO_TOUCHLIST+found[FO_TOUCHED];
-						found[place]=other;
-						found[FO_TOUCHED]+=1;
+					if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0{
+						if found[FO_SKIP]>0{
+							found[FO_SKIP]-=1;
+						}else if found[FO_TOUCHED]<=LISTLIMIT{
+							place:=FO_TOUCHLIST+found[FO_TOUCHED];
+							if found[FO_TOUCHED]<LISTLIMIT{ found[place]=other; }
+							found[FO_TOUCHED]+=1;
+						}
 					}
 					if (what&MF_SOLID)≠0{ return (false,found); }
 				}
@@ -156,7 +161,36 @@ def sameKind(const a:int[32],const b:int[32])lifted:𝔹{
 	return a=b||(a=MT_KNIGHT&&b=MT_BRUISER)||(a=MT_BRUISER&&b=MT_KNIGHT);
 }
 
+// Whether a line comes in a block before a place in the lists of the blocks from (left, first) to
+// (bx, by), column by column.
+def listedBefore(
+	const map:int[32],const line:int[32],const left:int[32],const first:int[32],const last:int[32],
+	const bx:int[32],const by:int[32],const end:int[32]
+)lifted:𝔹{
+	(x,y):=(dup(left),dup(first));
+	(place,rest):=linesInBlock(map,x,y);
+	for step in 0..9*(assetBlockLinesMax+1){
+		if x=bx&&y=by&&(rest=0||place=end){ return false; }
+		if rest=0{
+			y+=1;
+			if y>last{ y=dup(first); x+=1; }
+			(place,rest)=linesInBlock(map,x,y);
+		}else{
+			if listedLine(place)=line{ return true; }
+			place+=1;
+			rest-=1;
+		}
+	}
+	return false;
+}
+
 // PIT_CheckLine for every line that the box around (x, y) touches.
+//
+// The original has room for 8 special lines there, and writes the next ones over other variables.
+// Those are known (SpechitOverrun), and so is what gets there: where the line was in the memory of
+// doom2.exe.  The first four are the sides of the box, which decides about all lines that are left.
+// After that it is hardly more than a point, so it takes a line through this very point for a 13th.
+SPECIALADDRESS:=29400216:!int[32]; // and 62 bytes for each line
 def checkLines(
 	const map:int[32],const flags:int[32],const isPlayer:𝔹,const radius:int[32],const se:int[32][],const li:int[32][],
 	const x:int[32],const y:int[32],const before:int[32]^FOUND
@@ -165,8 +199,10 @@ def checkLines(
 	first:=(y-radius-assetMapBlockY[map]) div BLOCKSIZE;
 	last:=(y+radius-assetMapBlockY[map]) div BLOCKSIZE;
 	right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
-	bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
+	from:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
+	bx:=dup(from);
 	by:=dup(first);
+	(west,east,south,north):=(x-radius,x+radius,y-radius,y+radius);
 	(place,left):=linesInBlock(map,bx,by);
 	for step in 0..9*(assetBlockLinesMax+1){
 		if left=0{
@@ -176,9 +212,11 @@ def checkLines(
 			(place,left)=linesInBlock(map,bx,by);
 		}else{
 			line:=listedLine(place);
+			// A line that is in several blocks counts once.  This only matters when the box has changed.
+			again:=found[FO_CROSSED]>8&&listedBefore(map,line,from,first,last,bx,by,place);
 			place+=1;
 			left-=1;
-			if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
+			if !again&&boxOnLine(west,east,south,north,line){
 				if backSector(line)=NONE{ return (false,found); }
 				if (flags&MF_MISSILE)=0{
 					if (lineFlags(line)&BLOCKING)≠0{ return (false,found); }
@@ -192,13 +230,20 @@ def checkLines(
 				if bottom>found[FO_FLOOR]{ found[FO_FLOOR]=bottom; }
 				if low<found[FO_DROPOFF]{ found[FO_DROPOFF]=low; }
 				if li[lineRecord(line)+LI_SPECIAL]≠0&&found[FO_CROSSED]<LISTLIMIT{
-					// A line can be in several blocks, but counts once.
 					known:=false:𝔹;
 					for k in 0..LISTLIMIT{ if k<found[FO_CROSSED]&&found[FO_CROSSLIST+k]=line{ known=true:𝔹; } }
 					if !known{
-						end:=FO_CROSSLIST+found[FO_CROSSED];
+						number:=found[FO_CROSSED]+1;
+						end:=FO_CROSSLIST+number-1;
 						found[end]=line;
-						found[FO_CROSSED]+=1;
+						found[FO_CROSSED]=number;
+						if number>8{
+							address:=SPECIALADDRESS+62*line;
+							if number=9{ north=address; }
+							if number=10{ south=address; }
+							if number=11{ west=address; }
+							if number=12{ east=address; }
+						}
 					}
 				}
 			}
@@ -247,8 +292,13 @@ def attempt(
 	return (true,true,found);
 }
 
-// --- What a path crosses, nearest first.
-PATHLIMIT:=128;
+// --- What a path crosses, nearest first.  The original has room for 128, and has nothing but
+// itself to lose with what comes after them, until the 143rd: then all other shots of the same
+// shotgun go straight ahead (InterceptsOverrun).  From the 144th on it is the places where the
+// players start, and from the 148th on it loses its way on the map; here there is only no room
+// for more than 189.
+PATHLIMIT:=189;
+OVERSLOPE:=142;
 // Line numbers are kept as they are and slots as -(slot+1).
 Path:=int[32]×int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1); // number, fractions, what
 
@@ -311,12 +361,14 @@ def thingCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:
 
 // P_PathTraverse without the visits: everything that the path from (x1, y1)
 // to (x2, y2) meets, sorted by distance and in the order of discovery where
-// that is equal.  The start of the path can be nudged off a block border.
+// that is equal.  The start of the path can be nudged off a block border; with it comes what
+// the original writes over its bulletslope, plus 1, or 0 for nothing.
 def pathThrough[things:!𝔹](
 	const map:int[32],const th:int[32][],const bl:int[32][],
 	const fromX:int[32],const fromY:int[32],const x2:int[32],const y2:int[32]
-)lifted:Path×int[32]^2{
+)lifted:Path×int[32]^3{
 	count:=0:int[32];
+	(all,over):=(0:int[32],0:int[32]); // with what is beyond the end of the path
 	fractions:=vector(PATHLIMIT+1,0:int[32]);
 	what:=vector(PATHLIMIT+1,0:int[32]);
 	seen:=vector(assetLinePlaces div 64+17,0:uint[64]);
@@ -367,7 +419,7 @@ def pathThrough[things:!𝔹](
 			next=th[THING*(next-1)+MO_BNEXT];
 		}else{
 			visited+=1;
-			if (bx=endX&&by=endY)||visited=64{ return ((count,fractions,what):Path,(x1,y1):int[32]^2); }
+			if (bx=endX&&by=endY)||visited=64{ return ((count,fractions,what):Path,(x1,y1,over):int[32]^3); }
 			if crossY div 65536=by{
 				crossY+=rise;
 				bx+=stepX;
@@ -378,12 +430,16 @@ def pathThrough[things:!𝔹](
 			(place,left)=linesInBlock(map,bx,by);
 			if things{ next=blockFirst(map,bl,bx,by); }
 		}
-		if fraction>=0&&fraction<=65536&&count<PATHLIMIT{
-			(fractions,what)=inserted(count,fractions,what,fraction,found);
-			count+=1;
+		if fraction>=0&&all<PATHLIMIT{
+			if all=OVERSLOPE{ over=if found<0 then 1:int[32] else 2:int[32]; }
+			all+=1;
+			if fraction<=65536{
+				(fractions,what)=inserted(count,fractions,what,fraction,found);
+				count+=1;
+			}
 		}
 	}
-	return ((count,fractions,what):Path,(x1,y1):int[32]^2);
+	return ((count,fractions,what):Path,(x1,y1,over):int[32]^3);
 }
 
 // A sorted list with one more entry, behind those that are as near.

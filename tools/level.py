@@ -51,6 +51,8 @@ _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 # What a line has that means nothing to the original gets this number, which does not either.
 UNKNOWN_SPECIAL = 78
 SCROLLING = 48
+DONUT = 9
+TWOSIDED = 4  # a flag of a line
 # Pairs of switch textures, in the order in which P_ChangeSwitchTexture tries
 # them; the shareware game has only the first table, and only Doom II the third.
 _SWITCHES = """BRCOM BRN1 BRN2 BRNGN BROWN COMM COMP DIRT EXIT GRAY GRAY1 METAL PIPE SLAD STARG STON1 STON2
@@ -334,6 +336,18 @@ class Level:
                 min((top - self.block_y + MAX_RADIUS) // BLOCK, self.block_height - 1),
             ))
             self.sound_origins.append(((left + right) * FIXED // 2, (bottom + top) * FIXED // 2))
+
+    def has_donut_at_wall(self) -> bool:
+        """Whether some donut has no floor outside, for which the original then takes flat number 22 (DonutOverrun)."""
+        tags = {line.tag for line in self.lines if line.special == DONUT}
+        for pillar, lines in enumerate(self.sector_lines):
+            if self.sectors[pillar].tag in tags and lines and self.lines[lines[0]].flags & TWOSIDED:
+                front, back = self.side_sector(lines[0], 0), self.side_sector(lines[0], 1)
+                ring = back if front == pillar else front
+                behind = (self.side_sector(line, 1) for line in self.sector_lines[ring]) if ring != NONE else ()
+                if next((sector for sector in behind if sector != pillar), pillar) == NONE:
+                    return True
+        return False
 
     def node_depth(self) -> int:
         """Most nodes on a path from the root to a subsector."""

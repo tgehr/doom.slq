@@ -29,6 +29,7 @@ from tools.wad import Wad, WadError, checked_slice, name_bytes
 
 PALETTES = 14
 ANIMATION_SPEED = 8
+DONUT_FLAT = 22  # DONUT_FLOORPIC_DEFAULT
 REACH = 128  # how far beyond the end of a lump the original can read, where there are zeros here
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
 # includes every original directory/WAD entry between its endpoints.
@@ -606,7 +607,10 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     flat_order = wad.between("F_START", "F_END")
     ending_flats = [ending.flat for ending in doom_screens.endings(episodes, pack)]
     border_flat = doom_info.said(doom_screens.BORDER_FLATS[episodes[0]])
-    required_flats.update({*ending_flats, border_flat} & set(flat_order))
+    donut_flat = flat_order[DONUT_FLAT] if len(flat_order) > DONUT_FLAT and any(level.has_donut_at_wall() for level in levels) else None
+    if donut_flat and wad.lump(donut_flat).size < 64 * 64:
+        donut_flat = None  # a marker
+    required_flats.update({*ending_flats, border_flat, donut_flat} & set(flat_order))
     flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
     for group in flat_animations:
         required_flats.update(group.names)
@@ -664,6 +668,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         f"PIC_HELPPAGE:={picture_numbers[doom_screens.help_picture(commercial, retail)]}:!int[32];",
         "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episodes)),
         f"FLAT_BORDER:={flat_indices.get(border_flat, NONE)}:!int[32];",
+        f"DONUTFLAT:=({flat_indices.get(donut_flat, -1)}):!int[32];",
         # What the original finds under flat number 0, which is nothing that can be drawn where F1_START comes first.
         f"FIRSTFLAT:=({flat_indices.get(flat_order[0], -1)}):!int[32];",
     ]

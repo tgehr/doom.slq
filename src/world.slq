@@ -56,10 +56,12 @@ EVENTLIMIT:=assetEventLimit; // 64, or more if a patch can make more of them
 LV_BODYCOUNT:=24+3*EVENTLIMIT; // bodyqueslot: how many there have been
 LV_BODIES:=LV_BODYCOUNT+1; // bodyque: references to the last of them
 BODIES:=32;
+// The slope of all shots of a shotgun (bulletslope).
+LV_BULLETSLOPE:=LV_BODIES+BODIES;
 // And some that only show through with patches for DeHackEd, where explosions and shots can begin in
 // the middle of others: where and because of whom something explodes (bombspot, bombsource), by slot,
 // and how much that hurts (bombdamage), and at whom somebody has aimed last (linetarget).
-LV_BOMBSPOT:=LV_BODIES+BODIES;
+LV_BOMBSPOT:=LV_BULLETSLOPE+1;
 LV_BOMBSOURCE:=LV_BOMBSPOT+1;
 LV_BOMBDAMAGE:=LV_BOMBSPOT+2;
 LV_LINETARGET:=LV_BOMBSPOT+3;

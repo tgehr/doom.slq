@@ -290,7 +290,8 @@ def nextStair(const se:int[32][],const sector:int[32],const flat:int[32],const b
 }
 
 // EV_DoDonut for one sector, the pillar: it goes down, and the ring around it
-// up, to the floor outside.
+// up, to the floor outside.  Where there is none because of a wall, the original
+// reads what is at the beginning of the memory (DonutOverrun): 0, and flat number 22.
 def startDonut(const w:World,const pillar:int[32])lifted:World{
 	ring:=beyond(listedLine(linesAround(pillar)[0]),pillar);
 	if ring=NONE{ return dup(w); }
@@ -298,11 +299,10 @@ def startDonut(const w:World,const pillar:int[32])lifted:World{
 	for i in 0..assetSectorLinesMax{
 		if i<count{
 			outside:=backSector(listedLine(first+i));
-			if outside≠pillar&&outside≠NONE{
-				o:=sectorRecord(outside);
-				goal:=w[2][o+SE_FLOOR];
+			if outside≠pillar{
+				(goal,flat):=if outside=NONE then (0:int[32],DONUTFLAT:int[32]) else (w[2][sectorRecord(outside)+SE_FLOOR],w[2][sectorRecord(outside)+SE_FLOORFLAT]);
 				((pl,th,se,li,od,bl),slot):=startMover(w,KIND_FLOOR,ring,FLOOR_DONUT,1:int[32],32768:int[32],0:int[32],goal,0:int[32],0:int[32]);
-				th[THING*slot+MV_NEWFLAT]=se[o+SE_FLOORFLAT];
+				th[THING*slot+MV_NEWFLAT]=flat;
 				return startMover((pl,th,se,li,od,bl):World,KIND_FLOOR,pillar,FLOOR_LOWER,-(1:int[32]),32768:int[32],0:int[32],goal,0:int[32],0:int[32])[0];
 			}
 		}

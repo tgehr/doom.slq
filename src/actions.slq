@@ -167,14 +167,14 @@ def tryMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y
 		found[FO_FLOATS]=floats as int[32];
 		m:=dup(w);
 		m[0]=noted(m[0],slot,found);
-		if found[FO_TOUCHED]>0{ m=touchAll(m,slot,found); }
+		if found[FO_TOUCHED]>0{ m=touchAll(m,slot,x,y,found); }
 		return (if goes then moveTo[depth](m,slot,x,y,found) else m,(goes,floats,found):Attempt);
 	}
 	if found[FO_TOUCHED]=0{
 		if !goes{ return (w,(goes,floats,found):Attempt); }
 		return (moveTo[depth](w,slot,x,y,found),(goes,floats,found):Attempt);
 	}
-	n:=touchAll(w,slot,found);
+	n:=touchAll(w,slot,x,y,found);
 	if !goes{ return (n,(goes,floats,found):Attempt); }
 	return (moveTo[depth](n,slot,x,y,found),(goes,floats,found):Attempt);
 }
@@ -192,11 +192,24 @@ def moveTo[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y:
 	return n;
 }
 
-// The pickups that a move has touched.
-def touchAll(const w:World,const slot:int[32],const found:int[32]^FOUND)lifted:World{
+// The pickups that a move to (x, y) has touched.  If there are more than the list has room for,
+// those are looked for again that come after the ones in it which nobody has taken.
+def touchAll(const w:World,const slot:int[32],const x:int[32],const y:int[32],const before:int[32]^FOUND)lifted:World{
 	n:=dup(w);
-	for k in 0..LISTLIMIT{
-		if k<found[FO_TOUCHED]{ n=touch(n,found[FO_TOUCHLIST+k],slot); }
+	found:=dup(before);
+	left:=0:int[32];
+	for part in 0..assetThingLimit div LISTLIMIT+1{
+		for k in 0..LISTLIMIT{
+			if k<found[FO_TOUCHED]{
+				item:=found[FO_TOUCHLIST+k];
+				n=touch(n,item,slot);
+				if n[1][THING*item+TH_KIND]≠0{ left+=1; }
+			}
+		}
+		if found[FO_TOUCHED]<=LISTLIMIT{ return n; }
+		found=vector(FOUND,0:int[32]);
+		found[FO_SKIP]=left;
+		found=checkThings(n[0][LV_MAP],n[1],n[5],slot,x,y,found)[1];
 	}
 	return n;
 }
@@ -559,6 +572,7 @@ def shoot[depth:!ℕ](const w:World,const shooter:int[32],const angle:int[32],co
 	n:=reaching(w,distance);
 	z:=muzzle(w[1],shooter);
 	((count,fractions,what),start):=shotPath(w,shooter,angle,distance);
+	if start[2]≠0{ n[0][LV_BULLETSLOPE]=start[2]-1; }
 	reach:=distance div 65536;
 	t:=THING*shooter;
 	dx:=w[1][t+MO_X]+reach*cosine(angle)-start[0];

@@ -28,7 +28,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	t:=THING*slot;
 	onFloor:=th[t+MO_Z]=th[t+MO_FLOORZ];
 	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
-	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
+	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,th[t+MO_X],th[t+MO_Y],found); }
 	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		// Whoever moves because of this leaves other heights behind.
 		(pl,th,se,li,od,bl)=strikeWithSkull[DEPTH]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);

@@ -140,7 +140,7 @@ def seek(const w:World,const slot:int[32])lifted:int[32]^3{
 }
 
 // P_GunShot.
-def gunShot(const w:World,const me:!ℕ,const slope:int[32],const accurate:𝔹)lifted:World{
+def gunShot(const w:World,const me:!ℕ,const accurate:𝔹)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	body:=pl[me+PL_THING];
 	(position,strength):=random(pl[LV_RANDOM]);
@@ -151,7 +151,7 @@ def gunShot(const w:World,const me:!ℕ,const slope:int[32],const accurate:𝔹)
 		pl[LV_RANDOM]=next;
 		angle+=difference*262144;
 	}
-	return shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope,5*(strength%3+1));
+	return shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,pl[LV_BULLETSLOPE],5*(strength%3+1));
 }
 
 // A_FirePistol, A_FireShotgun and A_FireCGun.
@@ -163,12 +163,13 @@ def fireGun[depth:!ℕ](const w:World,const me:!ℕ,const at:!ℕ,const action:i
 	n=posed(n,me,S_PLAY_ATK2);
 	n[0][me+PL_AMMO+kind]-=1;
 	n=setFlash[depth](n,me,if action=A_FIRECGUN then assetWeaponFlash[ready]+n[0][me+at]-S_CHAIN1 else assetWeaponFlash[ready]:int[32]);
-	(slope,target,angle):=seek(n,n[0][me+PL_THING]);
+	slope:=seek(n,n[0][me+PL_THING])[0];
+	n[0][LV_BULLETSLOPE]=slope;
 	if action=A_FIRESHOTGUN{
-		for pellet in 0..7{ n=gunShot(n,me,slope,false); }
+		for pellet in 0..7{ n=gunShot(n,me,false); }
 		return n;
 	}
-	return gunShot(n,me,slope,n[0][me+PL_REFIRE]=0);
+	return gunShot(n,me,n[0][me+PL_REFIRE]=0);
 }
 
 // A_FireShotgun2: twenty pellets, which go astray up and down as well.
@@ -178,7 +179,8 @@ def fireBothBarrels[depth:!ℕ](const w:World,const me:!ℕ)lifted:World{
 	body:=n[0][me+PL_THING];
 	n[0][me+PL_AMMO+assetWeaponAmmo[ready]]-=2;
 	n=setFlash[depth](n,me,assetWeaponFlash[ready]:int[32]);
-	(slope,target,ahead):=seek(n,body);
+	slope:=seek(n,body)[0];
+	n[0][LV_BULLETSLOPE]=slope;
 	for pellet in 0..20{
 		(pl,th,se,li,od,bl):=n;
 		(first,strength):=random(pl[LV_RANDOM]);
@@ -186,7 +188,7 @@ def fireBothBarrels[depth:!ℕ](const w:World,const me:!ℕ)lifted:World{
 		(third,rise):=randomDifference(second);
 		pl[LV_RANDOM]=third;
 		angle:=th[THING*body+MO_ANGLE]+aside*524288;
-		n=shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope+rise*32,5*(strength%3+1));
+		n=shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,pl[LV_BULLETSLOPE]+rise*32,5*(strength%3+1));
 	}
 	return n;
 }

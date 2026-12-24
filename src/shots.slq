@@ -26,7 +26,7 @@ def muzzle(const th:int[32][],const slot:int[32])lifted:int[32]{
 	return th[THING*slot+MO_Z]+th[THING*slot+MO_HEIGHT] div 2+8*65536;
 }
 // The path of a shot at an angle.
-def shotPath(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:Path×int[32]^2{
+def shotPath(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:Path×int[32]^3{
 	t:=THING*shooter;
 	(x,y):=(w[1][t+MO_X],w[1][t+MO_Y]);
 	reach:=distance div 65536;

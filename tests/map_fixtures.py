@@ -903,6 +903,56 @@ def switchboard(tagged: str = "dpxkosl", shares_sides: bool = False) -> TileScen
     return scene
 
 
+def grating() -> Scene:
+    """A corridor across which there are more lines than the original has room for.
+
+    In the middle of it, twenty with a special are so close together that who is there touches up to
+    all of them, with a door on one side of them and a lift on the other.  The numbers that are written
+    over his box then lie in the corridor, too: they are about 448.  Behind that, 120 more lines are in
+    the way of a shot at the baron at the end: with those who are there, 143 to 147 in all.
+    """
+    edges = [160, 400, *range(440, 480, 2), *range(560, 560 + 8 * 120, 8), 1700]
+    vertices = [(x, y) for x in edges for y in (384, 512)]
+    door, lift, ribs = 1, 21, 22
+    specials = {
+        # Lights, lifts and doors of these tags come and go again and again.
+        (2 * line, 2 * line + 1): {"special": (88, 90, 79, 81)[line % 4], "tag": (5, 6, 5, 6)[line % 4]} for line in range(door + 1, lift + 1)
+    }
+    sectors = []
+    for number in range(len(edges) - 1):
+        a, b = 2 * number, 2 * number + 2
+        end = number == len(edges) - 2
+        sectors.append(Sector(
+            [[a, b, b + 1, a + 1]], 88 if end else 24 if number >= lift else 0, 200 if end else 128, "FLOOR", "CEIL",
+            200 if number in (door, lift) or end else 160, tag={door: 6, lift: 5}.get(number, 0),
+        ))
+    assert len(edges) - 1 - ribs == 120
+    textures = {"WALL": Pattern(24), "UPPER": Pattern(40), "LOWER": Pattern(56)}
+    scene = Scene(vertices, sectors, textures, {"FLOOR": Pattern(96), "CEIL": Pattern(112)}, start=(200, 448, 0), overrides=specials)
+    scene.things = [
+        Thing(200, 448, 0, 2001), *[Thing(200, 448, 0, 2049)] * 3, Thing(455, 410, 180, 3004, 15),
+        Thing(460, 484, 180, 3004, 12), Thing(1600, 448, 180, 3003),  # only one of the zombies in all games
+    ]
+    return scene
+
+
+def pit() -> Scene:
+    """A pillar in a ring up to the walls, which has no floor to rise to, and in a corner more items than one can count."""
+    vertices = [(0, 0), (320, 0), (320, 320), (0, 320), (128, 128), (192, 128), (192, 192), (128, 192)]
+    sectors = [
+        Sector([[0, 1, 2, 3], [4, 7, 6, 5]], -24, 128, "FLOOR", "CEIL"),
+        Sector([[4, 5, 6, 7]], 40, 128, "DECK", "CEIL", 200, tag=1),
+    ]
+    textures = {"WALL": Pattern(24), "UPPER": Pattern(40), "LOWER": Pattern(56), "SW1STRTN": Pattern(60, 64, 128), "SW2STRTN": Pattern(64, 64, 128)}
+    # So many flats that there is one with number 22.
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112), "DECK": Pattern(136), **{f"SPARE{number:02}": Pattern(140 + number) for number in range(24)}}
+    switch = {(0, 1): {"special": 9, "tag": 1, "middle": "SW1STRTN"}}
+    scene = Scene(vertices, sectors, textures, flats, start=(160, 32, 270), overrides=switch)
+    heap = [2012] * 14 + [2007] * 12 + [2008] * 10 + [8] + [2007] * 10 + [2014] * 10 + [2018] + [2011] * 9 + [2013] + [2048] * 5
+    scene.things = [Thing(272 + number % 5, 272 + number % 3, 0, kind) for number, kind in enumerate(heap)] + [Thing(60, 260, 0, 3004)]
+    return scene
+
+
 def springboard() -> TileScene:
     """A ledge with stairs at one end; whoever steps off it anywhere else is somewhere else, which is lower but not at the bottom."""
     rows = [

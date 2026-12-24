@@ -17,8 +17,8 @@ import random
 
 from tests import patches, reference
 from tests.map_fixtures import (
-    arena, battlefield, cell, courtyard, gallery, game_wad, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
-    springboard, switchboard, together,
+    arena, battlefield, cell, courtyard, gallery, game_wad, grating, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
+    pit, springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
@@ -588,6 +588,8 @@ SCENES = {
         "swarm": arena([SOUL] * 10 + [CACODEMON] * 6 + [SPECTRE] * 6, True, HEAVY),
         "panels": switchboard(shares_sides=True),
         "barons": arena([BARON] * 2, at_hand=HEAVY),
+        "grating": grating(),
+        "pit": pit(),
     },
     # For what can be seen: everything has a grain, so that a pixel from the wrong place is noticed.
     "views": {
@@ -704,7 +706,7 @@ SCENES["patched"] = {
 SCENES["patched2"] = {marker: battlefield(*HALLS[number]) for number, marker in zip((2, 3, 4, 7, 16, 30), _markers(DOOM_2))}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
-    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8"], "views": _markers(1),
+    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8", "E1M6", "E1M7"], "views": _markers(1),
     "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
@@ -781,6 +783,16 @@ def scenarios() -> dict[str, Scenario | Program]:
     for scene, skill, seed, tics in (("crowd", 5, 1, 2000), ("crowd", 3, 2, 1000), ("swarm", 2, 6, 1000)):
         found[f"{scene}-skill-{skill}"] = Scenario("registered", scene, fight(seed, tics, BIG, 0.5), skill)
     # Several lines have the same side here, so with these seeds a switch shows its other face on all of them.
+    # More than the original has room for: lines that somebody touches, lines that a shot crosses, and a donut without a floor outside.
+    for seed in range(3):
+        found[f"grating-{seed}"] = Scenario("registered", "grating", [(25, 0, 0, 0)] * (43 + 4 * seed) + try_everything(200 + seed, 500), 4)
+    shots = [(25, 0, 0, 0)] * 3 + [(0, 0, 0, CHANGE | 2 << 3)] + [(0, 0, 0, 0)] * 40
+    for turn in (0, 0, 64, -64, 0, 64, 0, -64):
+        shots += [(0, 0, turn, ATTACK)] * 3 + [(0, 0, 0, 0)] * 40
+    found["grating-shots"] = Scenario("registered", "grating", shots)
+    found["pit"] = Scenario(
+        "registered", "pit", [(0, 0, 0, USE)] * 2 + [(0, 0, 0, 0)] * 80 + [(0, 0, 1024, 0)] * 28 + [(50, 0, 0, 0)] * 40 + try_everything(7, 500),
+    )
     triggers = [line for line, each in enumerate(SCENES["registered"]["panels"].lines) if each.tag == 1]
     for special, seed in ((63, 258), (62, 237), (138, 219), (29, 258)):
         found[f"panels-{special}"] = Scenario("registered", "panels", try_everything(seed, 300), specials={line: special for line in triggers})
