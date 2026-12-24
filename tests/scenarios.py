@@ -820,6 +820,10 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["cheat-in-a-fight"] = Program("shareware", cheat(2, 1500, ["iddqd", "idspispopd", "idkfa", "idbeholda", "idbeholdi"], ["19", "18", "17"], 3))
     # On the highest skill level, only one works.
     found["cheat-in-vain"] = Program("shareware", [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER, "n", ENTER, "y") + [0] * 5 + typing("iddqd", "idkfa", "idclev12") + [0] * 9 + typing("iddqd"))
+    # While the menu asks about a nightmare, one can go to another level.  The nightmare is still where it would have been.
+    found["nightmare-elsewhere"] = Program(
+        "shareware", new_game(2) + typing(ESCAPE_KEY, ENTER, ENTER) + press(DOWN, DOWN) + typing(ENTER, "idclev12") + [0] * 5 + typing("y") + [0] * 5,
+    )
     found["walk-through-walls"] = Program("shareware", walk_through_walls())
     # Whoever has other options has them from the start, or they change on the way.
     found["options"] = Program(

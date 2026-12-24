@@ -76,6 +76,7 @@ def asked(const g:Game,const text:int[32],const answer:int[32])lifted:Game{
 def newGameWanted(const g:Game,const skill:int[32])lifted:Game{
 	n:=dup(g);
 	n[GA_ACTION]=ACT_NEWGAME:int[32];
+	n[GA_NEWMAP]=assetEpisodeMap[n[GA_EPISODE]];
 	n[GA_NEWSKILL]=skill;
 	n[GA_MENU]=0:int[32];
 	return n;
@@ -202,7 +203,6 @@ def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],
 	if action=DO_NEWGAME{
 		if isNetgame(p)&&n[GA_DEMO]=0{ return (p,asked(n,TEXT_NETNEW,0:int[32])); }
 		if assetCommercial=0{ return (p,menuShown(n,MENU_EPISODES)); }
-		n[GA_NEWMAP]=assetEpisodeMap[0];
 		return (p,menuShown(n,MENU_SKILLS));
 	}
 	if action=DO_OPTIONS{ return (p,menuShown(n,MENU_OPTIONS)); }
@@ -219,7 +219,7 @@ def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],
 	if action=DO_QUIT{ return (p,asked(n,TEXT_QUIT0+n[GA_TIC]%8,DO_QUIT)); }
 	if action=DO_EPISODE{
 		if assetEpisodeMap[item+1]>=0{
-			n[GA_NEWMAP]=assetEpisodeMap[item+1];
+			n[GA_EPISODE]=item+1;
 			return (p,menuShown(n,MENU_SKILLS));
 		}
 		return (p,menuShown(asked(n,if assetShareware=1 then TEXT_SHAREWARE else TEXT_NOTHERE,0:int[32]),MENU_READ1));
