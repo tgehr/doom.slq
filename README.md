@@ -154,7 +154,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 `tools/embed_wad.py` takes one map (`--map E1M1`), an episode (`--episode 2`) or the whole game (`--episode all`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and all of them are one episode. The result depends only on the WAD.
 
-- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is about a kilobyte for each entry.
+- **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is up to 700 bytes for each entry.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
@@ -243,7 +243,7 @@ make play WAD=/path/to/doom1.wad
 
 builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
 
-A build takes about a minute and one to two gigabytes of memory for one episode, and for all of Freedoom's Phase 1 or Phase 2 two to three minutes and 4.9 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+A build takes about a minute and one to two gigabytes of memory for one episode, and for all of Freedoom's Phase 1 or Phase 2 less than two minutes and 4 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -279,14 +279,14 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 9 ms | 12 to 16 ms | 17 to 48 ms |
-| the automap of E1M1 for 400 steps, and the way there | 4 to 5 ms | 10 to 13 ms | 12 to 15 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 6 to 8 ms | 9 to 12 ms | 10 to 16 ms |
-| a game of three players on E1M3, as one of them sees it, 500 steps | 5 to 6 ms | 9 to 11 ms | 10 to 12 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 13 to 15 ms | 19 to 25 ms | 22 to 32 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 11 to 13 ms | 18 to 20 ms | 22 to 33 ms |
+| the title sequence with its three demos, 11,700 steps | 4 to 5 ms | 6 to 7 ms | 10 to 22 ms |
+| the automap of E1M1 for 400 steps, and the way there | 2 ms | 4 to 6 ms | 5 to 7 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 3 ms | 4 to 6 ms | 5 to 8 ms |
+| a game of three players on E1M3, as one of them sees it, 500 steps | 2 to 3 ms | 4 to 7 ms | 5 to 39 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 5 to 6 ms | 7 to 9 ms | 9 to 16 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 4 to 5 ms | 7 to 9 ms | 9 to 13 ms |
 
-In the title sequence, drawing takes about four fifths of this, and the rules of the game and the music less than 1 ms each. Frames of 640×400 take three to four times as long. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 21 to 33 ms. With room for one player only, Freedoom's levels take about a tenth less time, but those of the shareware WAD do not.
+In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three to four times as long, 12 to 14 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 4 to 7 ms. Room for one player only does not make it faster.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
 
