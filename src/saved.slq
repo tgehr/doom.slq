@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The level of a saved game.
+//
+// A saved game is a state like any other.  But the original does not write everything down, and
+// starts the level anew before it puts everything back in its place, and so whoever goes on with a
+// game can notice that it has been saved.
+//
+// This follows p_saveg.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.world;
+
+// saveg_write16(height>>FRACBITS): the height of a floor or a ceiling loses its fraction.
+def wholeUnits(const height:int[32])lifted:int[32]{ return (height div 65536)*65536; }
+
+// P_UnArchivePlayers, P_UnArchiveWorld, P_UnArchiveThinkers and P_UnArchiveSpecials: a level that
+// has just started, with everything as it was when the game was saved.  These things are not:
+//
+// - The monsters do not know any more whom they are after, nor missiles whom they follow, nor the
+//   players who has hurt them last, and nobody has heard anything.
+// - The table of random numbers goes on from where the start of the level has left it.
+// - Lights that flicker like fire stay as they are, a platform that has been stopped can start
+//   anew, and switches that would have popped back do not.
+// - What moves sectors and lights runs after all things, and what is in a sector or a block has
+//   another order.  Until a thing moves, there is only the sector that its middle is in.
+// - If items come back in this game, those with which the level has started do so once more.
+def unarchived(const fresh:World,const saved:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(fresh);
+	map:=pl[LV_MAP];
+	pl[LV_TIC]=saved[0][LV_TIC];
+	if assetPlayers>1&&pl[LV_DEATHMATCH]=2{
+		for i in 0..assetThingLimit{
+			if i<fresh[4][OD_COUNT]{
+				slot:=fresh[4][OD_LIST+i];
+				if th[THING*slot+TH_KIND]=KIND_OBJECT{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,slot); }
+			}
+		}
+	}
+	th=vector(thingEntries,0:int[32]);
+	bl=vector(blockEntries,0:int[32]);
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if plays(saved[0],player){
+			for k in PL_HERE..PL_EARS{ pl[me+k]=saved[0][me+k]; }
+			pl[me+PL_MESSAGE]=0:int[32];
+			pl[me+PL_ATTACKER]=0:int[32];
+		}
+	}
+	for i in 0..assetSectorLimit{
+		if i<assetMapSectors[map]{
+			s:=sectorRecord(assetMapSectorFirst[map]+i);
+			for k in 0..SECTOR{ se[s+k]=saved[2][s+k]; }
+			se[s+SE_FLOOR]=wholeUnits(saved[2][s+SE_FLOOR]);
+			se[s+SE_CEILING]=wholeUnits(saved[2][s+SE_CEILING]);
+			se[s+SE_MOVER]=0:int[32];
+			se[s+SE_HEARD]=0:int[32];
+			se[s+SE_THINGS]=0:int[32];
+		}
+	}
+	for i in 0..assetLineLimit{
+		if i<assetMapLines[map]{
+			l:=lineRecord(assetMapLineFirst[map]+i);
+			for k in 0..LINE{ li[l+k]=saved[3][l+k]; }
+		}
+	}
+	for k in 0..BUTTON*BUTTONS{ li[buttonStart+k]=0:int[32]; }
+	count:=0:int[32];
+	for part in 0..2{
+		for i in 0..assetThingLimit{
+			if i<saved[4][OD_COUNT]{
+				old:=THING*saved[4][OD_LIST+i];
+				kind:=saved[1][old+TH_KIND];
+				if (part=0&&kind=KIND_OBJECT)||(part=1&&kind≠0&&kind≠KIND_OBJECT&&kind≠KIND_FLICKER&&kind≠-KIND_PLATFORM){
+					t:=THING*count;
+					for k in 0..THING{ th[t+k]=saved[1][old+k]; }
+					th[t+TH_STAMP]=0:int[32];
+					od[OD_LIST+count]=count;
+					if part=0{
+						for field in [MO_TARGET,MO_TRACER,MO_BNEXT,MO_BPREV]{ th[t+field]=0:int[32]; }
+						s:=sectorRecord(th[t+MO_SECTOR]);
+						th[t+MO_FLOORZ]=se[s+SE_FLOOR];
+						th[t+MO_CEILINGZ]=se[s+SE_CEILING];
+						(th,se)=sectorEntered(th,se,count);
+						block:=blockAt(map,th[t+MO_X],th[t+MO_Y]);
+						if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{
+							first:=bl[block];
+							th[t+MO_BNEXT]=first;
+							if first≠0{ th[THING*(first-1)+MO_BPREV]=count+1; }
+							bl[block]=count+1;
+						}
+						for player in 0..assetPlayers{ if isBody(th,count,player){ pl[recordOf(player)+PL_THING]=count; } }
+					}else if absolute(kind)<KIND_FLICKER{
+						se[sectorRecord(th[t+MV_SECTOR])+SE_MOVER]=count+1;
+					}
+					count+=1;
+				}
+			}
+		}
+	}
+	od[OD_COUNT]=count;
+	od[OD_NEXTFREE]=0:int[32];
+	od[OD_FREE]=assetThingLimit-count;
+	for k in 0..assetThingLimit{ if k<od[OD_FREE]{ od[queueStart+k]=count+k; } }
+	return (pl,th,se,li,od,bl);
+}

@@ -228,7 +228,9 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹](
 		}else{
 			(w,all)=dup(state);
 			for each in 0..assetPlayers{
-				all[each][GA_REQUEST]=0:int[32];
+				// A game that is being loaded is wanted again for the next frame.
+				wanted:=played[1][each][GA_REQUEST];
+				all[each][GA_REQUEST]=if wanted>=REQUEST_LOAD then wanted else 0:int[32];
 				all[each][GA_MELT]=tics;
 				all[each][GA_MELTINPUT]=((inputs[each] as 𝔹^64)[0..32]) as int[32];
 				all[each][GA_MELTINPUT2]=((inputs[each] as 𝔹^64)[32..64]) as int[32];

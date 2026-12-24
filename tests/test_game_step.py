@@ -68,6 +68,7 @@ NEW_GAME = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE)[:-1]
 SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE] + typing("a", ENTER) + [0]
 PLAY = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + [0] * 4
 LOAD = press(ESCAPE, UP, FIRE, DOWN) + [FIRE]
+MELTING = [0] * 41  # as long as it takes the screen to melt after that
 CHOOSE = press(ESCAPE, DOWN, DOWN, FIRE, FIRE)
 MIXED = [1, 17, 33, 5, 65, 129, 0, 257]
 OPTIONS = options(0, 1, 4, 9, 0, 13, 2)[0]
@@ -81,7 +82,7 @@ ASKED = {
     "first frame": f"digestBytes(measure({step()}[1]))",
     "new game": session(TITLE, NEW_GAME + [LEFT] * 80),
     "end of a game": session(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 80),
-    "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + PLAY),
+    "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + MELTING + PLAY),
     "nothing to load": session(TITLE, CHOOSE),
     "offered": session(f"offering({TITLE},asSaved({START},3:int[32]),0:int[32])", CHOOSE),
     "without a name": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
@@ -225,18 +226,22 @@ class GameStepTests(unittest.TestCase):
     def test_games_are_saved_and_loaded_by_the_caller(self):
         steps = self.steps("saved and loaded")
         saved = 6 + len(SAVE) - 1
-        loaded = saved + len(PLAY) + len(LOAD)
-        self.assertEqual({index: each.request for index, each in enumerate(steps) if each.request}, {saved: 17, loaded: 33})
-        self.assertEqual((steps[loaded].level, steps[loaded].tic), (steps[saved].level, steps[saved].tic))
-        for number in range(1, len(PLAY) + 1):  # it goes on in the same way
-            for part in ("x", "y", "angle", "tic", "level"):
+        loading = saved + len(PLAY) + len(LOAD)
+        # While the screen melts, the game is wanted for every frame.
+        melting = [index for index, each in enumerate(steps) if each.melt]
+        loaded = loading + len(MELTING)
+        self.assertEqual(melting, [*range(loading, loaded)])
+        self.assertEqual({index: each.request for index, each in enumerate(steps) if each.request}, {saved: 17, **{index: 33 for index in range(loading, loaded + 1)}})
+        for part in ("x", "y", "angle", "tic"):
+            self.assertEqual(getattr(steps[loaded], part), getattr(steps[saved], part), part)
+        for number in range(1, PLAY.index(LEFT)):  # it goes on in the same way, until a monster is not where it has been
+            for part in ("x", "y", "angle"):
                 self.assertEqual(getattr(steps[saved + number], part), getattr(steps[loaded + number], part), (number, part))
-        self.assertNotEqual(steps[saved].level, steps[saved + len(PLAY)].level)
-        self.assertEqual({each.melt for each in steps}, {0})
+        self.assertNotEqual(steps[saved].x, steps[saved + len(PLAY)].x)
         # A slot without a game cannot be chosen, unless the caller has one from before.
         for name in ("nothing to load", "without a name"):
             self.assertEqual({each.request for each in self.steps(name)}, {0})
-        self.assertEqual([each.request for each in self.steps("offered") if each.request], [32])
+        self.assertEqual([(each.request, each.melt) for each in self.steps("offered") if each.request], [(32, 1), (32, 2)])
 
     def test_what_else_a_caller_can_ask(self):
         # The options as a word that sets them, which are the usual ones, and never beyond what there is.

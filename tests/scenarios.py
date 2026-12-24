@@ -423,6 +423,53 @@ def look_up(seed: int, tics: int) -> list[int]:
     return found[:tics]
 
 
+def back_and_forth(seed: int, tics: int, levels: list[str], skills: str, episodes: bool = True) -> list[int]:
+    """Fight on several levels, save in the middle of it, and go on with one of the saved games again and again.
+
+    The skill levels are the letters that they have in the menu.
+    """
+    chance = random.Random(seed)
+    kept: set[int] = set()
+
+    def new_game() -> list[int]:
+        skill = chance.choice(skills)
+        return typing(ESCAPE_KEY, "n", ENTER, *[ENTER] * episodes, skill, ENTER, *["y"] * (skill == "n")) + [0] * chance.randint(5, 40)
+
+    found = [0] * 5 + new_game()
+    while len(found) < tics:
+        if chance.random() < 0.35 or not kept:
+            found += typing("idclev" + chance.choice(levels), chance.choice(["iddqd", "idkfa", "idfa"]))
+        for _ in range(chance.randint(2, 5)):
+            held = chance.choice([UP, UP | RUN, UP | RUN, DOWN, LEFT, 0]) | chance.choice([0, 0, TURN_LEFT, TURN_RIGHT]) | chance.choice([0, FIRE, FIRE, OPEN])
+            found += [held] * chance.randint(4, 30) + press(chance.randint(1, 7) * WEAPON)
+        if chance.random() < 0.5 or not kept:
+            slot = chance.randint(1, 3)
+            found += typing(F2, str(slot), ENTER, chance.choice("abc"), ENTER)
+            kept.add(slot)
+        else:
+            if chance.random() < 0.2:
+                found += press(MAP)
+            if chance.random() < 0.3:  # it can be that of another game
+                found += new_game()
+            found += [0] * chance.choice([0, 3]) + typing(F3, str(chance.choice(sorted(kept))), ENTER) + [0] * chance.choice([0, 1, 5])
+    return found[:tics]
+
+
+def saved_nightmares() -> list[int]:
+    """Go to and from the highest skill level by new games, which make monsters faster and slower, and by saved ones, which do not."""
+    def new_game(skill: str) -> list[int]:
+        return typing(ESCAPE_KEY, "n", ENTER, ENTER, skill, ENTER, *["y"] * (skill == "n")) + [0] * 5 + typing("idclev17", "iddqd") + play
+
+    def load(slot: int) -> list[int]:
+        return typing(F3, str(slot), ENTER) + play
+
+    def save(slot: int) -> list[int]:
+        return typing(F2, str(slot), ENTER, "a", ENTER) + [0] * 3
+
+    play = [UP | RUN] * 25 + [TURN_LEFT] * 6 + [UP | FIRE] * 25 + [TURN_RIGHT | UP] * 25 + [FIRE] * 10
+    return [0] * 5 + new_game("u") + save(1) + new_game("n") + save(2) + load(1) + load(2) + new_game("u") + load(2) + new_game("u")
+
+
 def travel(episode: int, route: str, seed: int, after: int, before: int = 1) -> list[int]:
     """A new game of an episode of junctions, through the exits (n) and secret exits (s) of a route.
 
@@ -481,6 +528,14 @@ def journey(route: Iterable[str], seed: int) -> list[int]:
 def by_turns(*steps: tuple[int, list[int]], players: int = 4) -> list[list[int]]:
     """Words for several players of whom only one does something at a time: who, and what."""
     return [[word if each == player else 0 for each in range(players)] for player, words in steps for word in words]
+
+
+def go_on_together(who: int, rounds: int = 3) -> list[list[int]]:
+    """Three players of whom one saves the game, with which they go on twice."""
+    walks = [[UP | RUN] * 30 + [TURN_LEFT] * 10 + [UP] * 40 + [FIRE] * 30, [FIRE] * 20 + [UP | RUN | TURN_RIGHT] * 90, [UP | FIRE] * 70 + [LEFT] * 40]
+    save, load = by_turns((who, typing(F2, "1", ENTER, "a", ENTER) + [0] * 5), players=3), by_turns((0, typing(128) + [0] * 5), players=3)
+    here, there = side_by_side(*walks), side_by_side(*walks[::-1])
+    return by_turns((0, [0] * 5), players=3) + here + save + there + load + here + load + there * rounds
 
 
 def journey_together() -> list[list[int]]:
@@ -813,6 +868,9 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"click-{seed}"] = Program("shareware", click(seed, 900))
     found["names"] = Program("shareware", names())
     found["notes"] = Program("shareware", notes())
+    found["saved-nightmares"] = Program("shareware", saved_nightmares())
+    for seed in (1, 2, 3):
+        found[f"back-and-forth-{seed}"] = Program("shareware", back_and_forth(seed, 1200, ["11", "12", "15", "16", "17", "18", "19"], "ihu"))
     for seed in (1, 2, 3):
         found[f"clatter-{seed}"] = Program("shareware", clatter(seed, 900))
     found["cheat-by-cheat"] = Program("shareware", cheat_by_cheat([*CHEATS, "idspispopd", "idmus00"], "17"))
@@ -884,6 +942,10 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"tnt-springboard-{seed}"] = Scenario("tnt", "MAP02", fight(seed, tics, (2, 2, 0), 0.3), 4)
     found["tnt-souls"] = Scenario("tnt", "MAP03", [(25, 0, 0, 0)] * 14 + fight(153, 900, BIG, 0.5), 4, closed("tnt", "MAP03"))
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
+    for seed in (4, 5, 6):
+        found[f"doom2-back-and-forth-{seed}"] = Program(
+            "doom2", back_and_forth(seed, 1200, ["02", "03", "04", "07", "08", "16", "30", "31", "32"], "ihu", False),
+        )
     found["doom2-look-up"] = Program("doom2", [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER, ENTER) + [0] * 5 + look_up(2, 600))
     songs = [f"idmus{number}" for number in ("01", 32, 33, 34, 35, 36, 77)]
     found["doom2-cheat-by-cheat"] = Program("doom2", cheat_by_cheat([*CHEATS, "idclip", *songs], "02"))
@@ -941,6 +1003,9 @@ def network_games() -> dict[str, Scenario | Program]:
     found["together-cheat"] = Program("together", side_by_side(
         press(MAP) + typing("iddt", "iddt", "iddqd", "idkfa") + [UP] * 40, [0] * 9 + typing("idclev12") + [TURN_LEFT | UP] * 43,
     ), "infantry", 0)
+    # They save their game and go on with it later, which the original can do when it starts.
+    for seat, scene in ((1, "infantry"), (2, "switchboard")):
+        found[f"together-again-{seat}"] = Program("together", go_on_together(seat), scene, seat)
     # Who has typed the name of a saved game keeps it.  The others call it something else.
     name = typing(F2, "2", ENTER, "ours", ENTER) + [0] * 5
     for seat in (0, 1):
@@ -1015,6 +1080,9 @@ def duels() -> dict[str, Scenario | Program]:
         "duels", side_by_side(*(each + [0] * 60 + [FIRE] * 3 + hammer(125 + player, 300) for player, each in enumerate(keys))), "hall", 1, 3, (2, 0, 1),
     )
     found["duels-chatter"] = Program("duels", side_by_side(*(chatter(71 + player, 400) for player in range(3))), "hall", 0, 3, (1, 0, 0))
+    # What is there when a saved game goes on comes back once more, and so there are two of it.
+    for scene in ("field", "infantry"):
+        found[f"duels-again-{scene}"] = Program("duels", go_on_together(1, 11), scene, 1, 4, (2, 0, 0))
     found["duels-look-up"] = Program("duels", side_by_side(*(look_up(81 + player, 700) for player in range(3))), "hall", 1, 3, (1, 0, 0))
     found["duels-cheat"] = Program("duels", side_by_side(press(MAP) + typing("iddt") + [UP] * 40, [UP] * 46), "hall", 0, 3, (1, 0, 0))
     found["duels-title"] = Program("duels", [0] * 1250)

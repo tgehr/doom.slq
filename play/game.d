@@ -28,6 +28,9 @@ struct Game{
 	int seat; /// The number of the one who plays here, from 0 on.
 	State state;
 	private typeof(slq_playMusic()) music;
+	private State before; // the last step has begun with these
+	private typeof(slq_playMusic()) heard; // ditto
+	private Parameters!slq_playStep[2] given; // ditto
 	ubyte[] frame; // three bytes for each pixel, row by row
 	short[] sound; // left and right by turns
 
@@ -57,7 +60,16 @@ struct Game{
 	/// One tic and one frame, with the words of all who play.
 	void step(const ulong[] words...){
 		const(ulong)[] padded=words~new ulong[seats-words.length];
-		auto next=slq_playStep(state,music,withNumbers(Parameters!slq_playStep[2].init,padded),seat);
+		before=state;
+		heard=music;
+		given=withNumbers(given.init,padded);
+		take(slq_playStep(state,music,given,seat));
+	}
+	/// The same step once more, but with the saved game that it loads.
+	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,given,seat)); }
+	/// The saved game that the last step wants to have kept.
+	State savedGame(){ return slq_playSavedGame(before,given); }
+	private void take(typeof(slq_playStep(state,music,given,seat)) next){
 		state=next.f0;
 		music=next.f1;
 		frame=next.f2.map!(each=>cast(ubyte)each).array;
@@ -74,7 +86,8 @@ struct Game{
 	int weapon(bool next){ return slq_playNextWeapon(state,seat,next).to!int; }
 	/// How long the name of a saved game is that is being typed, or -1.
 	int nameLength(){ return slq_playNameLength(state,seat).to!int; }
-	void restore(State copy){ state=slq_playRestored(copy,state); }
+	/// Go on with a network game that has been saved.
+	void resume(State copy){ state=slq_playNetRestored(copy); }
 	void offer(State copy,int slot){ state=slq_playOffering(state,copy,slot); }
 
 	/// Digests of the level without the table of its players, and of the whole state as in src/replay.slq.

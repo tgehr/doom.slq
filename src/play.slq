@@ -45,8 +45,15 @@ def playTextScreen()lifted:uint[8][]{ return assetTextScreen; }
 def playStep(const state:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32])lifted:DoomState×Music×uint[8][]×int[16][]{
 	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,inputs,seatOf(seat));
 }
+// The same for a step that loads a saved game, and what a step that saves one has the program keep.
+def playStepFrom(
+	const state:DoomState,const copy:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32]
+)lifted:DoomState×Music×uint[8][]×int[16][]{
+	return netStepFrom[WIDTH,HEIGHT,SAMPLES,true,true](state,copy,music,inputs,seatOf(seat));
+}
+def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }
 def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }
-def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
+def playNetRestored(const copy:DoomState)lifted:DoomState{ return netGameRestored(copy); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
 def playKeysFor(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return keysFor(state,seatOf(seat)); }
 def playCountingKeys(const state:DoomState,const seat:!int[32])lifted:uint[64]{ return countingKeys(state,seatOf(seat)); }

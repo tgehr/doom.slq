@@ -329,6 +329,7 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 
 // Run the program from its title with a list of times and input words, by turns.
 // While the screen melts, a tic has several.  A network game has a word for each player.
+// Key number 128 of the first one loads what has been saved in the first slot, for all.
 def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ):Trace{
 	words:=[]:!Input[];
 	for i in 0..runs.length div (players+1){
@@ -337,11 +338,23 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 		}
 	}
 	state:=dup(start):!DoomState;
+	saved:=vector(6,start):!DoomState^6;
 	trace:=tracedTic(noTrace(),state,seat,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
 	for tic in 1..words.length div players+1{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..players{ inputs[player]=words[players*(tic sub 1)+player]; }
+		again:=measure(typedKey(inputs[0]))=128;
+		if again{
+			inputs=measure(single(0:!uint[64])):!Inputs;
+			state[1][0][GA_ACTION]=ACT_LOADGAME:!int[32];
+		}
 		played:=measure(playKeys(state,inputs)):!DoomState;
+		if again{ played=measure(playKeysFrom(state,saved[0],inputs)); }
+		request:=measure(requestOf(played,seat)) as !ℕ;
+		for slot in 0..6{
+			if request=REQUEST_SAVE+slot{ saved[slot]=measure(gameSaved(state,inputs)); }
+			if request=REQUEST_LOAD+slot{ played=measure(playKeysFrom(state,saved[slot],inputs)); }
+		}
 		(digest,samples):=(0:!uint[32],0:!uint[32]);
 		picture:=[]:!uint[8][];
 		over:=false:!𝔹;

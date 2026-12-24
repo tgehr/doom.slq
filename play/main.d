@@ -64,20 +64,25 @@ struct Slots{
 	/// Go on with a network game that has been saved.
 	void resume(ref Game game,int slot){
 		enforce(slot>=0&&slot<slotCount&&full[slot],"there is no such saved game in "~directory);
-		game.state=kept[slot];
+		game.resume(kept[slot]);
 	}
 
-	/// Do what a step has asked for. The result is whether to go on.
+	/// One step, with the saved game that it wants to load.
+	void step(ref Game game,const ulong[] words){
+		game.step(words);
+		const slot=game.request-Request.load;
+		if(slot>=0&&slot<slotCount&&full[slot]) game.stepFrom(kept[slot]);
+	}
+	/// Do what a step has asked for otherwise. The result is whether to go on.
 	bool serve(ref Game game){
 		const request=game.request;
-		if(request>=Request.load) game.restore(kept[request-Request.load]);
-		else if(request>=Request.save){
+		if(request>=Request.save&&request<Request.load){
 			const slot=request-Request.save;
-			kept[slot]=game.state;
+			kept[slot]=game.savedGame;
 			full[slot]=true;
 			if(directory.length) try{
 				mkdirRecurse(directory);
-				write(file(slot),header.representation~cast(const(ubyte)[])numbers(game.state));
+				write(file(slot),header.representation~cast(const(ubyte)[])numbers(kept[slot]));
 			}catch(FileException e) stderr.writeln("This saved game is gone when the program ends: ",e.msg);
 		}
 		return request!=Request.quit;
@@ -123,9 +128,9 @@ struct Recording{
 /// How long the steps have taken.
 struct Times{
 	private double[] steps; // in ms
-	void step(ref Game game,const ulong[] words){
+	void step(ref Game game,ref Slots slots,const ulong[] words){
 		const begin=MonoTime.currTime;
-		game.step(words);
+		slots.step(game,words);
 		steps~=(MonoTime.currTime-begin).total!"usecs"/1000.0;
 	}
 	void report(){
@@ -310,7 +315,7 @@ void play(ref Game game,ref Slots slots,const ref Options options,ref Settings s
 	while(window.events(controls)&&!words.over){
 		const step=words.next(here,()=>window.events(controls));
 		if(!step) break;
-		times.step(game,step);
+		times.step(game,slots,step);
 		words.after(game);
 		// The frames come at regular times, however long each has taken.
 		wait();
@@ -335,7 +340,7 @@ void printDigests(ref Game game,ref Slots slots,ref Words words){
 	Times times;
 	while(!words.over){
 		const step=words.next(0,()=>true);
-		times.step(game,step);
+		times.step(game,slots,step);
 		words.after(game);
 		const going=slots.serve(game);
 		const uint[2] state=words.together?[game.common,game.common]:game.digests;

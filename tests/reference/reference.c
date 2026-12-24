@@ -23,8 +23,9 @@
 // 4 for none, and a level of a deathmatch ends after so many minutes, unless that is 0.
 // COMMANDS then has the commands of all of them in each line, or, if KEYS is set, their
 // input words.  With those there is a process for each player, and they exchange their
-// commands.  If the port has been built for SEVERAL players, the list says more
-// about them.
+// commands.  If the first of them types key number 128, which there is not, all go on with what
+// they have saved in the first slot, as the original can only at the start of such a game.
+// If the port has been built for SEVERAL players, the list says more about them.
 //
 // NUMBERING names the flats and textures in the order in which the generated
 // module numbers them, and the messages for the player.
@@ -280,11 +281,13 @@ static int song_number(void)
 }
 
 // Whoever has hurt the player in the last level is not there any more.
+static void remember_textures(void);
 void __real_P_SetupLevel(int episode, int map, int playermask, skill_t skill);
 void __wrap_P_SetupLevel(int episode, int map, int playermask, skill_t skill)
 {
     __real_P_SetupLevel(episode, map, playermask, skill);
     for (int i = 0; i < MAXPLAYERS; i++) players[i].attacker = NULL;
+    remember_textures();
 }
 
 // The original makes commands ahead of time while it draws; here they come from a
@@ -669,13 +672,6 @@ static void press(int key, int map_key, boolean down)
     G_Responder(&event);
 }
 
-// The port leaves keeping saved games to its caller, and here there is none.  Of a file only
-// the name stays, which shows up in the menus; loading it does nothing.
-static void cut_saved_games(void)
-{
-    for (int slot = 0; slot < 6; slot++) truncate(P_SaveGameFile(slot), 24);
-}
-
 // The time that menus go by.
 static void pass_tic(void)
 {
@@ -851,7 +847,6 @@ int main(int argc, char **argv)
     else
     {
         G_InitNew(atoi(argv[5]) - 1, atoi(argv[3]), atoi(argv[4]));
-        remember_textures();
         wipegamestate = GS_LEVEL;
     }
 
@@ -871,7 +866,7 @@ int main(int argc, char **argv)
         }
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");
-        boolean gone[MAXPLAYERS] = {false};
+        boolean gone[MAXPLAYERS] = {false}, again = false;
         for (read = 0; read < present; read++)
         {
             long long word;
@@ -879,6 +874,7 @@ int main(int argc, char **argv)
             {
                 if (fscanf(script, "%lld", &word) != 1) break;
                 if (read == seat) input = word;
+                if (!read) again = (word >> 54 & 255) == 128;
                 gone[read] = word >> 53 & 1;
                 continue;
             }
@@ -893,6 +889,11 @@ int main(int argc, char **argv)
         sound_count = 0;
         message = NULL;
         quit = 0;
+        if (again)
+        {
+            input = 0;
+            G_LoadGame(P_SaveGameFile(0));
+        }
         if (keys)
         {
             if (input >> 62 & 1) set_options(input & 0x1FFFFF);
@@ -907,13 +908,9 @@ int main(int argc, char **argv)
         }
         for (int i = 0; i < present; i++) if (gone[i]) leave(i);
         if (advancedemo) D_DoAdvanceDemo();
-        int before = gamemap;
-        boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;
         G_Ticker();
-        cut_saved_games();
         S_UpdateSounds(players[consoleplayer].mo);
         gametic++;
-        if (gamestate == GS_LEVEL && (!playing || before != gamemap)) remember_textures();
         tic++;
     }
     fclose(out);

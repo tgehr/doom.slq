@@ -90,8 +90,8 @@ def titleWanted(const g:Game)lifted:Game{
 	return n;
 }
 
-// What the caller is asked to do (GA_REQUEST): to end the program, or to keep a
-// copy of the state in a slot, 0 to 5, or to go on from the one that is there.
+// What the caller is asked to do (GA_REQUEST): to end the program, or to keep the saved game of
+// this tic in a slot, 0 to 5, or to give the one that is there to this tic.
 REQUEST_QUIT:=1:!int[32];
 REQUEST_SAVE:=16:!int[32];
 REQUEST_LOAD:=32:!int[32];
@@ -154,6 +154,7 @@ def nameTyped(const g:Game,const code:int[32],const enter:𝔹,const back:𝔹,c
 // M_LoadSelect.
 def loadingWanted(const g:Game,const slot:int[32])lifted:Game{
 	n:=dup(g);
+	n[GA_ACTION]=ACT_LOADGAME:int[32];
 	n[GA_REQUEST]=REQUEST_LOAD+slot;
 	n[GA_MENU]=0:int[32];
 	return n;

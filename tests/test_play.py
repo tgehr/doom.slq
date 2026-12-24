@@ -33,8 +33,8 @@ WIDTH, HEIGHT, SAMPLES = 32, 20, 315
 WALK = [UP | RUN] * 9 + [TURN_LEFT] * 4 + [moved(-99, 40)] + [FIRE] * 3 + [LEFT] * 9 + [STRAFE | moved(-12, 0)] * 3 + [0] * 4
 # The menu remembers what has been chosen last: saving is the fourth item, loading the third.
 BEFORE = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 50 + [UP] * 6 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + typing("yard", ENTER) + WALK
-FIRST = BEFORE + press(ESCAPE, UP, FIRE, DOWN) + [FIRE] + WALK
-SECOND = [0] * 3 + press(ESCAPE, DOWN, DOWN, FIRE) + [DOWN, 0, FIRE] + WALK + press(ESCAPE, UP, UP, UP, FIRE, FIRE) + [0] * 9
+FIRST = BEFORE + press(ESCAPE, UP, FIRE, DOWN) + [FIRE] + [0] * 50 + WALK
+SECOND = [0] * 3 + press(ESCAPE, DOWN, DOWN, FIRE) + [DOWN, 0, FIRE] + [0] * 50 + WALK + press(ESCAPE, UP, UP, UP, FIRE, FIRE) + [0] * 9
 # A network game of three, in which the first one saves the game, and then all go on.
 DELAY = 2
 WALKS = [WALK, [0] * 5 + [RIGHT] * 12 + [FIRE] * 6 + [UP] * 10, [TURN_LEFT | UP] * 8 + [UP | RUN] * 14 + [FIRE] * 11]
@@ -77,11 +77,12 @@ class PlayTests(unittest.TestCase):
         # Whatever a player does waits for a few steps.
         sent = ([0] * DELAY + words for words in [*THREE, [0] * len(WALK) * 2])
         sent = f"[{','.join(str(word) for each in zip(*sent) for word in each)}]:!uint[64][]"
+        rest = f"[{','.join(str(word) for each in zip(*([0] * DELAY + words for words in [*WALKS, [0] * len(WALK)])) for word in each)}]:!uint[64][]"
         together_now, duel = (f"measure(netDoomState(0:int[32],3:int[32],{players}:int[32],{rules})),{sent}" for players, rules in ((3, "TOGETHER"), (2, "(2,6,1):int[32]^3")))
-        cls.steps, cls.track, *cls.seats, cls.duel = cls.project.evaluate([
+        cls.steps, cls.track, *cls.seats, cls.duel, cls.later = cls.project.evaluate([
             f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})",
             *(f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({together_now},{seat})" for seat in range(3)),
-            f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({duel},1)",
+            f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({duel},1)", f"netSession[{WIDTH},{HEIGHT},{SAMPLES}](netSaved({together_now}),{rest},0)",
         ], ["src/doom.slq", "src/replay.slq"])
 
     @classmethod
@@ -112,14 +113,15 @@ class PlayTests(unittest.TestCase):
         first = self.program.resolve()
         self.assertEqual(first.parents[1], self.path / "cache")
         built = first.stat().st_mtime_ns
-        saved, _ = self.digests(FIRST, "--saves", "common")
+        self.digests(FIRST, "--saves", "common")
+        before, _ = self.digests(SECOND, "--saves", "common")
         try:
             other = self.start("--size", "16x10", "--build-only")
             self.assertEqual((other.returncode, other.stderr), (0, ""), other.stdout)
             self.assertNotEqual(self.program.resolve(), first)
             # The size of a frame does not matter to a saved game, only to the lines that
             # are seen from there on.
-            level = saved[-len(WALK) - 1][0]
+            level = before[SECOND.index(UP | RUN) - 1][0]
             self.assertIn(level, [step[0] for step in self.digests(SECOND, "--saves", "common")[0]])
             self.assertNotIn(level, [step[0] for step in self.digests(SECOND)[0]])
         finally:
@@ -235,11 +237,9 @@ class PlayTests(unittest.TestCase):
             self.assertEqual((again.returncode, again.stdout), (0, output), again.stderr)
 
         # All have the saved game, and can go on with it.
-        rest = [[0] * (30 - self.saved_at() - DELAY) + each for each in WALKS]
-        for seat, (status, output, errors) in enumerate(self.play_together("three", rest, "--digests", "--load", "2", "--saves", "saves")):
+        for status, output, errors in self.play_together("three", WALKS, "--digests", "--load", "2", "--saves", "saves"):
             self.assertEqual(status, 0, errors)
-            common = [int(line.split()[1], 16) for line in output.splitlines()]
-            self.assertEqual(common, [step[2] for step in self.seats[seat][DELAY + self.saved_at():][:len(rest[0])]])
+            self.assertEqual([int(line.split()[1], 16) for line in output.splitlines()], [step[2] for step in self.later[:len(WALK)]])
         # Who has another one cannot join, nor can the number of players change.
         (self.path / "three" / "player2" / "saves").rename(self.path / "three" / "player2" / "others")
         for seat, players, message in ((2, 3, "no such saved game"), (1, 2, "a game of 3 players")):
@@ -274,10 +274,6 @@ class PlayTests(unittest.TestCase):
             [self.program, "--replay", "duel/player1/all.txt", "--player", "2", "--digests"], cwd=self.path, text=True, capture_output=True, timeout=60,
         )
         self.assertEqual((again.returncode, again.stdout), (0, ended[1][1]), again.stderr)
-
-    def saved_at(self) -> int:
-        """After how many steps the game of three is saved, but for the delay."""
-        return next(index for index, step in enumerate(self.seats[0]) if step[0] == 17) + 1 - DELAY
 
     def test_the_others_go_on(self):
         words = [THREE[0], THREE[1][:40], THREE[2][:40] + press(ESCAPE, UP, FIRE, FIRE) + THREE[2]]

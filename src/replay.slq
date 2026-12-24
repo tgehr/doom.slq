@@ -66,8 +66,8 @@ def runProgram[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnab
 	return replayFrom[width,height,audioEnabled,shading,colorEnabled](measure(titleDoomState()),script);
 }
 
-// What a caller has to do for the menus to work: keep the saved games, go on from
-// them, and stop when the player quits.  For every step this gives the request,
+// What a caller has to do for the menus to work: keep the saved games, give them to the
+// steps that load them, and stop when the player quits.  For every step this gives the request,
 // how far the screen has melted, x, y, angle and tic, digests of the level and of
 // all of the state, one of the frame, and the number of sounds.
 def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]){
@@ -78,13 +78,13 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]
 	for index in 0..script.length{
 		if playing{
 			(next,frame,audio):=measure(gameStep[width,height,true,true,true](state,script[index]));
-			state=next;
-			request:=measure(requestOf(state,0)) as !ℕ;
+			request:=measure(requestOf(next,0)) as !ℕ;
 			if request=REQUEST_QUIT{ playing=false; }
 			for slot in 0..6{
-				if request=REQUEST_SAVE+slot{ saved[slot]=state; }
-				if request=REQUEST_LOAD+slot{ state=measure(restored(saved[slot],state)); }
+				if request=REQUEST_SAVE+slot{ saved[slot]=measure(savedGame(state,single(script[index]))); }
+				if request=REQUEST_LOAD+slot{ (next,frame,audio)=measure(gameStepFrom[width,height,true,true,true](state,saved[slot],script[index])); }
 			}
+			state=next;
 			(x,y,z,angle,health,tic,all):=summary(state);
 			level:=digestTable(digestTable(digestTable(digestTable(0:!ℕ,state[0][1]),state[0][2]),state[0][3]),state[0][4]);
 			sounds:=0:!ℤ;
@@ -114,6 +114,19 @@ def netSession[width:!ℕ,height:!ℕ,samples:!ℕ](const start:!DoomState,const
 		]:!ℕ[]];
 	}
 	return steps;
+}
+
+// The first game that somebody saves in such a session, as it starts when all go on with it.
+def netSaved(const start:!DoomState,const words:!Input[]){
+	state:=dup(start):!DoomState;
+	for index in 0..words.length div assetPlayers{
+		inputs:=measure(single(0:!uint[64])):!Inputs;
+		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
+		(next,frame,rest):=measure(framedTic[16,10,true,true](state,inputs,0));
+		if (measure(requestOf(next,0)) as !ℕ)>=REQUEST_SAVE{ return measure(netGameRestored(savedGame(state,inputs))); }
+		state=next;
+	}
+	return state;
 }
 
 // What is heard, to listen to (tools/preview.py): the samples of all steps, with
