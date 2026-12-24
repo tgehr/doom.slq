@@ -234,7 +234,7 @@ class ThingTableTests(unittest.TestCase):
         self.assertIn("TROOPSHOT", types)  # what an imp throws
         self.assertIn("CLIP", types)  # what a zombie drops
         self.assertNotIn("SHOTGUY", types)
-        self.assertNotIn("TFOG", types)  # no teleporter in this map
+        self.assertIn("TFOG", types)  # when somebody comes back on the highest skill level
 
     def test_where_several_players_start(self):
         things = [
@@ -255,7 +255,7 @@ class ThingTableTests(unittest.TestCase):
         self.assertEqual([self.tables[f"assetMap{name}"] for name in ("Spawns", "StartFirst", "Arenas")], [[4], [4], [10]])
         many = metadata["maps"][0]
         self.assertGreaterEqual(many["thing_limit"], few["thing_limit"] + 96)
-        self.assertEqual({"TFOG", "POSSESSED", "CLIP"} - set(few["object_types"]), {"TFOG", "POSSESSED", "CLIP"})
+        self.assertEqual({"IFOG", "POSSESSED", "CLIP"} - set(few["object_types"]), {"IFOG", "POSSESSED", "CLIP"})
         self.assertLess({"TFOG", "IFOG", "POSSESSED", "CLIP", "PLAYER"}, set(many["object_types"]))
         self.assertEqual(self.tables["assetItemPlaces"], 128)
         # Where there are fewer than four places for a deathmatch, those from before count, too.

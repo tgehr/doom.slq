@@ -1592,6 +1592,8 @@ def object_states(kind: ObjectType) -> set[str]:
         names.add("BRAINEXPLODE1")
     if kind.name == "BLOOD":
         names |= {"BLOOD2", "BLOOD3"}
+    if kind.name == "VILE":  # who raises somebody
+        names.add("VILE_HEAL1")
     if kind.flags & FLAGS["SHOOTABLE"]:
         names.add("GIBS")
     return reachable_states(names)

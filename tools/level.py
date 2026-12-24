@@ -47,7 +47,6 @@ MOST_DEATHMATCH_STARTS = 10
 RETURNING_ITEMS = 128  # at a time, in a deathmatch (ITEMQUESIZE)
 # Doom II monsters: P_LoadThings stops reading at the first of them in Doom 1.
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
-_TELEPORTS = {39, 97, 125, 126}
 # What a line has that means nothing to the original gets this number, which does not either.
 UNKNOWN_SPECIAL = 78
 # Pairs of switch textures, in the order in which P_ChangeSwitchTexture tries
@@ -370,11 +369,10 @@ class Level:
 
     def object_types(self) -> set[str]:
         """Every type of object that can be in this level at some time."""
-        names = {doom_info.TYPES[spawn.kind].name for spawn in self.spawns} | {"PUFF", "BLOOD"}
+        # The fog of teleports also comes when monsters come back on the highest skill level.
+        names = {doom_info.TYPES[spawn.kind].name for spawn in self.spawns} | {"PUFF", "BLOOD", "TFOG"}
         if self.players > 1:
-            names |= {"TFOG", "IFOG"}  # somebody starts again, or an item comes back
-        if any(line.special in _TELEPORTS for line in self.lines):
-            names.add("TFOG")
+            names.add("IFOG")  # an item comes back
         return doom_info.companions(names, self.weapons())
 
     def cast(self) -> set[str]:
