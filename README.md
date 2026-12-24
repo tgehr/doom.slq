@@ -16,6 +16,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/menu.slq` — the menus.
 - `src/automap.slq` — the automap.
 - `src/cheats.slq` — the cheats.
+- `src/chat.slq` — what the players of a network game write to each other.
 - `src/between.slq` — between two levels: what the players have achieved, and the way to the next one.
 - `src/ending.slq` — the end of an episode; in Doom II, the texts between its parts, and everyone who has appeared in it.
 - `src/melt.slq` — the melting screen.
@@ -76,7 +77,7 @@ The first three differ only in what they say about sound. `gameStep` gives the n
 
 One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
-`DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the players, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table of 448 numbers for everything that a level does not depend on, such as menus, options, the automap, the intermission and the face in the status bar; where several can play, each of them has one. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where.
+`DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the players, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table of 448 numbers for everything that a level does not depend on, such as menus, options, the automap, the intermission and the face in the status bar; where several can play, each of them has one, with 160 more for what they write to each other. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where.
 
 `titleDoomState()` is the program as it starts, with the title. `initialDoomState()` starts the first embedded map on the middle skill level, and `startGame(map,skill)` any of them on any.
 
@@ -121,6 +122,8 @@ How many can play together is settled when the module is generated: `--players 4
 What the menus, the options and the automap of one player do is in the state as well, although only he sees it, so the states of all computers stay the same. They differ in one thing only, which nothing else depends on: what each of them has seen of the level, for the automap. `shared(state)` is a state without that, to compare it with others.
 
 With `TOGETHER` the rules are those of cooperative play. Whoever dies starts again while the others go on, with what he has had at first. Weapons that belong to the map, and keys, stay for the others, and maps have more in them. No menu stops the game, but a pause does, for everybody, and so everybody has a copy of a game that one of them saves: `requestOf(state,seat)` says so at every seat, a tic later. Monsters look for another player when the one that they are after is out of sight. Bit 52 of an input word is a key again, with which one looks through the eyes of the next player and in the end through one's own. Bit 53 says that a player has left the game, for good; his body stays where it is.
+
+Players can write to each other with the keys that are typed: T begins a text for all, and G, I, B and R, if there are more than two, one for the green, the indigo, the brown or the red one; Enter sends it. The numbers 1 to 10 for a typed key are the digits from 0 to 9 together with Alt, which send texts that are always the same.
 
 Other rules are three numbers. The first one is the kind of deathmatch, or 0. In both kinds the players are after each other. They start at any of the places that a map has for that, with all keys, and where the status bar otherwise shows which weapons they have, it shows how often they have killed somebody. In the first kind weapons stay where they are, as in cooperative play, and everything else is gone when somebody has taken it. In the second one weapons go, too, but after half a minute everything comes back except invulnerability and partial invisibility. The second number is the sum of some options, which also go with a cooperative game: with 1, dead monsters come back; with 2, demons and some shots are faster, and monsters shoot more often, as on the highest skill level; with 4, there are no monsters. The third number says after how many minutes a level of a deathmatch ends, or is 0.
 
@@ -291,6 +294,8 @@ A build takes about a minute and one to two gigabytes of memory for one episode,
 | F7, F10 | end the game, quit |
 | F8 | messages or not |
 | F12 | in a game with others, look through the eyes of the next one |
+| T | in a game with others, write to all of them: the text, then Enter; or instead of a text Alt with a digit for one that is always the same, such as "Help!" |
+| G, I, B, R | with more than two, write to one of them, by the colour: green, indigo, brown or red |
 | Alt+Enter | fill the screen, or go back to a window |
 
 The mouse does what it does in the original, with the default settings of Chocolate Doom. It turns the player and walks forward and back; its left button fires, the middle one walks, and while the right one is held, moving the mouse is stepping to the side. A double click of the middle or the right button uses what is ahead. Of the steps that the mouse makes in a tic, those beyond the tenth count twice, as with the drivers of the time; `--mouse-threshold` and `--mouse-acceleration` change these two numbers, and the options of the game make all of it faster or slower. With `--novert` the mouse does not walk, and with `--no-mouse` it does nothing.
@@ -373,7 +378,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 `tests/scenarios.py` has two kinds of scenarios:
 
 - Commands in a level, 98,047 tics in all, of which every fifth screen is compared: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, fights on all skill levels with every monster, weapon and item of Doom and of Doom II, fights of two to four players, who also shoot each other and come back up to 40 times, and deathmatches with all rules. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
-- Keys for the program from its title on, 67,629 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, function keys, letters, names and cheats that are typed at random and to see what they do, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another; and with several players a game with all of this at once, one that players leave, a journey through four levels, a deathmatch with a time limit, and demos.
+- Keys for the program from its title on, 71,629 tics, of which every frame is compared, also those of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, function keys, letters, names and cheats that are typed at random and to see what they do, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another; and with several players a game with all of this at once, players who write to each other, a game that some of them leave, a journey through four levels, a deathmatch with a time limit, and demos.
 
 `tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 6,141 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
@@ -407,7 +412,7 @@ Known differences:
 - After a demo with fast monsters, demons and some shots stay fast in the original, and the next such demo makes demons faster still. Here they are as they should be.
 - Outside of a level, where a cheat can lead, the view is black.
 - In versions before The Ultimate Doom, `idmus` asks for the songs of Doom II, which ends the game if that is Doom. Here it does what it does in The Ultimate Doom, and says that the selection is impossible where a song is not there.
-- Chat, gamma correction and the text screen after quitting are left out.
+- Gamma correction and the text screen after quitting are left out.
 - The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence

@@ -174,6 +174,32 @@ def walk_through_walls() -> list[int]:
     return found + typing("idspispopd") + [UP | RUN] * 40
 
 
+def chatter(seed: int, tics: int) -> list[int]:
+    """Write to the others, to all or to one, long texts and short ones, with other keys between and among them."""
+    chance = random.Random(seed)
+    found = [0] * chance.randint(1, 9)
+    while len(found) < tics:
+        kind, held = chance.random(), chance.choice([0, 0, UP, TURN_LEFT | UP, FIRE])
+        if kind < 0.5:
+            text = "".join(chance.choices("abcXYZ ,.!?'[]gt-=019{", k=chance.choice([0, 3, 9, 20, 100])))
+            keys = [ord(each) if chance.random() < 0.9 else BACKSPACE for each in text]
+            found += [held | word for word in typing(chance.choice("tttgibr"), *keys, *[ENTER] * (chance.random() < 0.8))]
+        elif kind < 0.65:
+            # A text that is always the same, and all of them faster than they can be sent.
+            for _ in range(chance.choice([1, 1, 2, 9])):
+                found += typing(chance.choice("tttgib"), *[ord("x")] * chance.randint(0, 2), chance.randint(1, 10))
+        elif kind < 0.75:
+            found += typing(chance.choice("gibr") * chance.choice([1, 2, 13]))
+        elif kind < 0.85:
+            found += typing(*chance.choice([("-",), ("---",), ("======",), (F8,), (F5,), (ENTER,), (ESCAPE_KEY, ESCAPE_KEY)]))
+        elif kind < 0.9:
+            found += press(MAP) + [held] * 5 + press(MAP)
+        else:
+            found += [chance.choice([UP | RUN, LEFT, FIRE | TURN_LEFT])] * chance.randint(1, 30)
+        found += [0] * chance.choice([0, 0, 1, 9, 60])
+    return found[:tics]
+
+
 def names() -> list[int]:
     """Saved games: their names, and all that the function keys have to do with them."""
     # Before there is a game, most of that is refused.
@@ -748,6 +774,13 @@ def network_games() -> dict[str, Scenario | Program]:
         found[f"together-clatter-{seat}"] = Program(
             "together", side_by_side(*(clatter(seed + player, 700) for player in range(players))), scene, seat,
         )
+    # They write to each other: four, of whom one leaves in the middle of it, two, and three in Doom II.
+    for seat in (0, 1, 3):
+        found[f"together-chatter-{seat}"] = Program(
+            "together", side_by_side(*(chatter(41 + player, 900) for player in range(3)), chatter(44, 600) + [GONE] * 300), "yard", seat,
+        )
+    found["together-chatter-of-two"] = Program("together", side_by_side(chatter(51, 400), chatter(52, 400)), "yard", 1)
+    found["together2-chatter"] = Program("together2", side_by_side(*(chatter(61 + player, 500) for player in range(3))), "MAP01", 2)
     # Only the automap's cheat is for games with others, unless they are after each other.
     found["together-cheat"] = Program("together", side_by_side(
         press(MAP) + typing("iddt", "iddt", "iddqd", "idkfa") + [UP] * 40, [0] * 9 + typing("idclev12") + [TURN_LEFT | UP] * 43,
@@ -825,6 +858,7 @@ def duels() -> dict[str, Scenario | Program]:
     found["duels-minute"] = Program(
         "duels", side_by_side(*(each + [0] * 60 + [FIRE] * 3 + hammer(125 + player, 300) for player, each in enumerate(keys))), "hall", 1, 3, (2, 0, 1),
     )
+    found["duels-chatter"] = Program("duels", side_by_side(*(chatter(71 + player, 400) for player in range(3))), "hall", 0, 3, (1, 0, 0))
     found["duels-cheat"] = Program("duels", side_by_side(press(MAP) + typing("iddt") + [UP] * 40, [UP] * 46), "hall", 0, 3, (1, 0, 0))
     found["duels-title"] = Program("duels", [0] * 1250)
     return found

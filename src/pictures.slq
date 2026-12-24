@@ -62,6 +62,31 @@ def numbered(const list:Pictures,const zero:int[32],const x:int[32],const y:int[
 	return more;
 }
 
+// Further pictures, as far as they lie in a part of the screen: its left and upper edge, and
+// how wide and high it is.
+def withPart(const list:Pictures,const others:Pictures,const part:int[32]^4)lifted:Pictures{
+	more:=dup(list);
+	(left,top,width,height):=part;
+	for n in 0..100{
+		if n<others[0]{
+			(x,y):=(others[PICTURE*n+2],others[PICTURE*n+3]);
+			(first,size):=(others[PICTURE*n+4],others[PICTURE*n+5]);
+			(column,row):=(larger(first div 256,left-x),larger(first&255,top-y));
+			(columns,rows):=(smaller(first div 256+size div 256,left+width-x)-column,smaller((first&255)+(size&255),top+height-y)-row);
+			if columns>0&&rows>0&&more[0]<PICTURELIMIT{
+				m:=more[0];
+				more[PICTURE*m+1]=others[PICTURE*n+1];
+				more[PICTURE*m+2]=x;
+				more[PICTURE*m+3]=y;
+				more[PICTURE*m+4]=column*256+row;
+				more[PICTURE*m+5]=columns*256+rows;
+				more[0]=m+1;
+			}
+		}
+	}
+	return more;
+}
+
 // A line of at most 80 characters: how many there are, and for each its place in the font,
 // or 64 or more for a space.
 LINELIMIT:=80;

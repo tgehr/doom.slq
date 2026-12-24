@@ -16,6 +16,7 @@ import src.state;
 import src.player;
 import src.level;
 import src.status;
+import src.chat;
 import src.menu;
 import src.automap;
 import src.cheats;
@@ -222,9 +223,6 @@ def nextEyes(const pl:Players,const watched:int[32],const own:int[32])lifted:int
 	return who;
 }
 
-// The characters on the keys that do something on the automap, by their numbers.
-mapLetters:=([0,102,103,109,99,61,45,48]:!int[32][]); // f g m c = - 0
-
 // G_Responder at a seat, and before that the menu's.  What is left for the player are
 // the keys that nothing else has used when they went down: bits is what they are in
 // an input word.  One that is used up goes down for nobody.
@@ -252,13 +250,11 @@ def keyChanged(
 		return (p,n);
 	}
 	if n[GA_STATE]=ON_LEVEL{
-		// The cheats have to do with characters, but any other key breaks them off.  If one has
-		// been typed, that is what this key is for them.
-		code:=if key<KEY_WEAPON then -(128:int[32]) else if special&&n[AM_ON]≠0 then mapLetters[key-KEY_WEAPON] else 48+key-KEY_WEAPON;
-		if down&&!typed{ (p,n)=cheated(p,th,n,code); }
+		// A key that is no character breaks a cheat off.  If something has been typed, that is this key.
+		if down&&!typed{ (p,n)=cheated(p,th,n,0:int[32]); }
 		shown:=n[AM_ON]≠0;
 		(p,n,used)=mapKey(p,seat,th,n,key,down,special);
-		if shown&&down&&!typed{ n=mapCheated(p,n,code); }
+		if shown&&down&&!typed{ n=mapCheated(p,n,0:int[32]); }
 		if used{ return (p,n); }
 	}
 	// Any key kills whoever is on the stage.
@@ -272,14 +268,22 @@ def keyChanged(
 // The same for a key that is typed, but not held.  The last part of the result says whether
 // something has used it: then what else it is in the same word means nothing.
 def keyTyped(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const code:int[32])lifted:Players×Game×𝔹{
-	(p,n,used):=menuPressed(pl,seat,g,KEY_TYPED+code);
+	// Digits with Alt are something else only for the chat (src/chat.slq).
+	character:=if code<=10 then 47+code else dup(code);
+	(p,n,used):=menuPressed(pl,seat,g,KEY_TYPED+character);
 	if used{ return (p,n,true); }
 	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){ return (p,menuOpened(n),true); }
 	if n[GA_STATE]=ON_LEVEL{
+		if assetPlayers>1{
+			if isNetgame(p){
+				(p,n,used)=chatTyped(p,seat,n,if n[GA_CHATON]≠0 then code else character);
+				if used{ return (p,n,true); }
+			}
+		}
 		// HU_Responder: Enter shows the last message again.
 		if code=TYPED_ENTER{ return (p,messageShown(n),true); }
-		(p,n)=cheated(p,th,n,code);
-		if n[AM_ON]≠0{ n=mapCheated(p,n,code); }
+		(p,n)=cheated(p,th,n,character);
+		if n[AM_ON]≠0{ n=mapCheated(p,n,character); }
 	}
 	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2{
 		(p,n)=castKilled(p,seat,n);
@@ -391,6 +395,7 @@ def commandFrom(const g:Game)lifted:Command×Game{
 	n[GA_TURNHELD]=held;
 	n[GA_MOUSERIGHT]=0:int[32];
 	n[GA_MOUSEAHEAD]=0:int[32];
+	if assetPlayers>1{ n=dequeued(n); }
 	(forward,side,turn,buttons):=command;
 	if (buttons&BT_USE)≠0{ n[GA_CLICKS]=0:int[32]; }
 	for k in 0..2{
@@ -551,13 +556,20 @@ def levelTicked(const state:DoomState)lifted:DoomState{
 		}
 		w[0][LV_EXIT]=0:int[32];
 	}
+	written:=vector(assetPlayers,0:int[32]);
+	if assetPlayers>1{ for player in 0..assetPlayers{ if isNetgame(w[0])&&all[0][GA_DEMO]=0{ written[player]=all[player][GA_CHATCHAR]; } } }
 	for seat in 0..assetPlayers{
 		if seated(w[0],seat){
 			owner:=all[seat][GA_OWNER];
 			own:=recordFor(w[0],owner);
 			(n,read):=barTicked(mapTicked(w[0][LV_MAP],own,w[1],all[seat]),own,w[1]);
-			all[seat]=n;
 			if read{ w[0]=toldTo(w[0],owner,0:int[32]); }
+			if assetPlayers>1{
+				(p,m):=chatTicked(w[0],seat,n,written);
+				w[0]=p;
+				n=m;
+			}
+			all[seat]=n;
 		}
 	}
 	return (w,all);

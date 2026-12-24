@@ -675,7 +675,9 @@ class SoundTests(unittest.TestCase):
         started = set(re.findall(r"SFX_([A-Z0-9]+)", "".join(path.read_text() for path in Path("src").glob("*.slq")))) - {"NONE"}
         self.assertGreater(len(started), 40)
         kinds = {kind.name for kind in doom_info.TYPES if doom_info.TYPES.index(kind) in doom_info.TYPE_OF_THING.values()}
-        everything = sounds.audible(doom_info.companions(kinds, set(range(9))), set(range(9)))
+        everything = set().union(*(
+            sounds.audible(doom_info.companions(kinds, set(range(9))), set(range(9)), commercial, several=True) for commercial in (False, True)
+        ))
         self.assertEqual({name.lower() for name in started} - everything, set())
 
 

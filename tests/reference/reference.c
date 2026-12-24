@@ -64,6 +64,7 @@
 #include "doomkeys.h"
 #include "doomstat.h"
 #include "g_game.h"
+#include "hu_lib.h"
 #include "hu_stuff.h"
 #include "i_system.h"
 #include "i_video.h"
@@ -96,7 +97,7 @@ extern int skytexture;
 extern void D_StartTitle(void);
 extern void D_DoAdvanceDemo(void);
 extern void M_Ticker(void);
-extern boolean advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
+extern boolean chat_on, advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
 extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
 extern short itemOn;
 extern int saveStringEnter, quickSaveSlot;
@@ -296,7 +297,9 @@ void __wrap_NetUpdate(void) {}
 static int quit;
 void __wrap_I_Quit(void) { quit = 1; }
 
-// --- The message of a tic: HU_Ticker takes it away when it shows it.
+// --- The message of a tic: one that waits, or else one that HU_Ticker has begun to show.
+extern hu_stext_t w_message;
+extern int message_counter;
 static const char *message;
 static int reader; // whose messages are shown, which stays so in the last tic of a demo
 void __real_HU_Start(void);
@@ -308,8 +311,9 @@ void __wrap_HU_Start(void)
 void __real_HU_Ticker(void);
 void __wrap_HU_Ticker(void)
 {
-    message = players[reader].message;
     __real_HU_Ticker();
+    message = players[reader].message;
+    if (!message && message_counter == HU_MSGTIMEOUT) message = w_message.l[w_message.cl].l;
 }
 
 // --- The screen.
@@ -530,7 +534,7 @@ static void describe(void)
     // Doom II has no episodes, but skies that are not always those of their maps.
     put(!level ? 0 : gamemode == commercial ? texture_number[skytexture] : gameepisode); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
     put(prndindex); put(rndindex);
-    put(menuactive); put(itemOn); put(saveStringEnter); put(quickSaveSlot); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
+    put(menuactive); put(itemOn); put(saveStringEnter); put(quickSaveSlot); put(chat_on); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
     put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
     put(song_number()); put(song_waits); put(mus_paused); put(quit);
     int number = 0;
@@ -619,9 +623,21 @@ static void keep_known_switches(void)
 extern boolean gamekeydown[]; // of g_game.c: the keys that count for the player
 static boolean held[256]; // those that count and have not gone up since
 
-// A key is typed.  The result says whether something has used it.
+// A key is typed; those from 1 to 10 are the digits from 0 to 9 together with Alt.  The
+// result says whether something has used it.
 static boolean type(int key)
 {
+    if (key <= 10)
+    {
+        event_t alt = {ev_keydown, KEY_RALT, 0}, digit = {ev_keydown, '0' - 1 + key, '0' - 1 + key};
+        if (M_Responder(&digit)) return true;
+        HU_Responder(&alt);
+        boolean used = G_Responder(&digit) && !gamekeydown[digit.data1];
+        gamekeydown[digit.data1] = false;
+        alt.type = ev_keyup;
+        HU_Responder(&alt);
+        return used;
+    }
     event_t event = {ev_keydown, key, key};
     if (M_Responder(&event)) return true;
     // The automap and the player do not know it by this name: what it is for them is
@@ -643,7 +659,7 @@ static void press(int key, int map_key, boolean down)
     if (down && used_up) { held[map_key] = gamekeydown[map_key] = false; return; }
     if (M_Responder(&event)) return;
     event.data1 = map_key;
-    event.data2 = map_key == KEY_PAUSE ? 0 : map_key;
+    event.data2 = 0; // characters are only typed
     gamekeydown[map_key] = false;
     G_Responder(&event);
     held[map_key] = gamekeydown[map_key];
@@ -706,7 +722,7 @@ static void press_keys(long long before, long long now)
         if (key == KEY_USE && menuactive) key = messageToPrint && messageNeedsInput ? 'n' : KEY_BACKSPACE;
         press(key, keys[bit], down);
     }
-    if ((before ^ now) >> 48 & 1) press(KEY_RALT, KEY_RALT, now >> 48 & 1);
+    if ((before ^ now) >> 48 & 1) press(key_strafe, key_strafe, now >> 48 & 1);
     if ((before ^ now) >> 52 & 1) press(KEY_F12, KEY_F12, now >> 52 & 1);
     int buttons = now >> 49 & 7;
     for (int motion = 0; motion < 2; motion++)
@@ -799,8 +815,9 @@ int main(int argc, char **argv)
     netcmds = commands;
     ticdup = 1;
     precache = false;
-    key_multi_msg = 128; // no key of the port
-    for (int i = 0; i < MAXPLAYERS; i++) key_multi_msgplayer[i] = 129 + i;
+    // As in D_DoomMain.  The key for steps to the side is another one, since Alt counts for messages, too.
+    for (int i = 0; i < MAXPLAYERS; i++) key_multi_msgplayer[i] = "gibr"[i];
+    key_strafe = 129;
     // Next to the list of commands, one for each player.
     savegamedir = malloc(strlen(argv[6]) + 16);
     sprintf(savegamedir, "%.*s/%d/", (int)(strrchr(argv[6], '/') - argv[6]), argv[6], seat);

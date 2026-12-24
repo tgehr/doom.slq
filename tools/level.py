@@ -430,6 +430,7 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     return [
         ("assetMapCount", len(levels)),
         ("assetPlayers", levels[0].players),
+        ("assetSeveral", int(levels[0].players > 1)),
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),

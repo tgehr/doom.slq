@@ -71,7 +71,7 @@ KEYS_MENU:=2:!uint[8];
 KEYS_QUESTION:=3:!uint[8]; // yes (fire) or no (use)
 KEYS_ANY:=4:!uint[8];      // any key brings up the menu, or takes a notice away
 KEYS_NONE:=5:!uint[8];     // none counts, since the screen melts
-KEYS_TYPING:=6:!uint[8];   // a text is typed
+KEYS_TYPING:=6:!uint[8];   // a text is typed; what is none is for the player
 def keysFor(const state:DoomState,const seat:!ℕ)lifted:uint[8]{
 	g:=state[1][seat];
 	if g[GA_MELT]≠0{ return KEYS_NONE; }
@@ -79,6 +79,7 @@ def keysFor(const state:DoomState,const seat:!ℕ)lifted:uint[8]{
 	if g[GA_QUESTION]≠0{ return if g[GA_ANSWER]≠0 then KEYS_QUESTION else KEYS_ANY; }
 	if g[GA_MENU]≠0{ return KEYS_MENU; }
 	if g[GA_DEMO]≠0||g[GA_STATE]=ON_PAGE{ return KEYS_ANY; }
+	if assetPlayers>1&&g[GA_STATE]=ON_LEVEL{ if g[GA_CHATON]≠0{ return KEYS_TYPING; } }
 	return if g[GA_STATE]=ON_LEVEL&&g[AM_ON]≠0 then KEYS_MAP else KEYS_PLAYER;
 }
 // Whether the movement of a mouse means something in a state: not in the title sequence, unless

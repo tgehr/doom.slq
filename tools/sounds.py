@@ -36,9 +36,11 @@ class Sound:
     samples: bytes  # unsigned; empty if the WAD does not have it, or nothing that can be played
 
 
-def audible(kinds: set[str], weapons: set[int], commercial: bool = False, cast: bool = False) -> set[str]:
-    """The sounds that can be heard where there are these types of objects and weapons, in Doom II or with its cast."""
+def audible(kinds: set[str], weapons: set[int], commercial: bool = False, cast: bool = False, several: bool = False) -> set[str]:
+    """The sounds that can be heard where there are these types of objects and weapons, in Doom II, with its cast, or with several players."""
     found = {*_ALWAYS, *(doom_screens.QUIT_SOUNDS_2 if commercial else doom_screens.QUIT_SOUNDS_1)}
+    if several:
+        found.add("radio" if commercial else "tink")  # somebody has written something
     if cast:
         kinds = kinds | {kind for _, kind in doom_screens.CAST}
         found.update(doom_screens.CAST_SOUNDS.values())

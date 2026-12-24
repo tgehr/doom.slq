@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What the players of a network game write to each other.
+//
+// This follows the parts of hu_stuff.c and hu_lib.c that are about it, of the Doom source
+// as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright
+// (C) 2005-2014 Simon Howard).
+//
+// Everything that somebody types waits in a queue, and goes to the others with his
+// commands, one character in each tic: first the number of the one for whom it is, or
+// EVERYBODY, then the text, and Enter.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.sounds;
+import src.state;
+import src.pictures;
+
+EVERYBODY:=5:!int[32]; // HU_BROADCAST
+CHATQUEUE:=128:!int[32];
+ENTER:=13:!int[32];
+BACKSPACE:=127:!int[32];
+
+// HU_queueChatChar.
+def queued(const pl:Players,const seat:!ℕ,const g:Game,const character:int[32])lifted:Players×Game{
+	head:=g[GA_CHATHEAD];
+	after:=(head+1)%CHATQUEUE;
+	if after=g[GA_CHATTAIL]{ return (told(pl,seat,MSG_MSGU:int[32]),g); }
+	n:=dup(g);
+	n[GA_CHATQUEUE+head div 4]+=(character-letterAt(g,GA_CHATQUEUE-1,head))*letterUnits[head&3];
+	n[GA_CHATHEAD]=after;
+	return (pl,n);
+}
+// HU_dequeueChatChar: what goes with the command of this tic.
+def dequeued(const g:Game)lifted:Game{
+	n:=dup(g);
+	tail:=n[GA_CHATTAIL];
+	n[GA_CHATCHAR]=0:int[32];
+	if tail≠n[GA_CHATHEAD]{
+		n[GA_CHATCHAR]=letterAt(g,GA_CHATQUEUE-1,tail);
+		n[GA_CHATTAIL]=(tail+1)%CHATQUEUE;
+	}
+	return n;
+}
+
+// HUlib_keyInIText: a key for a text, and whether that is one that a text can have.
+def textKey(const g:Game,const text:int[32],const key:int[32])lifted:Game×𝔹{
+	letter:=if 97<=key&&key<=122 then key-32 else dup(key);
+	if 32<=letter&&letter<=95{ return (if g[text]<80 then letterAdded(g,text,letter) else g,true); }
+	if key=BACKSPACE{ return (letterDropped(g,text),true); }
+	return (g,key=ENTER);
+}
+
+def chatBegun(const pl:Players,const seat:!ℕ,const g:Game,const whom:int[32])lifted:Players×Game{
+	(p,n):=queued(pl,seat,textEmptied(g,GA_CHATTEXT,MESSAGETEXT),whom);
+	n[GA_CHATON]=1:int[32];
+	return (p,n);
+}
+// The player's own text shows as a message, too.
+def ownMessage(const pl:Players,const seat:!ℕ,const g:Game,const text:int[32])lifted:Players×Game{
+	return (told(pl,seat,MESSAGE_TEXT:int[32]),textCopied(g,text,GA_OWNTEXT,MESSAGETEXT));
+}
+
+// The part of HU_Responder about the chat: a key has been typed in a network game.  The last
+// part of the result says whether that was for the chat.  The numbers from 1 to 10 are the
+// digits from 0 to 9 together with Alt.
+playerKeys:=([103,105,98,114]:!int[32][]); // g i b r, by their colours
+def chatTyped(const pl:Players,const seat:!ℕ,const g:Game,const key:int[32])lifted:Players×Game×𝔹{
+	p:=dup(pl);
+	n:=dup(g);
+	if n[GA_CHATON]=0{
+		if key=116{ // T, for all
+			(p,n)=chatBegun(p,seat,n,EVERYBODY);
+			return (p,n,true);
+		}
+		count:=0:int[32];
+		for player in 0..assetPlayers{ if plays(p,player){ count+=1; } }
+		if count<=2{ return (p,n,false); }
+		for player in 0..assetPlayers{
+			if key=playerKeys[player]{
+				if playerAt(p,seat)=player{
+					n[GA_NOBRAINERS]+=1;
+					how:=n[GA_NOBRAINERS];
+					p=told(p,seat,if how<3 then MSG_TALKTOSELF0:int[32] else if how<6 then MSG_TALKTOSELF1:int[32] else if how<9 then MSG_TALKTOSELF2:int[32]
+						else if how<32 then MSG_TALKTOSELF3:int[32] else MSG_TALKTOSELF4:int[32]);
+				}else if plays(p,player){
+					(p,n)=chatBegun(p,seat,n,(player+1) as int[32]);
+					return (p,n,true);
+				}
+			}
+		}
+		return (p,n,false);
+	}
+	if key<=10{
+		// A text that is always the same, after the end of what has been typed so far.
+		(p,n)=queued(p,seat,n,ENTER);
+		n=textEmptied(n,GA_CHATTEXT,MESSAGETEXT);
+		line:=lineOf(assetTextLine[TEXT_MACRO0-1+key]);
+		for k in 0..40{
+			if k<line[0]{
+				character:=if line[k+1]>=64 then 32:int[32] else line[k+1]+33;
+				(p,n)=queued(p,seat,n,character);
+				n=letterAdded(n,GA_CHATTEXT,character);
+			}
+		}
+		(p,n)=queued(p,seat,n,ENTER);
+		(p,n)=ownMessage(p,seat,n,GA_CHATTEXT);
+		n[GA_CHATON]=0:int[32];
+		return (p,n,true);
+	}
+	used:=false:𝔹;
+	(n,used)=textKey(n,GA_CHATTEXT,key);
+	if used{ (p,n)=queued(p,seat,n,key); }
+	if key=ENTER{
+		n[GA_CHATON]=0:int[32];
+		if n[GA_CHATTEXT]>0{ (p,n)=ownMessage(p,seat,n,GA_CHATTEXT); }
+	}
+	return (p,n,used);
+}
+
+// The part of HU_Ticker about it: what has come from the others with their commands.  A
+// complete text for this seat is shown, and heard.
+def chatTicked(const pl:Players,const seat:!ℕ,const g:Game,const characters:int[32]^assetPlayers)lifted:Players×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	for player in 0..assetPlayers{
+		character:=characters[player];
+		if character≠0&&plays(p,player)&&playerAt(p,seat)≠player{
+			text:=GA_CHATINPUT+21*player;
+			if character<=EVERYBODY{
+				n[GA_CHATDEST+player]=dup(character);
+			}else{
+				used:=false:𝔹;
+				(n,used)=textKey(n,text,character);
+				if character=ENTER{
+					if n[text]>0&&(n[GA_CHATDEST+player]=EVERYBODY||n[GA_CHATDEST+player]=playerAt(p,seat)+1){
+						n=textEmptied(n,GA_SHOWNTEXT,MESSAGETEXT);
+						name:=lineOf(assetTextLine[TEXT_PLAYER0+player]);
+						for k in 0..10{ if k<name[0]{ n=letterAdded(n,GA_SHOWNTEXT,if name[k+1]>=64 then 32:int[32] else name[k+1]+33); } }
+						for k in 0..80{ if k<n[text]&&n[GA_SHOWNTEXT]<80{ n=letterAdded(n,GA_SHOWNTEXT,letterAt(n,text,k as int[32])); } }
+						n[GA_MESSAGE]=MESSAGE_TEXT:int[32];
+						n[GA_MESSAGEKEPT]=1:int[32];
+						n[GA_MESSAGEON]=1:int[32];
+						n[GA_MESSAGETICS]=140:int[32];
+						p=soundedAt(p,seat,if assetCommercial=1 then SFX_RADIO else SFX_TINK);
+					}
+					n=textEmptied(n,text,MESSAGETEXT);
+				}
+			}
+		}
+	}
+	return (p,n);
+}
+
+// HU_Start.
+def chatStarted(const g:Game)lifted:Game{
+	n:=textEmptied(g,GA_CHATTEXT,MESSAGETEXT);
+	n[GA_CHATON]=0:int[32];
+	for player in 0..assetPlayers{ n=textEmptied(n,GA_CHATINPUT+21*player,MESSAGETEXT); }
+	return n;
+}
+
+// HU_Drawer: what is being typed, under the message.  Only what lies in some part of the screen is drawn.
+def withChat(const list:Pictures,const g:Game,const part:int[32]^4)lifted:Pictures{
+	line:=written(noPictures(),typedLine(g,GA_CHATTEXT),0:int[32],assetPictureHeight[PIC_STCFN033]+1,true);
+	return withPart(list,line,part);
+}

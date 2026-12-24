@@ -265,8 +265,10 @@ def shortcut(const pl:Players,const seat:!ℕ,const g:Game,const code:int[32])li
 	p:=dup(pl);
 	n:=dup(g);
 	if code=45||code=61{
-		// Minus and equals change the size of the view; on the automap they do something else.
+		// Minus and equals change the size of the view, unless they do something else, on the automap
+		// or in a text for the others.
 		if n[AM_ON]≠0{ return (p,n,false); }
+		if assetPlayers>1{ if n[GA_CHATON]≠0{ return (p,n,false); } }
 		(p,n)=itemDone(p,seat,n,DO_SIZE,0:int[32],if code=61 then 1:int[32] else 0:int[32]);
 		return (soundedAt(p,seat,SFX_STNMOV),n,true);
 	}

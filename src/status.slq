@@ -11,6 +11,7 @@ import src.fixed;
 import src.world;
 import src.state;
 import src.pictures;
+import src.chat;
 
 // M_Random: random numbers for what the game does not depend on.
 def drawnRandom(const g:Game)lifted:Game×int[32]{
@@ -124,7 +125,7 @@ def barStarted(const g:Game,const own:Record)lifted:Game{
 	n[GA_MESSAGEFORCED]=0:int[32];
 	n[GA_MESSAGEKEPT]=0:int[32];
 	n[GA_BARFRESH]=1:int[32];
-	return n;
+	return if assetPlayers>1 then chatStarted(n) else n;
 }
 
 // ST_Ticker, then HU_Ticker: what the bar and the messages do after a tic, and whether

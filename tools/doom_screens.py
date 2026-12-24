@@ -194,6 +194,12 @@ _QUIT_2 = (
 # What is heard then, by turns.
 QUIT_SOUNDS_1 = "pldeth dmpain popain slop telept posit1 posit3 sgtatk".split()
 QUIT_SOUNDS_2 = "vilact getpow boscub slop skeswg kntdth bspact sgtatk".split()
+# What players can write to each other with a single key, by the digit on it, and how they are called.
+_MACROS = (
+    "No", "I'm ready to kick butt!", "I'm OK.", "I'm not looking too good!", "Help!", "You suck!", "Next time, scumbag...", "Come here!",
+    "I'll take care of it.", "Yes",
+)
+_PLAYERS = ("Green: ", "Indigo: ", "Brown: ", "Red: ")
 _EPISODE_ENDS = {
     1: """Once you beat the big badasses and
 clean out the moon base you're supposed
@@ -378,6 +384,8 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
         ("NOQUICKSLOT", "you haven't picked a quicksave slot yet!" + _KEY),
         ("NETQUICKLOAD", "you can't quickload during a netgame!" + _KEY),
         ("POSITION", f"ang=0x{_NAME};x,y=(0x{_NAME},0x{_NAME})"),
+        *((f"MACRO{digit}", text) for digit, text in enumerate(_MACROS)),
+        *((f"PLAYER{number}", name) for number, name in enumerate(_PLAYERS)),
         *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),
         *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),

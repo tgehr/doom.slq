@@ -1346,6 +1346,12 @@ BEHOLD inVuln, Str, Inviso, Rad, Allmap, or Lite-amp
 BEHOLDX Power-up Toggled
 CHOPPERS ... doesn't suck - GM
 CLEV Changing Level...
+MSGU [Message unsent]
+TALKTOSELF0 You mumble to yourself
+TALKTOSELF1 Who's there?
+TALKTOSELF2 You scare yourself
+TALKTOSELF3 You start to rave
+TALKTOSELF4 You've lost it...
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the

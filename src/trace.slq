@@ -118,7 +118,7 @@ def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 	list:=[
 		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[LV_MAP]] else 0:!int[32],
 		if level then pl[LV_SKILL]-1 else 0:!int[32],if level then pl[LV_TIC] else 0:!int[32],pl[LV_RANDOM],g[GA_RANDOM],
-		g[GA_MENU],g[GA_MENUITEM],g[GA_TYPING],g[GA_QUICKSLOT]-1,if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
+		g[GA_MENU],g[GA_MENUITEM],g[GA_TYPING],g[GA_QUICKSLOT]-1,if assetPlayers>1 then g[GA_CHATON] else 0:!int[32],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
 		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],g[GA_MUSICPAUSED],g[GA_SONGPAUSED],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
 		if level then messageOf(pl,g) else 0:!int[32],(samples as !𝔹^32) as !int[32]

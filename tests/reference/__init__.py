@@ -33,8 +33,11 @@ WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong", "cht_CheckCheat")
 
+# What some of them keep to themselves: which keys are down, and what message there is.
+PRIVATE = {"g_game": ("gamekeydown",), "hu_stuff": ("w_message", "message_counter")}
+
 # In Doom II the episode is the number of the texture that is the sky.
-HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item typing quickslot question paused usergame
+HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item typing quickslot chat question paused usergame
 demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song musicpaused songpaused quit message samples""".split() + [
     f"channel{k}.{part}" for k in range(8) for part in ("sound", "volume", "side", "place")
 ]
@@ -69,10 +72,10 @@ def build(source: Path, directory: Path) -> Path:
     for unit in UNITS + ["reference"]:
         path = HERE / "reference.c" if unit == "reference" else code / f"{unit}.c"
         target = directory / f"{unit}.o"
-        if not target.exists() or target.stat().st_mtime < path.stat().st_mtime:
+        if not target.exists() or target.stat().st_mtime < max(path.stat().st_mtime, Path(__file__).stat().st_mtime):
             subprocess.run(["gcc", *FLAGS, f"-I{code}", "-c", str(path), "-o", str(target)], check=True)
-            if unit == "g_game":  # which keeps to itself what keys are down
-                subprocess.run(["objcopy", "--globalize-symbol=gamekeydown", str(target)], check=True)
+            if unit in PRIVATE:
+                subprocess.run(["objcopy", *(f"--globalize-symbol={name}" for name in PRIVATE[unit]), str(target)], check=True)
         objects.append(str(target))
     program = directory / "reference"
     subprocess.run(["gcc", "-o", str(program), *objects, *(f"-Wl,--wrap={name}" for name in WRAPPED), "-lm"], check=True)

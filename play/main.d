@@ -275,7 +275,7 @@ struct Words{
 void play(ref Game game,ref Slots slots,const ref Options options,ref Words words){
 	auto window=Window(game.width,game.height,options.fullscreen);
 	auto speaker=options.silent?Speaker.init:Speaker(game.samples,tic);
-	auto controls=Controls(noMouse: options.noMouse, noVert: options.noVert, acceleration: options.acceleration, threshold: options.threshold, delay: words.delay);
+	auto controls=Controls(noMouse: options.noMouse, noVert: options.noVert, acceleration: options.acceleration, threshold: options.threshold, delay: words.delay, chats: words.together);
 	Times times;
 	scope(exit) times.report();
 	auto due=MonoTime.currTime;

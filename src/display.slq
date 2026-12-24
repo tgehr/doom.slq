@@ -17,6 +17,7 @@ import src.images;
 import src.render;
 import src.pictures;
 import src.status;
+import src.chat;
 import src.menu;
 import src.automap;
 import src.between;
@@ -114,6 +115,8 @@ def overBackground(const pl:Players,const g:Game)lifted:Pictures{
 	if g[GA_STATE]=ON_LEVEL{
 		if showsBar(g){ list=withBar(list,g,pl); }
 		if g[GA_BORDERON]=0{ list=withMessage(list,g); }
+		// The border hides what is written, too, but that can reach into the view.
+		if assetPlayers>1{ if g[GA_CHATON]≠0{ list=withChat(list,g,if g[GA_BORDERON]=0 then (0,0,320,200):int[32]^4 else (x,y,width,height):int[32]^4); } }
 		if g[AM_ON]≠0{ list=withMapNotes(list,g,pl); }
 	}
 	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g,pl,g[GA_OWNER]); }

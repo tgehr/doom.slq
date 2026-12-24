@@ -8,7 +8,7 @@ import src.world;
 
 // One table of int[32] for everything outside the level.  Names in the notes
 // are those of the original's variables.
-GAME:=448;
+GAME:=448+160*assetSeveral; // with the chat, if there can be several players
 
 GA_RANDOM:=0;       // rndindex: position in the table of random numbers for what does not matter
 // The player's face in the status bar.
@@ -108,6 +108,18 @@ GA_NEWNAME:=347:!int[32]; // savedescription: the name of the game that will be 
 GA_TYPING:=64;      // saveStringEnter: a name is being typed
 GA_TYPEDSLOT:=65;   // saveSlot: for this one
 GA_QUICKSLOT:=66;   // quickSaveSlot, plus 1; 0 if none has been chosen, and -1 if the next one that is will be it
+
+// What the players of a network game write to each other (src/chat.slq); if there can be only
+// one, there is no room for that, and these are 0.
+GA_CHATON:=448*assetSeveral; // chat_on: something is written
+GA_CHATTEXT:=(449*assetSeveral) as !int[32]; // w_chat: this
+GA_CHATCHAR:=470*assetSeveral; // cmd.chatchar: what goes to the others with the command of this tic
+GA_CHATHEAD:=471*assetSeveral; // head and tail: where in the queue the next one goes, and where it comes from
+GA_CHATTAIL:=472*assetSeveral;
+GA_NOBRAINERS:=473*assetSeveral; // num_nobrainers: how often somebody has wanted to write to himself
+GA_CHATQUEUE:=(474*assetSeveral) as !int[32]; // 32: chatchars, four in each
+GA_CHATDEST:=506*assetSeveral; // 4: chat_dest: to whom each of the others writes
+GA_CHATINPUT:=(510*assetSeveral) as !int[32]; // 4 texts: w_inputbuffer, what has come from them
 
 // Between two levels (wi_stuff.c).
 WI_STAGE:=70;       // state: 0 counting, 1 the way to the next level, 2 leaving

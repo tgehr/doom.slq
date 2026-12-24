@@ -6,7 +6,7 @@
 module keys;
 
 import sdl;
-import std.algorithm: clamp, fold;
+import std.algorithm: canFind, clamp, fold;
 import std.math: abs;
 
 /// The bits of an input word. Between them, from bit 16 on, there are 16 for how far the
@@ -65,6 +65,8 @@ Meaning meaning(const Event event,For what){ /// ditto
 				default: return Meaning(0,number);
 			}
 		case For.typing:
+			// With Alt, the digits from 0 to 9 are texts of their own for the other players, by the numbers from 1 to 10.
+			if(key.mod&KMOD_LALT&&place>=SDL_SCANCODE_1&&place<=SDL_SCANCODE_0) return Meaning(0,(place-SDL_SCANCODE_1+1)%10+1);
 			// What writes something does nothing else.
 			const writes=number||key.sym>=' '&&key.sym<Typed.backspace;
 			return Meaning(writes?0:held(key,For.player),number);
@@ -144,6 +146,7 @@ struct Controls{
 	int threshold=10; /// ditto
 	int delay; /// For how many steps after the next one a word waits, in a network game.
 	bool texts; /// Whether what is typed comes as text, and not only as keys.
+	bool chats; /// Whether the player can write to others, which some letters begin.
 	private int waiting; // for so many words, nobody knows yet what keys are for
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
@@ -191,7 +194,8 @@ struct Controls{
 			const mean=event.down?meaning(event,what):Meaning();
 			const bits=event.counted?0:mean.bits;
 			// What the menu, or whatever else knows them by their numbers, may use up.
-			const special=mean.number&&(what>=For.menu||mean.number==Typed.enter||mean.number>=Typed.f1||what==For.player&&(mean.number=='-'||mean.number=='='));
+			const special=mean.number&&(what>=For.menu||mean.number==Typed.enter||mean.number>=Typed.f1||what==For.player&&(mean.number=='-'||mean.number=='=')
+				||chats&&"tgibr".canFind(cast(char)mean.number));
 			if(event.again&&what!=For.menu&&what!=For.typing&&!(what==For.player&&(mean.number=='-'||mean.number=='='))){ events=events[1..$]; continue; }
 			// With one of those, no other key goes down.
 			if(special&&(number||now&~before)) break;
@@ -394,6 +398,24 @@ unittest{ // What a key has done to the menu shows later in a network game, and 
 	k.type("c");
 	k.expect(For.typing,Bit.forward|typed('a'),Bit.forward|typed('b'),Bit.forward|typed(Typed.enter),Bit.forward,Bit.forward);
 	k.expect(For.player,Bit.forward|typed('c'),Bit.forward);
+}
+unittest{ // Writing to others.
+	auto k=Controls(delay: 1, chats: true);
+	k.type("wt1");
+	k.expect(For.player,typed('w'),typed('t'),0);
+	auto one=key(SDL_SCANCODE_1,'1'), zero=key(SDL_SCANCODE_0,'0');
+	k.expect(For.typing,typed('1'));
+	one.mod=zero.mod=KMOD_LALT;
+	k.tap(one);
+	k.tap(zero);
+	k.expect(For.typing,typed(2),typed(1),0);
+	k.texts=true;
+	k.put(one,true,false);
+	k.write("1");
+	k.expect(For.typing,typed(2),0);
+	k.texts=false;
+	k.type("g");
+	k.expect(For.map,Bit.mapKeys|2*Bit.weapon|typed('g'));
 }
 unittest{ // Other eyes.
 	Controls k;

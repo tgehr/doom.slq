@@ -558,7 +558,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     demo_tables, demos = screens.demo_tables(wad, places, players)
     wanted_sounds = sounds.audible(
         set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels)),
-        commercial, any(level.cast() for level in levels),
+        commercial, any(level.cast() for level in levels), players > 1,
     )
     embedded_sounds = sounds.compile_sounds(wad, wanted_sounds)
     every_lump = {name for names in music.SONGS for name in names}
