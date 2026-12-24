@@ -11,24 +11,31 @@ in integers.
 
 The mesh is a Delaunay triangulation of the linedef end points in which every
 linedef is forced to appear as a chain of edges.  A linedef that passes
-through another vertex is split there; two linedefs that cross anywhere else
-are rejected.  Triangles are labelled with the sector of the sidedefs that
-bound their region, and triangles outside every sector are dropped.
+through another vertex is split there.  No two linedefs should cross anywhere
+else; if they do, both take a small bend through the nearest whole point.
+Triangles are labelled with the sector of the sidedefs that bound their region,
+and triangles outside every sector are dropped.
 """
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from fractions import Fraction
 import math
 from typing import Sequence
 
 NONE = 0xFFFF
+MOST_ATTEMPTS = 32  # at a mesh of lines that cross
 Point = tuple[int, int]
 
 
 class MeshError(ValueError):
     pass
+
+
+class Crossing(MeshError):
+    """Two segments cross where neither has a vertex."""
 
 
 def orient(a: Point, b: Point, c: Point) -> int:
@@ -179,9 +186,7 @@ class Triangulation:
         crossed = []
         while True:
             if frozenset((a, b)) in self.fixed:
-                raise MeshError(
-                    f"linedefs cross without a shared vertex near {points[a]} {points[b]}"
-                )
+                raise Crossing(f"linedefs cross without a shared vertex near {points[a]} {points[b]}")
             crossed.append((a, b))
             x = self.apex[(b, a)]
             if x == v:
@@ -307,6 +312,57 @@ class MapMesh:
             edge = (entered + 1) % 3 if left(entered + 2) else (entered + 2) % 3
 
 
+def join_crossings(points: list[Point], chains: list[list[int]]) -> None:
+    """Wherever two chains of points cross between them, put the nearest whole point into both.
+
+    That bends them a little, so they can meet others then, until this has been repeated.
+    """
+    number = {point: index for index, point in enumerate(points)}
+    pieces = {(min(piece, key=points.__getitem__), max(piece, key=points.__getitem__)) for chain in chains for piece in zip(chain, chain[1:])}
+    found: dict[tuple[int, int], set[int]] = {}
+    near: list[tuple[int, int]] = []  # those to the left that reach as far as this one
+    for piece in sorted(pieces, key=lambda piece: (points[piece[0]], points[piece[1]])):
+        a, b = points[piece[0]], points[piece[1]]
+        near = [other for other in near if points[other[1]][0] >= a[0]]
+        for other in near:
+            c, d = points[other[0]], points[other[1]]
+            if max(c[1], d[1]) < min(a[1], b[1]) or min(c[1], d[1]) > max(a[1], b[1]):
+                continue
+            before, after = orient(c, d, a), orient(c, d, b)
+            if before * after < 0 and orient(a, b, c) * orient(a, b, d) < 0:
+                along = Fraction(before, before - after)
+                place = tuple(round(start + (end - start) * along) for start, end in zip(a, b))
+                middle = number.setdefault(place, len(points))
+                if middle == len(points):
+                    points.append(place)
+                for each in (piece, other):
+                    if middle not in each:
+                        found.setdefault(each, set()).add(middle)
+        near.append(piece)
+    for chain in chains:
+        joined = chain[:1]
+        for start, end in zip(chain, chain[1:]):
+            between = found.get((start, end)) or found.get((end, start)) or ()
+            joined += [*sorted(between, key=lambda middle: math.dist(points[start], points[middle])), end]
+        chain[:] = joined
+
+
+def triangulate(points: list[Point], ends: list[tuple[int, int]]) -> tuple[Triangulation, list[list[int]]]:
+    """A mesh of the points with all lines between two of them in it, and the vertices that each line runs through."""
+    points = list(points)
+    chains = [[start, end] for start, end in ends]
+    for _ in range(MOST_ATTEMPTS):
+        mesh = Triangulation(points)
+        try:
+            return mesh, [
+                [start, *(vertex for piece in zip(chain, chain[1:]) for vertex in mesh.insert_segment(*piece)[1:])]
+                for chain, (start, _) in zip(chains, ends)
+            ]
+        except Crossing:
+            join_crossings(points, chains)
+    raise MeshError("there are too many linedefs that cross")
+
+
 def build_map_mesh(
     vertexes: Sequence[Point],
     lines: Sequence[tuple[int, int, int | None, int | None]],
@@ -316,19 +372,16 @@ def build_map_mesh(
     for v1, v2, _, _ in lines:
         for vertex in (v1, v2):
             ids.setdefault(tuple(vertexes[vertex]), len(ids))
-    tri = Triangulation(list(ids))
+    ends = [(ids[tuple(vertexes[v1])], ids[tuple(vertexes[v2])]) for v1, v2, _, _ in lines]
+    tri, chains = triangulate(list(ids), ends)
     points = tri.points
 
     # Directed edge a -> b maps to the side whose triangle lies on its left.
     edge_ref: dict[tuple[int, int], tuple[int, int, int]] = {}
     duplicates = 0
-    for index, (v1, v2, right, left) in enumerate(lines):
-        a, b = ids[tuple(vertexes[v1])], ids[tuple(vertexes[v2])]
-        if a == b:
-            continue
-        chain = tri.insert_segment(a, b)
-        start = points[a]
-        total = math.dist(start, points[b])
+    for index, ((_, _, right, left), chain) in enumerate(zip(lines, chains)):
+        start = points[chain[0]]
+        total = math.dist(start, points[chain[-1]])
         for s, e in zip(chain, chain[1:]):
             refs = (
                 ((e, s), 0, right, math.dist(start, points[s])),
@@ -415,7 +468,7 @@ def build_map_mesh(
     mesh.stats = {
         "triangles": mesh.count,
         "sides": len(mesh.sides),
-        "points": len(ids),
+        "points": len(points) - 4,
         "duplicate_sides": duplicates,
         "sector_conflicts": conflicts,
     }

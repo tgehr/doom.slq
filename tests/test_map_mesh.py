@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+import math
 import random
 import unittest
 
@@ -184,6 +185,37 @@ class MapMeshTests(unittest.TestCase):
         self.assertEqual(mesh.sector, [0, 0])
         self.assertNotEqual(mesh.locate(32, 32), NONE)
         self.assertEqual(mesh.locate(150, 20), NONE)
+
+    def test_lines_that_cross_meet_at_the_nearest_whole_point(self):
+        # A room with two walls in it that meet, and a third one through both.
+        room = [(0, 0), (200, 0), (200, 150), (0, 150)]
+        walls = [((number + 1) % 4, number, 0, None) for number in range(4)]
+        mesh = build_map_mesh([*room, (20, 20), (101, 90), (180, 20), (10, 41), (190, 50)], [*walls, (4, 5, 0, 0), (5, 6, 0, 0), (7, 8, 0, 0)])
+        self.assertEqual(mesh.stats["points"], 11)
+        self.assertLess({(46, 43), (148, 48)}, set(zip(mesh.x, mesh.y)))  # for 46.41, 42.82 and 148.49, 47.92
+        # And lines at random, each of which still runs along where it was, on both of its sides.
+        rng = random.Random(8)
+        for count in (6, 20):
+            points = room + [(rng.randrange(1, 200), rng.randrange(1, 150)) for _ in range(2 * count)]
+            lines = walls + [(number, number + 1, 0, 0) for number in range(4, 4 + 2 * count, 2)]
+            mesh = build_map_mesh(points, lines)
+            doubled = [orient(*(mesh.corner(triangle, k) for k in range(3))) for triangle in range(mesh.count)]
+            self.assertGreater(min(doubled), 0)
+            self.assertEqual(sum(doubled), 2 * 200 * 150)
+            self.assertGreater(mesh.stats["points"], len(points))
+            lengths = [[0.0, 0.0] for _ in lines]
+            for place, side in enumerate(mesh.edge_side):
+                if side == NONE:
+                    continue
+                line, which = mesh.sides[side]
+                start, end = (points[vertex] for vertex in lines[line][:2])
+                corners = [mesh.corner(place // 3, place % 3 + more) for more in range(2)]
+                self.assertLess(max(abs(orient(start, end, corner)) for corner in corners), math.dist(start, end))
+                lengths[line][which] += math.dist(*corners)
+            for (first, second, _, left), (right_side, left_side) in zip(lines, lengths):
+                length = math.dist(points[first], points[second])
+                self.assertLess(abs(right_side - length), 1)
+                self.assertLess(abs(left_side - (0 if left is None else length)), 1)
 
     def test_generated_module_carries_the_mesh(self):
         scene = courtyard()
