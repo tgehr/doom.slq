@@ -18,6 +18,7 @@ from tests.scenarios import DOWN, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, 
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
 from tests.sound_fixtures import songs, sounds
+from tests.wad_fixtures import build_wad
 from tools import play
 from tools.embed_wad import Wad, emit_assets
 
@@ -49,14 +50,18 @@ class PlayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         scene = together(courtyard(peopled=True), [(-60, -80, 45, 2), (0, 60, 180, 3)])
-        wad = game_wad([scene], pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()})
-        cls.project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1", players=4)[0])
+        whole = Wad(game_wad([scene], registered=True, pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()}), "whole.wad")
+        # The level is in a WAD that adds to the game, which has another one in its place.
+        lumps = [(lump.name, whole.bytes(lump)) for lump in whole.lumps]
+        game, level = build_wad([*courtyard().map_lumps("E1M1"), *lumps[11:]]), build_wad(lumps[:11])
+        cls.project = Project(emit_assets(Wad(game, "doom.wad", [(level, "courtyard.wad")]), "E1M1", players=4)[0])
         cls.compiler = play.compiler_of(cls.project.slq2d)
         if shutil.which(cls.compiler) is None:
             raise unittest.SkipTest(f"there is no D compiler at {cls.compiler}")
         cls.path = cls.project.path
         cls.program = cls.path / "play" / "doom"
-        (cls.path / "courtyard.wad").write_bytes(wad)
+        (cls.path / "doom.wad").write_bytes(game)
+        (cls.path / "courtyard.wad").write_bytes(level)
         cls.started = cls.start("--", "--help")
         start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[64][]"
         # Whatever a player does waits for a few steps.
@@ -77,7 +82,7 @@ class PlayTests(unittest.TestCase):
     def start(cls, *options: str) -> subprocess.CompletedProcess:
         """What `make play` does, but for the size, and with nothing in the cache at first."""
         return subprocess.run(
-            [sys.executable, ROOT / "tools" / "play.py", cls.path / "courtyard.wad", "--map", "E1M1", "--size", f"{WIDTH}x{HEIGHT}",
+            [sys.executable, ROOT / "tools" / "play.py", cls.path / "doom.wad", cls.path / "courtyard.wad", "--map", "E1M1", "--size", f"{WIDTH}x{HEIGHT}",
              "--rate", str(35 * SAMPLES), "--output", cls.path / "play", "--slq2d", cls.project.slq2d, "--dflags=-O", *options],
             cwd=ROOT, text=True, capture_output=True, timeout=900, env={**os.environ, "DOOM_SLQ_CACHE": str(cls.path / "cache")},
         )

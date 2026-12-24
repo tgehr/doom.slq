@@ -54,7 +54,7 @@ def trace_call(place: int, scenario: scenarios.Scenario | scenarios.Program, fir
 
 def read_demo(wad: Wad, name: str) -> tuple[int, scenarios.Commands]:
     """The skill (1 to 5) and the commands of a demo of version 1.9."""
-    data = wad.bytes(wad.first(name))
+    data = wad.bytes(wad.lump(name))
     if data[0] != 109:
         raise ValueError(f"{name} is of another version")
     found = []
@@ -178,7 +178,7 @@ class OriginalTests(unittest.TestCase):
         there = reference.run(self.program, wad.data, metadata, marker, scenario.skill, scenario.commands, view=VIEWS)
         self.assertEqual(len(views), len(there.pictures))
         self.assertGreater(len(views), 40)
-        palette = wad.bytes(wad.first("PLAYPAL"))[:768]
+        palette = wad.bytes(wad.lump("PLAYPAL"))[:768]
         shares = {tic: reference.unlike(there.pictures[tic], bytes(view), palette) for tic, view in zip(there.pictures, views)}
         # Something is left: textures of large pixels that are one off, where the
         # nodes of a map split a line and round how far it is from its beginning.

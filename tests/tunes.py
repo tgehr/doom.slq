@@ -72,7 +72,7 @@ def assets(wad: Wad) -> str:
 
 
 def original(program: Path, wad: Wad, tune: Tune) -> list[int]:
-    instruments = wad.bytes(wad.first("GENMIDI"))
+    instruments = wad.bytes(wad.lump("GENMIDI"))
     return reference.play(program, instruments, playable(wad), ONCE, tune.samples, tune.changes)
 
 

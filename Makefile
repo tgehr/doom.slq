@@ -1,5 +1,7 @@
 PYTHON ?= python3
 WAD ?= doom1.wad
+# WADs that add levels or other things to that one, separated by spaces.
+PWAD ?=
 # One map to embed, such as MAP=E1M3 or MAP=MAP07, or EPISODE=2 for all maps of an
 # episode, or EPISODE=all for those of the whole game.  Without either, it is the first
 # map, and for `make play` all of them.
@@ -25,11 +27,11 @@ SLQ2D ?= slq2d/build/slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" $(MAPS) --output generated/doom1_assets.slq
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(MAPS) --output generated/doom1_assets.slq
 
 generate-raw:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" $(MAPS) --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(MAPS) --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
 
 require-slq2d:
 	@command -v "$(SLQ2D)" >/dev/null 2>&1 || { printf 'slq2d not found: %s\nRun `make slq2d` or set SLQ2D=/path/to/slq2d.\n' "$(SLQ2D)"; exit 2; }
@@ -76,7 +78,7 @@ preview-real: require-slq2d generate
 # there, and start it.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(MAPS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(MAPS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq

@@ -129,12 +129,12 @@ def link(project: Path, slq2d: str, flags: str) -> None:
 
 
 def update(
-    output: Path, slq2d: str, wad: Path, maps: list[str], size: tuple[int, int], rate: int, flags: str, again: bool = False,
+    output: Path, slq2d: str, wads: list[Path], maps: list[str], size: tuple[int, int], rate: int, flags: str, again: bool = False,
 ) -> Path:
-    """The program for a WAD, as part of a build that ``output`` links to; only what is not there yet is built."""
+    """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built."""
     def embed(place: Path) -> None:
-        if embed_wad.main([str(wad), *maps, "--output", str(place / ASSETS)]):
-            raise RuntimeError(f"cannot use {wad}")
+        if embed_wad.main([*map(str, wads), *maps, "--output", str(place / ASSETS)]):
+            raise RuntimeError(f"cannot use {' with '.join(map(str, wads))}")
 
     def build(place: Path) -> None:
         print("translating and compiling the game, which takes a minute or two", flush=True)
@@ -150,7 +150,7 @@ def update(
         raise RuntimeError(f"{output} is in the way of the link to the build; please remove it")
     this = Path(__file__)
     generator = [file for file in sorted(this.parent.glob("*.py")) if file.name not in ("play.py", "preview.py", "builds.py")]
-    assets = builds.digest(maps, wad, *generator)
+    assets = builds.digest(maps, len(wads), *wads, *generator)
     generated = builds.kept(f"assets-{assets}", embed, again)
     code = [size, rate, identity_of(compiler_of(slq2d), flags), Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
     project = builds.kept(builds.digest(assets, *code), build, again)
@@ -166,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__, epilog="What follows after -- are options for the program; -- --help lists them.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("wad", type=Path, nargs="?", help="a Doom WAD such as doom1.wad")
+    parser.add_argument("wads", type=Path, nargs="*", metavar="wad", help="the WAD of a game, such as doom1.wad, then those that add to it")
     parser.add_argument("--episode", default="all", help="only this episode instead of all, which is quicker to build")
     parser.add_argument("--map", help="only this map")
     parser.add_argument("--players", type=int, choices=range(1, 5), default=4, help="how many can play together (default: 4)")
@@ -185,9 +185,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(own)
     if args.clear_cache:
         print(f"play: {builds.clear()}", file=sys.stderr)
-        if args.wad is None:
+        if not args.wads:
             return 0
-    if args.wad is None:
+    if not args.wads:
         parser.error("which WAD?")
     width, height = map(int, args.size.split("x"))
     slq2d = shutil.which(args.slq2d)
@@ -196,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
         maps = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         flags = safe(args.dflags)
-        program = update(args.output, str(Path(slq2d).resolve()), args.wad, maps, (width, height), args.rate, flags, args.no_cache)
+        program = update(args.output, str(Path(slq2d).resolve()), args.wads, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1

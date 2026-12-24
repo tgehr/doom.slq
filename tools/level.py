@@ -48,6 +48,8 @@ RETURNING_ITEMS = 128  # at a time, in a deathmatch (ITEMQUESIZE)
 # Doom II monsters: P_LoadThings stops reading at the first of them in Doom 1.
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 _TELEPORTS = {39, 97, 125, 126}
+# What a line has that means nothing to the original gets this number, which does not either.
+UNKNOWN_SPECIAL = 78
 # Pairs of switch textures, in the order in which P_ChangeSwitchTexture tries
 # them; the shareware game has only the first table, and only Doom II the third.
 _SWITCHES = """BRCOM BRN1 BRN2 BRNGN BROWN COMM COMP DIRT EXIT GRAY GRAY1 METAL PIPE SLAD STARG STON1 STON2
@@ -118,9 +120,9 @@ def spawn_angle(raw: int) -> int:
 
 def read_texture_order(wad: Wad) -> list[str]:
     """Return original absolute indices in TEXTURE1-then-TEXTURE2 order."""
-    texture_lumps = [wad.first("TEXTURE1")]
+    texture_lumps = [wad.lump("TEXTURE1")]
     try:
-        texture_lumps.append(wad.first("TEXTURE2"))
+        texture_lumps.append(wad.lump("TEXTURE2"))
     except WadError:
         pass
     ordered = []
@@ -153,11 +155,10 @@ class Level:
                 raise WadError(f"{marker} is missing: {name}")
             return list(records(wad.bytes(lumps[name]), f"{marker}/{name}", size, fmt))
 
-        maps = {lump.name for lump in wad.lumps}
-        self.retail = not self.commercial and "E4M1" in maps
-        self.shareware = not self.commercial and not self.retail and "E3M1" not in maps
+        self.retail = not self.commercial and "E4M1" in wad.game
+        self.shareware = not self.commercial and not self.retail and "E3M1" not in wad.game
         # The secret maps of Doom II have been left out in Germany.
-        self.secrets = not self.commercial or "MAP31" in maps
+        self.secrets = not self.commercial or wad.place("MAP31") is not None
         self.vertices = read("VERTEXES", 4, "<hh")
         self.sectors = [
             SectorDef(floor, ceiling, name_bytes(low), name_bytes(high), light, special, tag)
@@ -175,7 +176,7 @@ class Level:
             for x, y, upper, lower, middle, sector in read("SIDEDEFS", 30, "<hh8s8s8sH")
         ]
         self.lines = [
-            Line(v1, v2, flags, special, tag, (right, left))
+            Line(v1, v2, flags, special if 0 <= special < len(doom_info.LINE_SPECIALS) else UNKNOWN_SPECIAL, tag, (right, left))
             for v1, v2, flags, special, tag, right, left in read("LINEDEFS", 14, "<HHHhhHH")
         ]
         self._check(marker)
@@ -184,6 +185,7 @@ class Level:
         self.nodes = read("NODES", 28, "<hhhhhhhhhhhhHH")
         if not self.segs or not self.subsectors:
             raise WadError(f"{marker} has no nodes; run a node builder on it")
+        self._check_nodes()
         self._read_blockmap(wad.bytes(lumps["BLOCKMAP"]) if "BLOCKMAP" in lumps else b"")
         reject = wad.bytes(lumps["REJECT"]) if "REJECT" in lumps else b""
         self.reject = reject.ljust((len(self.sectors) ** 2 + 7) // 8, b"\0")
@@ -191,14 +193,33 @@ class Level:
         self._group_lines()
 
     def _check(self, marker: str) -> None:
-        for side in self.sides:
-            if side.sector >= len(self.sectors):
-                raise WadError(f"{marker}/SIDEDEFS references invalid sector {side.sector}")
         for line in self.lines:
             if line.v1 >= len(self.vertices) or line.v2 >= len(self.vertices):
                 raise WadError(f"{marker}/LINEDEFS contains an invalid vertex reference")
             if line.sides[0] >= len(self.sides) or (line.sides[1] != NONE and line.sides[1] >= len(self.sides)):
                 raise WadError(f"{marker}/LINEDEFS contains an invalid sidedef reference")
+            for side in (self.sides[number] for number in line.sides if number != NONE):
+                if side.sector >= len(self.sectors):
+                    raise WadError(f"{marker}/SIDEDEFS references invalid sector {side.sector}")
+
+    def _check_nodes(self) -> None:
+        for _, _, _, line, which, _ in self.segs:
+            if line >= len(self.lines) or which > 1 or self.lines[line].sides[which] == NONE:
+                raise WadError(f"{self.marker}/SEGS references a side that is not there")
+        for count, first in self.subsectors:
+            if first >= len(self.segs) or first + count > len(self.segs):
+                raise WadError(f"{self.marker}/SSECTORS references segs that are not there")
+        seen, ahead = set(), [len(self.nodes) - 1] if self.nodes else []
+        while ahead:
+            number = ahead.pop()
+            if number in seen or number >= len(self.nodes):
+                raise WadError(f"{self.marker}/NODES does not have a tree")
+            seen.add(number)
+            for child in self.nodes[number][12:]:
+                if not child & SUBSECTOR:
+                    ahead.append(child)
+                elif child & ~SUBSECTOR >= len(self.subsectors):
+                    raise WadError(f"{self.marker}/NODES references a subsector that is not there")
 
     def side(self, line: int, which: int) -> SideDef | None:
         number = self.lines[line].sides[which]
@@ -216,11 +237,14 @@ class Level:
         self.block_width, self.block_height = words[2], words[3]
         self.block_lists = []
         for block in range(self.block_width * self.block_height):
-            position = words[4 + block]
             found = []
-            while words[position] != NONE:
-                found.append(words[position])
-                position += 1
+            try:
+                position = words[4 + block]
+                while words[position] != NONE:
+                    found.append(words[position])
+                    position += 1
+            except IndexError:
+                raise WadError(f"{self.marker}/BLOCKMAP has lists that do not end") from None
             if any(line >= len(self.lines) for line in found):
                 raise WadError(f"{self.marker}/BLOCKMAP references an invalid linedef")
             self.block_lists.append(found)
@@ -229,7 +253,8 @@ class Level:
         """What P_LoadThings puts into games of some skill, in order, and where players start.
 
         The original remembers the last start of each player, for those who start again.
-        It does not survive that there is none; here such a player starts where the first one does.
+        It does not survive that there is none; here such a player starts where the first one does,
+        and the first one at a place for deathmatches, if the level is only for those.
         """
         chosen = []
         starts: dict[int, Spawn] = {}
@@ -251,7 +276,10 @@ class Level:
                 raise WadError(f"{self.marker}/THINGS contains the unknown type {number} at ({x}, {y})")
             chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_OF_THING[number], options & (7 | AMBUSH | ONLY_NETGAMES)))
         if 1 not in starts:
-            raise WadError(f"{self.marker} has no player-one start")
+            if not arenas:
+                raise WadError(f"{self.marker} has no player-one start")
+            starts[1] = replace(arenas[0], options=7)
+            chosen.append(starts[1])
         for number in range(2, MOST_PLAYERS + 1):
             if number not in starts:
                 starts[number] = replace(starts[1], options=7 | number - 1 << 4)
@@ -510,7 +538,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
         )
         segs = [level.segs[start:start + count] for count, start in level.subsectors]
         add(
-            subsector_sector=[sector_base + level.side_sector(each[0][3], each[0][4]) for each in segs],
+            subsector_sector=[sector_base + level.side_sector(*level.segs[first][3:5]) for _, first in level.subsectors],
             subsector_segs=[len(each) for each in segs],
             subsector_first=listed([[line_base + seg[3] for seg in each] for each in segs]),
         )

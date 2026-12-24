@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,12 +16,12 @@ import unittest
 
 from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures
 from tests.screen_fixtures import demo, screen_art, screen_flats
-from tests.sound_fixtures import sound_lump
+from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
     Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
-    pack_bits, pack_bytes, resolve_sprite_frame, tangent_angle_table,
+    pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
 from tools.level import fine_sine, marker_of, place_of, spawn_angle
@@ -283,6 +285,10 @@ class ThingTableTests(unittest.TestCase):
         wad = Wad(courtyard().wad(), "start.wad")
         with self.assertRaisesRegex(WadError, "no player-one start"):
             emit_assets(replaced(wad, THINGS=struct.pack("<hhHHH", 0, 0, 0, 3004, 7)), "E1M1")
+        # Of a level that is only for deathmatches, one can at least look at a corner.
+        things = struct.pack("<hhHHHhhHHH", 5, 6, 90, 11, 7, 7, 8, 0, 11, 7)
+        tables = read_tables(emit_assets(replaced(wad, THINGS=things), "E1M1")[0])
+        self.assertEqual([tables[f"spawn{part}"][0] for part in ("X", "Y", "Type", "Octant")], [5, 6, tables["MT_PLAYER"], 2])
 
     def test_spawn_angles_round_like_the_original(self):
         self.assertEqual(
@@ -369,6 +375,11 @@ class ImageTests(unittest.TestCase):
         sprite = compile_sprites(Wad(build_wad([("S_START", b""), ("ZEROA0", art), ("S_END", b"")]), "s.wad"), {"ZEROA0"})[0]
         self.assertEqual((sprite.width, sprite.height, sprite.left_offset, sprite.top_offset), (2, 2, 3, -4))
         self.assertEqual((sprite.pixels, sprite.opaque), (bytes((0, 0, 9, 0)), bytes((1, 0, 1, 1))))
+
+    def test_what_reaches_below_a_picture_belongs_to_it(self):
+        lumps = [("S_START", b""), ("DEEPA0", patch([[(0, b"\1")], [(2, b"\2\3")]], 2, 1, 1)), ("S_END", b"")]
+        sprite = compile_sprites(Wad(build_wad(lumps), "deep.wad"), {"DEEPA0"})[0]
+        self.assertEqual((sprite.width, sprite.height, sprite.pixels), (2, 4, bytes([1, 0, 0, 0, 0, 2, 0, 3])))
 
     def test_rejects_invalid_sprite_rotation_frames(self):
         for order in (
@@ -712,6 +723,79 @@ class FileTests(unittest.TestCase):
             for file, episode in (("doom.wad", "4"), ("doom2.wad", "2")):
                 self.assertEqual(main([str(root / file), "--output", str(output), "--episode", episode]), 2)
 
+    def test_adding_to_a_game(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, output = Path(directory), Path(directory) / "assets.slq"
+            for name, data in {
+                "doom1.wad": gallery().wad(), "doom.wad": game_wad([courtyard()] * 4, ["E3M1", "E1M1", "E3M2", "E2M5"]),
+                "doom2.wad": game_wad([courtyard()] * 2, ["MAP01", "MAP09"]), "level.wad": game_wad([gallery()], ["MAP09"]),
+                "both.wad": build_wad([("MAP10", b""), ("E1M1", b"")]), "bad.wad": b"PWAD",
+                "fourth.wad": build_wad([*courtyard().map_lumps("E1M1"), *courtyard().map_lumps("E4M1")]),
+                "sprite.wad": build_wad([("S_START", b""), ("PUFFA0", b""), ("S_END", b"")]),
+            }.items():
+                (root / name).write_bytes(data)
+
+            def embed(*files: str, more: tuple[str, ...] = ()) -> tuple[int, str]:
+                with contextlib.redirect_stderr(io.StringIO()) as complaints:
+                    return main([*(str(root / file) for file in files), "--output", str(output), *more]), complaints.getvalue()
+
+            self.assertEqual(embed("doom2.wad", "level.wad", more=("--map", "MAP09")), (0, ""))
+            manifest = json.loads(output.with_suffix(".json").read_text())
+            self.assertEqual(manifest["source"], f"{root / 'doom2.wad'} with {root / 'level.wad'}")
+            self.assertEqual(manifest["maps"][0]["linedefs"], len(gallery().lines))
+            # Levels for both games are as good.  And a fourth episode does no harm, but the game does not get it.
+            self.assertEqual(embed("doom2.wad", "both.wad"), (0, ""))
+            self.assertEqual(embed("doom.wad", "fourth.wad", more=("--episode", "all")), (0, ""))
+            manifest = json.loads(output.with_suffix(".json").read_text())
+            self.assertEqual((manifest["game"], [each["name"] for each in manifest["maps"]]), ("registered", ["E1M1", "E2M5", "E3M1", "E3M2"]))
+            for files, message in (
+                (("fourth.wad",), "has to come after"), (("doom1.wad", "fourth.wad"), "shareware"),
+                (("doom2.wad", "bad.wad"), "bad.wad: WAD is shorter"), (("doom2.wad", "missing.wad"), "missing.wad"),
+                (("doom.wad", "level.wad"), "levels for Doom II"), (("doom2.wad", "fourth.wad"), "the game is Doom II"), (("doom2.wad", "sprite.wad"), "but not BLUDA, BLUDB, BLUDC;"),
+            ):
+                with self.subTest(files=files):
+                    failed, complaint = embed(*files)
+                    self.assertEqual(failed, 2)
+                    self.assertIn(message, complaint)
+            with self.assertRaises(SystemExit):
+                embed("doom2.wad", "level.wad", more=("--raw-output", str(root / "raw.slq")))
+
+    def test_the_last_lump_of_a_name_counts(self):
+        extra = {"DEMO1": demo(3, "MAP02", [(1, 2, 0, 1)] * 5), **made_up_sounds(), **songs(DOOM_2)}
+        whole = Wad(game_wad([courtyard(peopled=True), gallery()], ["MAP01", "MAP02"], pictures=screen_art(DOOM_2), extra=extra), "whole.wad")
+        lumps = [(lump.name, whole.bytes(lump)) for lump in whole.lumps]
+        second = [name for name, _ in lumps].index("MAP02")
+        level, rest = lumps[second:second + 11], lumps[:second] + lumps[second + 11:]
+        moved = {"TITLEPIC", "TEXTURE1", "PNAMES", "P0", "FLOOR", "DSPISTOL", "D_RUNNIN", "GENMIDI", "DEMO1", "PLAYPAL"}
+        self.assertLess(moved, {name for name, _ in rest})
+        # The game has all of these, too, but nothing can be made of them.
+        game = build_wad([(name, b"" if name in moved else data) for name, data in rest] + [("MAP02", b""), ("THINGS", b"")])
+        more = [each for each in rest if each[0] in moved]
+        joined = Wad(game, "game.wad", [(build_wad(level + more[:3]), "level.wad"), (build_wad(more[3:]), "more.wad")])
+        found, expected = (read_tables(emit_assets(wad, ["MAP01", "MAP02"])[0]) for wad in (joined, whole))
+        self.assertEqual(found.keys(), expected.keys())
+        self.assertEqual([each for each in found if found[each] != expected[each]], ["assetWadSize"])
+        # Between markers, too, and one of them can be added.  Of textures the first one of a name counts.
+        joined = Wad(
+            build_wad([(name, b"") for name in ("F_START", "A", "B", "F_END", "C")]), "game.wad", [(build_wad([(name, b"") for name in ("B", "D", "F_END")]), "more.wad")],
+        )
+        found = joined.between("F_START", "F_END")
+        self.assertEqual(found, ["A", "B", "F_END", "C", "B", "D"])
+        self.assertEqual([places_of(found, label)["B"] for label in ("texture", "flat")], [1, 4])
+
+    def test_what_does_not_matter(self):
+        # A side of no line in a sector that is not there, a line with a special that means nothing, and a lump without
+        # contents that is said to be far away and whose name is not text.
+        plain = Wad(gallery().wad(), "gallery.wad")
+        sides, lines = (plain.bytes(plain.map("E1M1")[name]) for name in ("SIDEDEFS", "LINEDEFS"))
+        odd = replaced(plain, SIDEDEFS=sides + struct.pack("<hh24sH", 0, 0, b"", 9999), LINEDEFS=lines[:6] + struct.pack("<h", 8193) + lines[8:])
+        data = bytearray(build_wad([(lump.name, odd.bytes(lump)) for lump in odd.lumps] + [("ODD", b"")]))
+        struct.pack_into("<II8s", data, len(data) - 16, 0x7FFFFFFF, 0, b"\xffODD")
+        found, expected = (read_tables(emit_assets(wad, "E1M1")[0]) for wad in (Wad(bytes(data), "odd.wad"), plain))
+        self.assertEqual([each for each in found if found[each] != expected[each]], ["assetWadSize", "assetLineKind", "lineSpecial"])
+        self.assertEqual((found["lineSpecial"][0], found["lineSpecial"][1:]), (78, expected["lineSpecial"][1:]))
+        self.assertEqual(doom_info.LINE_SPECIALS[78], doom_info.LineSpecial())
+
     def test_malformed_inputs(self):
         data = gallery().wad()
         for bad in (b"", b"NOPE" + bytes(20), data[:8] + b"\xff\xff\xff\xff" + data[12:]):
@@ -720,6 +804,9 @@ class FileTests(unittest.TestCase):
         wad = Wad(data, "gallery.wad")
         for change, message in (
             ({"NODES": b""}, None), ({"SEGS": b""}, "node builder"), ({"BLOCKMAP": b""}, "no usable BLOCKMAP"),
+            ({"BLOCKMAP": struct.pack("<6H", 0, 0, 1, 1, 5, 0)}, "do not end"),
+            ({"SEGS": struct.pack("<6H", 0, 1, 0, 0, 2, 0)}, "side that is not there"), ({"SSECTORS": struct.pack("<2H", 1, 0x7FFF)}, "segs that are not there"),
+            ({"NODES": struct.pack("<12h2H", *[0] * 13, 0x8000)}, "tree"), ({"NODES": struct.pack("<12h2H", *[0] * 12, 0x8000, 0xFFFF)}, "subsector that is not there"),
             ({"SIDEDEFS": bytes(29)}, "not a multiple of 30"), ({"SECTORS": b""}, "invalid sector"),
             ({"COLORMAP": bytes(256)}, "fewer than 32"), ({"PLAYPAL": bytes(767)}, "complete first palette"),
         ):

@@ -112,7 +112,7 @@ def grayscale_palette(palette: bytes) -> bytes:
 
 
 def read_pnames(wad: Wad) -> list[str]:
-    data = wad.bytes(wad.first("PNAMES"))
+    data = wad.bytes(wad.lump("PNAMES"))
     checked_slice(data, 0, 4, "PNAMES header")
     count = struct.unpack_from("<i", data)[0]
     if count < 0:
@@ -140,8 +140,6 @@ def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int,
             checked_slice(data, position, 3, f"patch {name} post header")
             length = data[position + 1]
             checked_slice(data, position + 3, length + 1, f"patch {name} post pixels")
-            if top + length > height:
-                raise WadError(f"patch {name} post exceeds its declared height")
             posts.append((top, data[position + 3 : position + 3 + length]))
             position += length + 4
         columns.append(posts)
@@ -159,9 +157,9 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
     beyond the next lower one are never seen.
     """
     pnames = read_pnames(wad)
-    texture_lumps = [wad.first("TEXTURE1")]
+    texture_lumps = [wad.lump("TEXTURE1")]
     try:
-        texture_lumps.append(wad.first("TEXTURE2"))
+        texture_lumps.append(wad.lump("TEXTURE2"))
     except WadError:
         pass
 
@@ -186,7 +184,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
                 raise WadError(f"texture {name} has a negative patch count")
             patch_data = checked_slice(data, offset + 22, patch_count * 10, f"texture {name} patches")
             patches = [struct.unpack_from("<hhhhh", patch_data, index * 10) for index in range(patch_count)]
-            definitions[name] = (width, height, patches)
+            definitions.setdefault(name, (width, height, patches))
 
     missing = required_names - definitions.keys()
     if missing:
@@ -202,7 +200,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
             if patch_index < 0 or patch_index >= len(pnames):
                 raise WadError(f"texture {name} references invalid patch {patch_index}")
             patch_name = pnames[patch_index]
-            _, _, columns = decode_patch(wad.bytes(wad.first(patch_name)), patch_name)
+            _, _, columns = decode_patch(wad.bytes(wad.lump(patch_name)), patch_name)
             for x, posts in enumerate(columns, origin_x):
                 if 0 <= x < width:
                     covered[x] += 1
@@ -226,22 +224,11 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
     """Read the original 64x64 palette-index floor and ceiling flat lumps."""
     flats = []
     for name in sorted(required_names):
-        pixels = wad.bytes(wad.first(name))
+        pixels = wad.bytes(wad.lump(name))
         if len(pixels) != 64 * 64:
             raise WadError(f"flat {name} has {len(pixels)} bytes, expected 4096")
         flats.append(Flat(name, pixels))
     return flats
-
-
-def read_sprite_order(wad: Wad) -> list[str]:
-    """Return sprite lump names between S_START and S_END, excluding markers."""
-    start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "S_START"), None)
-    end = next((index for index, lump in enumerate(wad.lumps) if lump.name == "S_END"), None)
-    if start is None and end is None:
-        return []
-    if start is None or end is None or end < start:
-        raise WadError("sprite namespace requires ordered S_START/S_END markers")
-    return [lump.name for lump in wad.lumps[start + 1 : end]]
 
 
 def resolve_sprite_frame(
@@ -304,7 +291,7 @@ def resolve_sprite_frame(
 
 def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
     """Compose required original sprite posts with independent transparency."""
-    available = set(read_sprite_order(wad))
+    available = set(wad.between("S_START", "S_END"))
     missing = required_names - available
     if missing:
         raise WadError(f"S_START/S_END is missing: {', '.join(sorted(missing))}")
@@ -313,9 +300,11 @@ def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
 
 def compose_patch(wad: Wad, name: str) -> Sprite:
     """The pixels of a single patch, and which of them it has."""
-    data = wad.bytes(wad.first(name))
+    data = wad.bytes(wad.lump(name))
     width, height, left_offset, top_offset = struct.unpack("<hhhh", checked_slice(data, 0, 8, f"patch {name} header"))
     _, _, columns = decode_patch(data, name)
+    # What is below the height that the patch claims to have is drawn, too.
+    height = max([height, *(top + len(values) for posts in columns for top, values in posts)])
     pixels = bytearray(width * height)
     opaque = bytearray(width * height)
     for x, posts in enumerate(columns):
@@ -333,17 +322,13 @@ def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Sprite]:
     return [compose_patch(wad, name) if name in present else Sprite(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
-def read_flat_order(wad: Wad) -> list[str]:
-    """Return original flat indices between F_START and F_END, excluding markers."""
-    start = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_START"), None)
-    end = next((index for index, lump in enumerate(wad.lumps) if lump.name == "F_END"), None)
-    if start is None and end is None:
-        # Early synthetic fixtures predate flat animation and have no namespace
-        # markers. They contain no animated names, so no ordering is needed.
-        return []
-    if start is None or end is None or end < start:
-        raise WadError("flat namespace requires ordered F_START/F_END markers")
-    return [lump.name for lump in wad.lumps[start + 1 : end]]
+def places_of(ordered_names: Sequence[str], label: str) -> dict[str, int]:
+    """Where each name is.  Of textures with the same name the first one counts, but of flats the last."""
+    places: dict[str, int] = {}
+    for index, name in enumerate(ordered_names):
+        if label == "flat" or name not in places:
+            places[name] = index
+    return places
 
 
 def select_animation_groups(
@@ -353,9 +338,7 @@ def select_animation_groups(
     label: str,
 ) -> list[AnimationGroup]:
     """Mirror P_InitPicAnims, retaining only groups referenced by this map."""
-    original_indices = {}
-    for index, name in enumerate(ordered_names):
-        original_indices.setdefault(name, index)
+    original_indices = places_of(ordered_names, label)
     selected = []
     for start_name, end_name in definitions:
         if start_name not in original_indices:
@@ -379,11 +362,10 @@ def animation_tables(
     ordered_names: Sequence[str],
     generated_indices: dict[str, int],
     groups: Sequence[AnimationGroup],
+    label: str,
 ) -> tuple[list[int], list[int], list[int], list[int], list[int]]:
     """Build per-asset phase metadata and flattened generated frame indices."""
-    original_indices = {}
-    for index, name in enumerate(ordered_names):
-        original_indices.setdefault(name, index)
+    original_indices = places_of(ordered_names, label)
     offsets = [0] * len(asset_names)
     originals = [original_indices.get(name, 0) for name in asset_names]
     counts = [0] * len(asset_names)
@@ -431,7 +413,7 @@ def tangent_angle_table() -> list[int]:
 
 def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[Sprite], list[Table]]:
     """Artwork for the wanted (sprite, frame) pairs that the WAD has."""
-    order = read_sprite_order(wad)
+    order = wad.between("S_START", "S_END")
     found = []
     resolved = []
     for prefix, letter in wanted:
@@ -527,14 +509,14 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     """
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players) for marker in markers]
-    palette = wad.bytes(wad.first("PLAYPAL"))
+    palette = wad.bytes(wad.lump("PLAYPAL"))
     if len(palette) < 768:
         raise WadError("PLAYPAL does not contain a complete first palette")
     # The palettes for pain, items and the radiation suit follow the first one.
     palettes = [palette[768 * number : 768 * (number + 1)] for number in range(PALETTES)]
     palettes = [each if len(each) == 768 else palettes[0] for each in palettes]
     colors = [each[place : place + 3] for each in palettes for place in range(0, 768, 3)]
-    colormap = wad.bytes(wad.first("COLORMAP"))
+    colormap = wad.bytes(wad.lump("COLORMAP"))
     if len(colormap) < 32 * 256 or len(colormap) % 256:
         raise WadError("COLORMAP has fewer than 32 maps or a partial one")
 
@@ -555,7 +537,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     textures = compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
 
-    flat_order = read_flat_order(wad)
+    flat_order = wad.between("F_START", "F_END")
     ending_flats = [ending.flat for ending in doom_screens.endings(episodes)]
     border_flat = doom_screens.BORDER_FLATS[episodes[0]]
     required_flats.update({*ending_flats, border_flat} & set(flat_order))
@@ -582,9 +564,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     every_lump = {name for names in music.SONGS for name in names}
     songs = music.compile_songs(wad, every_lump if every_song else music.song_lumps(places))
     texture_animation = animation_tables(
-        [texture.name for texture in textures], texture_order, texture_indices, texture_animations
+        [texture.name for texture in textures], texture_order, texture_indices, texture_animations, "texture",
     )
-    flat_animation = animation_tables([flat.name for flat in flats], flat_order, flat_indices, flat_animations)
+    flat_animation = animation_tables([flat.name for flat in flats], flat_order, flat_indices, flat_animations, "flat")
 
     header = f"""// Generated by tools/embed_wad.py; do not edit.
 // Source: {wad.source}
@@ -747,9 +729,27 @@ def write_if_changed(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
+def with_added(game: Wad, added: Sequence[tuple[bytes, str]]) -> Wad:
+    """The game with WADs that add to it, unless it cannot be meant or the original would not run."""
+    commercial = "MAP01" in game.game
+    if not commercial and "E3M1" not in game.game:
+        raise WadError("nothing can be added to the shareware version, as in the original")
+    wad = Wad(game.data, game.source, added)
+    if {lump.name.startswith("MAP") for lump in wad.lumps[len(game.lumps):] if MARKER.fullmatch(lump.name)} == {not commercial}:
+        raise WadError(f"the game is Doom{' II' * commercial}, but what is added has levels for Doom{' II' * (not commercial)}")
+    # Of what is between markers, the last ones count.
+    used = {state.sprite for state in doom_info.STATES}
+    there, here = ({name[:4] + frame for name in each.between("S_START", "S_END") for frame in name[4::2]} for each in (game, wad))
+    lost = sorted(frame for frame in there - here if frame[:4] in used)
+    if lost:
+        raise WadError(f"what is added has sprites instead of all those in the game, but not {', '.join(lost[:3])}; as for the original, they have to be merged first")
+    return wad
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wad", type=Path, help="input doom1.wad or doom2.wad (or another Doom-format IWAD/PWAD)")
+    parser.add_argument("wad", type=Path, help="the WAD of a game, such as doom1.wad or doom2.wad")
+    parser.add_argument("added", type=Path, nargs="*", help="WADs that add to it or replace what it has, as with the original's option -file")
     parser.add_argument("--output", type=Path, default=Path("generated/doom1_assets.slq"))
     parser.add_argument("--map", help="map marker; without one, E1M1 or, in Doom II, MAP01")
     parser.add_argument(
@@ -761,12 +761,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.map and not MARKER.fullmatch(args.map.upper()):
         parser.error("--map must look like E1M1 or MAP01")
+    if args.raw_output and args.added:
+        parser.error("--raw-output is for a single WAD")
     try:
         data = args.wad.read_bytes()
         wad = Wad(data, str(args.wad))
+        if "PLAYPAL" not in wad.game:
+            raise WadError(f"{args.wad} is not the WAD of a game; if it adds to one, it has to come after that")
+        if args.added:
+            wad = with_added(wad, [(file.read_bytes(), str(file)) for file in args.added])
         present = {lump.name for lump in wad.lumps}
-        commercial = "MAP01" in present
-        every = [marker_of(*place) for place in doom_screens.every_level(commercial)]
+        commercial = "MAP01" in wad.game
+        # A fourth episode that is added to the game with three cannot be chosen.
+        every = [marker_of(*place) for place in doom_screens.every_level(commercial) if place[0] != 4 or "E4M1" in wad.game]
         markers = [args.map.upper() if args.map else every[0]]
         if args.episode:
             whole = args.episode == "all" or commercial and args.episode == "1"

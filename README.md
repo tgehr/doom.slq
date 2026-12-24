@@ -152,7 +152,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 ## Assets
 
-`tools/embed_wad.py` takes one map (`--map E1M1`), an episode (`--episode 2`) or the whole game (`--episode all`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and all of them are one episode. The result depends only on the WAD.
+`tools/embed_wad.py` takes one map (`--map E1M1`), an episode (`--episode 2`) or the whole game (`--episode all`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and all of them are one episode. The result depends only on the WAD, and on others if they follow it: then all lumps are in one directory, in which the last one of a name counts, as in `w_wad.c`.
 
 - **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is up to 700 bytes for each entry.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode, and a side with the first texture of a WAD, which is number 0, counts as one without a texture. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
@@ -210,7 +210,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -235,6 +235,25 @@ make play WAD=/usr/share/games/doom/freedoom2.wad MAP=MAP07
 ```
 
 The two WADs of Final Doom would be taken for Doom II, with its texts, its names of levels and its rules, which differ a little when something teleports; they have not been tried. Freedoom, FreeDM and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+
+### Adding to a game
+
+Most levels that others have made for Doom come in a PWAD, a WAD file that adds to a game or replaces something in it. `PWAD` names such files, separated by spaces, and does the same as the original's option `-file`; if two of them have the same level, the later one counts:
+
+```sh
+make play WAD=/path/to/doom2.wad PWAD=levels.wad
+make play WAD=/usr/share/games/doom/freedoom2.wad PWAD="levels.wad music.wad"
+```
+
+So what works with version 1.9 of Doom or Doom II should work here, too. For this, Freedoom is made to take the place of these games: Phase 1 that of Doom, and Phase 2 that of Doom II. The following have been made for several players, and all of them for Doom II:
+
+- [Memento Mori](https://www.doomworld.com/idgames/themes/mm/mm_allup), 32 levels, most of them for cooperative play;
+- [Cooperative](https://www.doomworld.com/idgames/levels/doom2/a-c/co), six levels for nothing else;
+- [DWANGO 20th Anniversary Edition](https://www.doomworld.com/idgames/levels/doom2/deathmatch/megawads/dwango20), 32 levels for deathmatches, nearly all of them from the years 1994 to 1998.
+
+None of these has been tried here yet; what has been is a PWAD with the levels of FreeDM, together with Freedoom's Phase 2.
+
+The patches for DeHackEd that some PWADs come with are not supported, and neither are levels that need a newer engine, such as Boom or ZDoom. As in the original, new sprites have to be merged with those of the game first, and nothing can be added to the shareware version.
 
 ### Starting the game
 
@@ -301,11 +320,11 @@ build/play/doom --host 3 --map E1M3 --skill 4    # waits for two others
 build/play/doom --join HOST                      # each of the others, with the name or address of that computer
 ```
 
-Or `make play` with these options in `ARGS`. All of them need the same version of this code, built for the same WAD, the same maps and as many players; the program checks that. The size of the frames and the number of samples can differ. The others reach the host through UDP port 5029 with IPv4, or another port that he chooses with `--port N` and they add to his address as `HOST:N`; a router or a firewall in between has to let that through. They need not reach each other. There is no password: whoever can reach the port while the host waits can join. With `--host 1` one can see alone what is different in such a game.
+Or `make play` with these options in `ARGS`. All of them need the same version of this code, built for the same WADs, the same maps and as many players; the program checks that. The size of the frames and the number of samples can differ. The others reach the host through UDP port 5029 with IPv4, or another port that he chooses with `--port N` and they add to his address as `HOST:N`; a router or a firewall in between has to let that through. They need not reach each other. There is no password: whoever can reach the port while the host waits can join. With `--host 1` one can see alone what is different in such a game.
 
 The players are friends unless the host says `--deathmatch 1` or `--deathmatch 2`, which are the two kinds of [deathmatch](#several-players); with `--timer N` a level of one ends after N minutes. `--respawn`, `--fast` and `--no-monsters` are the options.
 
-All levels of the shareware version and of Freedoom have places to start for four players and at least four more for deathmatches, and most of them have more in them when there are several players. Those of FreeDM are for deathmatches only: without `--deathmatch` there is nothing to do in them (see [Getting a WAD](#getting-a-wad)).
+All levels of the shareware version and of Freedoom have places to start for four players and at least four more for deathmatches, and most of them have more in them when there are several players. Those of FreeDM are for deathmatches only: without `--deathmatch` there is nothing to do in them (see [Getting a WAD](#getting-a-wad)). There are also levels that others have made for one or the other (see [Adding to a game](#adding-to-a-game)).
 
 ```sh
 make play WAD=/usr/share/games/doom/freedm.wad ARGS="--host 2 --deathmatch 2 --timer 10"
@@ -321,7 +340,7 @@ When somebody saves the game, all have a copy, in the directory `together` next 
 Everything runs through slq2d. Expected values are computed in Python, independently of slq2d, so the tests check both the port and slq2d; where the two disagree, `silq --run` on a small expression tells which is wrong. The WADs are built by the tests from generated patterns; no Doom data is involved.
 
 - `test_render.py` compares frames with an exact reference tracer (`reference_view.py`) that works from the scene description with rational numbers. Every pixel that the reference is sure of must match; pixels within a rounding error of an edge are left out, and each frame must keep at least 45 % (40 % for the smaller views, 30 % for the animated scene). Scenes cover steps, windows, pillars, sky, pegging, offsets, all kinds of light, things in front of and behind everything, gratings from both sides, animated pictures, partly invisible things, players in clothes of all colours, smaller views and low detail, eyes on lines and rays through corners. The lines that are marked as seen must be those that the reference's rays meet.
-- `test_embed_wad.py` compares the generated tables with the scenes and with what they are made of, and covers composition, packing, animation order, sprite rotations, texts, menus, demos, sounds and malformed input.
+- `test_embed_wad.py` compares the generated tables with the scenes and with what they are made of, and covers composition, packing, animation order, sprite rotations, texts, menus, demos, sounds, WADs that add to others, and malformed input.
 - `test_map_mesh.py` checks the triangulation.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
@@ -356,7 +375,7 @@ DOOM1_WAD=/path/to/doom1.wad make test
 
 With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
 
-Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps, of the nine of the shareware WAD and of the 32 of FreeDM 0.13.0, with 1,500 random commands or more for every player, and the three demos of FreeDM, deathmatches of three or four players with 11,722 tics, each seen by two of them. The views after every 100 tics of a single player differ by 0.22 % on average, and by 6.7 % at most; those after every 50 tics of several, seen by one of them, by 0.34 % and by 2.4 %. With other commands, one map (MAP11) showed the first of the differences below.
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps, of the nine of the shareware WAD and of the 32 of FreeDM 0.13.0, with 1,500 random commands or more for every player, and the three demos of FreeDM, deathmatches of three or four players with 11,722 tics, each seen by two of them. With the levels and textures of FreeDM in a PWAD, which both programs add to Freedoom's Phase 2, such games are the same on all of its maps, too. The views after every 100 tics of a single player differ by 0.22 % on average, and by 6.7 % at most; those after every 50 tics of several, seen by one of them, by 0.34 % and by 2.4 %. With other commands, one map (MAP11) showed the first of the differences below.
 
 Known differences:
 
@@ -367,7 +386,7 @@ Known differences:
 - Keys that are held when a level starts go on counting. The original forgets them, and then the keyboard repeats the one that was pressed last.
 - Under a page of help the original draws the status bar one tic late, and shows remains of the page until then.
 - Saved games are named after their level, and the caller keeps them (see above); the screen does not melt when one is loaded.
-- Where a map has no place for one of several players to start, he starts where the first one does; the original does not survive that.
+- Where a map has no place for one of several players to start, he starts where the first one does, and if there is none for that one either, at the first place for deathmatches; the original does not survive that.
 - A deathmatch needs four places to start. Where a map has fewer, the original ends; here those from which the players start otherwise count, too.
 - After a demo with fast monsters, demons and some shots stay fast in the original, and the next such demo makes demons faster still. Here they are as they should be.
 - Chat, cheats, the function keys but one, gamma correction and the text screen after quitting are left out.
