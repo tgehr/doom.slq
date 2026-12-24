@@ -301,7 +301,9 @@ A build takes about a minute and one to two gigabytes of memory for one episode,
 | G, I, B, R | with more than two, write to one of them, by the colour: green, indigo, brown or red |
 | Alt+Enter | fill the screen, or go back to a window |
 
-The mouse does what it does in the original, with the default settings of Chocolate Doom. It turns the player and walks forward and back; its left button fires, the middle one walks, and while the right one is held, moving the mouse is stepping to the side. A double click of the middle or the right button uses what is ahead. Of the steps that the mouse makes in a tic, those beyond the tenth count twice, as with the drivers of the time; `--mouse-threshold` and `--mouse-acceleration` change these two numbers, and the options of the game make all of it faster or slower. With `--novert` the mouse does not walk, and with `--no-mouse` it does nothing.
+The mouse does what it does in the original, with the default settings of Chocolate Doom. It turns the player and walks forward and back; its left button fires, the middle one walks, and while the right one is held, moving the mouse is stepping to the side. A double click of the middle or the right button uses what is ahead, and the wheel changes the weapon. Of the steps that the mouse makes in a tic, those beyond the tenth count twice, as with the drivers of the time; `--mouse-threshold` and `--mouse-acceleration` change these two numbers, and the options of the game make all of it faster or slower. With `--novert` the mouse does not walk, and with `--no-mouse` it does nothing.
+
+All this can be done with a gamepad, too, if it is one that SDL knows: the left stick walks and steps to the side, the right one turns the player, the faster the farther it is moved, and the four buttons for directions walk and turn. The right trigger fires, A uses, X or the left trigger runs, and the buttons over the triggers change the weapon. Y is the automap, Back the pause, and Start the menu, in which A chooses or says yes and B goes back or says no. When a saved game wants a name, A gives it one with the date and the time. `--no-joystick` leaves gamepads alone. They have been tried only with one that SDL pretends.
 
 The cheats are those of the original, which are typed in a level: `iddqd` (nothing hurts), `idkfa` and `idfa` (all weapons, with and without the keys), `idspispopd`, or in Doom II `idclip` (walk through walls), `idclev` and two digits (to another level: an episode and a number, or the number of a map), `idmus` and two digits (its music), `idbehold` and V, S, I, R, A or L (power-ups), `idchoppers` (a chain saw), `idmypos` (where one is), and on the automap `iddt` (everything, and the second time also what is there). Only that last one works in a game with others, and only `idclev` and `iddt` on the highest skill level.
 
@@ -321,6 +323,17 @@ build/play/doom --replay keys.txt --digests > here.txt
 python3 tools/preview.py --project build/play --title --keys @keys.txt --every 35    # frames of the same run
 ```
 
+The options of the game, and those of the program that are not only for one run, are kept in the file `default.cfg` in the directory for the saved games of all builds, or in another file with `--config FILE`. It is written when the program ends, and has a name and a value in each line, as that of the original does; names that the original or Chocolate Doom has mean the same here. It says how many steps of the mouse count more, whether the player always runs (`always_run`), what Alt with a digit writes to others (`chatmacro0` to `chatmacro9`), and what every key and button does, which can be changed there. There can be several, by the names that SDL gives to keys, which are those on a keyboard from the USA, and to the buttons of gamepads:
+
+```
+always_run                1
+key_up                    "Up" "W" "Keypad 8"
+key_use                   "Space" "Return"
+mouseb_use                "right"
+mouseb_strafe             ""
+joyb_use                  "a" "rightstick"
+```
+
 One step is one frame, so none can be left out, and if steps take longer than a tic, which is 28.6 ms, the game becomes slower. At its end the program says how long they have taken. On a virtual machine with a 2.1 GHz Xeon, with the whole game, room for four players, frames of 320×200, music, and 44,100 samples a second, in four runs each:
 
 | recording | average | 99 of 100 below | slowest |
@@ -335,7 +348,7 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three to four times as long, 12 to 14 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 4 to 7 ms. Room for one player only does not make it faster.
 
-slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `pads.d` with gamepads, `keys.d` with what the keys mean, `bindings.d` with those that can be changed, `settings.d` with what is kept, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
 
 ### Playing together
 
@@ -373,7 +386,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
-- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, opens its window on SDL's dummy drivers if there is SDL 2, and reads the text at the end from a pretended terminal. The network part has tests of its own, with one that loses, delays and doubles messages.
+- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and reads the text at the end from a pretended terminal. If there is SDL 2, its window opens on the dummy drivers of SDL, for a recording, for the settings that one run leaves to the next, and for keys, a wheel and a gamepad that are pretended (`window_test.d`). The parts have tests of their own, among them the network with one that loses, delays and doubles messages.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original

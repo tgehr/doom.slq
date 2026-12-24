@@ -16,10 +16,11 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad, together
-from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, press, typing
+from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, options, press, typing
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
 from tests.sound_fixtures import songs, sounds
@@ -286,6 +287,56 @@ class PlayTests(unittest.TestCase):
         self.assertIn("40 steps of ", ran.stderr)
         self.assertEqual((self.path / "again.txt").read_text(), "0*5,4096,0,64,0,64,0,64,0*28\n")
 
+    def test_what_the_window_makes_of_events(self):
+        environment = self.window() | {"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"}
+        program = self.path / "window-test"
+        built = subprocess.run(
+            [self.compiler, "-g", "-i", f"-I{ROOT / 'play'}", f"-od={program}.objects", f"-of={program}", str(ROOT / "tests" / "window_test.d")],
+            cwd=self.path, text=True, capture_output=True,
+        )
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        ran = subprocess.run([program], text=True, capture_output=True, timeout=60, env={**os.environ, **environment})
+        self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+        self.assertIn("SDL has no" if "no pretended" in ran.stdout else "all as expected", ran.stdout)
+
+    def test_settings_stay(self):
+        environment = self.window()
+        directory = self.path / "chosen"
+
+        def play_a_little(*options: str) -> tuple[str, str]:
+            """What is in the file of settings after that, and what the program has said."""
+            with (self.path / "errors.txt").open("w") as errors:
+                running = subprocess.Popen(
+                    [self.program, "--saves", directory, "--record", "words.txt", *options], cwd=self.path, stdout=subprocess.DEVNULL, stderr=errors,
+                    env={**os.environ, **environment},
+                )
+            time.sleep(2)
+            running.terminate()  # which SDL takes for the end of the window
+            self.assertEqual(running.wait(timeout=60), 0, (self.path / "errors.txt").read_text())
+            return (directory / "default.cfg").read_text(), (self.path / "errors.txt").read_text()
+
+        first, _ = play_a_little()
+        self.assertIn("\nscreenblocks              10\n", first)
+        self.assertTrue((self.path / "words.txt").read_text().startswith("0"))
+        changed = first.replace("screenblocks              10", "screenblocks 7").replace("usegamma                  0", "usegamma 3") + "key_fire \"F\" \"Nothing\"\n"
+        (directory / "default.cfg").write_text(changed)
+        second, complaint = play_a_little("--novert")
+        self.assertIn("key_fire: there is no Nothing", complaint)
+        # The first word sets the options.  Those of the command line are only for this time.
+        self.assertTrue((self.path / "words.txt").read_text().startswith(f"{options(blocks=7, gamma=3)[0]},0"))
+        self.assertEqual(second, first.replace("screenblocks              10", "screenblocks              7").replace(
+            "usegamma                  0", "usegamma                  3").replace('"Left Ctrl" "Right Ctrl"', '"F"'))
+        # What is recorded with them needs no settings.
+        words = (self.path / "words.txt").read_text()
+        (self.path / "words.txt").write_text(words.split(",")[0] + ",0*20\n")
+        ran = subprocess.run([self.program, "--replay", "words.txt", "--digests"], cwd=self.path, text=True, capture_output=True, timeout=60)
+        self.assertEqual((ran.returncode, len(ran.stdout.splitlines())), (0, 21), ran.stderr)
+        self.assertNotEqual([line.split()[2] for line in ran.stdout.splitlines()[:21]], [f"{state:08x}" for state, _ in self.quiet()])
+
+    def quiet(self) -> list[tuple[int, int]]:
+        """Digests of the state and the frame of the first steps, if nobody does anything."""
+        return [(state, frame) for _, state, frame, _ in self.digests([0] * 21)[0]]
+
     def test_the_text_at_the_end(self):
         environment = self.window()
         (self.path / "keys.txt").write_text(list_of([0] * 5))
@@ -344,7 +395,7 @@ class PlayTests(unittest.TestCase):
                 self.assertIn(message, ran.stderr)
 
     def test_the_parts_that_have_tests_of_their_own(self):
-        for name in ("keys", "net", "terminal"):
+        for name in ("bindings", "keys", "net", "settings", "terminal"):
             with self.subTest(name):
                 tests = self.path / f"{name}-tests"
                 built = subprocess.run(

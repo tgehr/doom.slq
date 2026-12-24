@@ -4,9 +4,11 @@
 module window;
 
 import sdl;
-import keys: Controls, mouseButton;
+import bindings: mouseButton, mouseNames;
+import keys: Controls;
+import pads: Pads;
 import core.time: Duration;
-import std.algorithm: clamp, max, min;
+import std.algorithm: clamp, countUntil, max, min;
 import std.exception: enforce;
 import std.stdio: stderr;
 import std.string: fromStringz;
@@ -19,10 +21,11 @@ struct Window{
 	private SDL_Window* window;
 	private SDL_Renderer* renderer;
 	private SDL_Texture* texture;
+	private Pads pads;
 
 	/// A window for frames of this size. They fill 4 by 3 like the original's, whose
-	/// pixels are higher than wide.
-	this(int width,int height,bool full){
+	/// pixels are higher than wide. With it come the gamepads, if they are wanted.
+	this(int width,int height,bool full,bool gamepads){
 		loadSDL();
 		enforce(SDL_Init(SDL_INIT_VIDEO)==0,problem);
 		this.width=width;
@@ -39,9 +42,13 @@ struct Window{
 		texture=enforce(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB24,SDL_TEXTUREACCESS_STREAMING,width,height),problem);
 		SDL_ShowCursor(!full);
 		SDL_StopTextInput();
+		if(gamepads) pads.start();
 	}
 	@disable this(this);
 	~this(){ if(window) SDL_Quit(); }
+
+	/// Whether it fills the screen now.
+	bool fills()const{ return full; }
 
 	void show(const ubyte[] frame){
 		SDL_UpdateTexture(texture,null,frame.ptr,3*width);
@@ -79,8 +86,13 @@ struct Window{
 		while(SDL_PollEvent(&event)){
 			if(event.type==SDL_QUIT) return false;
 			if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){
-				controls.put(SDL_Keysym(mouseButton+event.button.button),event.type==SDL_MOUSEBUTTONDOWN,false);
+				if(event.button.button<=5) controls.put(SDL_Keysym(mouseButton+event.button.button),event.type==SDL_MOUSEBUTTONDOWN,false);
 			}
+			if(event.type==SDL_MOUSEWHEEL&&event.wheel.y){
+				const up=(event.wheel.y>0)!=(event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED);
+				foreach(down;[true,false]) controls.put(SDL_Keysym(cast(int)(mouseButton+mouseNames.countUntil(up?"wheelup":"wheeldown"))),down,false);
+			}
+			pads.handle(event,controls);
 			if(event.type==SDL_TEXTINPUT) controls.write(event.text.text.ptr.fromStringz);
 			if(event.type!=SDL_KEYDOWN&&event.type!=SDL_KEYUP) continue;
 			const down=event.type==SDL_KEYDOWN, again=event.key.repeat!=0, key=event.key.keysym;
@@ -95,6 +107,7 @@ struct Window{
 		int right, down;
 		SDL_GetRelativeMouseState(&right,&down);
 		controls.move(right,-down);
+		pads.repeat(controls);
 		return true;
 	}
 }

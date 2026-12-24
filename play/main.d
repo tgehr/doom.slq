@@ -5,12 +5,13 @@
 // saved games.
 module main;
 
-import game, net, terminal, window;
+import game, net, settings, terminal, window;
 import keys: Controls, For;
 import core.thread: msecs, Thread;
 import core.time: Duration, MonoTime, nsecs;
 import std.algorithm, std.array, std.conv, std.exception, std.format, std.getopt, std.path, std.range, std.stdio, std.string;
 import std.file: exists, FileException, mkdirRecurse, read, readText, write;
+import std.datetime.systime: Clock;
 import std.random: uniform;
 
 enum tic=nsecs(1_000_000_000/35);
@@ -19,10 +20,10 @@ enum tic=nsecs(1_000_000_000/35);
 enum identity=import("identity"), rules=import("rules");
 
 struct Options{
-	bool fullscreen, silent, noMouse, noVert, noTextScreen, digests;
-	double acceleration=Controls.init.acceleration;
-	int threshold=Controls.init.threshold;
-	string saves, record, replay;
+	bool fullscreen, silent, noMouse, noVert, noPad, noTextScreen, digests;
+	double acceleration=-1; // as in the settings
+	int threshold=-1; // ditto
+	string saves, config, record, replay;
 	// Of a network game.
 	int host, skill=3, player, delay, load, deathmatch, minutes;
 	bool respawn, fast, noMonsters;
@@ -270,12 +271,26 @@ struct Words{
 	}
 }
 
+/// A name for a saved game, for whoever has no keyboard.
+string nameOfNow(){
+	const now=Clock.currTime;
+	return format("%s %s %02d:%02d",now.month.to!string.toUpper,now.day,now.hour,now.minute);
+}
+
 /// Play in a window, with the input words of a recording if there is one, or else with
-/// keyboard and mouse.
-void play(ref Game game,ref Slots slots,const ref Options options,ref Words words){
-	auto window=Window(game.width,game.height,options.fullscreen);
+/// keyboard, mouse and gamepad.
+void play(ref Game game,ref Slots slots,const ref Options options,ref Settings settings,ref Words words){
+	const noMouse=options.noMouse||!settings.mouse, starts=options.fullscreen||settings.full;
+	auto window=Window(game.width,game.height,starts,settings.pad&&!options.noPad);
+	scope(exit) if(window.fills!=starts) settings.full=window.fills;
 	auto speaker=options.silent?Speaker.init:Speaker(game.samples,tic);
-	auto controls=Controls(noMouse: options.noMouse, noVert: options.noVert, acceleration: options.acceleration, threshold: options.threshold, delay: words.delay, chats: words.together);
+	auto controls=Controls(
+		bindings: settings.bindings, macros: settings.macros, noMouse: noMouse, noVert: options.noVert||settings.noVert, alwaysRun: settings.alwaysRun,
+		acceleration: options.acceleration<0?settings.acceleration:options.acceleration, threshold: options.threshold<0?settings.threshold:options.threshold,
+		delay: words.delay, chats: words.together, weapon: &game.weapon, nameLength: &game.nameLength, newName: ()=>nameOfNow,
+	);
+	// The first word says which options the player has, if they are not the usual ones.
+	ulong first=settings.options!=game.options?settings.options:0;
 	Times times;
 	scope(exit) times.report();
 	auto due=MonoTime.currTime;
@@ -285,8 +300,10 @@ void play(ref Game game,ref Slots slots,const ref Options options,ref Words word
 		if(late>4*tic) due+=late; // do not try to make up for it
 	}
 	ulong here(){
+		scope(exit) first=0;
+		if(first) return first;
 		const what=game.keysFor;
-		if(!options.noMouse) window.hold(game.usesMouse);
+		if(!noMouse) window.hold(game.usesMouse);
 		window.write(what==For.typing,controls);
 		return controls.word(what);
 	}
@@ -336,8 +353,9 @@ int main(string[] arguments){
 			"no-sound","keep quiet",&options.silent,
 			"no-mouse","leave the mouse alone",&options.noMouse,
 			"novert","let the mouse only turn, and not walk forward and back",&options.noVert,
-			"mouse-threshold",format("how far the mouse can move in a tic until more of it counts more (default: %s)",options.threshold),&options.threshold,
-			"mouse-acceleration",format("how many times it counts then (default: %s)",options.acceleration),&options.acceleration,
+			"mouse-threshold",format("how far the mouse can move in a tic until more of it counts more (default: %s)",Settings.init.threshold),&options.threshold,
+			"mouse-acceleration",format("how many times it counts then (default: %s)",Settings.init.acceleration),&options.acceleration,
+			"no-joystick","leave gamepads alone",&options.noPad,
 			"host","wait for others, and play together with so many players in all",&options.host,
 			"join","play together on the computer with this name or address, which can end with a colon and a port",&options.join,
 			"port",format("with --host: the UDP port where the others join (default: %s)",usualPort),&options.port,
@@ -353,6 +371,7 @@ int main(string[] arguments){
 			"load","with --host and --join: go on with the network game that all have saved in this place, from 1 to 6",&options.load,
 			"no-text-screen","do not leave the text of the original behind, which otherwise goes to the terminal at the end",&options.noTextScreen,
 			"saves","directory for the saved games of all builds (default: saves, or none with a recording)",&options.saves,
+			"config","file for what stays from one run to the next, such as the options and what keys do (default: default.cfg in the directory for the saved games)",&options.config,
 			"record","write the input words to this file",&options.record,
 			"replay","take the input words from this file instead of keyboard and mouse",&options.replay,
 			"digests","with --replay: open no window, and print digests of what each step gives",&options.digests,
@@ -363,13 +382,17 @@ int main(string[] arguments){
 		}
 		enforce(arguments.length==1,"unknown argument "~arguments[$-1]);
 		enforce(!options.digests||options.replay.length,"--digests is for --replay");
-		enforce(options.threshold>=0&&options.acceleration>=0,"the mouse can only be made faster or slower");
+		enforce(options.threshold>=-1&&(options.acceleration>=0||options.acceleration==-1),"the mouse can only be made faster or slower");
 		enforce(!options.load||options.together,"--load is for network games; others are loaded in the menu");
 		enforce(!options.load||!options.record.length,"what goes on from a saved game cannot be recorded");
 		if(!options.saves.length&&!options.record.length&&!options.replay.length) options.saves="saves";
 		now();
 		const recording=options.replay.length?Recording.parse(readText(options.replay)):Recording.init;
+		if(!options.config.length&&options.saves.length) options.config=buildPath(options.saves,"default.cfg");
 		auto game=Game.start();
+		auto settings=Settings(game.options);
+		const before=options.config.length&&exists(options.config)?readText(options.config):null;
+		settings.read(before,(text)=>stderr.writeln(options.config,": ",text));
 		auto slots=Slots(game,options.saves,options.together||recording.map.length);
 		Link link;
 		if(options.together){
@@ -384,9 +407,18 @@ int main(string[] arguments){
 		}
 		scope(exit) if(options.record.length) write(options.record,words.kept.toString);
 		if(options.digests) printDigests(game,slots,words);
-		else play(game,slots,options,words);
+		else{
+			play(game,slots,options,settings,words);
+			settings.options=game.options;
+			// What a recording has had is nobody's choice.
+			const after=settings.toString;
+			if(options.config.length&&!options.replay.length&&after!=before) try{
+				mkdirRecurse(options.config.absolutePath.dirName);
+				write(options.config,after);
+			}catch(FileException e) stderr.writeln("The settings are gone when the program ends: ",e.msg);
+		}
 		words.leave();
-		if(!options.digests&&!options.noTextScreen&&stdout.holds(80)) stdout.write(Game.textScreen.asText);
+		if(!options.digests&&!options.noTextScreen&&settings.textScreen&&stdout.holds(80)) stdout.write(Game.textScreen.asText);
 		return 0;
 	}catch(Exception e){
 		stderr.writeln("doom: ",describe(e));

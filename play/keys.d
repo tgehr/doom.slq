@@ -1,58 +1,54 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// From the keys of a keyboard and a mouse to the input words of the game
+// From the keys of a keyboard, a mouse and a gamepad to the input words of the game
 // (src/player.slq). These have fewer bits than a keyboard has keys, so what a key is
 // depends on what keys are for when it goes down.
 module keys;
 
+public import bindings;
 import sdl;
-import std.algorithm: canFind, clamp, fold;
+import std.algorithm: canFind, clamp, fold, map;
+import std.array: array;
 import std.math: abs;
 
-/// The bits of an input word. Between them, from bit 16 on, there are 16 for how far the
-/// mouse has moved to the right, and 16 for how far ahead.
-enum Bit: ulong{
-	forward=1, back=2, strafeLeft=4, strafeRight=8, turnLeft=16, turnRight=32, fire=64, use=128, run=256,
-	weapon=512, menu=4096, map=8192, pause=16384, mapKeys=32768, strafe=1UL<<48,
-	mouseLeft=1UL<<49, mouseRight=1UL<<50, mouseMiddle=1UL<<51, spy=1UL<<52,
-}
-/// A key that is typed: there can be one in an input word, by its number in doomkeys.h, which
-/// is that of the character on it if there is one.
-enum Typed{ enter=13, backspace=127, other=128, f1=187, f11=215 }
-ulong typed(int number){ return cast(ulong)number<<54; } /// ditto
 /// The bits of the weapon keys, which the keys for the automap share.
 enum ulong anyWeapon=7*Bit.weapon|Bit.mapKeys;
 /// How far the mouse has moved, in an input word.
 ulong moved(int right,int ahead){ return cast(ulong)cast(ushort)right<<16|cast(ulong)cast(ushort)ahead<<32; }
-
-/// The buttons of the mouse count as keys that come after those of the keyboard.
-enum mouseButton=SDL_NUM_SCANCODES, places=SDL_NUM_SCANCODES+8;
+/// A key that is typed: there can be one in an input word, by its number in doomkeys.h, which
+/// is that of the character on it if there is one. The first ten are digits with Alt.
+enum Typed{ alt0=1, enter=13, backspace=127, other=128, f1=187, f11=215 }
+ulong typed(int number){ return cast(ulong)number<<54; } /// ditto
 
 /// What keys are for: the results of keysFor in src/doom.slq.
 enum For{ player, map, menu, question, any, none, typing }
 
-/// Something that has happened to a key, with the character that it has typed, if any. Its place on the
-/// keyboard is negative if there is only a character.
+/// Something that has happened to a key or a button, with the character that it has typed, if any. Its
+/// place is negative if there is only a character.
 struct Event{ SDL_Keysym key; bool down, again; int character; private bool counted; }
 
 /// What a key is in an input word: bits for as long as it is held, and a number for one
-/// word, as above, or 0. Keys that stand for a word go by the letter on them, the others by
-/// their place on the keyboard.
+/// word, as above, or 0.
 struct Meaning{ ulong bits; int number; }
-Meaning meaning(const Event event,For what){ /// ditto
-	const key=event.key, place=key.scancode;
-	// The game knows itself what the buttons of the mouse are for.
-	if(place>=mouseButton) switch(place-mouseButton){
-		case SDL_BUTTON_LEFT: return Meaning(Bit.mouseLeft);
-		case SDL_BUTTON_RIGHT: return Meaning(Bit.mouseRight);
-		case SDL_BUTTON_MIDDLE: return Meaning(Bit.mouseMiddle);
-		default: return Meaning();
+Meaning meaning(const Event event,For what,const ref Bindings bindings){ /// ditto
+	const key=event.key, place=key.scancode, plays=what==For.player||what==For.map||what==For.typing;
+	if(what==For.none) return Meaning();
+	if(place>=padButton) return ofPad(key,what,bindings);
+	if(place>=mouseButton){
+		if(plays) return Meaning(bindings.held(key,what==For.map));
+		// The game knows itself what the buttons of the mouse are for elsewhere.
+		switch(place-mouseButton){
+			case SDL_BUTTON_LEFT: return Meaning(Bit.mouseLeft);
+			case SDL_BUTTON_RIGHT: return Meaning(Bit.mouseRight);
+			case SDL_BUTTON_MIDDLE: return Meaning(Bit.mouseMiddle);
+			default: return Meaning();
+		}
 	}
-	if(what!=For.none&&place==SDL_SCANCODE_ESCAPE) return Meaning(Bit.menu);
-	if(what!=For.none&&what!=For.question&&place==SDL_SCANCODE_F12) return Meaning(Bit.spy);
+	if(place==SDL_SCANCODE_ESCAPE) return Meaning(Bit.menu);
+	if(what!=For.question&&bindings.held(key,false)&Bit.spy) return Meaning(Bit.spy);
 	const number=typedBy(event);
 	final switch(what){
-		case For.none: return Meaning();
+		case For.none: assert(0);
 		// Any key brings up the menu, except those that are part of a combination.
 		case For.any: return Meaning(0,number?number:place<SDL_SCANCODE_LCTRL?Typed.other:0);
 		case For.question: return Meaning(0,number);
@@ -65,13 +61,13 @@ Meaning meaning(const Event event,For what){ /// ditto
 				default: return Meaning(0,number);
 			}
 		case For.typing:
-			// With Alt, the digits from 0 to 9 are texts of their own for the other players, by the numbers from 1 to 10.
-			if(key.mod&KMOD_LALT&&place>=SDL_SCANCODE_1&&place<=SDL_SCANCODE_0) return Meaning(0,(place-SDL_SCANCODE_1+1)%10+1);
+			// With Alt, the digits from 0 to 9 are texts of their own for the other players.
+			if(key.mod&KMOD_LALT&&place>=SDL_SCANCODE_1&&place<=SDL_SCANCODE_0) return Meaning(0,Typed.alt0+(place-SDL_SCANCODE_1+1)%10);
 			// What writes something does nothing else.
 			const writes=number||key.sym>=' '&&key.sym<Typed.backspace;
-			return Meaning(writes?0:held(key,For.player),number);
+			return Meaning(writes?0:bindings.held(key,false),number);
 		// Plus and equals are the same key.
-		case For.map,For.player: return Meaning(held(key,what),number=='+'?'=':number);
+		case For.map,For.player: return Meaning(bindings.held(key,what==For.map),number=='+'?'=':number);
 	}
 }
 /// The number of a key that is typed, or 0.
@@ -87,48 +83,26 @@ private int typedBy(const Event event){
 		default: return event.character;
 	}
 }
-/// What a key is for the player, and perhaps for the automap, for as long as it is held.
-private ulong held(const SDL_Keysym key,For what){
-	const place=key.scancode, digit=place>=SDL_SCANCODE_1&&place<SDL_SCANCODE_0?place-SDL_SCANCODE_1+1:0;
+/// What a button of a gamepad is: in menus and the like that is always the same.
+private Meaning ofPad(const SDL_Keysym key,For what,const ref Bindings bindings){
+	const name=padNames[key.scancode-padButton];
+	if(name=="start") return Meaning(Bit.menu);
 	final switch(what){
-		case For.menu,For.question,For.any,For.none,For.typing: assert(0);
-		case For.map:
-			int number(){
-				switch(key.sym){
-					case 'f': return 1; // follow the player or not
-					case 'g': return 2; // grid
-					case 'm': return 3; // mark a place
-					case 'c': return 4; // clear the marks
-					case '+','=': return 5; // closer
-					case '-': return 6; // farther
-					default: break;
-				}
-				switch(place){
-					case SDL_SCANCODE_EQUALS,SDL_SCANCODE_KP_PLUS: return 5;
-					case SDL_SCANCODE_MINUS,SDL_SCANCODE_KP_MINUS: return 6;
-					case SDL_SCANCODE_0: return 7; // all of the level
-					default: return 0;
-				}
+		case For.none: assert(0);
+		case For.player,For.map: return Meaning(bindings.held(key,what==For.map));
+		case For.any: return Meaning(0,Typed.other);
+		case For.question: return Meaning(0,name=="a"?'y':name=="b"?'n':0);
+		case For.typing: return name=="a"?Meaning(0,Typed.enter):name=="b"?Meaning(Bit.menu):Meaning(bindings.held(key,false));
+		case For.menu:
+			switch(name){
+				case "dpup","lefty-": return Meaning(Bit.forward);
+				case "dpdown","lefty+": return Meaning(Bit.back);
+				case "dpleft","leftx-": return Meaning(Bit.turnLeft);
+				case "dpright","leftx+": return Meaning(Bit.turnRight);
+				case "a": return Meaning(0,Typed.enter);
+				case "b": return Meaning(0,Typed.backspace);
+				default: return Meaning();
 			}
-			if(auto n=number()) return Bit.mapKeys|n*Bit.weapon;
-			goto case;
-		case For.player:
-			switch(place){
-				case SDL_SCANCODE_UP,SDL_SCANCODE_W: return Bit.forward;
-				case SDL_SCANCODE_DOWN,SDL_SCANCODE_S: return Bit.back;
-				case SDL_SCANCODE_LEFT: return Bit.turnLeft;
-				case SDL_SCANCODE_RIGHT: return Bit.turnRight;
-				case SDL_SCANCODE_A,SDL_SCANCODE_COMMA: return Bit.strafeLeft;
-				case SDL_SCANCODE_D,SDL_SCANCODE_PERIOD: return Bit.strafeRight;
-				case SDL_SCANCODE_LCTRL,SDL_SCANCODE_RCTRL: return Bit.fire;
-				case SDL_SCANCODE_SPACE,SDL_SCANCODE_E: return Bit.use;
-				case SDL_SCANCODE_LSHIFT,SDL_SCANCODE_RSHIFT: return Bit.run;
-				case SDL_SCANCODE_LALT,SDL_SCANCODE_RALT: return Bit.strafe;
-				case SDL_SCANCODE_TAB: return Bit.map;
-				case SDL_SCANCODE_PAUSE: return Bit.pause;
-				default: break;
-			}
-			return digit&&digit<=7?digit*Bit.weapon:0;
 	}
 }
 
@@ -138,8 +112,11 @@ struct Controls{
 	private Event[] events;
 	private ulong[places] held; // what each key is in an input word
 	private int right, ahead; // how far the mouse has moved
+	Bindings bindings; /// What keys and buttons do for the player.
 	bool noMouse; /// Whether what the mouse does means nothing.
 	bool noVert; /// Whether the mouse only turns, instead of walking forward and back, too.
+	bool alwaysRun; /// Whether the player runs unless the key for that is held.
+	int turn; /// How far a stick turns the player in each step, in steps of the mouse.
 	/// What goes beyond the threshold in a step counts so many times, as with the drivers for DOS
 	/// (AccelerateMouse of Chocolate Doom, which has the same numbers).
 	double acceleration=2;
@@ -147,12 +124,19 @@ struct Controls{
 	int delay; /// For how many steps after the next one a word waits, in a network game.
 	bool texts; /// Whether what is typed comes as text, and not only as keys.
 	bool chats; /// Whether the player can write to others, which some letters begin.
+	string[10] macros; /// What Alt with a digit writes to them, or null for the usual text.
+	/// The number of the weapon key for the next weapon that the player has, or for the one before.
+	int delegate(bool next) weapon;
+	/// How long the name of a saved game is so far that is typed, or -1 if it is something
+	/// else; and one for whoever has no keyboard.
+	int delegate() nameLength;
+	string delegate() newName; /// ditto
 	private int waiting; // for so many words, nobody knows yet what keys are for
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
 	/// there is something else to do.
 	void put(SDL_Keysym key,bool down,bool again){
-		if(key.scancode<0||key.scancode>=(noMouse?mouseButton:places)||again&&events.length) return;
+		if(key.scancode<0||key.scancode>=places||noMouse&&key.scancode>=mouseButton&&key.scancode<padButton||again&&events.length) return;
 		events~=Event(key,down,again,!texts&&key.scancode<mouseButton&&key.sym>=' '&&key.sym<Typed.backspace?key.sym:0);
 	}
 	/// The last key has written something.
@@ -174,9 +158,15 @@ struct Controls{
 	/// happened to it waits, like all but the first key that is typed: no key gets lost
 	/// because it was too quick.
 	ulong word(For what){
-		const keys=keyWord(what), mouse=moved(accelerated(right),what==For.menu||!noVert?accelerated(ahead):0);
+		const plays=what==For.player||what==For.map||what==For.typing, keys=keyWord(what);
+		const mouse=moved(clamp(accelerated(right)+(plays?turn:0),short.min,short.max),what==For.menu||!noVert?accelerated(ahead):0);
 		right=ahead=0;
-		return what<=For.menu||what==For.typing?keys|mouse:keys;
+		return plays?(alwaysRun?keys^Bit.run:keys)|mouse:what==For.menu?keys|mouse:keys;
+	}
+	/// Let these characters be typed next, and then Enter.
+	private void dictate(string text){
+		Event[] more=text.map!(each=>Event(SDL_Keysym(-1),true,false,each)).array;
+		events=more~Event(SDL_Keysym(SDL_SCANCODE_RETURN),true)~events;
 	}
 	private int accelerated(int way){
 		const far=abs(way), more=far>threshold?(far-threshold)*acceleration+threshold:far;
@@ -191,7 +181,21 @@ struct Controls{
 		int number; // of the key that is typed in this word
 		while(events.length){
 			const event=events[0], now=all(held);
-			const mean=event.down?meaning(event,what):Meaning();
+			auto mean=event.down?meaning(event,what,bindings):Meaning();
+			if(what==For.typing&&mean.number){
+				// What somebody has written himself takes the place of a text that is always the same.
+				const own=mean.number>10?null:macros[mean.number-Typed.alt0];
+				const nameless=event.key.scancode==pad("a")&&nameLength&&nameLength()==0;
+				if(own!is null||nameless){
+					events=events[1..$];
+					dictate(nameless?newName():own);
+					continue;
+				}
+			}
+			if(mean.bits&(Bit.previousWeapon|Bit.nextWeapon)){
+				const wanted=weapon?weapon((mean.bits&Bit.nextWeapon)!=0):0;
+				mean.bits=mean.bits&~(Bit.previousWeapon|Bit.nextWeapon)|wanted*Bit.weapon;
+			}
 			const bits=event.counted?0:mean.bits;
 			// What the menu, or whatever else knows them by their numbers, may use up.
 			const special=mean.number&&(what>=For.menu||mean.number==Typed.enter||mean.number>=Typed.f1||what==For.player&&(mean.number=='-'||mean.number=='=')
@@ -224,6 +228,7 @@ struct Controls{
 }
 
 version(unittest) private{
+	import std.algorithm: countUntil;
 	SDL_Keysym key(int scancode,int sym=0){ return SDL_Keysym(scancode,sym); }
 	void tap(ref Controls controls,SDL_Keysym key){ controls.put(key,true,false); controls.put(key,false,false); }
 	void type(ref Controls controls,string text){ foreach(char each;text) controls.tap(key(300+each,each)); }
@@ -416,6 +421,72 @@ unittest{ // Writing to others.
 	k.texts=false;
 	k.type("g");
 	k.expect(For.map,Bit.mapKeys|2*Bit.weapon|typed('g'));
+}
+unittest{ // Texts of one's own, and names without a keyboard.
+	Controls k;
+	k.macros[3]="Hi!";
+	auto three=key(SDL_SCANCODE_1+2,'3');
+	three.mod=KMOD_LALT;
+	k.tap(three);
+	k.type("x");
+	k.expect(For.typing,typed('H'),typed('i'),typed('!'),typed(Typed.enter));
+	k.expect(For.player,typed('x'),0);
+	int length=-1;
+	k.nameLength=()=>length;
+	k.newName=()=>"NEW";
+	k.tap(key(pad("a")));
+	k.expect(For.typing,typed(Typed.enter),0);
+	length=0;
+	k.tap(key(pad("a")));
+	k.expect(For.typing,typed('N'),typed('E'),typed('W'),typed(Typed.enter),0);
+	k.tap(key(pad("b")));
+	k.expect(For.typing,Bit.menu,0);
+}
+unittest{ // A gamepad.
+	Controls k;
+	k.put(key(pad("lefty-")),true,false);
+	k.put(key(pad("lefttrigger")),true,false);
+	k.tap(key(pad("righttrigger")));
+	k.expect(For.player,Bit.forward|Bit.run|Bit.fire,Bit.forward|Bit.run);
+	k.put(key(pad("lefttrigger")),false,false);
+	k.tap(key(pad("start")));
+	k.expect(For.player,Bit.forward|Bit.menu);
+	k.expect(For.menu,Bit.forward);
+	k.put(key(pad("lefty-")),false,false);
+	k.put(key(pad("dpdown")),true,false);
+	k.put(key(pad("dpdown")),true,true);
+	k.expect(For.menu,Bit.back,Bit.back);
+	k.put(key(pad("dpdown")),true,true);
+	k.expect(For.menu,0,Bit.back);
+	k.put(key(pad("dpdown")),false,false);
+	k.tap(key(pad("a")));
+	k.tap(key(pad("b")));
+	k.expect(For.menu,typed(Typed.enter),typed(Typed.backspace),0);
+	k.tap(key(pad("a")));
+	k.tap(key(pad("b")));
+	k.expect(For.question,typed('y'),typed('n'),0);
+	k.tap(key(pad("x")));
+	k.expect(For.any,typed(Typed.other),0);
+	// A stick turns the player, but nothing else.
+	k.turn=-20;
+	k.move(1,0);
+	k.expect(For.player,moved(-19,0),moved(-20,0));
+	k.expect(For.menu,0);
+	k.expect(For.none,0);
+}
+unittest{ // The next weapon, and running.
+	Controls k;
+	foreach(name;["wheelup","wheeldown"]) k.tap(key(cast(int)(mouseButton+mouseNames.countUntil(name))));
+	k.expect(For.player,0,0,0);
+	k.weapon=(next)=>next?4:2;
+	foreach(name;["wheelup","wheeldown"]) k.tap(key(cast(int)(mouseButton+mouseNames.countUntil(name))));
+	k.tap(key(pad("rightshoulder")));
+	k.expect(For.player,4*Bit.weapon,2*Bit.weapon,4*Bit.weapon,0);
+	k.alwaysRun=true;
+	k.expect(For.player,Bit.run);
+	k.put(key(SDL_SCANCODE_LSHIFT),true,false);
+	k.expect(For.map,0);
+	k.expect(For.menu,Bit.run);
 }
 unittest{ // Other eyes.
 	Controls k;

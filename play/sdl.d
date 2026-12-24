@@ -11,20 +11,37 @@ import std.string: toStringz;
 struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Texture;
+struct SDL_GameController;
 struct SDL_Rect{ int x, y, w, h; }
 struct SDL_Keysym{ int scancode, sym; ushort mod; uint unused; }
 struct SDL_KeyboardEvent{ uint type, timestamp, windowID; ubyte state, repeat, padding2, padding3; SDL_Keysym keysym; }
 struct SDL_TextInputEvent{ uint type, timestamp, windowID; char[32] text; }
 struct SDL_MouseButtonEvent{ uint type, timestamp, windowID, which; ubyte button, state, clicks, padding1; int x, y; }
-union SDL_Event{ uint type; SDL_KeyboardEvent key; SDL_TextInputEvent text; SDL_MouseButtonEvent button; ubyte[128] padding; }
+struct SDL_MouseWheelEvent{ uint type, timestamp, windowID, which; int x, y; uint direction; }
+struct SDL_ControllerAxisEvent{ uint type, timestamp; int which; ubyte axis, padding1, padding2, padding3; short value; ushort padding4; }
+struct SDL_ControllerButtonEvent{ uint type, timestamp; int which; ubyte button, state, padding1, padding2; }
+struct SDL_ControllerDeviceEvent{ uint type, timestamp; int which; }
+union SDL_Event{
+	uint type;
+	SDL_KeyboardEvent key;
+	SDL_TextInputEvent text;
+	SDL_MouseButtonEvent button;
+	SDL_MouseWheelEvent wheel;
+	SDL_ControllerAxisEvent axis;
+	SDL_ControllerButtonEvent pad;
+	SDL_ControllerDeviceEvent device;
+	ubyte[128] padding;
+}
 struct SDL_AudioSpec{ int freq; ushort format; ubyte channels, silence; ushort samples, padding; uint size; void* callback, userdata; }
 
 enum: uint{
-	SDL_INIT_AUDIO=0x10, SDL_INIT_VIDEO=0x20,
+	SDL_INIT_AUDIO=0x10, SDL_INIT_VIDEO=0x20, SDL_INIT_GAMECONTROLLER=0x2000,
 	SDL_WINDOW_RESIZABLE=0x20, SDL_WINDOW_FULLSCREEN_DESKTOP=0x1001, SDL_WINDOW_ALLOW_HIGHDPI=0x2000,
 	SDL_WINDOWPOS_CENTERED=0x2FFF0000,
 	SDL_PIXELFORMAT_RGB24=0x17101803, SDL_TEXTUREACCESS_STREAMING=1,
 	SDL_QUIT=0x100, SDL_KEYDOWN=0x300, SDL_KEYUP=0x301, SDL_TEXTINPUT=0x303, SDL_MOUSEBUTTONDOWN=0x401, SDL_MOUSEBUTTONUP=0x402,
+	SDL_MOUSEWHEEL=0x403, SDL_CONTROLLERAXISMOTION=0x650, SDL_CONTROLLERBUTTONDOWN=0x651, SDL_CONTROLLERBUTTONUP=0x652,
+	SDL_CONTROLLERDEVICEADDED=0x653, SDL_CONTROLLERDEVICEREMOVED=0x654, SDL_MOUSEWHEEL_FLIPPED=1,
 }
 version(LittleEndian) enum AUDIO_S16SYS=0x8010; else enum AUDIO_S16SYS=0x9010;
 enum KMOD_LALT=0x100, KMOD_ALT=0x300;
@@ -61,6 +78,9 @@ extern(C) __gshared nothrow @nogc{
 	void function() SDL_StartTextInput;
 	void function() SDL_StopTextInput;
 	int function(SDL_Event* event) SDL_PollEvent;
+	SDL_GameController* function(int device) SDL_GameControllerOpen;
+	SDL_GameController* function(int instance) SDL_GameControllerFromInstanceID;
+	void function(SDL_GameController* pad) SDL_GameControllerClose;
 	uint function(const char* device,int capture,const SDL_AudioSpec* wanted,SDL_AudioSpec* got,int changes) SDL_OpenAudioDevice;
 	void function(uint device,int pause) SDL_PauseAudioDevice;
 	int function(uint device,const void* data,uint length) SDL_QueueAudio;

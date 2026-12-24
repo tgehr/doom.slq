@@ -66,6 +66,12 @@ struct Game{
 	int request(){ return slq_playRequest(state,seat).to!int; }
 	For keysFor(){ return slq_playKeysFor(state,seat).to!int.to!For; }
 	bool usesMouse(){ return slq_playUsesMouse(state,seat)!=0; }
+	/// The options of the player here, as an input word that sets them.
+	ulong options(){ return cast(ulong)slq_playOptions(state,seat); }
+	/// The number of the weapon key for the next weapon, or the one before.
+	int weapon(bool next){ return slq_playNextWeapon(state,seat,next).to!int; }
+	/// How long the name of a saved game is that is being typed, or -1.
+	int nameLength(){ return slq_playNameLength(state,seat).to!int; }
 	void restore(State copy){ state=slq_playRestored(copy,state); }
 	void offer(State copy,int slot){ state=slq_playOffering(state,copy,slot); }
 
