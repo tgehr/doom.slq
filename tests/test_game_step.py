@@ -7,7 +7,7 @@ from typing import NamedTuple
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad, together
-from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, RUN, TURN_LEFT, UP, press, typing
+from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, RUN, TURN_LEFT, UP, options, press, typing
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tests.sound_fixtures import songs, sounds
@@ -70,6 +70,7 @@ PLAY = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + [0] * 4
 LOAD = press(ESCAPE, UP, FIRE, DOWN) + [FIRE]
 CHOOSE = press(ESCAPE, DOWN, DOWN, FIRE, FIRE)
 MIXED = [1, 17, 33, 5, 65, 129, 0, 257]
+OPTIONS = options(0, 1, 4, 9, 0, 13, 2)[0]
 # Everything that the tests ask for, so that one program has to be built.
 ASKED = {
     "step": f"measure({step()})", "again": f"measure({step()})", "gray": f"measure({step(color='false')})",
@@ -90,6 +91,9 @@ ASKED = {
     "music alone": "measure(musicPlayed[315](newMusic(),initialDoomState()[1][0]))",
     "menu sounds": track(START, [0, ESCAPE, 0, 0, DOWN] + [0] * 30),
     "melting sounds": track(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 30),
+    "options": [f"measure(optionsAt({state},0))" for state in (TITLE, f"playKeys({TITLE},single({OPTIONS}:uint[64]))", f"playKeys({TITLE},single({1 << 62 | 0x1FFFFF}:uint[64]))")],
+    "weapons": [f"measure(nextWeaponKey({state},0,{next}))" for state in (START, f"furnished({START})") for next in ("true", "false")],
+    "names": [f"measure(typedLength({state},0))" for state in (TITLE, f"asTyping({START})")],
     "quit": session(TITLE, [0] + press(ESCAPE, UP, FIRE, OPEN, ESCAPE, FIRE, FIRE) + [0] * 5),
 }
 
@@ -101,7 +105,7 @@ class GameStepTests(unittest.TestCase):
         project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         try:
             values = project.evaluate(
-                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/music.slq", "src/doom.slq", "src/replay.slq", "src/trace.slq"]
+                [each if isinstance(each, str) else f"({','.join(each)})" for each in ASKED.values()], ["src/world.slq", "src/player.slq", "src/music.slq", "src/game.slq", "src/doom.slq", "src/replay.slq", "src/trace.slq"]
             )
         finally:
             project.close()
@@ -233,6 +237,13 @@ class GameStepTests(unittest.TestCase):
         for name in ("nothing to load", "without a name"):
             self.assertEqual({each.request for each in self.steps(name)}, {0})
         self.assertEqual([each.request for each in self.steps("offered") if each.request], [32])
+
+    def test_what_else_a_caller_can_ask(self):
+        # The options as a word that sets them, which are the usual ones, and never beyond what there is.
+        self.assertEqual(self.got["options"], [options()[0], OPTIONS, options(1, 1, 11, 9, 15, 15, 4)[0]])
+        # Fist and pistol, then also a shotgun.
+        self.assertEqual(self.got["weapons"], [1, 1, 3, 1])
+        self.assertEqual(self.got["names"], [-1, 1])
 
     def test_quitting_is_up_to_the_caller(self):
         # Use says no; then the menu opens at the same item, and fire says yes.

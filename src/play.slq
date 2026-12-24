@@ -49,6 +49,9 @@ def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return
 def playRestored(const copy:DoomState,const state:DoomState)lifted:DoomState{ return restored(copy,state); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }
 def playKeysFor(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return keysFor(state,seatOf(seat)); }
+def playOptions(const state:DoomState,const seat:!int[32])lifted:uint[64]{ return optionsAt(state,seatOf(seat)); }
+def playNextWeapon(const state:DoomState,const seat:!int[32],const next:𝔹)lifted:int[32]{ return nextWeaponKey(state,seatOf(seat),next); }
+def playNameLength(const state:DoomState,const seat:!int[32])lifted:int[32]{ return typedLength(state,seatOf(seat)); }
 def playUsesMouse(const state:DoomState,const seat:!int[32])lifted:𝔹{ return usesMouse(state,seatOf(seat)); }
 // What all computers of a network game have in common.
 def playShared(const state:DoomState)lifted:DoomState{ return shared(state); }

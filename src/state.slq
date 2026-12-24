@@ -250,6 +250,27 @@ def textEmptied(const g:Game,const text:int[32],size:!ℕ)lifted:Game{
 	return n;
 }
 
+// --- The options, as an input word that sets them, for a caller that keeps them: from the
+// lowest bits on messages (1 bit), low detail (1), the size of the view (4), the sensitivity of
+// the mouse (4), the volumes of sounds and music (4 each) and the gamma correction (3).
+def optionsOf(const g:Game)lifted:Input{
+	const word:=g[GA_SHOWMESSAGES]+2*g[GA_DETAIL]+4*g[GA_BLOCKS]+64*g[GA_MOUSE]+1024*g[GA_SOUNDVOLUME]+16384*g[GA_MUSICVOLUME]+262144*g[GA_GAMMA];
+	return ((word as 𝔹^32)~vector(30,0:𝔹)~(1:𝔹,0:𝔹)) as Input;
+}
+def withOptions(const g:Game,const input:Input)lifted:Game{
+	n:=dup(g);
+	word:=((input as 𝔹^64)[0..21]~vector(11,0:𝔹)) as int[32];
+	n[GA_SHOWMESSAGES]=word&1;
+	n[GA_DETAIL]=(word div 2)&1;
+	n[GA_BLOCKS]=larger(3:int[32],smaller(11:int[32],(word div 4)&15));
+	n[GA_MOUSE]=smaller(9:int[32],(word div 64)&15);
+	n[GA_SOUNDVOLUME]=(word div 1024)&15;
+	n[GA_MUSICVOLUME]=(word div 16384)&15;
+	n[GA_GAMMA]=smaller(4:int[32],word div 262144);
+	n[GA_RESIZED]=1:int[32];
+	return n;
+}
+
 // S_ChangeMusic: another song, which does not wait, unless it is the same.
 def songChanged(const g:Game,const song:int[32])lifted:Game{
 	n:=dup(g);

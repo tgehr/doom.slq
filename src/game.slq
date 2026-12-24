@@ -338,6 +338,11 @@ def mouseUsed(const pl:Players,const seat:!ℕ,const g:Game,const mouse:Mouse)li
 def responded(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const input:Input)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
+	if setsOptions(input){
+		n=withOptions(n,input);
+		p[recordOf(seat)+PL_VOLUME]=8*n[GA_SOUNDVOLUME];
+		return (p,n);
+	}
 	before:=n[GA_INPUT];
 	(now,mouse):=inputParts(input);
 	typed:=typedKey(input)≠0;

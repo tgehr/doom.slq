@@ -63,6 +63,34 @@ def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:D
 	return (w,all);
 }
 
+// The options of a seat as an input word that sets them, for a caller that keeps them: such a
+// word can come in the place of any other.
+def optionsAt(const state:DoomState,const seat:!ℕ)lifted:Input{ return optionsOf(state[1][seat]); }
+
+// For a caller with fewer keys: the weapon key that leads to the next weapon that a player has, or
+// to the one before (G_NextWeapon of Chocolate Doom), and how long the name of a saved game is
+// so far that is being typed, or -1 if there is none.
+weaponsInOrder:=([0,7,1,2,8,3,4,5,6]:!int[32][]);
+weaponKeys:=([1,1,2,3,3,4,5,6,7]:!int[32][]);
+def nextWeaponKey(const state:DoomState,const seat:!ℕ,const next:𝔹)lifted:int[32]{
+	own:=recordFor(state[0][0],playerAt(state[0][0],seat));
+	now:=if own[PL_PENDING]<0 then own[PL_READY] else own[PL_PENDING];
+	at:=0:int[32];
+	for k in 0..9{ if weaponsInOrder[k]=now{ at=k as int[32]; } }
+	for k in 0..9{
+		at=(at+(if next then 1:int[32] else 8:int[32]))%9;
+		weapon:=weaponsInOrder[at];
+		here:=own[PL_OWNED+weapon]≠0&&(assetCommercial=1||weapon≠8)&&(assetShareware=0||(weapon≠5&&weapon≠6))
+			&&(weapon≠0||own[PL_OWNED+7]=0||own[PL_POWERS+1]≠0);
+		if here{ return weaponKeys[at]; }
+	}
+	return 0:int[32];
+}
+def typedLength(const state:DoomState,const seat:!ℕ)lifted:int[32]{
+	g:=state[1][seat];
+	return if g[GA_TYPING]=0 then -(1:int[32]) else g[shownNameOf(g[GA_TYPEDSLOT])];
+}
+
 // What keys are for in a state.  A keyboard has more of them than an input word has
 // bits, so a caller can have some that mean something only here or there.
 KEYS_PLAYER:=0:!uint[8];

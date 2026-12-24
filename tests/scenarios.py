@@ -229,6 +229,11 @@ def names() -> list[int]:
     return found + typing(ESCAPE_KEY, "osssmgmme", *"smsm" * 2) + [0] * 3 + typing(BACKSPACE, "q", ENTER, "y") + [0] * 5
 
 
+def options(messages: int = 1, detail: int = 0, blocks: int = 10, mouse: int = 5, sounds: int = 8, music: int = 8, gamma: int = 0) -> list[int]:
+    """A word that sets the options (optionsOf in src/state.slq)."""
+    return [messages | detail << 1 | blocks << 2 | mouse << 6 | sounds << 10 | music << 14 | gamma << 18 | 1 << 62]
+
+
 def hammer(seed: int, tics: int) -> list[int]:
     """Press keys at random from the title on, most of them for the menus."""
     chance = random.Random(seed)
@@ -698,6 +703,10 @@ def scenarios() -> dict[str, Scenario | Program]:
     # On the highest skill level, only one works.
     found["cheat-in-vain"] = Program("shareware", [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER, "n", ENTER, "y") + [0] * 5 + typing("iddqd", "idkfa", "idclev12") + [0] * 9 + typing("iddqd"))
     found["walk-through-walls"] = Program("shareware", walk_through_walls())
+    # Whoever has other options has them from the start, or they change on the way.
+    found["options"] = Program(
+        "shareware", options(0, 1, 7, 9, 15, 0, 3) + sweep(3, 250) + [UP] * 5 + options(blocks=11, sounds=0) + [UP] * 5 + options(blocks=3, mouse=0) + sweep(2, 150),
+    )
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
     found["read-on"] = Program("shareware", read_on())
@@ -784,6 +793,9 @@ def network_games() -> dict[str, Scenario | Program]:
         )
     found["together-chatter-of-two"] = Program("together", side_by_side(chatter(51, 400), chatter(52, 400)), "yard", 1)
     found["together2-chatter"] = Program("together2", side_by_side(*(chatter(61 + player, 500) for player in range(3))), "MAP01", 2)
+    found["together-options"] = Program("together", side_by_side(
+        options(mouse=9, sounds=3) + sweep(7, 200), [0] * 9 + options(0, 1, 5, 0, 12, 3, 4) + sweep(8, 191),
+    ), "yard", 1)
     # Only the automap's cheat is for games with others, unless they are after each other.
     found["together-cheat"] = Program("together", side_by_side(
         press(MAP) + typing("iddt", "iddt", "iddqd", "idkfa") + [UP] * 40, [0] * 9 + typing("idclev12") + [TURN_LEFT | UP] * 43,

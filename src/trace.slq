@@ -404,6 +404,12 @@ def asSaved(const state:DoomState,const slot:int[32])lifted:DoomState{
 	all[0][GA_REQUEST]=REQUEST_SAVE+slot;
 	return (w,all);
 }
+// A state in which the name of a saved game is being typed, which is A so far.
+def asTyping(const state:DoomState)lifted:DoomState{
+	(w,all):=dup(state);
+	all[0]=letterAdded(nameStarted(all[0],2:int[32]),shownNameOf(2:int[32]),65:int[32]);
+	return (w,all);
+}
 // A state with more to see in it: a key, the shotgun, and a long message.
 def furnished(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),all):=dup(state);

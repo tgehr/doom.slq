@@ -98,7 +98,7 @@ extern void D_StartTitle(void);
 extern void D_DoAdvanceDemo(void);
 extern void M_Ticker(void);
 extern boolean chat_on, advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
-extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
+extern int messageToPrint, screenblocks, screenSize, detailLevel, mouseSensitivity, showMessages;
 extern short itemOn;
 extern int saveStringEnter, quickSaveSlot, usegamma;
 extern char *savegamedir;
@@ -691,6 +691,22 @@ static boolean typed;
 int __real_cht_CheckCheat(void *cheat, char key);
 int __wrap_cht_CheckCheat(void *cheat, char key) { return typed ? 0 : __real_cht_CheckCheat(cheat, key); }
 
+// The options as src/state.slq has them in a word.
+static void set_options(int word)
+{
+    showMessages = word & 1;
+    detailLevel = word >> 1 & 1;
+    screenblocks = word >> 2 & 15;
+    screenSize = screenblocks - 3;
+    mouseSensitivity = word >> 6 & 15;
+    sfxVolume = word >> 10 & 15;
+    musicVolume = word >> 14 & 15;
+    usegamma = word >> 18 & 7;
+    R_SetViewSize(screenblocks, detailLevel);
+    S_SetSfxVolume(sfxVolume * 8);
+    S_SetMusicVolume(musicVolume * 8);
+}
+
 // The key that has been typed, then every key that has changed since the last word, in the order
 // of the bits, and then the mouse, as I_GetEvent and I_ReadMouse of Chocolate Doom report it: first
 // its buttons, and then how far it has moved.
@@ -876,8 +892,12 @@ int main(int argc, char **argv)
         quit = 0;
         if (keys)
         {
-            press_keys(before_input, input);
-            before_input = input;
+            if (input >> 62 & 1) set_options(input & 0x1FFFFF);
+            else
+            {
+                press_keys(before_input, input);
+                before_input = input;
+            }
             M_Ticker();
             build_command(&commands[seat]);
             if (shared) exchange(commands);

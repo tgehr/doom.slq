@@ -43,8 +43,9 @@ ANG5:=59652323:!int[32]; // ANG90 / 18
 // buttons of the mouse are down: left, right, middle.  Bit 53 says that the player has left
 // a network game, and stays for good.  Bits 54 to 61 are the key that has been typed in this
 // tic, or 0: not one that is held, like those above, but one that has gone down, by the number
-// that it has in doomkeys.h.  That is the character on it, or more than 127 for others.  The
-// last two bits are not used.
+// that it has in doomkeys.h.  That is the character on it, or more than 127 for others.  A
+// word with bit 62 is about none of that: it sets the options (src/state.slq).  The last bit is
+// not used.
 INPUT_FORWARD:=1;
 INPUT_BACK:=2;
 INPUT_STRAFE_LEFT:=4;
@@ -75,6 +76,7 @@ def inputParts(const input:uint[64])lifted:int[32]×Mouse{
 	return ((bits[0..16]~(bits[48],bits[52])~vector(14,0:𝔹)) as int[32],((bits[49..52]~vector(29,0:𝔹)) as int[32],signed(bits[16..32]),signed(bits[32..48])));
 }
 def hasLeft(const input:uint[64])lifted:𝔹{ return (input as 𝔹^64)[53]; }
+def setsOptions(const input:uint[64])lifted:𝔹{ return (input as 𝔹^64)[62]; }
 def typedKey(const input:uint[64])lifted:int[32]{ return ((input as 𝔹^64)[54..62]~vector(24,0:𝔹)) as int[32]; }
 
 // G_BuildTiccmd for the keyboard and the mouse: the command, and for how long a turn
