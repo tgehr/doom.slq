@@ -161,6 +161,8 @@ MO_BPREV:=26;
 MO_SPAWN:=27;      // number of the entry in the generated list that it comes from, plus 1
 MO_TRACER:=28;     // a reference: whom a missile follows, or the fire that belongs to an attack
 MO_PLAYER:=29;     // whose body this is: the player's number, plus 1
+MO_SNEXT:=30;      // chain of the things in a sector: slot+1, or 0
+MO_SPREV:=31;
 
 KIND_OBJECT:=1:!int[32];
 KIND_DOOR:=2:!int[32];
@@ -202,11 +204,12 @@ SE_FLOORFLAT:=3;
 SE_SPECIAL:=4;
 SE_MOVER:=5;       // slot+1 of what moves its floor or ceiling, or 0
 SE_HEARD:=6;       // soundtarget: who made the last noise here, a reference
+SE_THINGS:=7;      // thinglist: the first thing of its chain, as slot+1, or 0
 
 // --- Lines.
 LINE:=2;
 LI_SPECIAL:=0;
-LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face
+LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face (see keeperOf)
                    // 8: the player has seen the line (ML_MAPPED)
 // After the lines come the buttons: switches that will pop back.
 BUTTON:=4;
@@ -313,13 +316,24 @@ def newPlayers(const map:int[32],const skill:int[32])lifted:Players{
 def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorPlaces-1)); }
 def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLinePlaces-1)); }
 
+// What a part (1 upper, 2 middle, 4 lower) of a side shows now, which changes when a switch is
+// used.  65535 is nothing.
+def shownTexture(const li:int[32][],const side:int[32],const part:!int[32])lifted:uint[16]{
+	texture:=if part=1 then upperTexture(side) else if part=2 then middleTexture(side) else lowerTexture(side);
+	keeper:=keeperOf(side);
+	if texture=65535||keeper<0{ return texture; }
+	if (li[lineRecord(keeper)+LI_SWITCHED]&part)=0{ return texture; }
+	return assetSwitchOther[texture];
+}
+
 // Height arguments of spawn that stand for the floor and the ceiling there.
 ONFLOOR:=(-2147483648):!int[32];
 ONCEILING:=2147483647:!int[32];
 
-// R_PointOnSide: 0 in front of the partition, 1 behind it.
-def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{
-	(nx,ny,ndx,ndy):=nodeDivline(node);
+// R_PointOnSide and R_PointOnSegSide: 0 in front of a line, 1 behind it.
+def nodeSide(const x:int[32],const y:int[32],const node:int[32])lifted:int[32]{ return sideOf(x,y,nodeDivline(node)); }
+def sideOf(const x:int[32],const y:int[32],const line:Divline)lifted:int[32]{
+	(nx,ny,ndx,ndy):=line;
 	if ndx=0{
 		if x<=nx{ return (ndy>0) as int[32]; }
 		return (ndy<0) as int[32];
@@ -450,6 +464,30 @@ def newObject(
 	return r;
 }
 
+// The parts of P_SetThingPosition and P_UnsetThingPosition that are about sectors: a thing comes to
+// the head of the chain of the sector that it is in, or leaves that.
+def sectorEntered(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const slot:int[32])lifted:int[32]^thingEntries×int[32]^sectorEntries{
+	(n,m):=(dup(th),dup(se));
+	t:=THING*slot;
+	if (n[t+MO_FLAGS]&MF_NOSECTOR)≠0{ return (n,m); }
+	s:=sectorRecord(n[t+MO_SECTOR]);
+	first:=m[s+SE_THINGS];
+	n[t+MO_SPREV]=0:int[32];
+	n[t+MO_SNEXT]=first;
+	if first≠0{ n[THING*(first-1)+MO_SPREV]=slot+1; }
+	m[s+SE_THINGS]=slot+1;
+	return (n,m);
+}
+def sectorLeft(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const slot:int[32])lifted:int[32]^thingEntries×int[32]^sectorEntries{
+	(n,m):=(dup(th),dup(se));
+	t:=THING*slot;
+	if (n[t+MO_FLAGS]&MF_NOSECTOR)≠0{ return (n,m); }
+	(next,before):=(n[t+MO_SNEXT],n[t+MO_SPREV]);
+	if next≠0{ n[THING*(next-1)+MO_SPREV]=before; }
+	if before≠0{ n[THING*(before-1)+MO_SNEXT]=next; }else{ m[sectorRecord(n[t+MO_SECTOR])+SE_THINGS]=next; }
+	return (n,m);
+}
+
 // P_SpawnMobj: a new object at the end of the running order, and its slot.
 //
 // The original allocates without limit.  Here, when every slot is in use, the
@@ -471,6 +509,7 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	r:=newObject(pl,se,x,y,z,kind,(th[t+TH_STAMP]+1)&32767,look);
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
+	(th,se)=sectorEntered(th,se,slot);
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[LV_MAP],x,y);
 		if block>=0{
@@ -484,12 +523,12 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 }
 
 // P_UnsetThingPosition and P_SetThingPosition around a change of place: the
-// table of things and the first things of the blocks afterwards.
+// tables of things and sectors, and the first things of the blocks afterwards.
 def relocated(
-	const map:int[32],const th:int[32]^thingEntries,const bl:int[32]^blockEntries,
+	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,
 	const slot:int[32],const x:int[32],const y:int[32]
-)lifted:int[32]^thingEntries×int[32]^blockEntries{
-	n:=dup(th);
+)lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
+	(n,m):=sectorLeft(th,se,slot);
 	b:=dup(bl);
 	t:=THING*slot;
 	linked:=(n[t+MO_FLAGS]&MF_NOBLOCKMAP)=0;
@@ -507,6 +546,7 @@ def relocated(
 	n[t+MO_X]=x;
 	n[t+MO_Y]=y;
 	n[t+MO_SECTOR]=sectorAt(map,x,y);
+	(n,m)=sectorEntered(n,m,slot);
 	if linked{
 		block:=blockAt(map,x,y);
 		n[t+MO_BPREV]=0:int[32];
@@ -518,7 +558,7 @@ def relocated(
 			b[block]=slot+1;
 		}
 	}
-	return (n,b);
+	return (n,m,b);
 }
 
 // P_RemoveMobj: a thing is gone at once, but its slot stays in the running
@@ -527,6 +567,7 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	pl=silenced(pl,slot+1);
 	t:=THING*slot;
+	(th,se)=sectorLeft(th,se,slot);
 	if assetPlayers>1&&pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
 		// It will come back.  Only so many are remembered.
 		head:=od[OD_ITEMHEAD];
@@ -680,6 +721,7 @@ def furnishedLevel(const players:Players)lifted:World{
 				t:=THING*count;
 				for k in 0..THING{ th[t+k]=r[k]; }
 				od[OD_LIST+count]=count;
+				(th,se)=sectorEntered(th,se,count);
 				count+=1;
 				block:=blockAt(map,r[MO_X],r[MO_Y]);
 				if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{

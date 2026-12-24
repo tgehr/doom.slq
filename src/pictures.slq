@@ -212,17 +212,14 @@ def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),con
 	look:=int16(assetStateFrame[state]);
 	if look=NONE{ return pixels; }
 	sprite:=assetFrameSprite[8*look];
-	(size,rise):=(assetSpriteWidth[sprite],assetSpriteHeight[sprite]);
+	size:=assetSpriteWidth[sprite];
 	(left,top):=(x-assetSpriteLeftOffset[sprite],y-assetSpriteTopOffset[sprite]);
-	for row in 0..height{
-		v:=((((2*row+1)*100) div height) as int[32])-top;
-		if v>=0&&v<rise{
-			for column in 0..width{
-				u:=((((2*column+1)*160) div width) as int[32])-left;
-				if u>=0&&u<size{
-					(color,opaque):=sampleSprite(sprite,wide(if assetFrameFlip[8*look]≠0 then size-1-u else u),wide(v));
-					if opaque{ pixels[row*width+column]=color; }
-				}
+	for column in 0..width{
+		u:=((((2*column+1)*160) div width) as int[32])-left;
+		if u>=0&&u<size{
+			for row in 0..height{
+				(color,opaque):=spritePixel(sprite,if assetFrameFlip[8*look]≠0 then size-1-u else u,((((2*row+1)*100) div height) as int[32])-top);
+				if opaque{ pixels[row*width+column]=color; }
 			}
 		}
 	}

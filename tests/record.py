@@ -32,7 +32,7 @@ def record_game(program: Path) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         metadata = emit_assets(Wad(wad, wad_name), markers, players=scenarios.PLAYERS.get(wad_name, 1))[1]
         scenarios.write_golden(wad_name, {
-            name: (scenarios.original(program, scenario, wad, metadata), scenarios.screens_of(scenario))
+            name: scenarios.original(program, scenario, wad, metadata)
             for name, scenario in scenarios.SCENARIOS.items() if scenario.wad == wad_name
         })
         print(f"recorded the scenarios of the {wad_name} WAD")
@@ -42,9 +42,17 @@ def record_game(program: Path) -> None:
         entries = {}
         for name, marker in DEMOS.items():
             skill, commands = read_demo(wad, name)
-            entries[name] = reference.run(program, wad.data, metadata, marker, skill, commands), scenarios.SCREEN
+            entries[name] = reference.run(program, wad.data, metadata, marker, skill, commands)
         scenarios.write_golden("demos", entries)
         print("recorded the demos")
+
+
+def record_views() -> None:
+    wad, markers = scenarios.scenario_wad("views")
+    metadata = emit_assets(Wad(wad, "views"), markers)[1]
+    entries = {name: scenarios.original_view(each, wad, metadata) for name, each in scenarios.VIEWS.items()}
+    scenarios.write_golden("sizes", entries)
+    print("recorded views of other sizes")
 
 
 def main() -> int:
@@ -54,6 +62,7 @@ def main() -> int:
         return 2
     if game is not None:
         record_game(game)
+        record_views()
     if music is not None:
         record_music(music)
     return 0

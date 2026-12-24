@@ -31,12 +31,12 @@
 // With FIRST and LAST, the states of those tics are listed, at most MOST
 // numbers of each.
 //
-// After the digest of a state comes one of what is on the screen, without the
-// view itself: that is a pattern here, with the weapon in front of it.  With an
-// EPISODE of 0 it takes in every frame that is shown while the screen melts.  If the
-// environment variable SCREENS names a file, the screens of the tics from FIRST
-// to LAST are written there, one byte per pixel.  If VIEW is a number, the view is
-// drawn as well, and the screens are those after every so many tics.
+// After the digest of a state comes one of what is on the screen.  With an EPISODE of 0 it
+// takes in every frame that is shown while the screen melts.  If the environment variable SCREENS
+// names a file, the screens of the tics from FIRST to LAST are written there, one byte per pixel.
+//
+// If VIEW_ONLY is defined, a screen is the view alone, in black.  This is for the original with a screen
+// of another size, which it can only fill with that.
 
 // The sound logic belongs to this file: what it does can be seen from here, and
 // starting a sound or a level goes through the functions below first.
@@ -90,8 +90,6 @@ extern switchlist_t alphSwitchList[];
 extern void P_Init(void);
 extern void M_Init(void);
 extern void D_Display(void);
-extern void R_SetupFrame(player_t *player);
-extern void R_DrawPlayerSprites(void);
 extern gamestate_t wipegamestate;
 extern int skytexture;
 extern void D_StartTitle(void);
@@ -241,11 +239,12 @@ static void play_samples(void)
     noise = noise * 16777619u + value + 1u;
 }
 
-// Fields that the original leaves as it finds them in memory are 0 here.
+// Fields that the original leaves as it finds them in memory are 0 here, and so is what follows,
+// where it reads beyond the end of a patch.
 void *__real_Z_Malloc(int size, int tag, void *user);
 void *__wrap_Z_Malloc(int size, int tag, void *user)
 {
-    return memset(__real_Z_Malloc(size, tag, user), 0, size);
+    return memset(__real_Z_Malloc(size + 256, tag, user), 0, size + 256);
 }
 
 // EV_BuildStairs is one that leaves fields: Chocolate Doom has found that
@@ -286,8 +285,6 @@ void __wrap_P_SetupLevel(int episode, int map, int playermask, skill_t skill)
 {
     __real_P_SetupLevel(episode, map, playermask, skill);
     for (int i = 0; i < MAXPLAYERS; i++) players[i].attacker = NULL;
-    // Something for the automap: without a view, nobody sees any lines.
-    for (int i = 0; i < numlines; i++) if (i % 3) lines[i].flags |= ML_MAPPED;
 }
 
 // The original makes commands ahead of time while it draws; here they come from a
@@ -325,7 +322,12 @@ static boolean melting; // let the screen melt
 // covered it, and shows remains of that until then.
 static boolean fresh;
 void __real_ST_Drawer(boolean fullscreen, boolean refresh);
-void __wrap_ST_Drawer(boolean fullscreen, boolean refresh) { __real_ST_Drawer(fullscreen, refresh || fresh); }
+void __wrap_ST_Drawer(boolean fullscreen, boolean refresh)
+{
+#ifndef VIEW_ONLY
+    __real_ST_Drawer(fullscreen, refresh || fresh);
+#endif
+}
 
 static void show(void)
 {
@@ -337,19 +339,26 @@ static void show(void)
     helped = inhelpscreens;
 }
 
-static int view_every; // the environment variable VIEW
+#ifdef VIEW_ONLY
+static byte shown[SCREENWIDTH * SCREENHEIGHT];
+#else
+#define shown I_VideoBuffer
+#endif
 
+// Where the original draws nothing, its screen shows what has been there before.  The port keeps no
+// pictures, and so that is black in both.
 void __real_R_RenderPlayerView(player_t *player);
 void __wrap_R_RenderPlayerView(player_t *player)
 {
-    if (view_every) { __real_R_RenderPlayerView(player); return; }
-    R_SetupFrame(player);
-    for (int y = 0; y < viewheight; y++) for (int x = 0; x < scaledviewwidth; x++)
+    for (int y = 0; y < viewheight; y++) memset(I_VideoBuffer + (viewwindowy + y) * SCREENWIDTH + viewwindowx, 0, scaledviewwidth);
+    __real_R_RenderPlayerView(player);
+#ifdef VIEW_ONLY
+    for (int y = 0; y < viewheight; y++)
     {
-        I_VideoBuffer[(viewwindowy + y) * SCREENWIDTH + viewwindowx + x] = 3 * x + 5 * y;
+        int row = (viewwindowy + y) * SCREENWIDTH + viewwindowx;
+        memcpy(shown + row, I_VideoBuffer + row, scaledviewwidth);
     }
-    // The blur of the port has another pattern, and it scales weapons in its own way.
-    if (!player->powers[pw_invisibility] && scaledviewwidth == SCREENWIDTH && !detailLevel) R_DrawPlayerSprites();
+#endif
 }
 
 void __wrap_I_SetPalette(byte *colors)
@@ -361,7 +370,7 @@ void __wrap_I_SetPalette(byte *colors)
 void __wrap_I_FinishUpdate(void)
 {
     uint32_t value = 2166136261u + palette;
-    for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) value = value * 257u + I_VideoBuffer[i] + 1u;
+    for (int i = 0; i < SCREENWIDTH * SCREENHEIGHT; i++) value = value * 257u + shown[i] + 1u;
     screen = screen * 16777619u + value + 1u;
     play_samples();
 }
@@ -446,6 +455,7 @@ static void describe_thinker(thinker_t *thinker)
         put(mobj->reactiontime); put(mobj->threshold); put(mobj->lastlook);
         put(sector_number(mobj->subsector->sector));
         put((mobj->flags & MF_NOBLOCKMAP) ? 0 : place(mobj->bnext));
+        put((mobj->flags & MF_NOSECTOR) ? 0 : place(mobj->snext));
         // Few have one.  An arch-vile keeps the address of its last fire, where something else can be by now.
         if (mobj->tracer && mobj->type != MT_VILE) put(place(mobj->tracer));
         if (several) put(mobj->player ? mobj->player - players + 1 : 0);
@@ -585,7 +595,7 @@ static void describe_level(void)
         side_t *side = &sides[lines[i].sidenum[0]];
         put(lines[i].special);
         put((side->toptexture != first_upper[i]) + 2 * (side->midtexture != first_middle[i])
-            + 4 * (side->bottomtexture != first_lower[i]));
+            + 4 * (side->bottomtexture != first_lower[i]) + 8 * !!(lines[i].flags & ML_MAPPED));
     }
     int busy = 0;
     for (int i = 0; i < MAXBUTTONS; i++) busy += buttonlist[i].btimer != 0;
@@ -789,7 +799,8 @@ int main(int argc, char **argv)
     if (argc < 7) { fprintf(stderr, "usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]\n"); return 2; }
     if (argc > 8) { first = atoi(argv[7]); last = atoi(argv[8]); }
     if (argc > 9) most = atoi(argv[9]);
-    myargc = 1; myargv = argv;
+    static char *enough[] = {"doom", "-mb", "64"}; // more memory than it has had, for the largest levels
+    myargc = 3; myargv = enough;
     several = getenv("SEVERAL") && atoi(getenv("SEVERAL")) > 1;
     int against = 0, options = 0, minutes = 0;
     boolean net = getenv("NET") && sscanf(getenv("NET"), "%d %d %d %d %d", &present, &seat, &against, &options, &minutes) == 5;
@@ -800,7 +811,6 @@ int main(int argc, char **argv)
     FILE *out = seat == wanted ? fdopen(dup(1), "w") : fopen("/dev/null", "w");
     freopen("/dev/null", "w", stdout);
     FILE *screens = getenv("SCREENS") && seat == wanted ? fopen(getenv("SCREENS"), "wb") : NULL;
-    view_every = getenv("VIEW") ? atoi(getenv("VIEW")) : 0;
 
     Z_Init();
     V_Init();
@@ -862,9 +872,9 @@ int main(int argc, char **argv)
         if (tic) show();
         describe();
         fprintf(out, "%d %u %u", tic, digest(), screen);
-        if (screens && tic && (view_every ? tic % view_every == 0 : first <= tic && tic <= last))
+        if (screens && tic && first <= tic && tic <= last)
         {
-            fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, screens);
+            fwrite(shown, SCREENWIDTH, SCREENHEIGHT, screens);
         }
         if (first <= tic && tic <= last) for (int i = 0; i < length && i < most; i++) fprintf(out, " %d", list[i]);
         fprintf(out, "\n");

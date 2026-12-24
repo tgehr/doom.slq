@@ -56,10 +56,10 @@ def tryMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lif
 
 // The second half of P_TryMove: do what an attempt has found possible.
 def moveTo(const w:World,const slot:int[32],const x:int[32],const y:int[32],const found:int[32]^FOUND)lifted:World{
-	(pl,se,li,od):=(dup(w[0]),dup(w[2]),dup(w[3]),dup(w[4]));
+	(pl,li,od):=(dup(w[0]),dup(w[3]),dup(w[4]));
 	t:=THING*slot;
 	(oldX,oldY):=(w[1][t+MO_X],w[1][t+MO_Y]);
-	(th,bl):=relocated(pl[LV_MAP],w[1],w[5],slot,x,y);
+	(th,se,bl):=relocated(pl[LV_MAP],w[1],w[2],w[5],slot,x,y);
 	th[t+MO_FLOORZ]=found[FO_FLOOR];
 	th[t+MO_CEILINGZ]=found[FO_CEILING];
 	n:=(pl,th,se,li,od,bl):World;

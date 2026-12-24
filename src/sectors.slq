@@ -116,7 +116,7 @@ def startDoor(const w:World,const sector:int[32],const type:int[32])lifted:World
 }
 
 // The lowest texture of the walls that a floor would rise along.
-def shortestTexture(const sector:int[32])lifted:int[32]{
+def shortestTexture(const li:int[32][],const sector:int[32])lifted:int[32]{
 	least:=HIGHEST:int[32];
 	(first,count):=linesAround(sector);
 	for i in 0..assetSectorLinesMax{
@@ -125,7 +125,7 @@ def shortestTexture(const sector:int[32])lifted:int[32]{
 			if (lineFlags(line)&TWOSIDED)≠0{
 				for which in 0..2{
 					// The original takes "no texture" for its texture number 0.
-					texture:=lowerTexture(2*line+which);
+					texture:=shownTexture(li,2*line+which,4:!int[32]);
 					height:=if int16(texture)=NONE then assetNoTextureHeight*UNIT else assetTextureHeight[texture]*UNIT;
 					if height<least{ least=height; }
 				}
@@ -159,7 +159,7 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 	}else if type=FLOOR_RAISE512{
 		goal=floor+512*65536;
 	}else if type=FLOOR_RAISETOTEXTURE{
-		goal=floor+shortestTexture(sector);
+		goal=floor+shortestTexture(w[3],sector);
 	}
 	(n,slot):=startMover(
 		w,KIND_FLOOR,sector,type,if up then 1:int[32] else -(1:int[32]),if fast then 4*UNIT else 65536:int[32],

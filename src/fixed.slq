@@ -23,9 +23,6 @@ LOWEST:=(-2147483648):!int[32];
 def wide(const x:int[32])lifted:int[64]{
 	return ((x as 𝔹^32)~vector(32,x[31])) as int[64];
 }
-def wide8(const x:uint[8])lifted:int[64]{
-	return ((x as 𝔹^8)~vector(56,0:𝔹)) as int[64];
-}
 def wide16(const x:uint[16])lifted:int[64]{
 	return ((x as 𝔹^16)~vector(48,0:𝔹)) as int[64];
 }

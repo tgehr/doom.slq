@@ -17,7 +17,8 @@ NONE:=65535:!int[32]; // no sector, texture or frame
 def counted(const bits:𝔹^16)lifted:int[32]{ return (bits~vector(16,0:𝔹)) as int[32]; }
 def signed(const bits:𝔹^16)lifted:int[32]{ return (bits~vector(16,bits[15])) as int[32]; }
 
-// Where a line starts, and how far it goes in both directions (divline_t).
+// Four numbers with 16 bits each, in 16.16.  Of a line that is where it starts, and how far
+// it goes in both directions (divline_t).
 Divline:=int[32]^4;
 def divline(const entry:uint[64])lifted:Divline{
 	bits:=entry as 𝔹^64;
@@ -29,15 +30,24 @@ def lineDivline(const line:int[32])lifted:Divline{ return divline(assetLinePlace
 def lineFlags(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[0..16]); }
 def lineSpecial(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[16..32]); }
 def lineTag(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[32..48]); }
-// 0 for a wall from east to west, 2 for one from north to south, else 1.
-def lineContrast(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[48..64]); }
 
 // Side 2*line is the right one, in front of the line, and 2*line+1 the left one.
 def sideSector(const side:int[32])lifted:int[32]{ return counted((assetSide[side] as 𝔹^64)[0..16]); }
 def upperTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[16..32]) as uint[16]; }
 def lowerTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[32..48]) as uint[16]; }
 def middleTexture(const side:int[32])lifted:uint[16]{ return ((assetSide[side] as 𝔹^64)[48..64]) as uint[16]; }
-// How far its textures are moved, in texels.
+// Several lines can have the same side, and what happens to it shows on all of them.  Which faces
+// its switches show is kept with one line that has it in front, or none does: -1.
+def keeperOf(const side:int[32])lifted:int[32]{
+	if assetSharedSides=0{ return if (side&1)=0 then side div 2 else -(1:int[32]); }
+	return assetSideKeeper[side];
+}
+// How many lines of type 48 move its textures.
+def scrollersOf(const side:int[32])lifted:int[32]{
+	if assetSharedSides=0{ return ((side&1)=0&&lineSpecial(side div 2)=48) as int[32]; }
+	return int8(assetSideScrollers[side]);
+}
+// How far its textures are moved from the start, in texels.
 def sideOffsets(const side:int[32])lifted:int[32]×int[32]{
 	offsets:=assetLineOffsets[side div 2] as 𝔹^64;
 	if (side&1)=0{ return (signed(offsets[0..16]),signed(offsets[16..32])); }
@@ -72,7 +82,7 @@ def outOfSight(const map:int[32],const from:int[32],const to:int[32])lifted:𝔹
 	return assetReject[assetMapRejectFirst[map]+place div 64][place&63];
 }
 
-// --- Lists of lines: those of a sector, a block or a subsector.
+// --- Lists of lines: those of a sector or a block.
 def listedLine(const place:int[32])lifted:int[32]{
 	lines:=assetListedLines[place div 2] as 𝔹^64;
 	return (if (place&1)=0 then lines[0..32] else lines[32..64]) as int[32];
@@ -95,12 +105,22 @@ def nodeChild(const node:int[32],const side:int[32])lifted:int[32]{
 	children:=assetNodeChildren[node] as 𝔹^64;
 	return (if side=0 then children[0..32] else children[32..64]) as int[32];
 }
+// The box around all lines on a side of a node: top, bottom, left and right.
+def nodeBox(const node:int[32],const side:int[32])lifted:int[32]^4{ return divline(assetNodeBox[2*node+side]); }
 def subsectorSector(const subsector:int[32])lifted:int[32]{ return counted((assetSubsector[subsector] as 𝔹^64)[0..16]); }
-// Where its lines are listed, and how many there are.
-def linesOfSubsector(const subsector:int[32])lifted:int[32]×int[32]{
-	lines:=assetSubsector[subsector] as 𝔹^64;
-	return (lines[32..64] as int[32],counted(lines[16..32]));
+// Its first seg, and how many it has.
+def segsOf(const subsector:int[32])lifted:int[32]×int[32]{
+	segs:=assetSubsector[subsector] as 𝔹^64;
+	return (segs[32..64] as int[32],counted(segs[16..32]));
 }
+
+// --- Segs: a side of a line, or a part of it where a node divides the line.
+// Both ends: x and y of the right one, as seen from its side, and of the left one.
+def segEnds(const seg:int[32])lifted:int[32]^4{ return divline(assetSegPlace[seg]); }
+// Its direction, how far from the beginning of the side it starts, and which side that is.
+def segAngle(const seg:int[32])lifted:int[32]{ return (vector(16,0:𝔹)~(assetSegSide[seg] as 𝔹^64)[0..16]) as int[32]; }
+def segOffset(const seg:int[32])lifted:int[32]{ return (vector(16,0:𝔹)~(assetSegSide[seg] as 𝔹^64)[16..32]) as int[32]; }
+def segSide(const seg:int[32])lifted:int[32]{ return (assetSegSide[seg] as 𝔹^64)[32..64] as int[32]; }
 
 // --- What there is when a level starts.
 def spawnX(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[0..16])*65536; }

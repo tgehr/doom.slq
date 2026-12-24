@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+import itertools
 import struct
 
 from tests.map_build import build_blockmap, build_reject, build_tree
@@ -37,7 +38,8 @@ NO_TEXTURE = "AADUMMY"  # comes first, and the original does not draw the first 
 class Pattern:
     """A texture, flat or sprite: ``base`` plus a 4x4 grid of ``block``-sized squares.
 
-    With ``holes`` every other square of the grid is transparent.
+    With ``holes`` every other square of the grid is transparent.  With ``grain``, neighbours
+    hardly ever have the same colour, so that it shows if a pixel comes from the one beside it.
     """
 
     base: int
@@ -45,14 +47,26 @@ class Pattern:
     height: int = 64
     block: int = 0  # 0 paints the whole surface in ``base``
     holes: bool = False
+    grain: bool = False
 
     def at(self, u: int, v: int) -> int:
+        if self.grain:
+            return self.base // 16 * 16 + ((u % self.width * 73856093 ^ v % self.height * 19349663) >> 7) % 16
         if not self.block:
             return self.base
         return self.base + (u % self.width) // self.block % 4 + 4 * ((v % self.height) // self.block % 4)
 
     def opaque(self, u: int, v: int) -> bool:
         return not self.holes or (u // self.block + v // self.block) % 2 == 0
+
+
+@dataclass(frozen=True)
+class Patchwork:
+    """A texture of several patches, each with the place of its upper left corner."""
+
+    width: int
+    height: int
+    patches: tuple[tuple[int, int, Pattern], ...]
 
 
 @dataclass(frozen=True)
@@ -113,7 +127,7 @@ class Thing:
 class Scene:
     vertices: list[tuple[int, int]]
     sectors: list[Sector]
-    textures: dict[str, Pattern]
+    textures: dict[str, Pattern | Patchwork]
     flats: dict[str, Pattern]
     start: tuple[int, int, int] = (0, 0, 90)
     # (a, b) -> changes for the line that has the directed loop edge a -> b:
@@ -126,6 +140,8 @@ class Scene:
     sprites: dict[str, SpriteArt] | None = None
     # (looker, target) sectors that REJECT declares blind.
     blind: set[tuple[int, int]] = field(default_factory=set)
+    # Whether lines whose sides are alike have the same entry of SIDEDEFS, as some tools leave it.
+    shares_sides: bool = False
     lines: list[Line] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -236,9 +252,9 @@ class Scene:
         if "BOSSBRAIN" in kinds:  # after its death all monsters are shown
             kinds |= {kind for _, kind in CAST}
         if any(2 <= thing.kind <= 4 for thing in self.things):  # there is somebody else to be seen
-            kinds |= {"PLAYER", "TFOG"}
+            kinds.add("PLAYER")
         frames = set()
-        for kind in doom_info.companions(kinds | {"PUFF", "BLOOD"}, set()):
+        for kind in doom_info.companions(kinds | {"PUFF", "BLOOD", "TFOG", "IFOG"}, {*range(9)}):
             for state in doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[kind]]):
                 entry = doom_info.STATES[doom_info.STATE_NUMBER[state]]
                 frames.add((entry.sprite, entry.frame))
@@ -273,6 +289,8 @@ class Scene:
             for side in (line.right, line.left):
                 if side is None:
                     numbers.append(0xFFFF)
+                elif self.shares_sides and side in sides:
+                    numbers.append(sides.index(side))
                 else:
                     numbers.append(len(sides))
                     sides.append(side)
@@ -320,18 +338,18 @@ class Scene:
 def game_wad(
     scenes: list[Scene], maps: list[str] | None = None, registered: bool = False,
     pictures: dict[str, SpriteArt] | None = None, weapons: dict[str, SpriteArt] | None = None,
-    extra_flats: dict[str, Pattern] | None = None, extra: dict[str, bytes] | None = None,
+    extra_flats: dict[str, Pattern] | None = None, extra: dict[str, bytes] | None = None, grain: bool = False,
 ) -> bytes:
     """The scenes as the given maps, or as E1M1, E1M2 and so on, with the artwork of all of them.
 
     ``pictures`` and ``weapons`` are what is drawn in front of the view, and
-    ``extra`` are further lumps.
+    ``extra`` are further lumps.  With ``grain``, everything in the view has it.
 
     Where scenes give one name to different patterns the first one counts, but
     the sizes have to agree, since the game can depend on them.
     """
     # The original does not start without a sky, whether or not a map shows it.
-    textures: dict[str, Pattern] = {NO_TEXTURE: Pattern(255)}
+    textures: dict[str, Pattern | Patchwork] = {NO_TEXTURE: Pattern(255)}
     flats: dict[str, Pattern] = dict(extra_flats or {})
     sprites: dict[str, SpriteArt] = {}
     maps = maps or [f"E1M{number}" for number in range(1, len(scenes) + 1)]
@@ -346,14 +364,26 @@ def game_wad(
             flats.setdefault(flat, pattern)
         for lump, art in scene.sprite_art().items():
             sprites.setdefault(lump, art)
-    texture_names = sorted(textures)
-    entries = []
-    for patch, texture in enumerate(texture_names):
-        pattern = textures[texture]
+    sprites.update(weapons or {})
+    if grain:
+        def grainy(pattern: Pattern) -> Pattern:
+            return replace(pattern, grain=True)
+
+        flats = {flat: grainy(pattern) for flat, pattern in flats.items()}
+        sprites = {lump: replace(art, pattern=grainy(art.pattern)) for lump, art in sprites.items()}
+        textures = {
+            texture: grainy(made) if isinstance(made, Pattern)
+            else replace(made, patches=tuple((x, y, grainy(pattern)) for x, y, pattern in made.patches))
+            for texture, made in textures.items()
+        }
+    entries, patches = [], []
+    for texture, made in sorted(textures.items()):
+        placed = ((0, 0, made),) if isinstance(made, Pattern) else made.patches
         entries.append(
-            struct.pack("<8sihhih", name(texture), 0, pattern.width, pattern.height, 0, 1)
-            + struct.pack("<hhhhh", 0, 0, patch, 1, 0)
+            struct.pack("<8sihhih", name(texture), 0, made.width, made.height, 0, len(placed))
+            + b"".join(struct.pack("<hhhhh", x, y, len(patches) + number, 1, 0) for number, (x, y, _) in enumerate(placed))
         )
+        patches += [pattern for _, _, pattern in placed]
     offsets = []
     position = 4 + 4 * len(entries)
     for entry in entries:
@@ -362,19 +392,18 @@ def game_wad(
     lumps = [lump for marker, scene in zip(maps, scenes, strict=True) for lump in scene.map_lumps(marker)]
     if registered and "E3M1" not in (name for name, _ in lumps):  # tells the registered game, which has all weapons
         lumps.append(("E3M1", b""))
-    lumps += [(f"P{index}", _patch(textures[texture])) for index, texture in enumerate(texture_names)]
+    lumps += [(f"P{index}", _patch(pattern)) for index, pattern in enumerate(patches)]
     lumps.append(("F_START", b""))
     lumps += [
         (flat, bytes(pattern.at(u, v) for v in range(64) for u in range(64)))
         for flat, pattern in sorted(flats.items())
     ]
-    sprites.update(weapons or {})
     lumps += [("F_END", b""), *((lump, _patch(art.pattern, art.left, art.top)) for lump, art in (pictures or {}).items())]
     lumps.append(("S_START", b""))
     lumps += [(lump, _patch(art.pattern, art.left, art.top)) for lump, art in sorted(sprites.items())]
     lumps += [
         ("S_END", b""),
-        ("PNAMES", struct.pack("<i", len(texture_names)) + b"".join(name(f"P{i}") for i in range(len(texture_names)))),
+        ("PNAMES", struct.pack("<i", len(patches)) + b"".join(name(f"P{index}") for index in range(len(patches)))),
         ("TEXTURE1", struct.pack(f"<i{len(entries)}I", len(entries), *offsets) + b"".join(entries)),
         ("PLAYPAL", b"".join(make_palette(number) for number in range(14))),
         ("COLORMAP", bytes(max(0, index - level) for level in range(34) for index in range(256))),
@@ -675,6 +704,101 @@ def cell() -> Scene:
     return Scene(vertices, sectors, textures, flats, start=(48, 96, 0))
 
 
+def patchwork() -> TileScene:
+    """A room with every kind of texture that the original has to put together, or reads beyond the end of.
+
+    In the middle are two gratings, of which one starts to the left of its texture, and one wall scrolls.
+    """
+    rows = [
+        "aabbaacca",
+        "aabbaacca",
+        "aaaaaaaaa",
+        "ddaaeaaff",
+        "ddaaaaaff",
+        "aaagagaaa",
+        "aaagagaaa",
+        "aaaaaaaaa",
+    ]
+    textures = {
+        # Of two patches that overlap, and a third one beside them that starts above the texture, and ends early.
+        "QUILT": Patchwork(128, 128, ((0, 0, Pattern(16, 80, 128)), (56, 20, Pattern(48, 40, 70, 8, True)), (96, -30, Pattern(80, 40, 100)))),
+        # Low ones: what follows the pixels of a column shows, or in the second one the next column.
+        "LOW": Pattern(112, 64, 40), "DEEP": Patchwork(64, 72, ((0, 0, Pattern(128, 64, 72)), (-8, 8, Pattern(144, 72, 24)))),
+        # Not a power of two wide, with posts on a wall, and with columns that no patch covers.
+        "NARROW": Pattern(160, 48, 128), "HOLES": Pattern(176, 64, 128, 16, True), "BARE": Patchwork(64, 128, ((8, 0, Pattern(192, 40, 128)), (30, 0, Pattern(208, 20, 128)))),
+        "UPPER": Pattern(32), "LOWER": Pattern(48), "FENCE": Pattern(64, 32, 88, 8, True), "SHIFTED": Patchwork(64, 100, ((-16, 10, Pattern(96, 40, 90, 6, True)), (24, 0, Pattern(32, 40, 100, 10, True)))),
+    }
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112), "DECK": Pattern(128)}
+    sectors = [
+        Sector([], 0, 160, "FLOOR", "CEIL", 192, wall="QUILT", upper="LOW", lower="DEEP"),
+        Sector([], 0, 40, "FLOOR", "DECK", 160, wall="NARROW", upper="NARROW"), Sector([], 0, 200, "DECK", "CEIL", 224, wall="LOW", upper="HOLES"),
+        Sector([], 24, 160, "DECK", "CEIL", 176, wall="HOLES", lower="DEEP"), Sector([], 100, 160, "FLOOR", "CEIL", 208, lower="BARE"),
+        Sector([], -30, 130, "DECK", "DECK", 144, wall="DEEP", lower="HOLES"), Sector([], 8, 120, "DECK", "CEIL", 176, upper="QUILT", lower="NARROW"),
+    ]
+    scene = TileScene(
+        [], sectors, textures, flats, rows=rows, keys="abcdefg", cell=64,
+        borders={
+            ("a", "g"): {"middle": "FENCE", "x_offset": 7}, ("g", "a"): {"middle": "SHIFTED", "flags": LOWER_UNPEGGED, "y_offset": -4},
+            ("a", " "): {"special": 48, "x_offset": 3, "y_offset": 9}, ("a", "c"): {"upper": "HOLES", "flags": UPPER_UNPEGGED},
+            ("a", "e"): {"lower": "BARE", "flags": LOWER_UNPEGGED},
+        },
+    )
+    scene.start = (*scene.place(4.5, 1.5), 90)
+    scene.things = [Thing(*scene.place(*place), angle, kind) for *place, angle, kind in (
+        (3.5, 2, 0, 2035), (4.5, 6.2, 270, 3004), (0.6, 3.5, 0, 2012), (8.2, 4, 180, 3001), (5.5, 2.4, 0, 2014), (2.6, 7.4, 0, 2028),
+    )]
+    return scene
+
+
+def oddities() -> TileScene:
+    """Under one sky: a sector whose ceiling is below its floor, one with the sky below, too, sides that are
+    missing or that the line does not admit or only claims, walls without textures, sides that several lines
+    have, and many heights and lights."""
+    rows = [
+        "aaaaaaaaaaaa",
+        "aabbaaaaccaa",
+        "aabbaaaaccaa",
+        "aaaaaaaaaaaa",
+        "aaaaddeeaaaa",
+        "aaaaffggaaaa",
+        "aaaaaaaaaaaa",
+        "aahhaaaaiiaa",
+        "aahhaaaaiiaa",
+        "aaaaaaaaaaaa",
+    ]
+    textures = {"BRICK": Pattern(16, 64, 128), "UPPER": Pattern(32), "RISE": Pattern(48, 64, 128), "GLASS": Pattern(64, 32, 120, 8, True)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112), "DECK": Pattern(128)}
+    sectors = [
+        Sector([], floor, ceiling, low, high, light, wall="BRICK", lower="RISE") for floor, ceiling, low, high, light in (
+            (0, 128, "FLOOR", SKY_FLAT, 176), (24, 8, "DECK", SKY_FLAT, 176), (0, 96, SKY_FLAT, SKY_FLAT, 176), (12, 128, "DECK", SKY_FLAT, 176),
+            (18, 100, "FLOOR", "CEIL", 200), (-9, 128, "FLOOR", SKY_FLAT, 120), (20, 140, "DECK", "DECK", 64), (-20, 160, "DECK", SKY_FLAT, 240),
+            (30, 41, "DECK", "CEIL", 176),
+        )
+    ]
+    scene = TileScene(
+        [], sectors, textures, flats, rows=rows, keys="abcdefghi", cell=80,
+        borders={("a", "h"): {"lower": "-"}, ("a", "g"): {"upper": "-", "lower": "-"}, ("d", "e"): {"upper": "-"}},
+    )
+    # One line has two sides and is solid all the same.
+    solid = next(line for line in scene.lines if line.left and {line.right.sector, line.left.sector} == {3, 5})
+    solid.flags &= ~TWO_SIDED
+    solid.right.middle = "RISE"
+    # Others have one side, and say that there is another.
+    walls = [line for line in scene.lines if not line.left and line.right.sector == 0]
+    for line, middle, upper, lower, flags in zip(walls[::3], itertools.cycle(("GLASS", "-", "GLASS")), itertools.cycle(("UPPER", "-")), itertools.cycle(("RISE", "BRICK", "-")), itertools.cycle((0, 24))):
+        line.flags |= TWO_SIDED | flags
+        line.right.middle, line.right.upper, line.right.lower = middle, upper, lower
+    # The rest of them share a side, which moves once a tic for each that is meant to.
+    scene.shares_sides = True
+    for line in walls[1::3]:
+        line.special = 48
+    scene.start = (*scene.place(6, 1), 90)
+    scene.things = [Thing(*scene.place(*place), angle, kind) for *place, angle, kind in (
+        (3, 7.8, 270, 2035), (9, 7.5, 0, 3004), (5, 4.5, 0, 2012), (7, 5.5, 180, 58), (3, 2, 90, 2028), (9.2, 1.8, 0, 2014),
+    )]
+    return scene
+
+
 def obstacle_course(turned: bool = False, start: tuple[float, float, int] = (5.5, 0.5, 90)) -> TileScene:
     """Everything that can stop or drop a walking player, in one room.
 
@@ -717,7 +841,7 @@ def obstacle_course(turned: bool = False, start: tuple[float, float, int] = (5.5
     return scene
 
 
-def switchboard(tagged: str = "dpxkosl") -> TileScene:
+def switchboard(tagged: str = "dpxkosl", shares_sides: bool = False) -> TileScene:
     """One of everything that a line special can work on, all with tag 1.
 
     A door with a closet behind it, a platform between floors of three heights,
@@ -765,6 +889,7 @@ def switchboard(tagged: str = "dpxkosl") -> TileScene:
         borders={
             ("a", "b"): trigger, ("a", "d"): trigger, ("a", " "): {**trigger, "middle": "SW1STRTN"},
         },
+        shares_sides=shares_sides,
     )
     scene.start = (*scene.place(8.5, 6.5), 270)
     scene.things = [

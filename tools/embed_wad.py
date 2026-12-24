@@ -21,15 +21,15 @@ if __package__ in (None, ""):  # run as a script: only tools/ itself is on the p
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import doom_info, doom_screens, music, screens, sounds
 from tools.level import (
-    MARKER, Level, fine_sine, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of, read_texture_order,
+    MARKER, NONE, Level, fine_sine, fine_tangent, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of,
+    read_texture_order,
 )
-from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
 from tools.tables import Table, packed, packed_list, scalars, silq_array, starts
 from tools.wad import Wad, WadError, checked_slice, name_bytes
 
 PALETTES = 14
-NO_TRIANGLE = (1 << 29) - 1
 ANIMATION_SPEED = 8
+REACH = 128  # how far beyond the end of a lump the original can read, where there are zeros here
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
 # includes every original directory/WAD entry between its endpoints.
 TEXTURE_ANIMATIONS = (
@@ -60,11 +60,16 @@ FLAT_ANIMATIONS = (
 )
 @dataclass(frozen=True)
 class Texture:
+    """A wall texture: for each column, the block of bytes that it is in, and where it starts there.
+
+    The block is the lump of a patch, by its name, or if that is empty, what follows from
+    several patches.
+    """
     name: str
-    width: int
+    width: int  # of the columns that can be seen: a power of two
     height: int
-    pixels: bytes
-    opaque: bytes
+    columns: tuple[tuple[str, int], ...]
+    composite: bytes
 
 
 @dataclass(frozen=True)
@@ -74,7 +79,18 @@ class Flat:
 
 
 @dataclass(frozen=True)
-class Sprite:
+class Patch:
+    """A patch as it is in the WAD, and what its header says."""
+    name: str
+    width: int
+    height: int
+    left_offset: int
+    top_offset: int
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Picture:
     name: str
     width: int
     height: int
@@ -109,7 +125,8 @@ def read_pnames(wad: Wad) -> list[str]:
     return [name_bytes(data[4 + index * 8 : 12 + index * 8]) for index in range(count)]
 
 
-def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int, bytes]]]]:
+def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int, bytes]]], tuple[int, ...]]:
+    """Width and height, the posts of every column, and where in the lump those start."""
     checked_slice(data, 0, 8, f"patch {name} header")
     width, height, _, _ = struct.unpack_from("<hhhh", data)
     if width <= 0 or height <= 0:
@@ -131,19 +148,11 @@ def decode_patch(data: bytes, name: str) -> tuple[int, int, list[list[tuple[int,
             posts.append((top, data[position + 3 : position + 3 + length]))
             position += length + 4
         columns.append(posts)
-    return width, height, columns
+    return width, height, columns, offsets
 
 
-def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
-    """Compose original TEXTURE1/2 patch posts into flat palette-index images.
-
-    This does with offsets what r_data.c does.  A column that only one patch covers
-    is that patch's as it is, wherever the patch should start (R_GetColumn), such as
-    the sky of the first episode.  Where patches overlap, a post that starts above
-    the texture loses its end instead of its beginning (R_DrawColumnInCache).  And
-    columns are counted modulo a power of two, so if the width is none, the columns
-    beyond the next lower one are never seen.
-    """
+def read_textures(wad: Wad, required_names: set[str]) -> dict[str, tuple[int, int, list[tuple[int, int, str]]]]:
+    """Width, height and patches (where from, and their names) of textures, by TEXTURE1 and TEXTURE2."""
     pnames = read_pnames(wad)
     texture_lumps = [wad.lump("TEXTURE1")]
     try:
@@ -164,7 +173,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
             header = checked_slice(data, offset, 22, f"{lump.name} texture header")
             raw_name, _, width, height, _, patch_count = struct.unpack("<8sihhih", header)
             name = name_bytes(raw_name)
-            if name not in required_names:
+            if name not in required_names or name in definitions:
                 continue
             if width <= 0 or height <= 0 or width * height > 16_777_216:
                 raise WadError(f"texture {name} has invalid dimensions {width}x{height}")
@@ -172,39 +181,58 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
                 raise WadError(f"texture {name} has a negative patch count")
             patch_data = checked_slice(data, offset + 22, patch_count * 10, f"texture {name} patches")
             patches = [struct.unpack_from("<hhhhh", patch_data, index * 10) for index in range(patch_count)]
-            definitions.setdefault(name, (width, height, patches))
+            for _, _, patch, _, _ in patches:
+                if patch < 0 or patch >= len(pnames):
+                    raise WadError(f"texture {name} references invalid patch {patch}")
+            definitions[name] = width, height, [(x, y, pnames[patch]) for x, y, patch, _, _ in patches]
 
     missing = required_names - definitions.keys()
     if missing:
         raise WadError(f"TEXTURE1/2 is missing: {', '.join(sorted(missing))}")
+    return definitions
 
+
+def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
+    """Where the original finds each column of a texture (R_GenerateLookup and R_GenerateComposite of r_data.c).
+
+    A column that only one patch covers is that patch's as it is, wherever the patch should start,
+    such as the sky of the first episode, and what follows it in the lump shows if the texture is
+    not 128 high.  Where patches overlap, a column is put together from them, one after the
+    other in one block, and a post that starts above the texture loses its end instead of its
+    beginning (R_DrawColumnInCache).  And columns are counted modulo a power of two, so if the
+    width is none, those beyond the next lower one are never seen.
+    """
     textures = []
-    for name in sorted(required_names):
-        width, height, patches = definitions[name]
-        width = 1 << width.bit_length() - 1
-        placed = []
+    for name, (width, height, patches) in sorted(read_textures(wad, required_names).items()):
         covered = [0] * width
-        for origin_x, origin_y, patch_index, _, _ in patches:
-            if patch_index < 0 or patch_index >= len(pnames):
-                raise WadError(f"texture {name} references invalid patch {patch_index}")
-            patch_name = pnames[patch_index]
-            _, _, columns = decode_patch(wad.bytes(wad.lump(patch_name)), patch_name)
-            for x, posts in enumerate(columns, origin_x):
+        columns = [("", 0)] * width
+        placed = []
+        for origin_x, origin_y, patch_name in patches:
+            data = wad.bytes(wad.lump(patch_name))
+            _, _, posts, offsets = decode_patch(data, patch_name)
+            for x, (offset, column) in enumerate(zip(offsets, posts), origin_x):
                 if 0 <= x < width:
                     covered[x] += 1
-                    placed.append((x, origin_y, posts))
-        pixels = bytearray(width * height)
-        opaque = bytearray(width * height)
-        for x, origin_y, posts in placed:
-            for top, values in posts:
-                start = top + (origin_y if covered[x] > 1 else 0)
-                shown = values[:len(values) + min(start, 0)] if len(values) + start > 0 else b""
-                for y, value in enumerate(shown, max(start, 0)):
-                    if y < height:
-                        offset = y * width + x
-                        pixels[offset] = value
-                        opaque[offset] = 1
-        textures.append(Texture(name, width, height, bytes(pixels), bytes(opaque)))
+                    columns[x] = patch_name, offset + 3 & 0xFFFF
+                    placed.append((x, origin_y, column))
+        size = 0
+        for x, count in enumerate(covered):
+            if not count:
+                break  # the original looks no further
+            if count > 1:
+                columns[x] = "", size
+                size += height
+        composite = bytearray(size)
+        for x, origin_y, column in placed:
+            patch_name, first = columns[x]
+            if patch_name:
+                continue
+            for top, values in column:
+                start = top + origin_y
+                shown = values[:max(len(values) + min(start, 0), 0)][:max(height - max(start, 0), 0)]
+                composite[first + max(start, 0):first + max(start, 0) + len(shown)] = shown
+        width = 1 << width.bit_length() - 1
+        textures.append(Texture(name, width, height, tuple(columns[:width]), bytes(composite)))
     return textures
 
 
@@ -212,7 +240,7 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
     """Read the original 64x64 palette-index floor and ceiling flat lumps."""
     flats = []
     for name in sorted(required_names):
-        pixels = wad.bytes(wad.lump(name))
+        pixels = wad.bytes(wad.lump(name))[:64 * 64]
         if len(pixels) != 64 * 64:
             raise WadError(f"flat {name} has {len(pixels)} bytes, expected 4096")
         flats.append(Flat(name, pixels))
@@ -277,20 +305,25 @@ def resolve_sprite_frame(
     return SpriteFrame(tuple(names), tuple(flips), rotating)
 
 
-def compile_sprites(wad: Wad, required_names: set[str]) -> list[Sprite]:
-    """Compose required original sprite posts with independent transparency."""
+def compile_sprites(wad: Wad, required_names: set[str]) -> list[Patch]:
+    """The patches of sprites, which have to be right, since what draws them only follows their offsets."""
     available = set(wad.between("S_START", "S_END"))
     missing = required_names - available
     if missing:
         raise WadError(f"S_START/S_END is missing: {', '.join(sorted(missing))}")
-    return [compose_patch(wad, name) for name in sorted(required_names)]
+    sprites = []
+    for name in sorted(required_names):
+        data = wad.bytes(wad.lump(name))
+        decode_patch(data, name)
+        sprites.append(Patch(name, *struct.unpack_from("<hhhh", data), data))
+    return sprites
 
 
-def compose_patch(wad: Wad, name: str) -> Sprite:
+def compose_patch(wad: Wad, name: str) -> Picture:
     """The pixels of a single patch, and which of them it has."""
     data = wad.bytes(wad.lump(name))
     width, height, left_offset, top_offset = struct.unpack("<hhhh", checked_slice(data, 0, 8, f"patch {name} header"))
-    _, _, columns = decode_patch(data, name)
+    _, _, columns, _ = decode_patch(data, name)
     # What is below the height that the patch claims to have is drawn, too.
     height = max([height, *(top + len(values) for posts in columns for top, values in posts)])
     pixels = bytearray(width * height)
@@ -301,13 +334,13 @@ def compose_patch(wad: Wad, name: str) -> Sprite:
                 offset = (top + row) * width + x
                 pixels[offset] = value
                 opaque[offset] = 1
-    return Sprite(name, width, height, left_offset, top_offset, bytes(pixels), bytes(opaque))
+    return Picture(name, width, height, left_offset, top_offset, bytes(pixels), bytes(opaque))
 
 
-def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Sprite]:
+def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Picture]:
     """The artwork that is drawn in front of the view; what the WAD lacks is empty."""
     present = {lump.name for lump in wad.lumps}
-    return [compose_patch(wad, name) if name in present else Sprite(name, 0, 0, 0, 0, b"", b"") for name in names]
+    return [compose_patch(wad, name) if name in present else Picture(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
 def text_screen(wad: Wad) -> bytes:
@@ -424,8 +457,8 @@ def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tupl
     ]
 
 
-def packed_images(kind: str, images: Sequence[Texture | Sprite]) -> tuple[list[Table], dict]:
-    """The pixels of textures, sprites or pictures, one after the other, and which of them there are.
+def packed_images(kind: str, images: Sequence[Picture]) -> tuple[list[Table], dict]:
+    """The pixels of pictures, one after the other, and which of them there are.
 
     Where an image has all of its pixels, that is not said for each of them.
     """
@@ -444,56 +477,62 @@ def packed_images(kind: str, images: Sequence[Texture | Sprite]) -> tuple[list[T
     }
 
 
-def mesh_tables(levels: Sequence[Level]) -> tuple[list[tuple[str, int]], list[Table], list[dict]]:
-    """The triangle meshes of the maps, one after the other: loop bounds, tables, statistics."""
-    first, count, x, y, edges, lined, others, sides, offsets, lengths, sectors = ([] for _ in range(11))
-    statistics = []
-    first_lines, first_sectors = starts(len(level.lines) for level in levels), starts(len(level.sectors) for level in levels)
-    for level, first_line, first_sector in zip(levels, first_lines, first_sectors):
-        try:
-            mesh = build_map_mesh(level.vertices, [
-                (
-                    line.v1, line.v2,
-                    *(None if (side := level.side(index, which)) is None else side.sector for which in (0, 1)),
-                )
-                for index, line in enumerate(level.lines)
-            ])
-        except MeshError as error:
-            raise WadError(f"{level.marker}: {error}") from error
-        # Loop bounds for one ray: sampled from every triangle, then doubled.  A ray
-        # that needs more simply stops early and leaves the far rows undrawn.
-        one_sided = [level.side(line, 1 - which) is None for line, which in mesh.sides]
-        steps, crossed = longest_walk(mesh, one_sided)
-        base = len(sectors)
-        first.append(base)
-        count.append(mesh.count)
-        x += mesh.x
-        y += mesh.y
-        edges += mesh.neighbor_edge
-        lined += [int(side != MESH_NONE) for side in mesh.edge_side]
-        others += [NO_TRIANGLE if other == MESH_NONE else base + other for other in mesh.neighbor]
-        names = [2 * (first_line + line) + which for line, which in mesh.sides]
-        sides += [0 if side == MESH_NONE else names[side] for side in mesh.edge_side]
-        offsets += mesh.edge_offset
-        lengths += mesh.edge_length
-        sectors += [first_sector + sector for sector in mesh.sector]
-        statistics.append({
-            **mesh.stats, "ray_steps": min(mesh.count, 2 * steps + 16),
-            "ray_sides": min(len(mesh.sides), 2 * crossed + 8),
-        })
-    return [
-        ("assetTriangleLimit", max(count)),
-        ("assetRaySteps", max(each["ray_steps"] for each in statistics)),
-        ("assetRaySides", max(each["ray_sides"] for each in statistics)),
-    ], [
-        ("assetMapTriangleFirst", "int[32]", first),
-        ("assetMapTriangles", "int[32]", count),
-        # The corner where an edge starts, which edge of which triangle is on its other
-        # side, and in between, whether it lies on a line.
-        packed("assetTriCorner", ("int[16]", x), ("int[16]", y), ("uint[2]", edges), ("uint[1]", lined), ("uint[29]", others)),
-        packed("assetTriEdge", ("uint[16]", offsets), ("uint[16]", lengths), ("uint[32]", sides)),
-        packed_list("assetTriSector", "uint[16]", sectors),
-    ], statistics
+def posts_from(data: bytes | bytearray, place: int) -> list[int]:
+    """Where the pixels of each post of a column start (R_DrawMaskedColumn), if it ends at all."""
+    found = []
+    while place + 3 <= len(data) and data[place] != 0xFF and len(found) < 255:
+        found.append(place + 3)
+        place += data[place + 1] + 4
+    return found
+
+
+def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]) -> tuple[int, list[Table], dict]:
+    """What columns of walls and things are drawn from, and how many posts one of them has at most.
+
+    That is the patches as they are in the WAD, and the blocks of textures that follow from several
+    patches, all in one table of bytes.  The original can read beyond the end of either, but not
+    farther than 128 bytes after the start of a post.
+    """
+    drawn = bytearray()
+    most = 0
+
+    def put(data: bytes, columns: Sequence[int]) -> int:
+        """Add a block of bytes, whose columns start at these places.  The result is where it is."""
+        nonlocal most
+        place = len(drawn)
+        # A block of several patches has no posts, but the original looks for them if it is on a line with two sides.
+        posts = [posts_from(data, max(column, 0)) for column in columns]
+        most = max(most, *map(len, posts), 0)
+        ends = [column + 3 for column in columns] + [post for each in posts for post in each]
+        drawn.extend(data + bytes(max([*(end + REACH - len(data) for end in ends), 0])))
+        drawn.extend(bytes(-len(drawn) % 8))
+        return place
+
+    used: dict[str, set[int]] = {}
+    for texture in textures:
+        for name, start in texture.columns:
+            if name:
+                used.setdefault(name, set()).add(start - 3)
+    # Something comes before the first of them, for what looks for the head of a post there.
+    drawn.extend(bytes(8))
+    patches = {name: put(wad.bytes(wad.lump(name)), sorted(columns)) for name, columns in sorted(used.items())}
+    columns = []
+    for texture in textures:
+        own = [start for name, start in texture.columns if not name]
+        block = put(texture.composite, [start - 3 for start in own]) if own else 0
+        columns.append([(patches[name] if name else block) + start for name, start in texture.columns])
+    firsts = [put(sprite.data, struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)) for sprite in sprites]
+    return most, [
+        ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
+        ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),
+        ("assetTextureFirst", "int[32]", starts(map(len, columns))),
+        packed_list("assetTextureColumns", "uint[32]", [place for each in columns for place in each]),
+        ("assetSpriteWidth", "int[32]", [sprite.width for sprite in sprites]),
+        ("assetSpriteLeftOffset", "int[32]", [sprite.left_offset for sprite in sprites]),
+        ("assetSpriteTopOffset", "int[32]", [sprite.top_offset for sprite in sprites]),
+        ("assetSpriteFirst", "int[32]", firsts),
+        ("assetDrawn", "uint[64]", pack_bytes(bytes(drawn))),
+    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": most}
 
 
 def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1) -> tuple[str, dict]:
@@ -541,11 +580,9 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     flats = compile_flats(wad, required_flats)
     flat_indices = {flat.name: index for index, flat in enumerate(flats)}
 
-    ray_bounds, meshes, mesh_statistics = mesh_tables(levels)
     wanted_frames = frames(levels)
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
-    texture_images, texture_sizes = packed_images("Texture", textures)
-    sprite_images, sprite_sizes = packed_images("Sprite", sprites)
+    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites)
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
@@ -573,7 +610,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         scalars((
             ("assetWadSize", len(wad.data)),
             *level_scalars(levels),
-            *ray_bounds,
+            ("assetPostLimit", posts),
             ("assetTextureCount", len(textures)),
             ("assetFlatCount", len(flats)),
             ("assetFrameCount", len(embedded_frames)),
@@ -583,29 +620,27 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
             ("assetHasTextureAnimation", int(bool(texture_animations))),
             ("assetHasFlatAnimation", int(bool(flat_animations))),
             # What the original finds under texture number 0, its "no texture".
-            ("assetNoTextureHeight", compile_textures(wad, {texture_order[0]})[0].height),
+            ("assetNoTextureHeight", read_textures(wad, {texture_order[0]})[texture_order[0]][1]),
             ("assetSongBurst", max(1, *map(music.longest_burst, songs))),
         )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
         f"PIC_HELPPAGE:={picture_numbers[doom_screens.help_picture(commercial, retail)]}:!int[32];",
         "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episodes)),
-        f"FLAT_BORDER:={flat_indices.get(border_flat, MESH_NONE)}:!int[32];",
+        f"FLAT_BORDER:={flat_indices.get(border_flat, NONE)}:!int[32];",
+        # What the original finds under flat number 0, which is nothing that can be drawn where F1_START comes first.
+        f"FIRSTFLAT:=({flat_indices.get(flat_order[0], -1)}):!int[32];",
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
-        *meshes,
         *info_tables(embedded_frames),
         *sprite_frames,
-        *texture_images,
+        *drawn,
         ("assetTextureAnimationOffset", "uint[32]", texture_animation[0]),
         ("assetTextureAnimationIndex", "uint[32]", texture_animation[1]),
         ("assetTextureAnimationCount", "uint[32]", texture_animation[2]),
         ("assetTextureAnimationSpeed", "uint[32]", texture_animation[3]),
         ("assetTextureAnimationFrames", "uint[16]", texture_animation[4]),
-        *sprite_images,
-        ("assetSpriteLeftOffset", "int[32]", [sprite.left_offset for sprite in sprites]),
-        ("assetSpriteTopOffset", "int[32]", [sprite.top_offset for sprite in sprites]),
         *picture_images,
         ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
@@ -613,7 +648,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
         *screens.cheat_tables(commercial),
         *screens.way_tables(places, picture_numbers, retail),
-        ("assetEndingFlat", "int[32]", [flat_indices.get(flat, MESH_NONE) for flat in ending_flats]),
+        ("assetEndingFlat", "int[32]", [flat_indices.get(flat, NONE) for flat in ending_flats]),
         *screens.cast_tables(),
         *demo_tables,
         *sounds.sound_tables(embedded_sounds),
@@ -630,6 +665,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ("assetTextScreen", "uint[8]", text_screen(wad)),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
+        ("assetFineTangent", "int[32]", fine_tangent()),
         ("assetSlopeAngle", "int[32]", tangent_angle_table()),
         # zlight: how many colormap steps a flat brightens by distance / 16.
         ("assetPlaneLight", "uint[8]", [80 // (step + 1) for step in range(128)]),
@@ -646,7 +682,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ]
 
     metadata = {
-        "format": 18,
+        "format": 19,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -657,15 +693,14 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
                 "sidedefs": len(level.sides), "sectors": len(level.sectors), "nodes": len(level.nodes),
                 "node_depth": level.node_depth(), "blockmap": [level.block_width, level.block_height],
                 "things": len(level.spawns), "thing_limit": level.thing_limit(),
-                "object_types": sorted(level.object_types()), "mesh": mesh,
+                "object_types": sorted(level.object_types()),
             }
-            for level, mesh in zip(levels, mesh_statistics)
+            for level in levels
         ],
         "frames": len(embedded_frames),
         "missing_frames": ["".join(frame) for frame in wanted_frames if frame not in embedded_frames],
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
-        **{f"sprite_{key}": value for key, value in sprite_sizes.items()},
         "players": players,
         "demos": [len(demo.commands) // demo.players() if demo.map >= 0 else None for demo in demos],
         "songs": [names[0] for names, song in zip(music.SONGS, songs) if song],
@@ -679,7 +714,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         "textures": len(textures),
         "texture_names": [texture.name for texture in textures],
         "texture_animations": animations(texture_animations),
-        **{f"texture_{key}": value for key, value in texture_sizes.items()},
+        **drawn_sizes,
         "flats": len(flats),
         "flat_names": [flat.name for flat in flats],
         "flat_animations": animations(flat_animations),

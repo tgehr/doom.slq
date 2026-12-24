@@ -65,7 +65,8 @@ class ScreenTests(unittest.TestCase):
         state = "furnished(initialDoomState())"
         pictures = f"partPlaced(overBackground({state}[0][0],{state}[1][0]),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
         title = "painted[96,64](vector(96*64,0:uint[8]),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]))"
-        opened = "withSeenLines(playKeys(initialDoomState(),single(8192:uint[64])))"
+        # The lines of the first view have been seen when the map is opened.
+        opened = "playKeys(screenOf[320,200,true](initialDoomState(),0)[1],single(8192:uint[64]))"
         looked = f"{opened}[0],recordFor({opened}[0][0],0:int[32]),{opened}[1][0]"
         expressions = {
             "pictures": f"measure({pictures})", "title": f"measure({title})",

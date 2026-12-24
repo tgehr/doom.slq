@@ -34,6 +34,8 @@ GA_COVERED:=17;     // what was in its place in the last tic: 1 a screen of help
 GA_BORDERON:=18;    // the border hides the message
 GA_BEFORE:=19;      // what the last frame had: 1 a menu, 2 the view
 GA_RESIZED:=67;     // setsizeneeded: the view has another size from now on, or could have
+GA_FUZZ:=80;        // fuzzpos: where the next blur goes on in its pattern
+GA_LASTFUZZ:=79;    // where the last view has begun with it
 
 // What is going on.
 GA_STATE:=20;       // gamestate: one of the four below

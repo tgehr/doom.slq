@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The port against the original game, tic by tic (see tests/scenarios.py).
 
+What the levels look like is compared in the same way as what happens in them: the
+state and all pixels of the screen, after every tic.
+
 With DOOMGENERIC naming a checkout of doomgeneric, this also runs the original
 again, checks the recorded digests, and explains differences by name.  With
-DOOM1_WAD naming the shareware WAD, it plays the three demos in there, and with both
-it also compares the view, which has a renderer of its own, with the original's.
+DOOM1_WAD naming the shareware WAD, it plays the three demos in there.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ from tests.silq_runner import Project
 from tools.embed_wad import Wad, emit_assets
 
 DEMOS = {"DEMO1": "E1M5", "DEMO2": "E1M3", "DEMO3": "E1M7"}
-VIEWS = 50  # tics between two views of a demo that are compared
 
 
 def runs(tics: list) -> str:
@@ -78,6 +79,9 @@ class OriginalTests(unittest.TestCase):
     def test_registered_scenarios(self):
         self.play("registered")
 
+    def test_views(self):
+        self.play("views")
+
     def test_three_episodes(self):
         self.play("episodes")
 
@@ -116,16 +120,15 @@ class OriginalTests(unittest.TestCase):
 
     def compare(self, name, digests, screens, project, scenario, wad, metadata) -> None:
         count, wanted = self.golden[name]
-        every = scenarios.screens_of(scenario)
         there = None
         if self.program is not None:
             there = scenarios.original(self.program, scenario, wad, metadata)
             self.assertEqual(
-                (len(there.digests), scenarios.sampled(there.digests, there.screens, every)), (count, wanted),
+                (len(there.digests), scenarios.sampled(there.digests, there.screens)), (count, wanted),
                 f"{name}: the recorded digests are out of date",
             )
         self.assertEqual(len(digests), count)
-        got = scenarios.sampled(digests, screens, every)
+        got = scenarios.sampled(digests, screens)
         if got == wanted:
             return
         if there is None:
@@ -134,7 +137,7 @@ class OriginalTests(unittest.TestCase):
                       "set DOOMGENERIC to a checkout of doomgeneric to see what it is")
         bad = next(
             tic for tic in range(count)
-            if there.digests[tic] != digests[tic] or tic % every == 0 and tic and there.screens[tic] != screens[tic]
+            if there.digests[tic] != digests[tic] or tic and there.screens[tic] != screens[tic]
         )
         _, _, lists, pictures = project.evaluate([self.call(scenario, bad, bad)], "src/trace.slq")[0]
         original = scenarios.original(self.program, scenario, wad, metadata, bad, bad)
@@ -155,16 +158,7 @@ class OriginalTests(unittest.TestCase):
             for place, (name, marker) in enumerate(DEMOS.items()):
                 skill, commands = read_demo(wad, name)
                 chosen[name] = place, marker, scenarios.Scenario("", "", commands, skill)
-            calls = [trace_call(place, each) for place, _, each in chosen.values()]
-            if self.program is not None:
-                calls += [
-                    f"traceViews({place}:!int[32],{each.skill}:!int[32],[{runs(each.commands)}]:!int[32][],{VIEWS})"
-                    for place, _, each in chosen.values()
-                ]
-            results = project.evaluate(calls, "src/trace.slq")
-            for (name, (_, marker, each)), views in zip(chosen.items(), results[len(chosen):]):
-                with self.subTest(name, compared="views"):
-                    self.compare_views(name, views, wad, marker, each, metadata)
+            results = project.evaluate([trace_call(place, each) for place, _, each in chosen.values()], "src/trace.slq")
             for (name, (_, marker, each)), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
                     if self.program is not None:
@@ -173,18 +167,6 @@ class OriginalTests(unittest.TestCase):
                     self.assertEqual((len(digests), scenarios.sampled(digests, screens)), self.golden[name])
         finally:
             project.close()
-
-    def compare_views(self, name, views, wad, marker, scenario, metadata) -> None:
-        there = reference.run(self.program, wad.data, metadata, marker, scenario.skill, scenario.commands, view=VIEWS)
-        self.assertEqual(len(views), len(there.pictures))
-        self.assertGreater(len(views), 40)
-        palette = wad.bytes(wad.lump("PLAYPAL"))[:768]
-        shares = {tic: reference.unlike(there.pictures[tic], bytes(view), palette) for tic, view in zip(there.pictures, views)}
-        # Something is left: textures of large pixels that are one off, where the
-        # nodes of a map split a line and round how far it is from its beginning.
-        worst = max(shares, key=shares.get)
-        self.assertLess(shares[worst], 0.05, f"{name}: the view after tic {worst}")
-        self.assertLess(sum(shares.values()) / len(shares), 0.003, name)
 
 
 if __name__ == "__main__":

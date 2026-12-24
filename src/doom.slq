@@ -32,8 +32,9 @@ TOGETHER:=(0,0,0):!int[32]^3;
 // Every player of a network game has a computer, which computes the whole state from the
 // input words of all of them, and so they all have the same.  What it shows is the screen
 // of one seat; those have the numbers of their players, from 0 on.  Otherwise there is only
-// the first seat.  States of different computers differ in one thing only, which nobody
-// else can notice: what of the level has been seen, for the automap.
+// the first seat.  States of different computers differ only in what drawing the view leaves
+// behind, which nobody else can notice: what of the level has been seen, for the automap, and
+// where the next blur goes on in its pattern.
 def single(const input:Input)lifted:Inputs{
 	inputs:=vector(assetPlayers,0:uint[64]):Inputs;
 	inputs[0]=input;
@@ -43,6 +44,10 @@ def single(const input:Input)lifted:Inputs{
 def shared(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),all):=dup(state);
 	for line in 0..assetLinePlaces{ li[LINE*line+LI_SWITCHED]&=~(8:int[32]); }
+	for seat in 0..assetPlayers{
+		all[seat][GA_FUZZ]=0:int[32];
+		all[seat][GA_LASTFUZZ]=0:int[32];
+	}
 	return ((pl,th,se,li,od,bl):World,all);
 }
 
@@ -158,7 +163,7 @@ def framedTic[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
 )lifted:DoomState×uint[8][]×(Players×Game){
 	words:=countingInputs(state,inputs);
 	played:=playKeys(state,words);
-	(screen,palette,next,over):=shown[width,height,shading,true,false](state,played,words,seat);
+	(screen,palette,next,over):=shown[width,height,shading,true](state,played,words,seat);
 	return (next,presentFrame[colorEnabled](screen,palette,played[1][seat][GA_GAMMA]),(played[0][0],played[1][seat]));
 }
 

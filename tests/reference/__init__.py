@@ -28,7 +28,9 @@ m_config m_controls m_fixed m_menu m_misc m_random p_ceilng p_doors p_enemy p_fl
 p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main
 r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff tables v_video wi_stuff w_checksum w_file
 w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
-FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
+# With tables in the order in which they are written, as compilers did it then: where the original reads
+# beyond one of them, it finds the next.
+FLAGS = "-O2 -g -w -fwrapv -fcommon -fno-toplevel-reorder -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
 WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong", "cht_CheckCheat")
@@ -50,7 +52,7 @@ PLAYER = (
 )
 THING = {
     1: """type x y z angle momx momy momz floorz ceilingz radius height state tics flags health movedir movecount
-target reaction threshold lastlook sector next tracer""".split(),
+target reaction threshold lastlook sector next nextinsector tracer""".split(),
     2: "sector type top speed direction wait countdown".split(),
     3: "sector type crush direction destination speed newspecial newflat".split(),
     4: "sector type crush direction bottom top speed tag".split(),
@@ -64,16 +66,54 @@ KINDS = {1: "object", 2: "door", 3: "floor", 4: "ceiling", 5: "platform", 6: "fl
 SECTOR = "floor ceiling light flat special mover soundtarget".split()
 
 
-def build(source: Path, directory: Path) -> Path:
-    """Compile the harness with the game logic of a doomgeneric checkout."""
+def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
+    """What has to be changed in the original, by files, for a screen of another size.
+
+    Its size is a constant, but the light goes by numbers that belong to 320 columns, and so does the
+    size of the weapon, and rows are numbered in bytes.
+    """
+    width, height = size
+    return {
+        "i_video.h": [("SCREENWIDTH  320", f"SCREENWIDTH {width}"), ("SCREENHEIGHT 200", f"SCREENHEIGHT {height}")],
+        "r_defs.h": [("byte\t\ttop[SCREENWIDTH]", "unsigned short top[SCREENWIDTH]"), ("byte\t\tbottom[SCREENWIDTH]", "unsigned short bottom[SCREENWIDTH]")]
+        + [(f"byte\t\tpad{number}", f"unsigned short pad{number}") for number in range(1, 5)],
+        "r_plane.c": [("->top[x] != 0xff)", "->top[x] != 0xffff)"), ("pl->maxx+1] = 0xff", "pl->maxx+1] = 0xffff"), ("pl->minx-1] = 0xff", "pl->minx-1] = 0xffff")],
+        "r_main.c": [
+            ("(SCREENWIDTH/2*FRACUNIT)", "(160*FRACUNIT)"), ("viewwidth/SCREENWIDTH", "viewwidth/320"), ("SCREENWIDTH/viewwidth", "320/viewwidth"),
+            ("scaledviewwidth = setblocks*32", "scaledviewwidth = SCREENWIDTH*setblocks/10"),
+            ("viewheight = (setblocks*168/10)&~7", "viewheight = (2*SCREENHEIGHT*((setblocks*168/10)&~7)+199)/400"),
+        ],
+        "r_segs.c": [(f"= {scale}>>LIGHTSCALESHIFT", f"= ((long long){scale}*320/SCREENWIDTH)>>LIGHTSCALESHIFT") for scale in ("spryscale", "rw_scale")],
+        "r_things.c": [("= xscale>>(", "= ((long long)xscale*320/SCREENWIDTH)>>(")],
+    }
+
+
+def build(source: Path, directory: Path, size: tuple[int, int] | None = None) -> Path:
+    """Compile the harness with the game logic of a doomgeneric checkout.
+
+    With a size of the screen, it is about the view alone, as the original would draw it there.
+    """
     code = source / "doomgeneric" if (source / "doomgeneric").is_dir() else source
     directory.mkdir(parents=True, exist_ok=True)
+    flags = FLAGS
+    if size:
+        changed = resized(size)
+        for path in (*code.glob("*.c"), *code.glob("*.h")):
+            text = path.read_text(encoding="latin-1")
+            for old, new in changed.pop(path.name, ()):
+                if text.count(old) != 1:
+                    raise RuntimeError(f"{path.name} has {old!r} {text.count(old)} times")
+                text = text.replace(old, new)
+            copy = directory / path.name
+            if not copy.exists() or copy.read_text(encoding="latin-1") != text:
+                copy.write_text(text, encoding="latin-1")
+        code, flags = directory, [*FLAGS, "-DVIEW_ONLY"]
     objects = []
     for unit in UNITS + ["reference"]:
         path = HERE / "reference.c" if unit == "reference" else code / f"{unit}.c"
         target = directory / f"{unit}.o"
         if not target.exists() or target.stat().st_mtime < max(path.stat().st_mtime, Path(__file__).stat().st_mtime):
-            subprocess.run(["gcc", *FLAGS, f"-I{code}", "-c", str(path), "-o", str(target)], check=True)
+            subprocess.run(["gcc", *flags, f"-I{code}", "-c", str(path), "-o", str(target)], check=True)
             if unit in PRIVATE:
                 subprocess.run(["objcopy", *(f"--globalize-symbol={name}" for name in PRIVATE[unit]), str(target)], check=True)
         objects.append(str(target))
@@ -155,14 +195,14 @@ class Trace:
 
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
-        specials: dict[int, int] | None = None, view: int = 0, net: tuple[int, ...] | None = None, keys: bool = False) -> Trace:
+        specials: dict[int, int] | None = None, net: tuple[int, ...] | None = None, keys: bool = False,
+        size: tuple[int, int] = (320, 200)) -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
     ``net`` has the number of players of a network game, the one whose computer this is, and
     its rules (see reference.c).  There the commands of a tic, or with ``keys`` the input
     words, are a list with one for each player.  The pictures are those of the tics from
-    first to last, with a pattern in place of the view, or, with the view, those after
-    every ``view`` tics.
+    first to last, of the size for which the program has been built.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -176,7 +216,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             "".join("special %d %d\n" % change for change in (specials or {}).items())
             + "".join(" ".join(map(str, numbers(command))) + "\n" for command in commands)
         )
-        environment = {"SCREENS": str(directory / "screens"), "VIEW": str(view), "SEVERAL": str(metadata["players"])}
+        environment = {"SCREENS": str(directory / "screens"), "SEVERAL": str(metadata["players"])}
         if net:
             environment["NET"] = " ".join(map(str, net))
         if keys:
@@ -190,14 +230,16 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             raise RuntimeError(f"the reference failed with status {ran.returncode}: {ran.stderr[-2000:]}")
         drawn = (directory / "screens").read_bytes()
     trace = Trace([], [], {}, {})
+    width, height = size
     for line in ran.stdout.splitlines():
         tic, digest, screen, *values = map(int, line.split())
         trace.digests.append(digest)
         trace.screens.append(screen)
         if values:
             trace.states[tic] = values
-    seen = range(view, len(trace.digests), view) if view else [tic for tic in trace.states if tic]
-    trace.pictures = {tic: drawn[64000 * place:64000 * (place + 1)] for place, tic in enumerate(seen)}
+    trace.pictures = {
+        tic: drawn[width * height * place:width * height * (place + 1)] for place, tic in enumerate(tic for tic in trace.states if tic)
+    }
     return trace
 
 
@@ -282,50 +324,30 @@ def differences(wanted: list[int], got: list[int], ignore=lambda name: False, pl
     ]
 
 
-def unlike(wanted: bytes, got: bytes, palette: bytes, width: int = 320, height: int = 168) -> float:
-    """The share of the pixels of two views that have nothing like them near their place in the other one.
-
-    Every renderer takes the pixels of a texture at places of its own, so they are
-    often one off; what is missing, moved or painted wrongly has no such neighbour.
-    """
-    colours = [palette[3 * index:3 * index + 3] for index in range(256)]
-    like = [bytes(sum((a - b) ** 2 for a, b in zip(one, other)) <= 48 ** 2 for other in colours) for one in colours]
-    count = 0
-    for row in range(height):
-        rows = range(max(row - 1, 0), min(row + 2, height))
-        for column in range(width):
-            place = 320 * row + column
-            a, b = wanted[place], got[place]
-            if like[a][b]:
-                continue
-            near = [320 * y + x for y in rows for x in range(max(column - 1, 0), min(column + 2, width))]
-            count += not (any(like[a][got[each]] for each in near) and any(like[b][wanted[each]] for each in near))
-    return count / (width * height)
-
-
 def music_program() -> Path | None:
-    """The reference for the music, built once per process if CHOCOLATE_DOOM names its source."""
+    """The reference for the music, built if CHOCOLATE_DOOM names its source."""
     source = os.environ.get("CHOCOLATE_DOOM")
     if not source or not shutil.which("gcc"):
         return None
     return build_music(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-music")
 
 
-def program() -> Path | None:
-    """The reference, built once per process if DOOMGENERIC names its source."""
+def program(size: tuple[int, int] | None = None) -> Path | None:
+    """The reference, built if DOOMGENERIC names its source and it is not there yet."""
     source = os.environ.get("DOOMGENERIC")
     if not source or not shutil.which("gcc"):
         return None
-    return build(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-reference")
+    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "")
+    return build(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / name, size)
 
 
-def picture_differences(wanted: bytes, got: bytes) -> list[str]:
-    """What differs between two screens of 320 by 200."""
+def picture_differences(wanted: bytes, got: bytes, width: int = 320) -> list[str]:
+    """What differs between two screens."""
     places = [place for place, (a, b) in enumerate(zip(wanted, got, strict=True)) if a != b]
     if not places:
         return ["the screens agree, so the palettes do not"]
-    rows, columns = [place // 320 for place in places], [place % 320 for place in places]
+    rows, columns = [place // width for place in places], [place % width for place in places]
     return [
         f"{len(places)} pixels differ, in rows {min(rows)} to {max(rows)} and columns {min(columns)} to {max(columns)}",
-        *(f"({place % 320}, {place // 320}): original {wanted[place]}, port {got[place]}" for place in places[:10]),
+        *(f"({place % width}, {place // width}): original {wanted[place]}, port {got[place]}" for place in places[:10]),
     ]

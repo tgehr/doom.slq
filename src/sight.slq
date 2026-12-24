@@ -45,10 +45,10 @@ def throughSubsector(
 )lifted:𝔹×int[32]×int[32]{
 	top:=dup(top0);
 	bottom:=dup(bottom0);
-	(first,count):=linesOfSubsector(subsector);
+	(first,count):=segsOf(subsector);
 	for i in 0..assetSubsectorSegsMax{
 		if i>=count{ return (true,top,bottom); }
-		line:=listedLine(first+i);
+		line:=segSide(first+i) div 2;
 		(lx,ly,ldx,ldy):=lineDivline(line);
 		if sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
 			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (false,top,bottom); }

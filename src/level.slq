@@ -121,8 +121,3 @@ def enterLevel(const players:Players)lifted:World{
 	if !against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } } }
 	return w;
 }
-
-// A level at tic 0 of a new game.
-def startLevel(const map:int[32],const skill:int[32])lifted:World{
-	return enterLevel(newPlayers(map,skill));
-}

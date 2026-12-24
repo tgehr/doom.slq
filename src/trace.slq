@@ -6,10 +6,11 @@
 // original game, so that both can be compared tic by tic.  Things are named by
 // their position in the running order, counted from 1; 0 is none, and -1
 // something that has been removed.  Classical: the state has to be measured.
-// What is on the screen can be compared, too, except for the view itself.
+// What is on the screen can be compared, too.
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
 import src.world;
 import src.sounds;
 import src.music;
@@ -83,7 +84,8 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 			kind,th[t+MO_TYPE],th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],th[t+MO_MOMX],th[t+MO_MOMY],th[t+MO_MOMZ],
 			th[t+MO_FLOORZ],th[t+MO_CEILINGZ],th[t+MO_RADIUS],th[t+MO_HEIGHT],th[t+MO_STATE],th[t+MO_TICS],th[t+MO_FLAGS],
 			th[t+MO_HEALTH],th[t+MO_MOVEDIR],th[t+MO_MOVECOUNT],placeOf(w,places,th[t+MO_TARGET]),th[t+MO_REACTION],
-			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(w,th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1]
+			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(w,th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1],
+			if th[t+MO_SNEXT]=0 then 0:!int[32] else places[th[t+MO_SNEXT]-1]
 		]:!int[32][];
 		// Few things have one.  The original does not know when the fire of an arch-vile has gone out.
 		if th[t+MO_TRACER]≠0&&th[t+MO_TYPE]≠MT_VILE{ list~=[placeOf(w,places,th[t+MO_TRACER])]; }
@@ -173,9 +175,11 @@ def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 	list[n]=lines as !int[32];
 	n+=1;
 	for i in 0..lines{
-		l:=lineRecord(assetMapLineFirst[pl[LV_MAP]]+i);
+		line:=assetMapLineFirst[pl[LV_MAP]]+i;
+		l:=lineRecord(line);
 		list[n]=li[l+LI_SPECIAL];
-		list[n+1]=li[l+LI_SWITCHED]&7;
+		// Some have been seen from the beginning.
+		list[n+1]=(li[lineRecord(keeperOf(2*line))+LI_SWITCHED]&7)|(if (lineFlags(line)&256)=0 then li[l+LI_SWITCHED]&8 else 8:!int[32]);
 		n+=2;
 	}
 	busy:=n;
@@ -199,8 +203,6 @@ def digestList(const list:!int[32][]):!uint[32]{
 	return digest as !uint[32];
 }
 
-// The screen with a pattern in place of the view.
-def testScreen(const state:DoomState,const seat:!ℕ)lifted:uint[8][]{ return screenOf[320,200,true,true](state,seat)[0]; }
 def digestScreen(const pixels:!uint[8][],palette:!int[32]):!uint[32]{
 	digest:=(2166136261+natural(palette)):!ℕ;
 	for index in 0..pixels.length{ digest=(digest*257+(pixels[index] as !ℕ)+1)%4294967296; }
@@ -249,19 +251,6 @@ def commandsAt(const commands:!int[32][],players:!ℕ,tic:!ℕ):!Commands{
 	return orders;
 }
 
-// The reference marks two of three lines as seen by the player when a level
-// starts, since it shows no view.
-def withSeenLines(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),all):=dup(state);
-	for i in 0..assetLineLimit{
-		if i<assetMapLines[pl[LV_MAP]]&&i%3≠0{
-			l:=lineRecord(assetMapLineFirst[pl[LV_MAP]]+i);
-			li[l+LI_SWITCHED]=li[l+LI_SWITCHED]|8;
-		}
-	}
-	return ((pl,th,se,li,od,bl):World,all);
-}
-
 // What a trace collects: for every tic a digest of the state, and one of the
 // screens; for the tics from first up to last also the state itself, at most so
 // many numbers of it, and the last screen.
@@ -280,7 +269,7 @@ def tracedTic(const trace:Trace,const state:!DoomState,seat:!ℕ,samples:!uint[3
 }
 
 // Play a list of commands (see unrolled) from the start of a level, which is
-// tic 0.  This looks at every fifth screen only, and does not let it melt.
+// tic 0.  This does not let the screen melt.
 def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ):Trace{
 	commands:=unrolled(runs,players);
 	tics:=commands.length div (4*players);
@@ -291,8 +280,10 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 		wanted:=first<=tic&&tic<=last;
 		screen:=[]:!uint[8][];
 		digest:=0:!uint[32];
-		if tic>0&&(tic%5=0||wanted){
-			screen=measure(testScreen(withSeenLines(state),seat));
+		if tic>0{
+			(drawn,after):=measure(screenOf[320,200,true](state,seat)):!uint[8][]×!DoomState;
+			screen=drawn;
+			state=after;
 			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state[0][0],state[1][seat])));
 		}
 		trace=tracedTic(trace,state,seat,samples,digest,screen,wanted,most);
@@ -315,23 +306,25 @@ def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3
 	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,players,seat,runs,first,last,most);
 }
 
-// The screens after every so many tics of a level, with the view itself.
-def viewsFrom(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[32][],every:!ℕ){
-	commands:=unrolled(runs,players);
-	state:=dup(start):!DoomState;
-	screens:=[]:!uint[8][][];
-	for tic in 0..commands.length div (4*players){
-		(w,all):=measure(playGame(state,commandsAt(commands,players,tic))):!DoomState;
-		state=(w,measure(displayed((w,all):!DoomState))):!DoomState;
-		if (tic+1)%every=0{ screens~=[measure(screenOf[320,200,true,false](state,seat)[0]):!uint[8][]]; }
+// The view alone, in black, on a screen of any size, after every tic of a level: digests, and the
+// pictures of the tics from first up to last.
+def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!int[32][],first:!ℤ,last:!ℤ){
+	commands:=unrolled(runs,1);
+	state:=measure(startGame(map,skill)):!DoomState;
+	digests:=[]:!uint[32][];
+	pictures:=[]:!uint[8][][];
+	for tic in 1..commands.length div 4+1{
+		((pl,th,se,li,od,bl),all):=measure(playGame(state,commandsAt(commands,1,tic sub 1))):!DoomState;
+		w:=(pl,th,se,li,od,bl):!World;
+		all=measure(displayed((w,all):!DoomState)):!Games;
+		own:=recordFor(pl,all[0][GA_WATCHED]);
+		(view,lines,fuzz):=measure(renderView[width,height,true](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ])):!uint[8][]×!int[32]^lineEntries×!int[32];
+		all[0][GA_FUZZ]=fuzz;
+		state=((pl,th,se,lines,od,bl):!World,all):!DoomState;
+		digests~=[digestMore(0:!uint[32],digestScreen(view,0:!int[32]))];
+		if first<=tic&&tic<=last{ pictures~=[view]; }
 	}
-	return screens;
-}
-def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
-	return viewsFrom(measure(startGame(map,skill)):!DoomState,1,0,runs,every);
-}
-def traceNetViews(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const runs:!int[32][],every:!ℕ){
-	return viewsFrom(measure(startNetGame(map,skill,players as !int[32],rules)):!DoomState,players,seat,runs,every);
+	return (digests,pictures);
 }
 
 // Run the program from its title with a list of times and input words, by turns.
@@ -348,13 +341,13 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 	for tic in 1..words.length div players+1{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..players{ inputs[player]=words[players*(tic sub 1)+player]; }
-		played:=measure(withSeenLines(playKeys(state,inputs))):!DoomState;
+		played:=measure(playKeys(state,inputs)):!DoomState;
 		(digest,samples):=(0:!uint[32],0:!uint[32]);
 		picture:=[]:!uint[8][];
 		over:=false:!𝔹;
 		for frame in 0..60{
 			if !over{
-				(screen,palette,next,done):=measure(shown[320,200,true,true,true](state,played,inputs,seat));
+				(screen,palette,next,done):=measure(shown[320,200,true,true](state,played,inputs,seat));
 				digest=digestMore(digest,digestScreen(screen,palette));
 				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],seat,state[1][0][GA_MELT],vector(315,0:!int[32])))));
 				state=next;

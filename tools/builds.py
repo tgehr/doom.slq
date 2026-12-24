@@ -113,9 +113,9 @@ def evaluated(slq2d: str, expressions: Sequence[str], sources: Sequence[str], pr
     # An expression that fails does not show in the exit status, but it prints no value.
     lines = printed.splitlines()
     if process.returncode or len(lines) != len(expressions):
-        raise RuntimeError(
-            f"slq2d ended with status {process.returncode} and {len(lines)} of {len(expressions)} values:\n{complaints[-4000:]}"
-        )
+        if len(complaints) > 5000:  # which is one with what has called what, and with long lines
+            complaints = complaints[:3000] + "\n[…]\n" + complaints[-1000:]
+        raise RuntimeError(f"slq2d ended with status {process.returncode} and {len(lines)} of {len(expressions)} values:\n{complaints}")
     return lines
 
 

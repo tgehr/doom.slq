@@ -566,7 +566,7 @@ def burnOn(const w:World,const slot:int[32])lifted:World{
 	v:=THING*victim;
 	angle:=th[v+MO_ANGLE];
 	z:=th[v+MO_Z];
-	(th,bl)=relocated(map,th,bl,slot,th[v+MO_X]+fixedMul(24*UNIT,cosine(angle)),th[v+MO_Y]+fixedMul(24*UNIT,sine(angle)));
+	(th,se,bl)=relocated(map,th,se,bl,slot,th[v+MO_X]+fixedMul(24*UNIT,cosine(angle)),th[v+MO_Y]+fixedMul(24*UNIT,sine(angle)));
 	th[t+MO_Z]=z;
 	return (pl,th,se,li,od,bl);
 }

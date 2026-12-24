@@ -10,12 +10,15 @@ the tests have only as many modules to build.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import random
 
 from tests import reference
-from tests.map_fixtures import arena, battlefield, courtyard, game_wad, junction, obstacle_course, switchboard, together
+from tests.map_fixtures import (
+    arena, battlefield, cell, courtyard, gallery, game_wad, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
+    switchboard, together,
+)
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
 from tools import doom_info, doom_screens
@@ -24,7 +27,6 @@ from tools.level import marker_of, place_of
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 SAMPLE = 25  # tics between two recorded digests
-SCREEN = 5  # tics between two screens that are looked at (traceLevel in src/trace.slq)
 Commands = list[tuple[int, int, int, int]]  # forward, side, turn, buttons
 ATTACK, USE, CHANGE = 1, 2, 4
 # Bits of an input word (src/player.slq).
@@ -48,6 +50,16 @@ def wander(seed: int, tics: int) -> Commands:
             chance.choice([0, 0, 0, 640, -640, 1280, -1280, 320]), 0,
         )
         found += [step] * chance.randint(3, 40)
+    return found[:tics]
+
+
+def stroll(seed: int, tics: int) -> Commands:
+    """Walk around slowly at times, and turn by all kinds of angles."""
+    chance = random.Random(seed)
+    found: Commands = []
+    while len(found) < tics:
+        step = chance.choice([50, 25, 12, 6, 0, -25]), chance.choice([0, 0, 24, -24, 7]), chance.choice([0, 0, 512, -512, 1024, -1024, 256, 2304]), 0
+        found += [step] * chance.randint(3, 25)
     return found[:tics]
 
 
@@ -175,6 +187,15 @@ def walk_through_walls() -> list[int]:
         found += [UP | RUN] * 250 + [turn | UP] * 25
     found += typing("idmypos") + [UP | RUN] * 200 + press(MAP) + typing("iddt", "iddt") + [0] * 10 + press(MAP)
     return found + typing("idspispopd") + [UP | RUN] * 40
+
+
+def every_size() -> list[int]:
+    """The view in all of its sizes, with low detail and high, of levels with things and gratings, and with power-ups."""
+    found = new_game(2)
+    for blocks, level in zip((3, 4, 5, 6, 7, 8, 9, 10, 11) * 2, "125791125791125791"):
+        found += typing(f"idclev1{level}") + [0] * 3 + options(detail=1 - blocks % 2, blocks=blocks)
+        found += [UP | TURN_LEFT] * 12 + typing(f"idbehold{'iviriv'[blocks % 6]}") + [UP | FIRE] * 9 + options(detail=blocks % 2, blocks=blocks) + [UP | TURN_RIGHT] * 15
+    return found
 
 
 def chatter(seed: int, tics: int) -> list[int]:
@@ -518,7 +539,14 @@ SCENES = {
         "spider": arena([SPIDER], at_hand=HEAVY),
         "crowd": arena([IMP] * 12 + [ZOMBIE] * 8 + [BARON] * 4, at_hand=HEAVY),
         "swarm": arena([SOUL] * 10 + [CACODEMON] * 6 + [SPECTRE] * 6, True, HEAVY),
+        "panels": switchboard(shares_sides=True),
         "barons": arena([BARON] * 2, at_hand=HEAVY),
+    },
+    # For what can be seen: everything has a grain, so that a pixel from the wrong place is noticed.
+    "views": {
+        "grounds": courtyard(blocks=True, peopled=True), "gallery": gallery(furnished=True), "pictures": moving_pictures(), "haunted": haunted(),
+        "multitude": multitude(), "cell": cell(), "patchwork": patchwork(), "oddities": oddities(),
+        "zoo": arena([IMP, DEMON, SPECTRE, SPECTRE, BARON, CACODEMON, SOUL, ZOMBIE, SERGEANT, SPIDER, BARREL, SPECTRE], turned=True, at_hand=HEAVY),
     },
     # All episodes: three as in the registered version of Doom, and four as in The Ultimate Doom.
     **{
@@ -616,7 +644,7 @@ SCENES["duels"] = {
 }
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
-    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M8"],
+    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8"], "views": _markers(1),
     "together": _markers(1), "duels": _markers(1)[:5],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
@@ -687,6 +715,18 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"{scene}-dies"] = Scenario("registered", scene, fight(seed, tics, KILL, 0.3), 1)
     for scene, skill, seed, tics in (("crowd", 5, 1, 2000), ("crowd", 3, 2, 1000), ("swarm", 2, 6, 1000)):
         found[f"{scene}-skill-{skill}"] = Scenario("registered", scene, fight(seed, tics, BIG, 0.5), skill)
+    # Several lines have the same side here, so with these seeds a switch shows its other face on all of them.
+    triggers = [line for line, each in enumerate(SCENES["registered"]["panels"].lines) if each.tag == 1]
+    for special, seed in ((63, 258), (62, 237), (138, 219), (29, 258)):
+        found[f"panels-{special}"] = Scenario("registered", "panels", try_everything(seed, 300), specials={line: special for line in triggers})
+    # Look at everything from everywhere, on the skill levels that have a demon or a spectre in the fourth level.
+    for scene, skill, seed, tics in (
+        ("grounds", 3, 61, 900), ("gallery", 3, 62, 900), ("pictures", 3, 63, 500), ("haunted", 1, 64, 300), ("haunted", 4, 65, 500),
+        ("multitude", 3, 66, 500), ("cell", 3, 67, 300), ("patchwork", 3, 68, 1200), ("oddities", 3, 69, 1200),
+    ):
+        found[f"view-{scene}-{skill}"] = Scenario("views", scene, stroll(seed, tics), skill)
+    found["view-zoo"] = Scenario("views", "zoo", fight(70, 900, BIG, 0.5), 2)
+    found["view-sizes"] = Program("views", every_size())
     found["title"] = Program("shareware", [0] * 1150)
     # With these seeds games are started, saved, left and quit, and most options changed.
     for seed in (4, 19):
@@ -880,6 +920,12 @@ def duels() -> dict[str, Scenario | Program]:
 
 
 SCENARIOS = scenarios()
+# The first tics of some that show what can be seen, on screens of other sizes: one twice as large, and one with odd numbers.
+VIEWS = {
+    f"{name}-{width}x{height}": ((width, height), replace(scenario, commands=scenario.commands[:150]))
+    for name, scenario in SCENARIOS.items() if name.startswith("view-") and isinstance(scenario, Scenario)
+    for width, height in ((640, 400), (427, 241))
+}
 
 
 def scenario_wad(name: str) -> tuple[bytes, list[str]]:
@@ -888,8 +934,8 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     episodes = sorted({place_of(marker)[0] for marker in maps})
     demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
     wad = game_wad(
-        list(SCENES[name].values()), maps, name in ("registered", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
-        screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes)},
+        list(SCENES[name].values()), maps, name in ("registered", "views", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
+        screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes)}, name == "views",
     )
     return wad, maps
 
@@ -899,17 +945,12 @@ def map_of(scenario: Scenario | Program) -> int:
     return list(SCENES[scenario.wad]).index(scenario.scene) if scenario.scene else 0
 
 
-def screens_of(scenario: Scenario | Program) -> int:
-    """Every how many tics the screen is looked at."""
-    return 1 if isinstance(scenario, Program) else SCREEN
-
-
-def sampled(digests: list[int], screens: list[int], every: int = SCREEN) -> list[int]:
+def sampled(digests: list[int], screens: list[int]) -> list[int]:
     """Of the digests of all states and screens, digests of everything up to every so many tics and to the end."""
     found, total = [], 0
     for tic, (digest, screen) in enumerate(zip(digests, screens, strict=True)):
         total = (total * 16777619 + digest + 1) % (1 << 32)
-        if tic and tic % every == 0:
+        if tic:
             total = (total * 16777619 + screen + 1) % (1 << 32)
         if tic % SAMPLE == 0 or tic == len(digests) - 1:
             found.append(total)
@@ -926,17 +967,17 @@ def read_golden() -> dict[str, tuple[int, list[int]]]:
     return found
 
 
-def write_golden(file: str, entries: dict[str, tuple[reference.Trace, int]]) -> None:
-    """Record digests of all states, and of every so many screens, of some scenarios."""
+def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
+    """Record digests of all states and screens of some scenarios."""
     GOLDEN.mkdir(exist_ok=True)
     (GOLDEN / f"{file}.txt").write_text("".join(
-        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens, every))]) + "\n"
-        for name, (trace, every) in entries.items()
+        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens))]) + "\n"
+        for name, trace in entries.items()
     ))
 
 
 def original(
-    program: Path, scenario: Scenario | Program, wad: bytes, metadata: dict, first: int = 1, last: int = 0
+    program: Path, scenario: Scenario | Program, wad: bytes, metadata: dict, first: int = 1, last: int = 0, size: tuple[int, int] = (320, 200),
 ) -> reference.Trace:
     """What the original does, with the states of some tics."""
     marker = MAPS[scenario.wad][map_of(scenario)] if scenario.scene else ""
@@ -944,5 +985,13 @@ def original(
     each = scenario.words if keys else scenario.commands
     return reference.run(
         program, wad, metadata, marker, scenario.skill, each[:last] if last >= first else each, first, last,
-        specials=None if keys else scenario.specials, net=net_of(scenario), keys=keys,
+        specials=None if keys else scenario.specials, net=net_of(scenario), keys=keys, size=size,
     )
+
+
+def original_view(view: tuple[tuple[int, int], Scenario], wad: bytes, metadata: dict, first: int = 1, last: int = 0) -> reference.Trace:
+    """The view alone, from the original as it is when it is compiled for a screen of this size."""
+    size, scenario = view
+    trace = original(reference.program(size), scenario, wad, metadata, first, last, size)
+    trace.digests[:] = [0] * len(trace.digests)
+    return trace

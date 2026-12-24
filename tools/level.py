@@ -22,6 +22,7 @@ What each entry of these tables consists of is in src/tables.slq.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 import math
 import re
@@ -49,6 +50,7 @@ RETURNING_ITEMS = 128  # at a time, in a deathmatch (ITEMQUESIZE)
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 # What a line has that means nothing to the original gets this number, which does not either.
 UNKNOWN_SPECIAL = 78
+SCROLLING = 48
 # Pairs of switch textures, in the order in which P_ChangeSwitchTexture tries
 # them; the shareware game has only the first table, and only Doom II the third.
 _SWITCHES = """BRCOM BRN1 BRN2 BRNGN BROWN COMM COMP DIRT EXIT GRAY GRAY1 METAL PIPE SLAD STARG STON1 STON2
@@ -202,7 +204,9 @@ class Level:
                     raise WadError(f"{marker}/SIDEDEFS references invalid sector {side.sector}")
 
     def _check_nodes(self) -> None:
-        for _, _, _, line, which, _ in self.segs:
+        for v1, v2, _, line, which, _ in self.segs:
+            if max(v1, v2) >= len(self.vertices):
+                raise WadError(f"{self.marker}/SEGS references a vertex that is not there")
             if line >= len(self.lines) or which > 1 or self.lines[line].sides[which] == NONE:
                 raise WadError(f"{self.marker}/SEGS references a side that is not there")
         for count, first in self.subsectors:
@@ -223,6 +227,11 @@ class Level:
     def side(self, line: int, which: int) -> SideDef | None:
         number = self.lines[line].sides[which]
         return None if number == NONE else self.sides[number]
+
+    def shares_sides(self) -> bool:
+        """Whether an entry of SIDEDEFS belongs to several lines, which some tools do to save space."""
+        used = [number for line in self.lines for number in line.sides if number != NONE]
+        return len(set(used)) < len(used)
 
     def side_sector(self, line: int, which: int) -> int:
         side = self.side(line, which)
@@ -432,6 +441,7 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
+        ("assetSharedSides", int(any(level.shares_sides() for level in levels))),
         ("assetCommercial", int(levels[0].commercial)),
         ("assetHasSecretMaps", int(levels[0].secrets)),
         # The most that a map has, and the records in the state, a power of two.
@@ -445,6 +455,8 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
         # Loop bounds.
         ("assetNodeDepth", max(level.node_depth() for level in levels)),
         ("assetNodeLimit", max(len(level.nodes) + len(level.subsectors) for level in levels)),
+        # Down through a node, and up again past the other side of it.
+        ("assetWalkLimit", max(2 * len(level.nodes) + len(level.subsectors) for level in levels) + 1),
         ("assetSubsectorSegsMax", max(count for level in levels for count, _ in level.subsectors)),
         ("assetSectorLinesMax", max(len(lines) for level in levels for lines in level.sector_lines)),
         ("assetBlockLinesMax", max(len(lines) for level in levels for lines in level.block_lists)),
@@ -478,7 +490,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
     for level in levels:
         lines, sectors, nodes = level.lines, level.sectors, level.nodes
         line_base, sector_base = count("line_x"), count("sector_floor")
-        node_base, subsector_base = count("node_x"), count("subsector_sector")
+        node_base, subsector_base, seg_base = count("node_x"), count("subsector_sector"), count("seg_side")
         ends = [(level.vertices[line.v1], level.vertices[line.v2]) for line in lines]
         sides = [[level.side(line, which) for line in range(len(lines))] for which in (0, 1)]
 
@@ -501,15 +513,18 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             line_x=[a[0] for a, _ in ends], line_y=[a[1] for a, _ in ends],
             line_dx=[wrapped(b[0] - a[0]) for a, b in ends], line_dy=[wrapped(b[1] - a[1]) for a, b in ends],
             line_flags=[line.flags for line in lines], line_special=[line.special for line in lines], line_tag=[line.tag for line in lines],
-            # Doom darkens walls that run east-west and brightens north-south ones.
-            line_contrast=[0 if a[1] == b[1] else 2 if a[0] == b[0] else 1 for a, b in ends],
             offset_x0=[0 if side is None else side.x_offset for side in sides[0]],
             offset_y0=[0 if side is None else side.y_offset for side in sides[0]],
             offset_x1=[0 if side is None else side.x_offset for side in sides[1]],
             offset_y1=[0 if side is None else side.y_offset for side in sides[1]],
         )
         halves = [side for pair in zip(*sides) for side in pair]
+        numbers = [number for line in lines for number in line.sides]
+        fronts = {number: line for line, number in reversed(list(enumerate(numbers[::2])))}
+        movers = Counter(line.sides[0] for line in lines if line.special == SCROLLING)
         add(
+            side_keeper=[line_base + fronts[number] if number in fronts else -1 for number in numbers],
+            side_scrollers=[movers[number] for number in numbers],
             side_sector=[NONE if side is None else sector_base + side.sector for side in halves],
             side_upper=[texture(side, "upper") for side in halves],
             side_lower=[texture(side, "lower") for side in halves],
@@ -534,12 +549,21 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             node_x=[node[0] for node in nodes], node_y=[node[1] for node in nodes],
             node_dx=[node[2] for node in nodes], node_dy=[node[3] for node in nodes],
             node_right=[child(node[12]) for node in nodes], node_left=[child(node[13]) for node in nodes],
+            # A box for each side: the right one, then the left one.
+            **{
+                f"box_{name}": [box[place] for node in nodes for box in (node[4:8], node[8:12])]
+                for place, name in enumerate(("top", "bottom", "left", "right"))
+            },
         )
-        segs = [level.segs[start:start + count] for count, start in level.subsectors]
+        add(
+            seg_x1=[level.vertices[seg[0]][0] for seg in level.segs], seg_y1=[level.vertices[seg[0]][1] for seg in level.segs],
+            seg_x2=[level.vertices[seg[1]][0] for seg in level.segs], seg_y2=[level.vertices[seg[1]][1] for seg in level.segs],
+            seg_angle=[seg[2] for seg in level.segs], seg_offset=[seg[5] for seg in level.segs],
+            seg_side=[2 * (line_base + seg[3]) + seg[4] for seg in level.segs],
+        )
         add(
             subsector_sector=[sector_base + level.side_sector(*level.segs[first][3:5]) for _, first in level.subsectors],
-            subsector_segs=[len(each) for each in segs],
-            subsector_first=listed([[line_base + seg[3] for seg in each] for each in segs]),
+            subsector_segs=[count for count, _ in level.subsectors], subsector_first=[seg_base + first for _, first in level.subsectors],
         )
         add(
             block_lines=[len(each) for each in level.block_lists],
@@ -564,15 +588,18 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             order[textures[off]], order[textures[on]] = 2 * place, 2 * place + 1
             other[textures[off]], other[textures[on]] = textures[on], textures[off]
     i16, u16, i32, u32 = "int[16]", "uint[16]", "int[32]", "uint[32]"
+    shared = any(level.shares_sides() for level in levels)
     return [
         *(
             ("asset" + "".join(map(str.capitalize, name.split("_"))), i32, values)
             for name, values in columns.items() if name.startswith("map_")
         ),
         records("assetLinePlace", (i16, "line_x"), (i16, "line_y"), (i16, "line_dx"), (i16, "line_dy")),
-        records("assetLineKind", (u16, "line_flags"), (i16, "line_special"), (i16, "line_tag"), (u16, "line_contrast")),
+        records("assetLineKind", (u16, "line_flags"), (i16, "line_special"), (i16, "line_tag")),
         records("assetLineOffsets", (i16, "offset_x0"), (i16, "offset_y0"), (i16, "offset_x1"), (i16, "offset_y1")),
         records("assetSide", (u16, "side_sector"), (u16, "side_upper"), (u16, "side_lower"), (u16, "side_middle")),
+        ("assetSideKeeper", i32, columns["side_keeper"] if shared else []),
+        ("assetSideScrollers", "uint[8]", columns["side_scrollers"] if shared else []),
         records(
             "assetSectorPlace", (i16, "sector_floor"), (i16, "sector_ceiling"), (u16, "sector_floor_flat"), (u16, "sector_ceiling_flat"),
         ),
@@ -583,7 +610,10 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
         ("assetReject", "uint[64]", columns["reject"]),
         records("assetNodePlace", (i16, "node_x"), (i16, "node_y"), (i16, "node_dx"), (i16, "node_dy")),
         records("assetNodeChildren", (i32, "node_right"), (i32, "node_left")),
+        records("assetNodeBox", (i16, "box_top"), (i16, "box_bottom"), (i16, "box_left"), (i16, "box_right")),
         records("assetSubsector", (u16, "subsector_sector"), (u16, "subsector_segs"), (u32, "subsector_first")),
+        records("assetSegPlace", (i16, "seg_x1"), (i16, "seg_y1"), (i16, "seg_x2"), (i16, "seg_y2")),
+        records("assetSegSide", (u16, "seg_angle"), (u16, "seg_offset"), (u32, "seg_side")),
         records("assetBlock", (u32, "block_first"), (u32, "block_lines")),
         packed_list("assetListedLines", u32, columns["listed"]),
         records("assetSpawn", (i16, "spawn_x"), (i16, "spawn_y"), (u16, "spawn_type"), ("uint[8]", "spawn_options"), ("uint[8]", "spawn_octant")),
@@ -660,11 +690,19 @@ def gamma_table() -> list[int]:
     return [round(255 * ((step + 1) / 256) ** gamma) for gamma in GAMMAS for step in range(256)]
 
 
+def _single(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def fine_tangent() -> list[int]:
+    """finetangent[] of tables.c: half a circle in steps of 1/8192, 16.16, printed in the same way as the next one."""
+    return [int(_single(65536 * math.tan(_single((step - 2048 + 0.5) * 3.141592657 * 2 / 8192)))) for step in range(4096)]
+
+
 def fine_sine() -> list[int]:
     """finesine[] of tables.c: 5 quarters of a circle in steps of 1/8192, 16.16.
 
     The original was printed from a program that kept the angle in single
     precision; this repeats it to the last bit.
     """
-    single = lambda value: struct.unpack("<f", struct.pack("<f", value))[0]
-    return [int(65536 * math.sin(single((step + 0.5) * 3.141592657 * 2 / 8192))) for step in range(10240)]
+    return [int(65536 * math.sin(_single((step + 0.5) * 3.141592657 * 2 / 8192))) for step in range(10240)]

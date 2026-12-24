@@ -14,17 +14,17 @@ import struct
 import tempfile
 import unittest
 
-from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures
+from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures, patchwork
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
-    Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, main,
+    Wad, WadError, compile_flats, compile_pictures, compile_sprites, compile_textures, emit_assets, emit_raw, main,
     pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
-from tools.level import fine_sine, gamma_table, marker_of, place_of, spawn_angle
+from tools.level import fine_sine, fine_tangent, gamma_table, marker_of, place_of, spawn_angle
 from tools.tables import packed, packed_list, silq_array
 
 NONE = 0xFFFF
@@ -54,7 +54,7 @@ class MapTableTests(unittest.TestCase):
         source, metadata = emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1")
         tables = read_tables(source)
         self.assertEqual(emit_assets(Wad(scene.wad(), "gallery.wad"), "E1M1"), (source, metadata))
-        self.assertEqual((metadata["format"], metadata["players"]), (18, 1))
+        self.assertEqual((metadata["format"], metadata["players"]), (19, 1))
         self.assertEqual(metadata["maps"][0]["linedefs"], len(scene.lines))
         textures, flats = metadata["texture_names"], metadata["flat_names"]
         self.assertEqual(textures, sorted(scene.textures))
@@ -108,19 +108,6 @@ class MapTableTests(unittest.TestCase):
         self.assertEqual(read_tables(here[0]), read_tables(there[0]))
         self.assertEqual(here[1]["texture_names"], there[1]["texture_names"])
 
-    def test_wall_contrast_follows_the_axes(self):
-        # Doom brightens walls that run north-south and darkens those that run east-west.
-        scene = Scene(
-            [(0, 0), (128, 0), (192, 64), (0, 64)], [Sector([[0, 1, 2, 3]], 0, 64, "FLOOR", "FLOOR")],
-            {"WALL": Pattern(16)}, {"FLOOR": Pattern(32)}, start=(32, 32, 0),
-        )
-        tables = read_tables(emit_assets(Wad(scene.wad(), "axes.wad"), "E1M1")[0])
-        directions = {
-            (tables["lineDX"][line] != 0, tables["lineDY"][line] != 0): tables["lineContrast"][line]
-            for line in range(4)
-        }
-        self.assertEqual(directions, {(True, False): 0, (True, True): 1, (False, True): 2})
-
     def test_points_are_found_through_the_nodes(self):
         scene = courtyard()
         tables = read_tables(emit_assets(Wad(scene.wad(), "courtyard.wad"), "E1M1")[0])
@@ -139,6 +126,26 @@ class MapTableTests(unittest.TestCase):
                 self.assertEqual(sector, wanted, (x, y))
                 found.add(sector)
         self.assertEqual(found, {0, 1, 2, 3})
+
+    def test_segs_and_boxes(self):
+        scene = gallery()
+        wad = Wad(scene.wad(), "gallery.wad")
+        lumps = {lump: wad.bytes(place) for lump, place in wad.map("E1M1").items()}
+        tables = read_tables(emit_assets(wad, "E1M1")[0])
+        vertices, segs = [*struct.iter_unpack("<hh", lumps["VERTEXES"])], [*struct.iter_unpack("<HHHHHH", lumps["SEGS"])]
+        self.assertGreater(len(segs), len(scene.lines))
+        for number, (v1, v2, angle, line, side, offset) in enumerate(segs):
+            self.assertEqual(
+                [tables[f"seg{part}"][number] for part in ("X1", "Y1", "X2", "Y2", "Angle", "Offset", "Side")],
+                [*vertices[v1], *vertices[v2], angle, offset, 2 * line + side],
+            )
+        subsectors = [*struct.iter_unpack("<HH", lumps["SSECTORS"])]
+        self.assertEqual([*zip(tables["subsectorSegCount"], tables["subsectorSegs"])], subsectors)
+        nodes = [*struct.iter_unpack("<hhhhhhhhhhhhHH", lumps["NODES"])]
+        boxes = [*zip(*(tables[f"box{part}"] for part in ("Top", "Bottom", "Left", "Right")))]
+        self.assertEqual(boxes, [box for node in nodes for box in (node[4:8], node[8:12])])
+        # Every node is gone through once down and once up, and every subsector once.
+        self.assertEqual(tables["assetWalkLimit"], 2 * len(nodes) + len(subsectors) + 1)
 
     def test_blocks_and_blind_sectors(self):
         scene = courtyard()
@@ -176,7 +183,6 @@ class MapTableTests(unittest.TestCase):
         for first_line, count, numbers in (
             ("assetSectorLines", "sectorLineCount", range(len(second.sectors))),
             ("blockLines", "blockLineCount", range(len(alone["assetBlock"]))),
-            ("subsectorLines", "subsectorLineCount", range(len(alone["assetSubsector"]))),
         ):
             for number in numbers:
                 here, there = alone[first_line][number], both[first_line][number - len(numbers)]
@@ -189,11 +195,14 @@ class MapTableTests(unittest.TestCase):
         for side in ("nodeRight", "nodeLeft"):
             self.assertEqual(both[side][nodes:], [child + nodes if child >= 0 else child - subsectors for child in alone[side]])
         self.assertEqual(both["assetMapRoot"][1], alone["assetMapRoot"][0] + nodes)
+        self.assertEqual(both["assetNodeBox"][2 * nodes:], alone["assetNodeBox"])
+        segs = len(both["segSide"]) - len(alone["segSide"])
+        self.assertEqual(both["subsectorSegs"][subsectors:], [segs + first for first in alone["subsectorSegs"]])
+        self.assertEqual(both["segSide"][segs:], [2 * lines + side for side in alone["segSide"]])
         self.assertEqual(both["assetReject"][both["assetMapRejectFirst"][1]:], alone["assetReject"])
         self.assertEqual(both["assetMapSpawnFirst"], [0, 1])
         self.assertEqual(both["assetMapSpawns"], [1, len(second.things) + 1])
         self.assertEqual(both["spawnX"][1:], alone["spawnX"])
-        self.assertEqual(both["assetMapTriangleFirst"], [0, both["assetMapTriangles"][0]])
 
     def test_switches_bring_their_other_face(self):
         scene = gallery()
@@ -343,8 +352,8 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(emit_assets(Wad(data, "two.wad"), "E2M1")[1]["skies"], ["SKY2"])
 
     def test_composes_textures_from_patches(self):
-        # Two overlapping patches: the later one wins, what sticks out below is cut
-        # off, and a column with nothing in it stays transparent.
+        # Two patches, which overlap in one or two columns.  There the later one wins, and what
+        # sticks out below is cut off.
         first = patch([[(0, bytes((1, 2, 3)))], [(1, bytes((4, 5)))]], 3)
         second = patch([[(0, bytes((6, 7)))], [], [(1, bytes((8,)))]], 2)
         entries = [
@@ -358,28 +367,83 @@ class ImageTests(unittest.TestCase):
         ]), "patches.wad")
         lowered, raised = compile_textures(wad, {"LOWERED", "RAISED"})
         self.assertEqual((lowered.width, lowered.height), (4, 3))
-        # The original ignores how high a patch is placed where it is the only one,
-        # which are the first and the last column here.
-        self.assertEqual(list(lowered.pixels), [1, 0, 0, 0, 2, 4, 0, 8, 3, 6, 0, 0])
-        self.assertEqual(list(lowered.opaque), [1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0])
+        # Where a patch is the only one, a column is what follows the head of its first post, wherever
+        # the patch should be.  The heads of these columns are after 8 bytes and 4 for each column.
+        self.assertEqual(lowered.columns, (("ONE", 16 + 3), ("", 0), ("TWO", 20 + 7 + 3), ("TWO", 20 + 7 + 1 + 3)))
+        self.assertEqual(first[19:22], bytes((1, 2, 3)))
+        self.assertEqual(second[31:32], bytes((8,)))
+        self.assertEqual(list(lowered.composite), [0, 4, 6])
         # What starts above the texture loses its end, not its beginning, where
         # there are others; and of five columns only four are ever seen.
         self.assertEqual((raised.width, raised.height), (4, 3))
-        self.assertEqual(list(raised.pixels), [1, 6, 0, 0, 2, 5, 0, 8, 3, 0, 0, 0])
-        self.assertEqual(list(raised.opaque), [1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0])
+        self.assertEqual(raised.columns, lowered.columns)
+        self.assertEqual(list(raised.composite), [6, 5, 0])
         with self.assertRaisesRegex(WadError, "is missing: OTHER"):
             compile_textures(wad, {"OTHER"})
 
-    def test_sprites_keep_colour_zero_apart_from_transparency(self):
+    def test_columns_that_no_patch_covers(self):
+        # The original looks no further, so what comes after them is what the last patch has there, and
+        # they themselves are where the first column of several patches would be.
+        one, wide = patch([[(0, bytes((1, 2)))]], 2), patch([[(0, bytes((number, number)))] for number in range(4)], 2)
+        entry = struct.pack("<8sihhih", name("BARE"), 0, 8, 2, 0, 4) + b"".join(
+            struct.pack("<hhhhh", x, 0, number, 1, 0) for x, number in ((0, 1), (1, 0), (5, 0), (5, 0))
+        )
+        wad = Wad(build_wad([
+            ("ONE", one), ("WIDE", wide), ("PNAMES", struct.pack("<i", 2) + name("ONE") + name("WIDE")),
+            ("TEXTURE1", struct.pack("<iI", 1, 8) + entry),
+        ]), "bare.wad")
+        (bare,) = compile_textures(wad, {"BARE"})
+        place = {name: [3 + offset for offset in struct.unpack_from(f"<{size}I", data, 8)] for name, size, data in (("ONE", 1, one), ("WIDE", 4, wide))}
+        self.assertEqual(bare.columns, (
+            ("WIDE", place["WIDE"][0]), ("", 0), ("WIDE", place["WIDE"][2]), ("WIDE", place["WIDE"][3]), ("", 0), ("ONE", place["ONE"][0]), ("", 0), ("", 0),
+        ))
+        self.assertEqual(bare.composite, bytes((1, 2)))
+
+    def test_what_columns_are_drawn_from(self):
+        scene = patchwork()
+        wad = Wad(scene.wad(), "patchwork.wad")
+        source, metadata = emit_assets(wad, "E1M1")
+        tables = read_tables(source)
+        drawn = struct.pack(f"<{len(tables['assetDrawn'])}Q", *tables["assetDrawn"])
+        self.assertEqual(metadata["drawn_bytes"], len(drawn))
+        textures = compile_textures(wad, set(metadata["texture_names"]))
+        for number, texture in enumerate(textures):
+            self.assertEqual([tables[f"assetTexture{part}"][number] for part in ("Width", "Height")], [texture.width, texture.height])
+            first = tables["assetTextureFirst"][number]
+            for (lump, start), place in zip(texture.columns, tables["textureColumns"][first:first + texture.width], strict=True):
+                # What the original finds there, and zeros where it reads beyond the end.
+                block = wad.bytes(wad.lump(lump)) if lump else texture.composite
+                self.assertEqual(drawn[place:place + 128], block[start:start + 128].ljust(128, b"\0"))
+                if lump:
+                    self.assertEqual(drawn[place - 3:place], block[start - 3:start])
+        for number, lump in enumerate(metadata["sprite_names"]):
+            first, data = tables["assetSpriteFirst"][number], wad.bytes(wad.lump(lump))
+            self.assertEqual((first % 8, drawn[first:first + len(data)]), (0, data))
+            self.assertEqual([tables[f"assetSprite{part}"][number] for part in ("Width", "LeftOffset", "TopOffset")], [
+                struct.unpack_from("<h", data, place)[0] for place in (0, 4, 6)
+            ])
+        self.assertGreaterEqual(tables["assetPostLimit"], 6)  # a column of 88 pixels of which 8 are there and 8 are not
+
+    def test_pictures_keep_colour_zero_apart_from_transparency(self):
         art = patch([[(0, bytes((0, 9)))], [(1, bytes((0,)))]], 2, left=3, top=-4)
-        sprite = compile_sprites(Wad(build_wad([("S_START", b""), ("ZEROA0", art), ("S_END", b"")]), "s.wad"), {"ZEROA0"})[0]
-        self.assertEqual((sprite.width, sprite.height, sprite.left_offset, sprite.top_offset), (2, 2, 3, -4))
-        self.assertEqual((sprite.pixels, sprite.opaque), (bytes((0, 0, 9, 0)), bytes((1, 0, 1, 1))))
+        picture, missing = compile_pictures(Wad(build_wad([("ZERO", art)]), "s.wad"), ["ZERO", "ONE"])
+        self.assertEqual((picture.width, picture.height, picture.left_offset, picture.top_offset), (2, 2, 3, -4))
+        self.assertEqual((picture.pixels, picture.opaque), (bytes((0, 0, 9, 0)), bytes((1, 0, 1, 1))))
+        self.assertEqual((missing.width, missing.pixels), (0, b""))
 
     def test_what_reaches_below_a_picture_belongs_to_it(self):
-        lumps = [("S_START", b""), ("DEEPA0", patch([[(0, b"\1")], [(2, b"\2\3")]], 2, 1, 1)), ("S_END", b"")]
-        sprite = compile_sprites(Wad(build_wad(lumps), "deep.wad"), {"DEEPA0"})[0]
-        self.assertEqual((sprite.width, sprite.height, sprite.pixels), (2, 4, bytes([1, 0, 0, 0, 0, 2, 0, 3])))
+        (picture,) = compile_pictures(Wad(build_wad([("DEEP", patch([[(0, b"\1")], [(2, b"\2\3")]], 2, 1, 1))]), "deep.wad"), ["DEEP"])
+        self.assertEqual((picture.width, picture.height, picture.pixels), (2, 4, bytes([1, 0, 0, 0, 0, 2, 0, 3])))
+
+    def test_sprites_have_to_be_whole(self):
+        art = patch([[(0, bytes((0, 9)))], [(1, bytes((0,)))]], 2, left=3, top=-4)
+        lumps = [("S_START", b""), ("GOODA0", art), ("BADA0", art[:-3]), ("S_END", b"")]
+        (sprite,) = compile_sprites(Wad(build_wad(lumps), "s.wad"), {"GOODA0"})
+        self.assertEqual((sprite.width, sprite.height, sprite.left_offset, sprite.top_offset, sprite.data), (2, 2, 3, -4, art))
+        with self.assertRaisesRegex(WadError, "patch BADA0"):
+            compile_sprites(Wad(build_wad(lumps), "s.wad"), {"BADA0"})
+        with self.assertRaisesRegex(WadError, "S_START/S_END is missing: OTHERA0"):
+            compile_sprites(Wad(build_wad(lumps), "s.wad"), {"OTHERA0"})
 
     def test_rejects_invalid_sprite_rotation_frames(self):
         for order in (
@@ -429,6 +493,9 @@ class ImageTests(unittest.TestCase):
         wad = replaced(Wad(gallery().wad(), "gallery.wad"), FLOOR=bytes(4095))
         with self.assertRaisesRegex(WadError, "flat FLOOR.*expected 4096"):
             compile_flats(wad, {"FLOOR"})
+        # Some are larger, and nobody sees the rest.
+        wad = replaced(wad, FLOOR=bytes(4096) + b"\1" * 64)
+        self.assertEqual(compile_flats(wad, {"FLOOR"})[0].pixels, bytes(4096))
 
     def test_pictures(self):
         art = screen_art()
@@ -678,6 +745,7 @@ class SoundTests(unittest.TestCase):
 
 
 GAMMA_DIGEST = "e14a1da57838e65bcb7a5bdc3f866eea41361b9e067d1539b08557f0577de63a"
+TANGENT_DIGEST = "8988638b066ed2b19a42c6ea1f7d451744e8337845bba4cbb08ac400e521a031"
 SINE_DIGEST = "a2a1181edd988c7f3f8220c8ffa82801d7c3bbf7ca9564551e90d877728a2ebb"
 
 
@@ -696,6 +764,11 @@ class TableTests(unittest.TestCase):
         table = gamma_table()
         self.assertEqual(self.digest(table, "B"), GAMMA_DIGEST)
         self.assertEqual([table[256 * number + step] for number in range(5) for step in (0, 63, 255)], [1, 64, 255, 2, 76, 255, 4, 90, 255, 8, 107, 255, 16, 128, 255])
+
+    def test_tangents(self):
+        table = fine_tangent()
+        self.assertEqual(self.digest(table, "i"), TANGENT_DIGEST)
+        self.assertEqual([table[index] for index in (0, 1024, 2047, 2048, 3072, 4095)], [-170910304, -65485, -25, 25, 65586, 170910304])
 
     def test_sines(self):
         table = fine_sine()
@@ -767,7 +840,7 @@ class FileTests(unittest.TestCase):
             for files, message in (
                 (("fourth.wad",), "has to come after"), (("doom1.wad", "fourth.wad"), "shareware"),
                 (("doom2.wad", "bad.wad"), "bad.wad: WAD is shorter"), (("doom2.wad", "missing.wad"), "missing.wad"),
-                (("doom.wad", "level.wad"), "levels for Doom II"), (("doom2.wad", "fourth.wad"), "the game is Doom II"), (("doom2.wad", "sprite.wad"), "but not BLUDA, BLUDB, BLUDC;"),
+                (("doom.wad", "level.wad"), "levels for Doom II"), (("doom2.wad", "fourth.wad"), "the game is Doom II"), (("doom2.wad", "sprite.wad"), "but not BFE1A, BFE1B, BFE1C;"),
             ):
                 with self.subTest(files=files):
                     failed, complaint = embed(*files)

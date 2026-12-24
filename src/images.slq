@@ -27,7 +27,7 @@ def isThere(const masks:uint[64][],const first:int[64],const texel:int[64])lifte
 // the absolute original position of the picture in the WAD.  Maps without
 // animation skip the tables altogether.
 def animatedTexture(const texture:uint[16],const tic:int[32])lifted:uint[16]{
-	if assetHasTextureAnimation=0{ return texture; }
+	if assetHasTextureAnimation=0||texture=65535{ return texture; }
 	count:=assetTextureAnimationCount[texture];
 	if count=0{ return texture; }
 	phase:=(unsigned(tic) div assetTextureAnimationSpeed[texture]+assetTextureAnimationIndex[texture])%count;
@@ -41,28 +41,37 @@ def animatedFlat(const flat:uint[16],const tic:int[32])lifted:uint[16]{
 	return assetFlatAnimationFrames[assetFlatAnimationOffset[flat]+phase];
 }
 
-// A texel of a wall texture, which repeats in both directions.
-def sampleTexture(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
-	width:=wide(assetTextureWidth[texture]);
-	texel:=(y%wide(assetTextureHeight[texture]))*width+x%width;
-	return packedByte(assetTexturePixels[wide(assetTextureFirst[texture])+texel div 8],texel&7);
-}
+// What walls and things are drawn from: patches as they are in the WAD, and in the same table
+// the columns that follow from several of them.
+def drawnByte(const place:int[32])lifted:uint[8]{ return packedByte(assetDrawn[place div 8],wide(place&7)); }
 
-// A masked middle texture repeats sideways only, and has transparent texels.
-def sampleMasked(const texture:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
-	if y<0||y>=wide(assetTextureHeight[texture]){ return (0:uint[8],false:𝔹); }
-	width:=wide(assetTextureWidth[texture]);
-	texel:=y*width+x%width;
-	color:=packedByte(assetTexturePixels[wide(assetTextureFirst[texture])+texel div 8],texel&7);
-	return (color,isThere(assetTextureMasks,wide(assetTextureMaskFirst[texture]),texel));
+// R_GetColumn: where the pixels of a column of a texture start.  Its columns repeat.
+def textureColumn(const texture:uint[16],const column:int[32])lifted:int[32]{
+	place:=assetTextureFirst[texture]+(column&(assetTextureWidth[texture]-1));
+	pair:=assetTextureColumns[place div 2] as 𝔹^64;
+	return (if (place&1)=0 then pair[0..32] else pair[32..64]) as int[32];
 }
+// The same for the patch of a sprite, which says itself where its columns are.
+def spriteColumn(const sprite:uint[16],const column:int[32])lifted:int[32]{
+	place:=assetSpriteFirst[sprite]+8+4*column;
+	pair:=assetDrawn[place div 8] as 𝔹^64;
+	return assetSpriteFirst[sprite]+3+((if (place&4)=0 then pair[0..32] else pair[32..64]) as int[32]);
+}
+// Such a column consists of posts, one below the other.  Before the pixels of each come the row where
+// it starts, or 255 if there is none, and how many there are, and after them the next one.
+def postTop(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-3)); }
+def postLength(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-2)); }
 
-// Sprites do not repeat at all; x has to lie inside.
-def sampleSprite(const sprite:uint[16],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
-	if y<0||y>=wide(assetSpriteHeight[sprite]){ return (0:uint[8],false:𝔹); }
-	texel:=y*wide(assetSpriteWidth[sprite])+x;
-	color:=packedByte(assetSpritePixels[wide(assetSpriteFirst[sprite])+texel div 8],texel&7);
-	return (color,isThere(assetSpriteMasks,wide(assetSpriteMaskFirst[sprite]),texel));
+// A pixel of a sprite, whose columns do not repeat, if there is one.
+def spritePixel(const sprite:uint[16],const column:int[32],const row:int[32])lifted:uint[8]×𝔹{
+	post:=spriteColumn(sprite,column);
+	for k in 0..assetPostLimit{
+		top:=postTop(post);
+		if top=255{ return (0:uint[8],false:𝔹); }
+		if top<=row&&row<top+postLength(post){ return (drawnByte(post+row-top),true:𝔹); }
+		post+=postLength(post)+4;
+	}
+	return (0:uint[8],false:𝔹);
 }
 
 // Flats are 64 by 64 and repeat over world coordinates.
