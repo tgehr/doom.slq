@@ -94,6 +94,12 @@ class OriginalTests(unittest.TestCase):
     def test_final_doom(self):
         self.play("tnt")
 
+    def test_patches(self):
+        self.play("patched")
+
+    def test_patches_in_doom_2(self):
+        self.play("patched2")
+
     def test_several_players(self):
         self.play("together")
 
@@ -106,26 +112,28 @@ class OriginalTests(unittest.TestCase):
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
-        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, players=scenarios.PLAYERS.get(wad_name, 1))
-        project = Project(source)
+        source, metadata = emit_assets(
+            Wad(wad, f"{wad_name}.wad"), markers, players=scenarios.PLAYERS.get(wad_name, 1), patch=scenarios.patch_of(wad_name),
+        )
+        program, project = scenarios.program(wad_name), Project(source)
         try:
             results = project.evaluate(
                 [self.call(each) for each in chosen.values()], "src/trace.slq"
             )
             for (name, scenario), (digests, screens, _, _) in zip(chosen.items(), results):
                 with self.subTest(name):
-                    self.compare(name, digests, screens, project, scenario, wad, metadata)
+                    self.compare(name, digests, screens, project, program, scenario, wad, metadata)
         finally:
             project.close()
 
     def call(self, scenario, first: int = 1, last: int = 0) -> str:
         return trace_call(scenarios.map_of(scenario), scenario, first, last)
 
-    def compare(self, name, digests, screens, project, scenario, wad, metadata) -> None:
+    def compare(self, name, digests, screens, project, program, scenario, wad, metadata) -> None:
         count, wanted = self.golden[name]
         there = None
-        if self.program is not None:
-            there = scenarios.original(self.program, scenario, wad, metadata)
+        if program is not None:
+            there = scenarios.original(program, scenario, wad, metadata)
             self.assertEqual(
                 (len(there.digests), scenarios.sampled(there.digests, there.screens)), (count, wanted),
                 f"{name}: the recorded digests are out of date",
@@ -143,7 +151,7 @@ class OriginalTests(unittest.TestCase):
             if there.digests[tic] != digests[tic] or tic and there.screens[tic] != screens[tic]
         )
         _, _, lists, pictures = project.evaluate([self.call(scenario, bad, bad)], "src/trace.slq")[0]
-        original = scenarios.original(self.program, scenario, wad, metadata, bad, bad)
+        original = scenarios.original(program, scenario, wad, metadata, bad, bad)
         found = reference.differences(original.states[bad], lists[0], players=metadata["players"])[:40]
         if bad and not found:
             found = reference.picture_differences(original.pictures[bad], bytes(pictures[0]))

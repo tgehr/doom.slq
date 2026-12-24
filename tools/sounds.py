@@ -19,13 +19,14 @@ RATE = 11025  # samples a second: 315 a tic
 # What can sound whatever there is in the maps: menus, the player, doors, switches.
 _ALWAYS = """pistol sgcock pstart pstop doropn dorcls stnmov swtchn swtchx plpain dmpain popain slop itemup wpnup oof
 telept posit1 posit3 sgtatk pldeth pdiehi noway barexp punch bdopn bdcls itmbk getpow""".split()
-_BY_WEAPON = {2: ("shotgn",), 6: ("bfg",), 7: ("sawup", "sawidl", "sawful", "sawhit"), 8: ("dshtgn", "dbopn", "dbcls", "dbload")}
-_BY_TYPE = {
-    "SHOTGUY": ("shotgn",), "TROOP": ("claw",), "CYBORG": ("hoof", "metal"), "SPIDER": ("shotgn", "metal"),
-    "BRUISER": ("claw",), "KNIGHT": ("claw",), "CHAINGUY": ("shotgn",), "WOLFSS": ("shotgn",), "VILE": ("vilatk",),
-    "FIRE": ("flamst", "flame"), "UNDEAD": ("skeswg", "skepch"), "FATSO": ("manatk",), "BABY": ("bspwlk",),
-    "BOSSSPIT": ("bossit", "bospit"), "SPAWNSHOT": ("boscub",),
+_BY_ACTION = {
+    "FireShotgun": ("shotgn",), "BFGsound": ("bfg",), "Saw": ("sawful", "sawhit"), "FireShotgun2": ("dshtgn",), "OpenShotgun2": ("dbopn",),
+    "CloseShotgun2": ("dbcls",), "LoadShotgun2": ("dbload",), "SPosAttack": ("shotgn",), "CPosAttack": ("shotgn",), "TroopAttack": ("claw",),
+    "BruisAttack": ("claw",), "Hoof": ("hoof",), "Metal": ("metal",), "BabyMetal": ("bspwlk",), "VileStart": ("vilatk",),
+    "StartFire": ("flamst",), "FireCrackle": ("flame",), "SkelWhoosh": ("skeswg",), "SkelFist": ("skepch",), "FatRaise": ("manatk",),
+    "BrainAwake": ("bossit",), "BrainSpit": ("bospit",), "BrainPain": ("bospn",), "BrainScream": ("bosdth",), "SpawnSound": ("boscub",),
 }
+CHAINSAW = 7
 # Monsters pick one of these by chance.
 _VARIANTS = (("posit1", "posit2", "posit3"), ("bgsit1", "bgsit2"), ("podth1", "podth2", "podth3"), ("bgdth1", "bgdth2"))
 
@@ -38,18 +39,20 @@ class Sound:
 
 def audible(kinds: set[str], weapons: set[int], commercial: bool = False, cast: bool = False, several: bool = False) -> set[str]:
     """The sounds that can be heard where there are these types of objects and weapons, in Doom II, with its cast, or with several players."""
+    actions = doom_info.actions_of(kinds, weapons)
     found = {*_ALWAYS, *(doom_screens.QUIT_SOUNDS_2 if commercial else doom_screens.QUIT_SOUNDS_1)}
     if several:
         found.add("radio" if commercial else "tink")  # somebody has written something
     if cast:
         kinds = kinds | {kind for _, kind in doom_screens.CAST}
         found.update(doom_screens.CAST_SOUNDS.values())
-    for weapon in weapons:
-        found.update(_BY_WEAPON.get(weapon, ()))
+    if CHAINSAW in weapons:
+        found |= {"sawup", "sawidl"}
+    for action in actions:
+        found.update(_BY_ACTION.get(action, ()))
     for name in kinds:
         kind = doom_info.TYPES[doom_info.TYPE_NUMBER[name]]
         found.update((kind.see_sound, kind.attack_sound, kind.pain_sound, kind.death_sound, kind.active_sound))
-        found.update(_BY_TYPE.get(name, ()))
     for group in _VARIANTS:
         if found & {*group}:
             found.update(group)
@@ -80,7 +83,7 @@ def compile_sounds(wad: Wad, wanted: set[str]) -> list[Sound]:
     lumps = {lump.name: lump for lump in wad.lumps}
     found = []
     for name in doom_info.SOUNDS:
-        lump = lumps.get(f"DS{name.upper()}") if name in wanted else None
+        lump = lumps.get(f"DS{doom_info.said(name).upper()}") if name in wanted else None
         found.append(Sound(name, decode(wad.bytes(lump)) if lump else b""))
     return found
 

@@ -76,12 +76,6 @@ def reaching(const w:World,const distance:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// The speed of a missile: most are faster on the highest skill level.
-def missileSpeed(const options:int[32],const kind:int[32])lifted:int[32]{
-	if (options&OPTION_FAST)≠0&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 20*UNIT; }
-	return assetTypeSpeed[kind];
-}
-
 // A_SkullAttack: fly at the target.
 def flyAt(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
@@ -121,7 +115,7 @@ def guided(const w:World,const slot:int[32])lifted:World{
 			if unsigned(exact-angle)>2147483648{ angle=exact; }
 		}
 	}
-	speed:=assetTypeSpeed[th[t+MO_TYPE]];
+	speed:=speedOf(pl[LV_OPTIONS],th[t+MO_TYPE]);
 	th[t+MO_ANGLE]=angle;
 	th[t+MO_MOMX]=fixedMul(speed,cosine(angle));
 	th[t+MO_MOMY]=fixedMul(speed,sine(angle));

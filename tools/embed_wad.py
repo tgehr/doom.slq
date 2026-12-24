@@ -13,13 +13,13 @@ import json
 import math
 import struct
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import doom_info, doom_screens, music, screens, sounds
+from tools import dehacked, doom_info, doom_screens, music, screens, sounds
 from tools.level import (
     MARKER, NONE, Level, fine_sine, fine_tangent, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of,
     pack_of, read_texture_order,
@@ -259,8 +259,11 @@ def resolve_sprite_frame(
 
     Up to 29 frames are possible, so three characters after "Z" count, too.
     """
-    if len(prefix) != 4 or len(frame) != 1 or not "A" <= frame <= "]":
+    if len(prefix) != 4 or len(frame) != 1:
         raise ValueError("sprite prefix must have four characters and frame one letter")
+    if not "A" <= frame <= "]":
+        return None
+    prefix = doom_info.said(prefix).upper()
     names: list[str | None] = [None] * 8
     flips = [False] * 8
     rotating: bool | None = None
@@ -340,12 +343,13 @@ def compose_patch(wad: Wad, name: str) -> Picture:
 def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Picture]:
     """The artwork that is drawn in front of the view; what the WAD lacks is empty."""
     present = {lump.name for lump in wad.lumps}
-    return [compose_patch(wad, name) if name in present else Picture(name, 0, 0, 0, 0, b"", b"") for name in names]
+    lumps = {name: doom_screens.lump_of(name) for name in names}
+    return [replace(compose_patch(wad, lumps[name]), name=name) if lumps[name] in present else Picture(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
 def text_screen(wad: Wad) -> bytes:
     """What the original leaves behind when it ends: a character and its colours for each of 80 columns and 25 rows."""
-    there = [wad.bytes(lump) for lump in wad.lumps if lump.name == "ENDOOM"]
+    there = [wad.bytes(lump) for lump in wad.lumps if lump.name == doom_info.said("ENDOOM")]
     return there[-1] if there and len(there[-1]) == 4000 else bytes(4000)
 
 
@@ -367,7 +371,8 @@ def select_animation_groups(
     """Mirror P_InitPicAnims, retaining only groups referenced by this map."""
     original_indices = places_of(ordered_names, label)
     selected = []
-    for start_name, end_name in definitions:
+    for definition in definitions:
+        start_name, end_name = map(doom_info.said, definition)
         if start_name not in original_indices:
             continue
         if end_name not in original_indices:
@@ -535,14 +540,37 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": most}
 
 
+def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True) -> dehacked.Patch:
+    """What patches for DeHackEd change: that of Freedoom, then these files, and then those in WADs that have been added.
+
+    That is the order of Chocolate Doom.  Without ``lumps``, only the files count.
+    """
+    patch = dehacked.Patch()
+    there = [(number, lump) for number, lump in enumerate(wad.lumps) if lumps and lump.name == "DEHACKED"]
+    own = [(wad.bytes(lump), "DEHACKED") for number, lump in there if number < wad.own and "FREEDOOM" in wad.game]
+    for data, source in (*own[-1:], *files, *((wad.bytes(lump), "DEHACKED") for number, lump in there if number >= wad.own)):
+        dehacked.read(data, patch, source)
+    known = doom_screens.macros()
+    patch.strings.update({known[name]: text for name, text in patch.named.items() if name in known})
+    return patch
+
+
 def emit_assets(
-    wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None,
+    wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None, patch: dehacked.Patch | None = None,
 ) -> tuple[str, dict]:
     """The generated module for one or more maps and up to so many players, and its manifest.
 
     It has the songs that belong to the maps, or every song of the WAD.  A ``pack`` of
-    doom_screens.PACKS makes it that game, whatever is in the WAD.
+    doom_screens.PACKS makes it that game, whatever is in the WAD.  Without a ``patch`` it
+    is that of the WADs, if they have one.
     """
+    patch = patch_of(wad) if patch is None else patch
+    with doom_info.changed(patch):
+        source, metadata = _emit(wad, markers, every_song, players, pack)
+    return source, {**metadata, "ignored": patch.ignored}
+
+
+def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
@@ -564,7 +592,8 @@ def emit_assets(
     if not set(places) <= set(doom_screens.every_level(commercial)):
         raise WadError("the maps have to be of episodes 1 to 4, or MAP01 to MAP32 of Doom II")
     episodes = sorted({level.episode for level in levels})
-    has_sky = "F_SKY1" in required_flats
+    sky_flat = doom_info.said("F_SKY1")
+    has_sky = sky_flat in required_flats
     skies = {level.sky() for level in levels} if has_sky else set()
     required_textures = skies.union(*(level.texture_names() for level in levels))
     texture_order = read_texture_order(wad)
@@ -576,7 +605,7 @@ def emit_assets(
 
     flat_order = wad.between("F_START", "F_END")
     ending_flats = [ending.flat for ending in doom_screens.endings(episodes, pack)]
-    border_flat = doom_screens.BORDER_FLATS[episodes[0]]
+    border_flat = doom_info.said(doom_screens.BORDER_FLATS[episodes[0]])
     required_flats.update({*ending_flats, border_flat} & set(flat_order))
     flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
     for group in flat_animations:
@@ -628,6 +657,7 @@ def emit_assets(
             # What the original finds under texture number 0, its "no texture".
             ("assetNoTextureHeight", read_textures(wad, {texture_order[0]})[texture_order[0]][1]),
             ("assetSongBurst", max(1, *map(music.longest_burst, songs))),
+            *doom_info.depths(set().union(*(level.actions() for level in levels)), set().union(*(level.weapons() for level in levels)), commercial),
         )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
@@ -650,7 +680,7 @@ def emit_assets(
         *picture_images,
         ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
-        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episodes, pack))]),
+        *screens.text_tables([*doom_info.message_texts(), *(text for _, text in doom_screens.texts(episodes, pack))]),
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
         *screens.cheat_tables(commercial),
         *screens.way_tables(places, picture_numbers, retail),
@@ -660,7 +690,7 @@ def emit_assets(
         *sounds.sound_tables(embedded_sounds),
         *music.music_tables(wad, songs),
         ("assetFlatPacked", "uint[64]", [word for flat in flats for word in pack_bytes(flat.pixels)]),
-        ("assetFlatIsSky", "uint[8]", [int(flat.name == "F_SKY1") for flat in flats]),
+        ("assetFlatIsSky", "uint[8]", [int(flat.name == sky_flat) for flat in flats]),
         ("assetFlatAnimationOffset", "uint[32]", flat_animation[0]),
         ("assetFlatAnimationIndex", "uint[32]", flat_animation[1]),
         ("assetFlatAnimationCount", "uint[32]", flat_animation[2]),
@@ -709,6 +739,7 @@ def emit_assets(
         "sprites": len(sprites),
         "sprite_names": [sprite.name for sprite in sprites],
         "players": players,
+        "messages": doom_info.message_texts(),
         "demos": [len(demo.commands) // demo.players() if demo.map >= 0 else None for demo in demos],
         "songs": [names[0] for names, song in zip(music.SONGS, songs) if song],
         "song_events": sum(map(len, songs)),
@@ -798,6 +829,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--pack", choices=doom_screens.PACKS, help="take a game with the maps of Doom II for this one, as with the original's option -pack",
     )
+    parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
+    parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
@@ -822,7 +855,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             markers = [marker for marker in every if marker in present and (whole or marker[1] == args.episode)]
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
-        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack)
+        patch = patch_of(wad, [(file.read_bytes(), str(file)) for file in args.deh], not args.nodeh)
+        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack, patch=patch)
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")
         write_if_changed(manifest, json.dumps(metadata, indent=2, sort_keys=True) + "\n")
@@ -835,6 +869,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"embedded {', '.join(markers)}: {metadata['textures']} textures, {metadata['flats']} flats, "
         f"{metadata['sprites']} sprites, SHA-256 {metadata['sha256']}"
     )
+    if metadata["ignored"]:
+        print(f"ignored in patches for DeHackEd: {'; '.join(metadata['ignored'][:5])}{f' and {len(metadata["ignored"]) - 5} more' * (len(metadata['ignored']) > 5)}")
     if args.raw_output:
         print(f"embedded {len(data)} raw WAD bytes in chunks of {args.raw_chunk_size}")
     return 0

@@ -179,29 +179,47 @@ def barDrawn(const g:Game,const pl:Players)lifted:Game{
 	return n;
 }
 
+// STlib_drawNum: a number that ends to the left of x.  One that is less than 0 has a digit less, and
+// 1994 stands for none.
+def counted(const list:Pictures,const zero:int[32],const x:int[32],const y:int[32],const number:int[32],const digits:int[32])lifted:Pictures{
+	if number=1994{ return dup(list); }
+	if number>=0{ return numbered(list,zero,x,y,number,digits); }
+	shown:=smaller(-number,if digits=2 then 9:int[32] else 99:int[32]);
+	size:=if shown>9 then 2:int[32] else 1:int[32];
+	return placed(numbered(list,zero,x,y,shown,digits),PIC_STTMINUS,x-size*assetPictureWidth[zero]-8,y);
+}
+
+// Before it draws a number, it puts the bar back in its place.
+def wiped(const list:Pictures,const x:int[32],const y:int[32])lifted:Pictures{
+	width:=3*assetPictureWidth[PIC_STYSNUM0];
+	return partPlaced(list,PIC_STBAR,0:int[32],168:int[32],x-width,y-168,width,assetPictureHeight[PIC_STYSNUM0]);
+}
+
 // ST_drawWidgets with the background: everything in the status bar.
 def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	own:=recordFor(pl,g[GA_OWNER]);
 	l:=placed(list,PIC_STBAR,0:int[32],168:int[32]);
 	if g[GA_FACEBACK]≠0{ l=placed(l,PIC_STFB0-1+g[GA_FACEBACK],143:int[32],168:int[32]); }
 	kind:=assetWeaponAmmo[own[PL_READY]];
-	if kind<4{ l=numbered(l,PIC_STTNUM0,44:int[32],171:int[32],own[PL_AMMO+kind],3:int[32]); }
+	if kind<4{ l=counted(l,PIC_STTNUM0,44:int[32],171:int[32],own[PL_AMMO+kind],3:int[32]); }
+	below:=false:𝔹; // whether there is a minus sign, which reaches into other rows
+	for k in 0..4{ below=below||own[PL_AMMO+k]<0||own[PL_MAXAMMO+k]<0; }
 	for k in 0..4{
 		y:=if k=0 then 173:int[32] else if k=1 then 179:int[32] else if k=2 then 191:int[32] else 185:int[32];
-		l=numbered(l,PIC_STYSNUM0,288:int[32],y,own[PL_AMMO+k],3:int[32]);
-		l=numbered(l,PIC_STYSNUM0,314:int[32],y,own[PL_MAXAMMO+k],3:int[32]);
+		if below{ l=wiped(l,288:int[32],y); }
+		l=counted(l,PIC_STYSNUM0,288:int[32],y,own[PL_AMMO+k],3:int[32]);
+		if below{ l=wiped(l,314:int[32],y); }
+		l=counted(l,PIC_STYSNUM0,314:int[32],y,own[PL_MAXAMMO+k],3:int[32]);
 	}
 	l=placed(l,PIC_STTPRCNT,90:int[32],171:int[32]);
-	l=numbered(l,PIC_STTNUM0,90:int[32],171:int[32],own[PL_HEALTH],3:int[32]);
+	l=counted(l,PIC_STTNUM0,90:int[32],171:int[32],own[PL_HEALTH],3:int[32]);
 	l=placed(l,PIC_STTPRCNT,221:int[32],171:int[32]);
-	l=numbered(l,PIC_STTNUM0,221:int[32],171:int[32],own[PL_ARMOR],3:int[32]);
+	l=counted(l,PIC_STTNUM0,221:int[32],171:int[32],own[PL_ARMOR],3:int[32]);
 	if pl[LV_DEATHMATCH]≠0{
 		// How often this player has killed somebody else, less the times that it was himself.
 		frags:=0:int[32];
 		for k in 0..4{ frags+=if g[GA_OWNER]=k then -own[PL_FRAGS+k] else own[PL_FRAGS+k]; }
-		shown:=smaller(absolute(frags),if frags<0 then 9:int[32] else 9999:int[32]);
-		l=numbered(l,PIC_STTNUM0,138:int[32],171:int[32],shown,2:int[32]);
-		if frags<0{ l=placed(l,PIC_STTMINUS,138-assetPictureWidth[PIC_STTNUM0]-8,171:int[32]); }
+		l=counted(l,PIC_STTNUM0,138:int[32],171:int[32],frags,2:int[32]);
 	}else{
 		l=placed(l,PIC_STARMS,104:int[32],168:int[32]);
 		for k in 0..6{

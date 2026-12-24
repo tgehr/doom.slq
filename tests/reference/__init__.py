@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Sequence
 
 from tools import doom_info
 from tools.doom_screens import DOOM_2
@@ -88,28 +89,50 @@ def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
     }
 
 
-def build(source: Path, directory: Path, size: tuple[int, int] | None = None) -> Path:
+# What reads patches for DeHackEd is not part of doomgeneric, which has places for it in the rest.
+# In its headers and what else it needs, the versions differ a little.
+PATCHING = """deh_io deh_main deh_mapping deh_str deh_text doom/deh_ammo doom/deh_bexstr doom/deh_cheat doom/deh_doom doom/deh_frame doom/deh_misc
+doom/deh_ptr doom/deh_sound doom/deh_thing doom/deh_weapon""".split()
+PATCHING_FLAGS = ["-DPRINTF_ATTR(a,b)=", "-DPRINTF_ARG_ATTR(a)=", "-DM_fopen=fopen", "-DI_Malloc=malloc", "-Darrlen(a)=(sizeof(a)/sizeof(*(a)))"]
+NO_GLOB = """typedef struct glob_s glob_t;
+#define GLOB_FLAG_NOCASE 0
+#define GLOB_FLAG_SORTED 0
+#define I_StartMultiGlob(...) ((glob_t *) 0)
+#define I_NextGlob(glob) ((char *) 0)
+#define I_EndGlob(glob)
+"""
+
+
+def build(source: Path, directory: Path, size: tuple[int, int] | None = None, chocolate: Path | None = None) -> Path:
     """Compile the harness with the game logic of a doomgeneric checkout.
 
     With a size of the screen, it is about the view alone, as the original would draw it there.
+    With a checkout of Chocolate Doom, it takes patches for DeHackEd.
     """
     code = source / "doomgeneric" if (source / "doomgeneric").is_dir() else source
     directory.mkdir(parents=True, exist_ok=True)
-    flags = FLAGS
-    if size:
-        changed = resized(size)
-        for path in (*code.glob("*.c"), *code.glob("*.h")):
-            text = path.read_text(encoding="latin-1")
-            for old, new in changed.pop(path.name, ()):
+    flags, units = FLAGS, UNITS
+    if size or chocolate:
+        changed = resized(size) if size else {
+            "doomfeatures.h": [("#undef FEATURE_DEHACKED", "#define FEATURE_DEHACKED")], "deh_io.c": [("lumpinfo[lumpnum]->name", "lumpinfo[lumpnum].name")],
+        }
+        texts = {path.name: path.read_text(encoding="latin-1") for path in (*code.glob("*.c"), *code.glob("*.h"))}
+        if chocolate:
+            here = chocolate / "src"
+            texts.update({path.name: path.read_text(encoding="latin-1") for path in here.glob("deh_*.h")}, **{"i_glob.h": NO_GLOB})
+            texts.update({f"{Path(unit).name}.c": (here / f"{unit}.c").read_text(encoding="latin-1") for unit in PATCHING})
+            flags, units = [*FLAGS, *PATCHING_FLAGS], [*UNITS, *(Path(unit).name for unit in PATCHING)]
+        for name, text in texts.items():
+            for old, new in changed.pop(name, ()):
                 if text.count(old) != 1:
-                    raise RuntimeError(f"{path.name} has {old!r} {text.count(old)} times")
+                    raise RuntimeError(f"{name} has {old!r} {text.count(old)} times")
                 text = text.replace(old, new)
-            copy = directory / path.name
+            copy = directory / name
             if not copy.exists() or copy.read_text(encoding="latin-1") != text:
                 copy.write_text(text, encoding="latin-1")
-        code, flags = directory, [*FLAGS, "-DVIEW_ONLY"]
+        code, flags = directory, [*flags, "-DVIEW_ONLY"] if size else flags
     objects = []
-    for unit in UNITS + ["reference"]:
+    for unit in [*units, "reference"]:
         path = HERE / "reference.c" if unit == "reference" else code / f"{unit}.c"
         target = directory / f"{unit}.o"
         if not target.exists() or target.stat().st_mtime < max(path.stat().st_mtime, Path(__file__).stat().st_mtime):
@@ -182,7 +205,7 @@ def numbering(metadata: dict) -> str:
     """Flats and textures in the order of the generated module, and the messages."""
     return "".join([
         *(f"F {name}\n" for name in metadata["flat_names"]), *(f"T {name}\n" for name in metadata["texture_names"]),
-        *(f"M {name} {text}\n" for name, text in doom_info.MESSAGES if name),
+        *(f"M {name} {text}\n" for (name, _), text in zip(doom_info.MESSAGES, metadata["messages"]) if name),
     ])
 
 
@@ -196,13 +219,14 @@ class Trace:
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
         specials: dict[int, int] | None = None, net: tuple[int, ...] | None = None, keys: bool = False,
-        size: tuple[int, int] = (320, 200)) -> Trace:
+        size: tuple[int, int] = (320, 200), patch: bytes = b"", added: Sequence[bytes] = ()) -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
     ``net`` has the number of players of a network game, the one whose computer this is, and
     its rules (see reference.c).  There the commands of a tic, or with ``keys`` the input
     words, are a list with one for each player.  The pictures are those of the tics from
-    first to last, of the size for which the program has been built.
+    first to last, of the size for which the program has been built.  A ``patch`` for DeHackEd
+    needs a program that takes one, and ``added`` are WADs that come after the first one.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -221,6 +245,13 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             environment["NET"] = " ".join(map(str, net))
         if keys:
             environment["KEYS"] = "1"
+        more = [directory / f"added{place}.wad" for place in range(len(added))]
+        for path, data in zip(more, added):
+            path.write_bytes(data)
+        environment["ADDED"] = "\n".join(map(str, more))
+        if patch:
+            environment["PATCH"] = str(directory / "patch.deh")
+            (directory / "patch.deh").write_bytes(patch)
         ran = subprocess.run(
             [program, directory / "game.wad", directory / "numbering", str(episode), str(number), str(skill),
              directory / "commands", str(first), str(last), str(most)], text=True, capture_output=True,
@@ -332,13 +363,17 @@ def music_program() -> Path | None:
     return build_music(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-music")
 
 
-def program(size: tuple[int, int] | None = None) -> Path | None:
-    """The reference, built if DOOMGENERIC names its source and it is not there yet."""
-    source = os.environ.get("DOOMGENERIC")
-    if not source or not shutil.which("gcc"):
+def program(size: tuple[int, int] | None = None, patching: bool = False) -> Path | None:
+    """The reference, built if DOOMGENERIC names its source and it is not there yet.
+
+    One that takes patches for DeHackEd needs CHOCOLATE_DOOM as well.
+    """
+    source, chocolate = os.environ.get("DOOMGENERIC"), os.environ.get("CHOCOLATE_DOOM") if patching else None
+    if not source or not shutil.which("gcc") or patching and not chocolate:
         return None
-    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "")
-    return build(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / name, size)
+    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "-deh" if patching else "")
+    place = Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / name
+    return build(Path(source), place, size, Path(chocolate) if chocolate else None)
 
 
 def picture_differences(wanted: bytes, got: bytes, width: int = 320) -> list[str]:

@@ -75,10 +75,11 @@ struct Game{
 	void restore(State copy){ state=slq_playRestored(copy,state); }
 	void offer(State copy,int slot){ state=slq_playOffering(state,copy,slot); }
 
-	/// Digests of the level and of the whole state, as in src/replay.slq.
+	/// Digests of the level without the table of its players, and of the whole state as in src/replay.slq.
 	uint[2] digests(){
-		const level=digest(numbers(state.f0));
-		return [level,digest(numbers(state.f1),level)];
+		uint level=digest!int(null);
+		foreach(i,table;state.f0.tupleof) static if(i) level=digest(numbers(table),level);
+		return [level,digest(numbers(state.f1),digest(numbers(state.f0)))];
 	}
 	/// One of what all computers of a network game have in common.
 	uint common(){ return digest(numbers(slq_playShared(state))); }

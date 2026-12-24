@@ -63,7 +63,7 @@ class Wad:
             except WadError as error:
                 raise WadError(f"{source}: {error}" if added else str(error)) from None
             if not start:
-                self.game = frozenset(lump.name for lump in lumps)
+                self.game, self.own = frozenset(lump.name for lump in lumps), len(lumps)
             start += len(data)
         self.lumps = tuple(lumps)
 

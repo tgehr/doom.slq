@@ -100,7 +100,7 @@ def way_tables(places: Sequence[tuple[int, int]], picture: dict[str, int], retai
         ])),
         ("assetLevelEnding", i32, by_level([endings.index(place) if place in endings else -1 for place in every], -1)),
         ("assetLevelSong", i32, by_level(music.level_songs(commercial))),
-        ("assetLevelPar", i32, by_level([doom_screens.PAR_TIMES[episode][number - 1] for episode, number in every])),
+        ("assetLevelPar", i32, by_level([doom_info.PARS.get(place, doom_screens.PAR_TIMES[place[0]][place[1] - 1]) for place in every])),
         # The picture with its name, and where it is on the map between the levels.
         ("assetLevelPicture", i32, by_level([
             picture[doom_screens.episode_pictures(episode)[number - 1]] if episode in embedded else 0 for episode, number in every
@@ -173,7 +173,7 @@ def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1) -
     lumps = {lump.name: lump for lump in wad.lumps}
     demos = [
         read_demo(wad.bytes(lumps[name]) if name in lumps else b"", places, players)
-        for name in (f"DEMO{number}" for number in range(1, 5))
+        for name in (doom_info.said(f"demo{number}").upper() for number in range(1, 5))
     ]
     i32 = "int[32]"
     return [

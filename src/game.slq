@@ -686,7 +686,7 @@ def playKeys(const state:DoomState,const inputs:Inputs)lifted:DoomState{
 			commands[seat]=command;
 		}
 	}
-	if (pl[recordOf(0)+PL_CHEATS]&(CF_HEALED|CF_BLURRED))≠0{ (pl,th)=bodyCheated(pl,th); }
+	if (pl[recordOf(0)+PL_CHEATS]&BODYCHEATS)≠0{ (pl,th)=bodyCheated(pl,th); }
 	for player in 0..assetPlayers{ if hasLeft(inputs[player])&&isNetgame(pl)&&plays(pl,player){ pl=without(pl,player); } }
 	if all[0][GA_ADVANCE]≠0{
 		(p,n):=titleAdvanced(pl,all[0]);

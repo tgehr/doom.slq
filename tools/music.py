@@ -14,7 +14,7 @@ import math
 import struct
 from typing import Collection
 
-from tools import doom_screens
+from tools import doom_info, doom_screens
 from tools.tables import Table, packed_list
 from tools.wad import Wad
 
@@ -292,7 +292,8 @@ def compile_songs(wad: Wad, wanted: set[str]) -> list[list[Event]]:
     songs = []
     for names in SONGS:
         name = next((name for name in names if name in wanted and name in lumps), None)
-        songs.append(read_song(wad.bytes(lumps[name])) if name else [])
+        name = f"D_{doom_info.said(name[2:].lower()).upper()}" if name else ""
+        songs.append(read_song(wad.bytes(lumps[name])) if name in lumps else [])
     return songs
 
 

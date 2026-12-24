@@ -129,7 +129,7 @@ def checkThings(
 					// It can fly over and under things, and never hits its shooter.
 					if z<=th[o+MO_Z]+th[o+MO_HEIGHT]&&z+height>=th[o+MO_Z]&&other≠shooter{
 						kin:=false:𝔹;
-						if shooter>=0{ kin=sameKind(th[THING*shooter+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER; }
+						if shooter>=0{ kin=sameKind(th[THING*shooter+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER&&MONSTERSINFIGHT=0; }
 						if kin{ return (false,found); } // explodes without harm
 						if (what&MF_SHOOTABLE)≠0{
 							found[FO_HIT]=other+1;

@@ -11,7 +11,10 @@ have none.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 from typing import Collection, Sequence
+
+from tools import doom_info
 
 # In the place of the number of an episode: Doom II, which has none, but 32 maps.
 DOOM_2 = 0
@@ -188,13 +191,23 @@ _NAMES = [line.split("|") for line in _LEVELS.splitlines()]
 def level_names(commercial: bool, pack: str = "doom2") -> list[str]:
     """What the automap calls the levels, in the order in which they are counted."""
     if commercial:
-        return [f"level {number}: {name}" for number, name in enumerate("|".join(DOOM_2_LEVELS[pack].splitlines()).split("|"), 1)]
-    return [name for names in _NAMES for name in names]
+        return [doom_info.said(f"level {number}: {name}") for number, name in enumerate("|".join(DOOM_2_LEVELS[pack].splitlines()).split("|"), 1)]
+    return [doom_info.said(name) for names in _NAMES for name in names]
 
 
 
-_LEAVE = "\n\n(press y to quit to dos.)"
+_LEAVE = "%s\n\n(press y to quit to dos.)"
 _KEY, _YES = "\n\npress a key.", "\n\npress y or n."
+# What a menu asks, or says that it cannot do.  In the place of %s is the name of a saved game.
+_QUESTIONS = {
+    "NIGHTMARE": "are you sure? this skill level\nisn't even remotely fair." + _YES,
+    "SHAREWARE": "this is the shareware version of doom.\n\nyou need to order the entire trilogy." + _KEY,
+    "ENDGAME": "are you sure you want to end the game?" + _YES, "NOGAME": "you can't save if you aren't playing!" + _KEY,
+    "NETNEW": "you can't start a new game\nwhile in a network game." + _KEY, "NETLOAD": "you can't do load while in a net game!" + _KEY,
+    "NETEND": "you can't end a netgame!" + _KEY, "QUICKSAVE": "quicksave over your game named\n\n'%s'?" + _YES,
+    "QUICKLOAD": "do you want to quickload the game named\n\n'%s'?" + _YES, "NOQUICKSLOT": "you haven't picked a quicksave slot yet!" + _KEY,
+    "NETQUICKLOAD": "you can't quickload during a netgame!" + _KEY,
+}
 _QUIT_1 = (
     "are you sure you want to\nquit this great game?", "please don't leave, there's more\ndemons to toast!",
     "let's beat it -- this is turning\ninto a bloodbath!", "i wouldn't leave if i were you.\ndos is much worse.",
@@ -486,9 +499,10 @@ CAST_SOUNDS = {
 
 def endings(episodes: Sequence[int], pack: str = "doom2") -> list[Ending]:
     """The texts after levels of these episodes."""
+    found = [ending for episode in episodes for ending in ENDINGS[episode]]
     if pack in _OTHER_TEXTS:
-        return [replace(ending, text=text) for ending, text in zip(ENDINGS[DOOM_2], _OTHER_TEXTS[pack], strict=True)]
-    return [ending for episode in episodes for ending in ENDINGS[episode]]
+        found = [replace(ending, text=text) for ending, text in zip(ENDINGS[DOOM_2], _OTHER_TEXTS[pack], strict=True)]
+    return [replace(ending, flat=doom_info.said(ending.flat), text=doom_info.said(ending.text)) for ending in found]
 
 
 def texts(episodes: Collection[int], pack: str = "doom2") -> list[tuple[str, str]]:
@@ -496,27 +510,74 @@ def texts(episodes: Collection[int], pack: str = "doom2") -> list[tuple[str, str
     commercial = DOOM_2 in episodes
     return [
         *((f"LEVEL{number}", name) for number, name in enumerate(level_names(commercial, pack), 1)),
-        ("NIGHTMARE", "are you sure? this skill level\nisn't even remotely fair." + _YES),
-        ("SHAREWARE", "this is the shareware version of doom.\n\nyou need to order the entire trilogy." + _KEY),
+        *((name, filled(text, _NAME)) for name, text in _QUESTIONS.items()),
         # The original has no such text: it has all episodes, or is shareware.
         ("NOTHERE", "this episode is not built in." + _KEY),
-        ("ENDGAME", "are you sure you want to end the game?" + _YES),
-        ("NOGAME", "you can't save if you aren't playing!" + _KEY),
-        ("NETNEW", "you can't start a new game\nwhile in a network game." + _KEY),
-        ("NETLOAD", "you can't do load while in a net game!" + _KEY),
-        ("NETEND", "you can't end a netgame!" + _KEY),
         ("EMPTY", "empty slot"),
-        ("QUICKSAVE", f"quicksave over your game named\n\n'{_NAME}'?" + _YES),
-        ("QUICKLOAD", f"do you want to quickload the game named\n\n'{_NAME}'?" + _YES),
-        ("NOQUICKSLOT", "you haven't picked a quicksave slot yet!" + _KEY),
-        ("NETQUICKLOAD", "you can't quickload during a netgame!" + _KEY),
         ("POSITION", f"ang=0x{_NAME};x,y=(0x{_NAME},0x{_NAME})"),
         *((f"MACRO{digit}", text) for digit, text in enumerate(_MACROS)),
-        *((f"PLAYER{number}", name) for number, name in enumerate(_PLAYERS)),
-        *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
+        *((f"PLAYER{number}", doom_info.said(name)) for number, name in enumerate(_PLAYERS)),
+        *((f"QUIT{number}", filled(_LEAVE, doom_info.said(text))) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes, pack))),
-        *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
+        *((f"CAST{number}", doom_info.said(name)) for number, (name, _) in enumerate(CAST)),
     ]
+
+
+def filled(form: str, *values: str | int) -> str:
+    """What sprintf makes of a format and these values.
+
+    A patch can have another format, if what it wants to be filled in is among that.
+    """
+    wanted, there = (re.findall(r"%[-+ #0-9.]*([a-zA-Z])", each.replace("%%", "")) for each in (doom_info.said(form), form))
+    same = {"i": "d", "x": "d", "X": "d", "u": "d", "c": "d"}
+    if [same.get(kind, kind) for kind in wanted] == [same.get(kind, kind) for kind in there][:len(wanted)]:
+        form = doom_info.said(form)
+    return form % values[:len(re.findall(r"%[-+ #0-9.]*[a-zA-Z]", form.replace("%%", "")))]
+
+
+# The names of pictures that have a number in them, as the original writes them.
+_NUMBERED = """AMMNUM%d STCFN%.3d STTNUM%d STYSNUM%d STKEYS%d STGNUM%d STFB%d STPB%d STFST%d%d STFTR%d0 STFTL%d0 STFOUCH%d STFEVL%d
+STFKILL%d CWILV%2.2d WILV%d%d WIA%d%.2d%.2d WINUM%d WIBP%d WIMAP%d END%i""".split()
+
+
+def lump_of(picture: str) -> str:
+    """Where a picture comes from; a patch can take another lump."""
+    if picture.startswith("BRDR"):
+        return doom_info.said(picture.lower()).upper()
+    for form in _NUMBERED:
+        if doom_info.said(form) != form:
+            found = re.fullmatch(re.sub(r"%(?:\d?\.(\d))?[di]", lambda size: rf"(\d{{{size[1] or 1}}})", form), picture)
+            if found:
+                return filled(form, *map(int, found.groups())).upper()
+    return doom_info.said(picture).upper()
+
+
+def macros() -> dict[str, str]:
+    """The names of the source for its texts, which patches in the format BEX use."""
+    messages = dict(doom_info.MESSAGES)
+    automap, status = "FOLLOWON FOLLOWOFF GRIDON GRIDOFF MARKSCLEARED".split(), "MUS NOMUS DQDON DQDOFF KFAADDED FAADDED NCON NCOFF BEHOLD BEHOLDX CHOPPERS CLEV".split()
+    plain = {name: text for name, text in messages.items() if name.startswith(("GOT", "PD_", "MSGO", "DETAIL", "GAMMA", "GGS"))}
+    return {
+        **plain, **{f"AMSTR_{name}": messages[name] for name in automap}, "AMSTR_MARKEDSPOT": "Marked Spot",
+        **{f"STSTR_{name}": messages[name] for name in status}, "HUSTR_MSGU": messages["MSGU"],
+        **{f"HUSTR_TALKTOSELF{number + 1}": messages[f"TALKTOSELF{number}"] for number in range(5)},
+        **{f"HUSTR_PLR{name.strip(': ').upper()}": name for name in _PLAYERS}, "QUITMSG": _QUIT_1[0],
+        **{name: _QUESTIONS[key] for name, key in (
+            ("NIGHTMARE", "NIGHTMARE"), ("SWSTRING", "SHAREWARE"), ("ENDGAME", "ENDGAME"), ("SAVEDEAD", "NOGAME"), ("NEWGAME", "NETNEW"),
+            ("LOADNET", "NETLOAD"), ("NETEND", "NETEND"), ("QSPROMPT", "QUICKSAVE"), ("QLPROMPT", "QUICKLOAD"), ("QSAVESPOT", "NOQUICKSLOT"),
+            ("QLOADNET", "NETQUICKLOAD"),
+        )},
+        **{f"HUSTR_{name.partition(':')[0]}": name for names in _NAMES for name in names},
+        **{
+            f"{letter}HUSTR_{number}": f"level {number}: {name}" for letter, pack in (("", "doom2"), ("T", "tnt"), ("P", "plutonia"))
+            for number, name in enumerate("|".join(DOOM_2_LEVELS[pack].splitlines()).split("|"), 1)
+        },
+        **{f"E{episode}TEXT": text for episode, text in _EPISODE_ENDS.items()}, **{f"C{number}TEXT": each.text for number, each in enumerate(ENDINGS[DOOM_2], 1)},
+        **{f"{letter}{number}TEXT": text for letter, pack in (("T", "tnt"), ("P", "plutonia")) for number, text in enumerate(_OTHER_TEXTS[pack], 1)},
+        **{f"CC_{name}": text for name, (text, _) in zip("ZOMBIE SHOTGUN HEAVY IMP DEMON LOST CACO HELL BARON ARACH PAIN REVEN MANCU ARCH SPIDER CYBER HERO".split(), CAST)},
+        **{f"BGFLATE{episode}": ENDINGS[episode][0].flat for episode in range(1, 5)}, **{f"BGFLAT{each.level:02d}": each.flat for each in ENDINGS[DOOM_2]},
+        "BGCASTCALL": "BOSSBACK",
+    }
 
 
 def encoded(line: str) -> list[int]:
@@ -529,6 +590,17 @@ def encoded(line: str) -> list[int]:
 
 # --- What cheats are typed as.  Two characters follow each of the first two.
 def cheats(commercial: bool) -> list[tuple[str, str]]:
+    """What is typed for each of them.  Unless a patch says so, no cheat can get longer than it has been."""
+    found = []
+    for name, text in _cheats(commercial):
+        wanted = doom_info.CHEATS.get({"NOCLIP": f"NOCLIP{1 + commercial}"}.get(name, name), text)
+        wanted = wanted[1:] if wanted.startswith("*") and wanted != text else wanted[:len(text)]
+        # One with a number behind it never works if it is shorter than it has been.
+        found.append((name, wanted if len(wanted) >= len(text) or name not in ("MUS", "CLEV") else "\xff" * len(text)))
+    return found
+
+
+def _cheats(commercial: bool) -> list[tuple[str, str]]:
     return [
         ("MUS", "idmus"), ("CLEV", "idclev"), ("GOD", "iddqd"), ("FA", "idfa"), ("KFA", "idkfa"),
         ("NOCLIP", "idclip" if commercial else "idspispopd"),

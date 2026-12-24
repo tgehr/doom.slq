@@ -56,9 +56,9 @@ def wantsToShoot(
 }
 
 // Where a step in a direction leads.
-def ahead(const th:int[32][],const slot:int[32],const direction:int[32])lifted:int[32]×int[32]{
+def ahead(const options:int[32],const th:int[32][],const slot:int[32],const direction:int[32])lifted:int[32]×int[32]{
 	t:=THING*slot;
-	speed:=assetTypeSpeed[th[t+MO_TYPE]];
+	speed:=speedOf(options,th[t+MO_TYPE]);
 	return (th[t+MO_X]+speed*STEPX[direction],th[t+MO_Y]+speed*STEPY[direction]);
 }
 
@@ -67,7 +67,7 @@ def ahead(const th:int[32][],const slot:int[32],const direction:int[32])lifted:i
 // caller need not call stepOn, which does what was found possible.
 def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]×int[32]^FOUND{
 	if direction=NODIR{ return (0:int[32],vector(FOUND,0:int[32])); }
-	(x,y):=ahead(w[1],slot,direction);
+	(x,y):=ahead(w[0][LV_OPTIONS],w[1],slot,direction);
 	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
 	found[FO_FLOATS]=floats as int[32];
 	if goes{ return (1:int[32],found); }
@@ -133,15 +133,14 @@ def absoluteAngle(const angle:int[32])lifted:int[32]{
 	return absolute(angle);
 }
 
-// One of several sounds of a kind, chosen at random (A_Look, A_Scream).
-def variant(const pl:Players,const sound:int[32])lifted:Players×int[32]{
+// One of several sounds of a kind, chosen at random: three of them, or two (A_Look, A_Scream).
+def variant(const pl:Players,const sound:int[32],const three:int[32],const two:int[32])lifted:Players×int[32]{
 	p:=dup(pl);
-	base:=if SFX_POSIT1<=sound&&sound<=SFX_POSIT3 then SFX_POSIT1:int[32] else if SFX_PODTH1<=sound&&sound<=SFX_PODTH3 then SFX_PODTH1:int[32]
-		else if sound=SFX_BGSIT1||sound=SFX_BGSIT2 then SFX_BGSIT1:int[32] else if sound=SFX_BGDTH1||sound=SFX_BGDTH2 then SFX_BGDTH1:int[32] else 0:int[32];
-	if base=0{ return (p,sound); }
+	first:=if three<=sound&&sound<three+3 then three else if two<=sound&&sound<two+2 then two else 0:int[32];
+	if first=0{ return (p,sound); }
 	(position,which):=random(p[LV_RANDOM]);
 	p[LV_RANDOM]=position;
-	return (p,base+which%(if base=SFX_POSIT1||base=SFX_PODTH1 then 3:int[32] else 2:int[32]));
+	return (p,first+which%(if first=three then 3:int[32] else 2:int[32]));
 }
 
 // Whether A_Look finds nothing, which is what mostly happens, and then what lookAround says
@@ -177,7 +176,7 @@ def look(const w:World,const slot:int[32])lifted:World×int[32]{
 	}
 	kind:=th[t+MO_TYPE];
 	if assetTypeSeeSound[kind]≠SFX_NONE{
-		(p,sound):=variant(pl,assetTypeSeeSound[kind]);
+		(p,sound):=variant(pl,assetTypeSeeSound[kind],SFX_POSIT1,SFX_BGSIT1);
 		pl=voiced(p,sound,th,slot);
 	}
 	return ((pl,th,se,li,od,bl):World,assetTypeSeeState[kind]);
@@ -283,7 +282,7 @@ def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 	map:=pl[LV_MAP];
 	direction:=th[THING*slot+MO_MOVEDIR];
 	if direction=NODIR{ return ((pl,th,se,li,od,bl):World,NOBODY:int[32]); }
-	(x,y):=ahead(th,slot,direction);
+	(x,y):=ahead(pl[LV_OPTIONS],th,slot,direction);
 	first:=(y-assetMapBlockY[map]-2*MAXRADIUS) div BLOCKSIZE;
 	last:=(y-assetMapBlockY[map]+2*MAXRADIUS) div BLOCKSIZE;
 	right:=(x-assetMapBlockX[map]+2*MAXRADIUS) div BLOCKSIZE;
@@ -376,7 +375,7 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 		pl=heardFrom(pl,if assetCommercial=1&&th[t+MO_HEALTH]<-50 then SFX_PDIEHI else SFX_PLDETH,th,slot);
 	}else if action=A_SCREAM{
 		if assetTypeDeathSound[kind]≠SFX_NONE{
-			(p,sound):=variant(pl,assetTypeDeathSound[kind]);
+			(p,sound):=variant(pl,assetTypeDeathSound[kind],SFX_PODTH1,SFX_BGDTH1);
 			pl=voiced(p,sound,th,slot);
 		}
 	}

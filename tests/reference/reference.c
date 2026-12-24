@@ -190,7 +190,7 @@ static void prepare(int sound)
 int __wrap_I_GetSfxLumpNum(sfxinfo_t *sound)
 {
     char name[9];
-    snprintf(name, sizeof(name), "ds%s", (sound->link ? sound->link : sound)->name);
+    snprintf(name, sizeof(name), "ds%s", DEH_String((sound->link ? sound->link : sound)->name));
     return W_CheckNumForName(name);
 }
 
@@ -815,7 +815,13 @@ int main(int argc, char **argv)
     Z_Init();
     V_Init();
     if (!W_AddFile(argv[1])) I_Error("cannot read %s", argv[1]);
+    for (char *each = getenv("ADDED") ? strtok(strdup(getenv("ADDED")), "\n") : NULL; each; each = strtok(NULL, "\n"))
+        if (modifiedgame = true, !W_AddFile(each)) I_Error("cannot read %s", each);
     W_GenerateHashTable();
+#ifdef FEATURE_DEHACKED
+    if (W_CheckNumForName("FREEDOOM") >= 0) DEH_LoadLumpByName("DEHACKED", false, true);
+    if (getenv("PATCH")) DEH_LoadFile(getenv("PATCH"));
+#endif
     gamemission = W_CheckNumForName("MAP01") < 0 ? doom : W_CheckNumForName("FREEDOOM") >= 0 ? doom2
         : W_CheckNumForName("REDTNT2") >= 0 ? pack_tnt : W_CheckNumForName("CAMO1") >= 0 ? pack_plut : doom2;
     gamemode = gamemission != doom ? commercial

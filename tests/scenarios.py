@@ -15,14 +15,14 @@ from collections.abc import Iterable
 from pathlib import Path
 import random
 
-from tests import reference
+from tests import patches, reference
 from tests.map_fixtures import (
     arena, battlefield, cell, courtyard, gallery, game_wad, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
     springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
-from tools import doom_info, doom_screens
+from tools import dehacked, doom_info, doom_screens
 from tools.doom_screens import DOOM_2
 from tools.level import marker_of, place_of
 
@@ -170,12 +170,12 @@ def cheat(seed: int, tics: int, words: list[str], levels: list[str], skill: int 
     return found[:tics]
 
 
-def cheat_by_cheat(words: list[str], level: str) -> list[int]:
+def cheat_by_cheat(words: list[str], level: str, there: str = "idclev") -> list[int]:
     """Type each of them twice, with a few steps and shots after it, in a level where there is something to shoot at.
 
     Another gamma correction in between takes a tint away.
     """
-    found = new_game(2) + typing(f"idclev{level}") + [0] * 5
+    found = new_game(2) + typing(f"{there}{level}") + [0] * 5
     for word in words:
         found += typing(word) + [UP | FIRE] * 9 + typing(F11) + [TURN_LEFT] * 5 + typing(word) + [FIRE] * 9 + [DOWN] * 7
     return found
@@ -664,12 +664,21 @@ SCENES["duels"] = {
         [(9, 3.5, 0, 2003), (7, 3.5, 0, 2046)],
     ),
 }
+# With patches for DeHackEd.
+SCENES["patched"] = {
+    "infantry": arena([ZOMBIE] * 5 + [SERGEANT] * 4 + [IMP] * 5 + [DEMON] * 4 + [SPECTRE] * 3 + [BARREL] * 6, at_hand=(2002, 2048, 2048)),
+    "menagerie": arena([ZOMBIE, SERGEANT, IMP, DEMON, SPECTRE, BARON, CACODEMON, SOUL, CYBERDEMON, SPIDER, BARREL, BARREL], turned=True, at_hand=HEAVY),
+    "swarm": arena([SOUL] * 8 + [CACODEMON] * 4 + [BARON] * 3 + [BARREL] * 4, at_hand=HEAVY),
+    "switchboard": switchboard(),
+}
+SCENES["patched2"] = {marker: battlefield(*HALLS[number]) for number, marker in zip((2, 3, 4, 7, 16, 30), _markers(DOOM_2))}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8"], "views": _markers(1),
-    "together": _markers(1), "duels": _markers(1)[:5],
+    "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
+PATCHES = {"patched": patches.shuffled(22, 0.12), "patched2": patches.shuffled(32, 0.12)}  # for DeHackEd, with which the original does not crash
 OTHERS = {"tnt": {"REDTNT2": b""}}  # what else is in a WAD: by this name everybody knows this one
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
@@ -811,6 +820,15 @@ def scenarios() -> dict[str, Scenario | Program]:
     # comes between them and at the end.  The secret exit of the fifth leads back to it.
     found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
     found["doom2-title"] = Program("doom2", [0] * 1500)
+    for scene, skill, seed in (("infantry", 3, 10), ("infantry", 4, 7), ("menagerie", 3, 13), ("menagerie", 5, 14), ("swarm", 2, 57), ("swarm", 4, 6)):
+        found[f"patched-{scene}-{skill}"] = Scenario("patched", scene, fight(seed, 800, BIG, 0.5), skill)
+    found["patched-cheat"] = Program("patched", cheat_by_cheat(
+        [*(word for word in patches.CHEATS.values() if word != "idmuz"), "iddqd", "idkfa"], "12", "idclew",
+    ))
+    for number, scene in enumerate(SCENES["patched2"]):
+        found[f"patched2-{number}"] = Scenario(
+            "patched2", scene, [(25, 0, 0, 0)] * 14 + fight(171 + number, 800, (2, 4, 5, 6, 6), 0.5), 2 + number % 3, closed("patched2", scene),
+        )
     # In Final Doom the texts are others, one demo more is shown, teleports do not change how high somebody is, and lost souls bounce.
     found["tnt-journey"] = Program("tnt", journey(["06", "n", "t", "11", "n", "t", "15", "s", "t", "s", "t", "n", "20", "n", "t", "30", "k", "t"], 2))
     found["tnt-title"] = Program("tnt", [0] * 1700)
@@ -961,15 +979,24 @@ VIEWS = {
 }
 
 
+def patch_of(name: str) -> dehacked.Patch:
+    """What there is to be changed by the patch that comes with a WAD, if one does."""
+    found = dehacked.Patch()
+    if name in PATCHES:
+        dehacked.read(PATCHES[name], found, name)
+    return found
+
+
 def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     """One of the WADs, and the markers of its maps in the order of SCENES."""
     maps = MAPS[name]
     episodes = sorted({place_of(marker)[0] for marker in maps})
     demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
-    wad = game_wad(
-        list(SCENES[name].values()), maps, name in ("registered", "views", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
-        screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes), **OTHERS.get(name, {})}, name == "views",
-    )
+    with doom_info.changed(patch_of(name)):
+        wad = game_wad(
+            list(SCENES[name].values()), maps, name in ("registered", "views", "patched", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
+            screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes), **OTHERS.get(name, {})}, name == "views",
+        )
     return wad, maps
 
 
@@ -1009,8 +1036,14 @@ def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
     ))
 
 
+def program(name: str) -> Path | None:
+    """The original for one of the WADs, if it can be built here."""
+    return reference.program(patching=name in PATCHES)
+
+
 def original(
     program: Path, scenario: Scenario | Program, wad: bytes, metadata: dict, first: int = 1, last: int = 0, size: tuple[int, int] = (320, 200),
+    patch: bytes = b"",
 ) -> reference.Trace:
     """What the original does, with the states of some tics."""
     marker = MAPS[scenario.wad][map_of(scenario)] if scenario.scene else ""
@@ -1018,7 +1051,7 @@ def original(
     each = scenario.words if keys else scenario.commands
     return reference.run(
         program, wad, metadata, marker, scenario.skill, each[:last] if last >= first else each, first, last,
-        specials=None if keys else scenario.specials, net=net_of(scenario), keys=keys, size=size,
+        specials=None if keys else scenario.specials, net=net_of(scenario), keys=keys, size=size, patch=patch or PATCHES.get(scenario.wad, b""),
     )
 
 

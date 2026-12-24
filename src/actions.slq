@@ -13,7 +13,8 @@
 // actions, those from the depth LOUD on, can be attacks.  In Doom II a step can hurt, too: a
 // lost soul that a pain elemental has spat out already looks around and takes steps while it
 // flies, and if one of these leads into somebody, that hurts them.  They can wake up and do
-// the same if they are such a lost soul, too.
+// the same if they are such a lost soul, too.  Patches for DeHackEd can change the tables so
+// that there are attacks at any depth (see depths in tools/doom_info.py).
 //
 // Many actions end with another state for the same thing.  They return that state, and enter
 // goes on with it.  What nothing of all this can come from is in src/monsters.slq, src/shots.slq
@@ -37,22 +38,26 @@ import src.sight;
 import src.monsters;
 import src.shots;
 
-DEPTH:=1+2*((assetCommercial as !ℤ) coerce !ℕ); // where every action begins
-LOUD:=DEPTH;
+DEPTH:=assetDepth; // where every action begins
+LOUD:=assetLoud;
+SHOOTING:=1024:!int[32]; // comes on top of a state that is wanted for that
 
 // --- States.
 
 // P_SetMobjState: a new state with its action, and those after it that take no
 // time or that the action asks for.
-STATECHAIN:=8;
 def enter[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World{
 	if state=S_NULL{ return removed(w,slot); }
 	s:=dup(state);
+	shoots:=false:𝔹;
 	(n,wanted):=entered[depth](w,slot,s);
-	for link in 1..STATECHAIN{
+	for link in 1..assetStateChain{
 		if wanted≠SAME{
-			s=wanted;
+			s=wanted&(SHOOTING-1);
+			shoots=shoots||wanted>=SHOOTING;
 		}else if n[1][THING*slot+MO_TICS]≠0{
+			// The original only notes this after all of these states.
+			if shoots{ n[1][THING*slot+MO_FLAGS]=n[1][THING*slot+MO_FLAGS]|MF_JUSTATTACKED; }
 			return n;
 		}else{
 			s=assetStateNext[s];
@@ -81,10 +86,10 @@ def entered[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lif
 	if depth>=LOUD{
 		if attacks(action){ return (attack[depth](n,slot,action),SAME); }
 		if action=A_BFGSPRAY{ return (spray[depth](n,slot),SAME); }
-		if assetCommercial=1&&attacksInDoom2(action){ return (special[depth](n,slot,action),SAME); }
+		if assetEveryAction=1&&attacksInDoom2(action){ return (special[depth](n,slot,action),SAME); }
 	}
 	if action=A_EXPLODE&&depth≠0{ return (blast[depth](n,slot,slotOf(n[1],n[1][THING*slot+MO_TARGET]),128:int[32]),SAME); }
-	if assetCommercial=1&&action=A_BRAINSCREAM{ return (brainScream[depth](n,slot),SAME); }
+	if assetEveryAction=1&&action=A_BRAINSCREAM{ return (brainScream[depth](n,slot),SAME); }
 	return calmAction(n,slot,action);
 }
 
@@ -157,6 +162,14 @@ def brainScream[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 // if the move then fails; lines are crossed after it.
 def tryMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×Attempt{
 	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	if LOUD<DEPTH{
+		// Others can ask for this later.
+		found[FO_FLOATS]=floats as int[32];
+		m:=dup(w);
+		m[0]=noted(m[0],slot,found);
+		if found[FO_TOUCHED]>0{ m=touchAll(m,slot,found); }
+		return (if goes then moveTo[depth](m,slot,x,y,found) else m,(goes,floats,found):Attempt);
+	}
 	if found[FO_TOUCHED]=0{
 		if !goes{ return (w,(goes,floats,found):Attempt); }
 		return (moveTo[depth](w,slot,x,y,found),(goes,floats,found):Attempt);
@@ -237,6 +250,11 @@ def teleportMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],co
 	n:=dup(w);
 	map:=w[0][LV_MAP];
 	t:=THING*slot;
+	there:=sectorRecord(sectorAt(map,x,y));
+	n[0][LV_LASTTRY]=slot+1;
+	n[0][LV_LASTLINE]=0:int[32];
+	n[0][LV_LASTFLOOR]=n[2][there+SE_FLOOR];
+	n[0][LV_LASTCEILING]=n[2][there+SE_CEILING];
 	radius:=w[1][t+MO_RADIUS];
 	kills:=w[1][t+MO_PLAYER]≠0||assetMapNumber[map]=30;
 	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
@@ -265,11 +283,9 @@ def teleportMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],co
 		}
 	}
 	(pl,th,se,li,od,bl):=n;
-	pl[LV_LASTLINE]=0:int[32];
 	(th,se,bl)=relocated(map,th,se,bl,slot,x,y);
-	s:=sectorRecord(th[t+MO_SECTOR]);
-	th[t+MO_FLOORZ]=se[s+SE_FLOOR];
-	th[t+MO_CEILINGZ]=se[s+SE_CEILING];
+	th[t+MO_FLOORZ]=pl[LV_LASTFLOOR];
+	th[t+MO_CEILINGZ]=pl[LV_LASTCEILING];
 	return ((pl,th,se,li,od,bl):World,true);
 }
 
@@ -360,10 +376,7 @@ def chase[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[LV_RANDOM]);
 		pl[LV_RANDOM]=position;
 		th[t+MO_FLAGS]=flags;
-		if shoots{
-			th[t+MO_FLAGS]=flags|MF_JUSTATTACKED;
-			return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]);
-		}
+		if shoots{ return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]+SHOOTING); }
 	}
 	// Where there are others to go after, it does not stay with somebody out of sight.
 	if isNetgame(pl)&&th[t+MO_THRESHOLD]=0{
@@ -476,7 +489,7 @@ def stepOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 	t:=THING*slot;
 	flies:=(w[1][t+MO_FLAGS]&MF_FLOAT)≠0;
 	if outcome=1{
-		(x,y):=ahead(w[1],slot,direction);
+		(x,y):=ahead(w[0][LV_OPTIONS],w[1],slot,direction);
 		(pl,th,se,li,od,bl):=moveTo[depth](w,slot,x,y,found);
 		th[t+MO_MOVEDIR]=direction;
 		th[t+MO_FLAGS]&=~MF_INFLOAT;
@@ -506,13 +519,14 @@ def stepOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 
 // The rest of P_Move after that, and whether the step counts.  Somebody has moved since
 // then, as a rule the lost soul itself, which looks around again at once, and the
-// original goes by how that ended.
+// original goes by how that ended.  With a patch, a missile can take steps, too.
 def flownInto[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],const target:int[32])lifted:World×𝔹{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	th[t+MO_MOVEDIR]=direction;
-	(pl,th,se,li,od,bl)=strikeWithSkull[depth]((pl,th,se,li,od,bl):World,slot,target);
-	if pl[LV_LASTFLOATS]=0{ return ((pl,th,se,li,od,bl):World,false); }
+	n:=(pl,th,se,li,od,bl):World;
+	(pl,th,se,li,od,bl)=if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0 then strikeWithSkull[depth](n,slot,target) else strike[depth](n,slot,target);
+	if pl[LV_LASTFLOATS]=0||(th[t+MO_FLAGS]&MF_FLOAT)=0{ return ((pl,th,se,li,od,bl):World,false); }
 	th[t+MO_Z]=if th[t+MO_Z]<pl[LV_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
 	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
 	return ((pl,th,se,li,od,bl):World,true);
@@ -631,6 +645,9 @@ def blast[depth:!ℕ](const w:World,const spot:int[32],const source:int[32],cons
 	by:=(y-reach-assetMapBlockY[map]) div BLOCKSIZE;
 	bx:=dup(first);
 	next:=blockFirst(map,n[5],bx,by);
+	n[0][LV_BOMBSPOT]=spot;
+	n[0][LV_BOMBSOURCE]=source;
+	n[0][LV_BOMBDAMAGE]=amount;
 	for step in 0..assetThingLimit+36{
 		if next=0{
 			bx+=1;
@@ -642,10 +659,13 @@ def blast[depth:!ℕ](const w:World,const spot:int[32],const source:int[32],cons
 			o:=THING*slot;
 			kind:=n[1][o+MO_TYPE];
 			if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER{
-				gap:=larger(absolute(n[1][o+MO_X]-x),absolute(n[1][o+MO_Y]-y))-n[1][o+MO_RADIUS];
+				// If something else explodes because of this one, the rest of this is like that, as in the original.
+				(center,most):=(n[0][LV_BOMBSPOT],n[0][LV_BOMBDAMAGE]);
+				c:=THING*center;
+				gap:=larger(absolute(n[1][o+MO_X]-n[1][c+MO_X]),absolute(n[1][o+MO_Y]-n[1][c+MO_Y]))-n[1][o+MO_RADIUS];
 				distance:=larger(gap div 65536,0:int[32]);
-				if distance<amount{
-					if canSee(map,n[1],n[2],slot,spot){ n=damage[depth](n,slot,spot,source,amount-distance); }
+				if distance<most{
+					if canSee(map,n[1],n[2],slot,center){ n=damage[depth](n,slot,center,n[0][LV_BOMBSOURCE],most-distance); }
 				}
 			}
 			next=n[1][o+MO_BNEXT];
@@ -658,11 +678,11 @@ def blast[depth:!ℕ](const w:World,const spot:int[32],const source:int[32],cons
 def spray[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 	n:=reaching(w,AIMRANGE);
 	t:=THING*slot;
-	source:=slotOf(w[1],w[1][t+MO_TARGET]);
-	if source<0{ return n; }
-	angle:=w[1][t+MO_ANGLE]-ANG90 div 2;
 	for ray in 0..40{
-		(slope,target):=aim(n,source,angle+(ANG90 div 40)*ray,AIMRANGE);
+		source:=slotOf(n[1],n[1][t+MO_TARGET]);
+		if source<0{ return n; }
+		(slope,target):=aim(n,source,n[1][t+MO_ANGLE]-ANG90 div 2+(ANG90 div 40)*ray,AIMRANGE);
+		n[0][LV_LINETARGET]=target;
 		if target>=0{
 			o:=THING*target;
 			(m,flash):=spawn(n,n[1][o+MO_X],n[1][o+MO_Y],n[1][o+MO_Z]+n[1][o+MO_HEIGHT] div 4,MT_EXTRABFG);
@@ -700,7 +720,7 @@ def launch[depth:!ℕ](const w:World,const source:int[32],const kind:int[32],con
 			direction+=difference*1048576;
 		}
 	}
-	speed:=missileSpeed(pl[LV_OPTIONS],kind);
+	speed:=speedOf(pl[LV_OPTIONS],kind);
 	th[t+MO_ANGLE]=direction;
 	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
 	th[t+MO_MOMX]=dx;
@@ -725,7 +745,7 @@ def thrown[depth:!ℕ](const w:World,const source:int[32],const target:int[32],c
 	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
 	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
 	(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
-	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][LV_OPTIONS],kind)),1:int[32]);
+	tics:=larger(quotient(distanceEstimate(dx,dy),speedOf(w[0][LV_OPTIONS],kind)),1:int[32]);
 	return launch[depth](w,source,kind,angleOf(dx,dy),quotient(z-th[s+MO_Z],tics),target);
 }
 def throwAt[depth:!ℕ](const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown[depth](w,source,target,kind)[0]; }
@@ -751,7 +771,7 @@ def burst[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 	n[1][t+MO_MOMX]=0:int[32];
 	n[1][t+MO_MOMY]=0:int[32];
 	n[1][t+MO_MOMZ]=0:int[32];
-	if assetStateAction[state]=A_EXPLODE{
+	if assetStateAction[state]=A_EXPLODE&&assetStateTics[state]≠0{
 		n=inState(n,slot,state);
 		n=blast[depth](n,slot,slotOf(n[1],n[1][t+MO_TARGET]),128:int[32]);
 	}else{
@@ -779,21 +799,22 @@ def attack[depth:!ℕ](const w:World,const slot:int[32],const action:int[32])lif
 		return throwAt[depth](w,slot,target,MT_BRUISERSHOT);
 	}
 	if action=A_SKULLATTACK{ return flyAt(w,slot); }
-	(pl,th,se,li,od,bl):=dup(w);
-	if action=A_SPOSATTACK||action=A_CPOSATTACK{ pl=heardFrom(pl,SFX_SHOTGN,th,slot); }
-	(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
-	n:=(pl,th,se,li,od,bl):World;
+	n:=dup(w);
+	if action=A_SPOSATTACK||action=A_CPOSATTACK{ n[0]=heardFrom(n[0],SFX_SHOTGN,n[1],slot); }
+	n=faceTarget(n,slot);
 	if action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK{
-		angle:=th[t+MO_ANGLE];
+		angle:=n[1][t+MO_ANGLE];
 		(slope,goal):=aim(n,slot,angle,MISSILERANGE);
-		if action=A_POSATTACK{ return bullet[depth]((heardFrom(pl,SFX_PISTOL,th,slot),th,se,li,od,bl):World,slot,angle,slope); }
-		if action=A_CPOSATTACK{ return bullet[depth](n,slot,angle,slope); }
-		for pellet in 0..3{ n=bullet[depth](n,slot,angle,slope); }
+		n[0][LV_LINETARGET]=goal;
+		if action=A_POSATTACK{ n[0]=heardFrom(n[0],SFX_PISTOL,n[1],slot); }
+		for pellet in 0..3{
+			if pellet=0||action=A_SPOSATTACK{ n=bullet[depth](n,slot,angle,slope); }
+		}
 		return n;
 	}
 	if action=A_CYBERATTACK{ return throwAt[depth](n,slot,target,MT_ROCKET); }
 	if action=A_BSPIATTACK{ return throwAt[depth](n,slot,target,MT_ARACHPLAZ); }
-	near:=inReach(map,th,se,slot,target);
+	near:=inReach(map,n[1],n[2],slot,target);
 	if action=A_TROOPATTACK{
 		if near{ return bite[depth](n,slot,target,8:int[32],3:int[32],SFX_CLAW); }
 		return throwAt[depth](n,slot,target,MT_TROOPSHOT);
@@ -888,8 +909,8 @@ def sendTracer[depth:!ℕ](const w:World,const slot:int[32],const target:int[32]
 def follow[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 	if (w[0][LV_GAMETIC]&3)≠0{ return dup(w); }
 	t:=THING*slot;
-	(x,y,z):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
-	(n,smoke):=spawn(puff[depth](w,x,y,z,w[0][LV_PUNCHED]≠0),x-w[1][t+MO_MOMX],y-w[1][t+MO_MOMY],z,MT_SMOKE);
+	m:=puff[depth](w,w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z],w[0][LV_PUNCHED]≠0);
+	(n,smoke):=spawn(m,m[1][t+MO_X]-m[1][t+MO_MOMX],m[1][t+MO_Y]-m[1][t+MO_MOMY],m[1][t+MO_Z],MT_SMOKE);
 	(position,early):=random(n[0][LV_RANDOM]);
 	n[0][LV_RANDOM]=position;
 	s:=THING*smoke;
@@ -913,10 +934,11 @@ def lightFire[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])
 // A_VileAttack: harm and lift the target, and let the fire explode.
 def ignite[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=faceTarget(w,slot);
-	(t,o):=(THING*slot,THING*target);
+	t:=THING*slot;
 	if !canSee(pl[LV_MAP],th,se,slot,target){ return (pl,th,se,li,od,bl); }
 	pl=heardFrom(pl,SFX_BAREXP,th,slot);
 	(pl,th,se,li,od,bl)=damage[depth]((pl,th,se,li,od,bl):World,target,slot,slot,20:int[32]);
+	o:=THING*slotOf(th,th[t+MO_TARGET]); // whoever that is now
 	th[o+MO_MOMZ]=quotient(1000*UNIT,assetTypeMass[th[o+MO_TYPE]]);
 	fire:=slotOf(th,th[t+MO_TRACER]);
 	if fire<0{ return (pl,th,se,li,od,bl); }
@@ -972,12 +994,10 @@ def spitSoul[depth:!ℕ](const w:World,const slot:int[32],const angle:int[32])li
 }
 // A_PainDie.
 def burstIntoSouls[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	th[THING*slot+MO_FLAGS]&=~MF_SOLID;
-	angle:=th[THING*slot+MO_ANGLE];
-	n:=spitSoul[depth]((pl,th,se,li,od,bl):World,slot,angle+ANG90);
-	n=spitSoul[depth](n,slot,angle+ANG180);
-	return spitSoul[depth](n,slot,angle+ANG90+ANG180);
+	n:=dup(w);
+	n[1][THING*slot+MO_FLAGS]=n[1][THING*slot+MO_FLAGS]&~MF_SOLID;
+	for k in 1..4{ n=spitSoul[depth](n,slot,n[1][THING*slot+MO_ANGLE]+k*ANG90); }
+	return n;
 }
 
 // A_BrainSpit: a cube with a monster on its way to the next place.
@@ -995,7 +1015,7 @@ def spitCube[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
 	// So many states later it arrives.
 	step:=th[c+MO_MOMY];
 	if step≠0{
-		th[c+MO_REACTION]=quotient(quotient(th[THING*target+MO_Y]-th[THING*slot+MO_Y],step),assetStateTics[th[c+MO_STATE]]);
+		th[c+MO_REACTION]=quotient(quotient(th[THING*target+MO_Y]-th[THING*slot+MO_Y],step),ticsOf(pl[LV_OPTIONS],th[c+MO_STATE]));
 	}
 	return (sounded(pl,SFX_BOSPIT),th,se,li,od,bl);
 }

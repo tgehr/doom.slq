@@ -37,8 +37,8 @@ def cheatNumber(const g:Game,const cheat:int[32],const tens:int[32],const zero:i
 // All weapons and all the ammunition that fits, and perhaps all keys.
 def armed(const pl:Players,const me:!ℕ,const keys:𝔹)lifted:Players{
 	p:=dup(pl);
-	p[me+PL_ARMOR]=200:int[32];
-	p[me+PL_ARMORTYPE]=2:int[32];
+	p[me+PL_ARMOR]=if keys then IDKFAARMOR else IDFAARMOR;
+	p[me+PL_ARMORTYPE]=if keys then IDKFAARMORCLASS else IDFAARMORCLASS;
 	for k in 0..9{ p[me+PL_OWNED+k]=1:int[32]; }
 	for k in 0..4{ p[me+PL_AMMO+k]=p[me+PL_MAXAMMO+k]; }
 	if keys{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } }
@@ -127,8 +127,8 @@ def cheated(const pl:Players,const th:int[32]^thingEntries,const g:Game,const ke
 			p[me+PL_CHEATS]=if (p[me+PL_CHEATS]&CF_GODMODE)=0 then p[me+PL_CHEATS]|CF_GODMODE else p[me+PL_CHEATS]&~CF_GODMODE;
 			message=MSG_DQDOFF:int[32];
 			if (p[me+PL_CHEATS]&CF_GODMODE)≠0{
-				p[me+PL_HEALTH]=100:int[32];
-				p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_HEALED;
+				p[me+PL_HEALTH]=GODMODEHEALTH;
+				p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_WHOLE;
 				message=MSG_DQDON:int[32];
 			}
 		}else{
@@ -200,13 +200,15 @@ def mapCheated(const pl:Players,const g:Game,const key:int[32])lifted:Game{
 	return n;
 }
 // What the cheats of the only player have done to his body.
+BODYCHEATS:=CF_HEALED|CF_BLURRED|CF_WHOLE;
 def bodyCheated(const pl:Players,const th:int[32]^thingEntries)lifted:Players×int[32]^thingEntries{
 	p:=dup(pl);
 	bodies:=dup(th);
 	me:=recordOf(0);
 	t:=THING*p[me+PL_THING];
 	if (p[me+PL_CHEATS]&CF_HEALED)≠0{ bodies[t+MO_HEALTH]=p[me+PL_HEALTH]; }
+	if (p[me+PL_CHEATS]&CF_WHOLE)≠0{ bodies[t+MO_HEALTH]=100:int[32]; }
 	if (p[me+PL_CHEATS]&CF_BLURRED)≠0{ bodies[t+MO_FLAGS]=bodies[t+MO_FLAGS]|MF_SHADOW; }
-	p[me+PL_CHEATS]&=~(CF_HEALED|CF_BLURRED);
+	p[me+PL_CHEATS]&=~BODYCHEATS;
 	return (p,bodies);
 }

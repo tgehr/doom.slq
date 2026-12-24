@@ -25,12 +25,6 @@ BFG:=6:!int[32];
 CHAINSAW:=7:!int[32];
 SUPERSHOTGUN:=8:!int[32];
 
-// The tics of a state.  Demons are twice as fast on the highest skill level.
-def ticsOf(const options:int[32],const state:int[32])lifted:int[32]{
-	if (options&OPTION_FAST)≠0&&S_SARG_RUN1<=state&&state<=S_SARG_PAIN2{ return assetStateTics[state] div 2; }
-	return assetStateTics[state];
-}
-
 // --- What a pickup changes about the player.
 
 // P_GiveAmmo: so many clips of a kind, or half a clip for 0; and whether it
@@ -40,7 +34,7 @@ def giveAmmo(const pl:Players,const me:!ℕ,const kind:int[32],const clips:int[3
 	had:=p[me+PL_AMMO+kind];
 	most:=p[me+PL_MAXAMMO+kind];
 	if had=most{ return (p,false); }
-	clip:=if kind=0 then 10:int[32] else if kind=1 then 4:int[32] else if kind=2 then 20:int[32] else 1:int[32];
+	clip:=assetAmmoClip[kind];
 	amount:=if clips=0 then clip div 2 else clips*clip;
 	if p[LV_SKILL]=1||p[LV_SKILL]=5{ amount=2*amount; }
 	p[me+PL_AMMO+kind]=smaller(had+amount,most);
@@ -109,24 +103,24 @@ def giveBackpack(const pl:Players,const me:!ℕ)lifted:Players{
 	return p;
 }
 
-// The part of P_TouchSpecialThing that is about the player: what a thing of
-// this type does, and whether the player takes it away.  Flags of the body aside.
-def taken(const pl:Players,const player:!ℕ,const kind:int[32],const dropped:𝔹)lifted:Players×𝔹{
+// The part of P_TouchSpecialThing that is about the player: what a thing that looks like
+// this does, and whether the player takes it away.  Flags of the body aside.
+def taken(const pl:Players,const player:!ℕ,const sprite:uint[8],const dropped:𝔹)lifted:Players×𝔹{
 	p:=dup(pl);
 	me:=recordOf(player);
-	class:=assetPickupKind[kind];
-	what:=assetPickupWhat[kind];
-	amount:=assetPickupAmount[kind];
+	class:=assetPickupKind[sprite];
+	what:=assetPickupWhat[sprite];
+	amount:=assetPickupAmount[sprite];
 	useful:=true:𝔹;
 	if class=PICKUP_ARMOR{
-		(p,useful)=giveArmor(p,me,what);
+		(p,useful)=giveArmor(p,me,if what=1 then GREENARMORCLASS else BLUEARMORCLASS);
 	}else if class=PICKUP_BONUS{
-		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+1,200:int[32]);
+		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+1,MAXHEALTH);
 	}else if class=PICKUP_ARMORBONUS{
-		p[me+PL_ARMOR]=smaller(p[me+PL_ARMOR]+1,200:int[32]);
+		p[me+PL_ARMOR]=smaller(p[me+PL_ARMOR]+1,MAXARMOR);
 		if p[me+PL_ARMORTYPE]=0{ p[me+PL_ARMORTYPE]=1:int[32]; }
 	}else if class=PICKUP_SPHERE{
-		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+100,200:int[32]);
+		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+SOULSPHEREHEALTH,MAXSOULSPHERE);
 	}else if class=PICKUP_CARD{
 		// With several players it stays for the others, and otherwise it goes in any case,
 		// but with a message only if it is of any use.
@@ -134,7 +128,7 @@ def taken(const pl:Players,const player:!ℕ,const kind:int[32],const dropped:�
 		p[me+PL_BONUS]=BONUSADD:int[32];
 		p[me+PL_CARDS+what]=1:int[32];
 		if isNetgame(p){
-			p[me+PL_MESSAGE]=assetPickupMessage[kind];
+			p[me+PL_MESSAGE]=assetPickupMessage[sprite];
 			return (p,false);
 		}
 	}else if class=PICKUP_BODY{
@@ -155,12 +149,12 @@ def taken(const pl:Players,const player:!ℕ,const kind:int[32],const dropped:�
 	}else if class=PICKUP_WEAPON{
 		(p,useful)=giveWeapon(p,player,what,dropped);
 	}else if class=PICKUP_MEGASPHERE&&assetCommercial=1{
-		p[me+PL_HEALTH]=amount;
+		p[me+PL_HEALTH]=MEGASPHEREHEALTH;
 		p=giveArmor(p,me,2:int[32])[0];
 	}else{
 		return (p,false); // nothing in this version of the game
 	}
-	if useful{ p[me+PL_MESSAGE]=assetPickupMessage[kind]; }
+	if useful{ p[me+PL_MESSAGE]=assetPickupMessage[sprite]; }
 	return (p,useful);
 }
 
@@ -171,19 +165,19 @@ def touch(const w:World,const slot:int[32],const toucher:int[32])lifted:World{
 	o:=THING*slot;
 	above:=th[o+MO_Z]-th[t+MO_Z];
 	if above>th[t+MO_HEIGHT]||above<-(8*65536)||th[t+MO_HEALTH]<=0{ return (pl,th,se,li,od,bl); }
-	kind:=th[o+MO_TYPE];
+	sprite:=assetStateSprite[th[o+MO_STATE]];
 	for player in 0..assetPlayers{
 		if isBody(th,toucher,player){
 			me:=recordOf(player);
-			(p,useful):=taken(pl,player,kind,(th[o+MO_FLAGS]&MF_DROPPED)≠0);
+			(p,useful):=taken(pl,player,sprite,(th[o+MO_FLAGS]&MF_DROPPED)≠0);
 			pl=p;
 			if !useful{ return (pl,th,se,li,od,bl); }
 			body:=THING*pl[me+PL_THING];
-			class:=assetPickupKind[kind];
-			if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&assetPickupWhat[kind]=1){
+			(class,what):=(assetPickupKind[sprite],assetPickupWhat[sprite]);
+			if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&what=1){
 				th[body+MO_HEALTH]=pl[me+PL_HEALTH];
 			}
-			if class=PICKUP_POWER&&assetPickupWhat[kind]=2{ th[body+MO_FLAGS]=th[body+MO_FLAGS]|MF_SHADOW; }
+			if class=PICKUP_POWER&&what=2{ th[body+MO_FLAGS]=th[body+MO_FLAGS]|MF_SHADOW; }
 			if (th[o+MO_FLAGS]&MF_COUNTITEM)≠0{ pl[me+PL_ITEMS]+=1; }
 			pl[me+PL_BONUS]+=BONUSADD;
 			sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
@@ -226,6 +220,27 @@ def killCounted(const pl:Players,const th:int[32][],const target:int[32],const s
 	return p;
 }
 
+// P_DropWeapon: the weapon of somebody who has died begins to go down.  Shots that a patch fires
+// on the way do not happen until the next tic.
+def weaponDropped(const pl:Players,const me:!ℕ)lifted:Players{
+	p:=dup(pl);
+	s:=assetWeaponDown[p[me+PL_READY]]:int[32];
+	for link in 0..assetGunChain{
+		p[me+PL_GUN]=s;
+		if s=S_NULL{ return p; }
+		p[me+PL_GUN+1]=assetStateTics[s];
+		if assetStateMisc1[s]≠0{
+			p[me+PL_GUN+2]=assetStateMisc1[s]*65536;
+			p[me+PL_GUN+3]=assetStateMisc2[s]*65536;
+		}
+		if assetStateAction[s]=A_LOWER{ p[me+PL_GUN+3]=smaller(p[me+PL_GUN+3]+6*65536,WEAPONBOTTOM); }
+		if assetStateAction[s]=A_LIGHT0{ p[me+PL_EXTRALIGHT]=0:int[32]; }
+		if p[me+PL_GUN+1]≠0{ return p; }
+		s=assetStateNext[s];
+	}
+	return p;
+}
+
 // The first part of P_KillMobj, before the new state.  The rest is kill in src/actions.slq.
 def slain(const w:World,const target:int[32],const source:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
@@ -240,11 +255,7 @@ def slain(const w:World,const target:int[32],const source:int[32])lifted:World{
 			me:=recordOf(player);
 			flags&=~MF_SOLID;
 			pl[me+PL_LIFE]=1:int[32];
-			// P_DropWeapon and the first tic of its going down.
-			down:=assetWeaponDown[pl[me+PL_READY]];
-			pl[me+PL_GUN]=down;
-			pl[me+PL_GUN+1]=assetStateTics[down];
-			pl[me+PL_GUN+3]=smaller(pl[me+PL_GUN+3]+6*65536,WEAPONBOTTOM);
+			pl=weaponDropped(pl,me);
 		}
 	}
 	th[t+MO_FLAGS]=flags;

@@ -258,6 +258,8 @@ class Scene:
             for state in doom_info.object_states(doom_info.TYPES[doom_info.TYPE_NUMBER[kind]]):
                 entry = doom_info.STATES[doom_info.STATE_NUMBER[state]]
                 frames.add((entry.sprite, entry.frame))
+        # The original does not start if one before the last frame of a sprite is missing.
+        frames |= {(sprite, chr(frame)) for sprite, last in frames for frame in range(ord("A"), ord(last))}
         art = {}
         for number, (sprite, frame) in enumerate(sorted(frames)):
             # Walking and attacking frames of what can be shot are drawn from

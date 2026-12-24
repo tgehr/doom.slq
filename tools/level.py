@@ -359,13 +359,12 @@ class Level:
 
     def switch_names(self) -> list[tuple[str, str]]:
         names = _SWITCHES if self.shareware else _SWITCHES + _REGISTERED_SWITCHES
-        return [(f"SW1{name}", f"SW2{name}") for name in (names + _DOOM_2_SWITCHES if self.commercial else names)]
+        return [tuple(doom_info.said(f"SW{face}{name}") for face in (1, 2)) for name in (names + _DOOM_2_SWITCHES if self.commercial else names)]
 
     def sky(self) -> str:
         """The texture behind the sky of a game that starts with this map."""
-        if self.commercial:
-            return "SKY1" if self.number < 12 else "SKY2" if self.number < 21 else "SKY3"
-        return f"SKY{self.episode}"
+        number = (1 if self.number < 12 else 2 if self.number < 21 else 3) if self.commercial else self.episode
+        return doom_info.said(f"SKY{number}")
 
     def texture_names(self) -> set[str]:
         """Textures on the sides of the map, with the other face of every switch."""
@@ -382,7 +381,7 @@ class Level:
     def weapons(self) -> set[int]:
         """Weapons of this version of the game, and whatever else lies around in the level."""
         weapon = doom_info.PICKUP_CLASSES.index("weapon")
-        around = {pickup.what for spawn in self.spawns for pickup in [doom_info.PICKUPS[spawn.kind]] if pickup.kind == weapon}
+        around = {pickup.what for spawn in self.spawns for pickup in [doom_info.pickup_of(doom_info.TYPES[spawn.kind])] if pickup.kind == weapon}
         missing = {5, 6, 8} if self.shareware else set() if self.commercial else {8}
         return around | set(range(9)) - missing
 
@@ -393,6 +392,10 @@ class Level:
         if self.players > 1:
             names.add("IFOG")  # an item comes back
         return doom_info.companions(names, self.weapons())
+
+    def actions(self) -> set[str]:
+        """Every action that something in this level can have."""
+        return doom_info.actions_of(self.object_types(), self.weapons())
 
     def cast(self) -> set[str]:
         """Who is shown at the end of Doom II, if that comes after this map."""
@@ -418,14 +421,16 @@ class Level:
         A sector has at most one light effect and hardly ever more than one
         mover; shots, puffs and dropped items share the fixed part.  Pain
         elementals stop at 21 lost souls, but the brain at the end of Doom II goes
-        on putting monsters into its level.
+        on putting monsters into its level, and a patch can make anything shoot anything.
         """
         busy = sum(sector.special != 0 or sector.tag != 0 for sector in self.sectors)
         most = max(sum(bool(spawn.options & bit) for spawn in self.spawns) for bit in (1, 2, 4))
-        kinds = self.object_types()
-        more = 256 if "BOSSSPIT" in kinds else 32 if "PAIN" in kinds else 0
+        actions = self.actions()
+        more = 256 if {"BrainSpit", "SpawnSound", "SpawnFly"} & actions else 32 if {"PainAttack", "PainDie"} & actions else 0
         if self.players > 1:
             more += 96  # 32 bodies of those who have started again, and more shots
+        if not doom_info.acts_as_ever():
+            more += 256  # who knows
         return (most + 2 * busy + 128 + more + 31) // 32 * 32
 
 
@@ -448,6 +453,8 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
         ("assetMapCount", len(levels)),
         ("assetPlayers", levels[0].players),
         ("assetSeveral", int(levels[0].players > 1)),
+        # Whether anything has other colours than its picture (MF_TRANSLATION).
+        ("assetClothes", int(levels[0].players > 1 or any(kind.flags >> 26 & 3 for kind in doom_info.TYPES))),
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
@@ -647,6 +654,8 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
         ("assetStateNext", i32, [state[each.next] for each in states]),
         ("assetStateMisc1", i32, [each.misc[0] for each in states]),
         ("assetStateMisc2", i32, [each.misc[1] for each in states]),
+        ("assetStateSprite", "uint[8]", [doom_info.SPRITE_NUMBER[each.sprite] for each in states]),
+        ("assetAmmoClip", i32, [clip for clip, _ in doom_info.AMMO]), ("assetAmmoMost", i32, [most for _, most in doom_info.AMMO]),
     ]
     for name, attribute in (
         ("Health", "health"), ("Reaction", "reaction"), ("PainChance", "pain_chance"), ("Speed", "speed"),
@@ -689,6 +698,7 @@ def info_constants() -> list[tuple[str, int]]:
         *((f"{effect.upper()}_{name.upper()}", number) for effect, names in doom_info.EFFECT_KINDS.items() for number, name in enumerate(names)),
         *((f"PICKUP_{name.upper()}", number) for number, name in enumerate(doom_info.PICKUP_CLASSES) if name),
         *((f"MSG_{name}", number) for number, (name, _) in enumerate(doom_info.MESSAGES) if name),
+        *((re.sub(r"\W", "", name).upper(), value) for name, value in doom_info.MISC.items()),
     ]
 
 

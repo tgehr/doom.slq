@@ -51,12 +51,19 @@ LV_OPTIONS:=21;    // respawnmonsters, fastparm and nomonsters: the bits below
 LV_TIMER:=22;      // timelimit: a deathmatch goes on to the next level after so many minutes, unless it is 0
 LV_EVENTS:=23;     // number of sounds started in this tic
 LV_EVENTLIST:=24;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
-EVENTLIMIT:=64;
+EVENTLIMIT:=assetEventLimit; // 64, or more if a patch can make more of them
 // In network games, the bodies of those who have died and started again.
-LV_BODYCOUNT:=216; // bodyqueslot: how many there have been
-LV_BODIES:=217;    // bodyque: references to the last of them
+LV_BODYCOUNT:=24+3*EVENTLIMIT; // bodyqueslot: how many there have been
+LV_BODIES:=LV_BODYCOUNT+1; // bodyque: references to the last of them
 BODIES:=32;
-LV_SIZE:=LV_BODIES+BODIES;
+// And some that only show through with patches for DeHackEd, where explosions and shots can begin in
+// the middle of others: where and because of whom something explodes (bombspot, bombsource), by slot,
+// and how much that hurts (bombdamage), and at whom somebody has aimed last (linetarget).
+LV_BOMBSPOT:=LV_BODIES+BODIES;
+LV_BOMBSOURCE:=LV_BOMBSPOT+1;
+LV_BOMBDAMAGE:=LV_BOMBSPOT+2;
+LV_LINETARGET:=LV_BOMBSPOT+3;
+LV_SIZE:=LV_BOMBSPOT+4;
 // Options for a game.  On the highest skill level it has the first two in any case.
 OPTION_RESPAWN:=1:!int[32]; // dead monsters come back
 OPTION_FAST:=2:!int[32];    // demons and the shots of some monsters are faster ...
@@ -111,7 +118,8 @@ PL_CHEATS:=71;     // cheats: the sum of some of these
 CF_NOCLIP:=1:!int[32];
 CF_GODMODE:=2:!int[32];
 CF_HEALED:=256:!int[32];  // the body does not know yet of the player's health ...
-CF_BLURRED:=512:!int[32]; // ... or that it is hardly visible (not in the original)
+CF_BLURRED:=512:!int[32]; // ... or that it is hardly visible ...
+CF_WHOLE:=1024:!int[32];  // ... or that it has 100, whatever the player has (these are not in the original)
 // The rest is not about a player, but about a seat, which is a computer with somebody at
 // it.  Most of what each of them has of its own is in a Game (src/state.slq), but this
 // changes in the middle of a tic.  The players of a network game sit at the seats with
@@ -273,12 +281,22 @@ def optionsOn(const skill:int[32],const options:int[32])lifted:int[32]{
 	given:=if skill=5 then options|OPTION_RESPAWN|OPTION_FAST else dup(options);
 	return if (given&OPTION_FAST)≠0 then given|OPTION_EAGER else given;
 }
+// The tics of a state, and the speed of a thing, with these options: on the highest skill level,
+// demons are twice as fast, and so are some missiles, nearly.
+def ticsOf(const options:int[32],const state:int[32])lifted:int[32]{
+	if (options&OPTION_FAST)≠0&&S_SARG_RUN1<=state&&state<=S_SARG_PAIN2{ return assetStateTics[state] div 2; }
+	return assetStateTics[state];
+}
+def speedOf(const options:int[32],const kind:int[32])lifted:int[32]{
+	if (options&OPTION_FAST)≠0&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 1310720:int[32]; } // 20 units
+	return assetTypeSpeed[kind];
+}
 
 // G_PlayerReborn: what a player starts a game with, or starts again with.
 def reborn(const pl:Players,const me:!ℕ)lifted:Players{
 	p:=dup(pl);
 	for k in PL_THING..PL_EARS{ p[me+k]=0:int[32]; }
-	p[me+PL_HEALTH]=100:int[32];
+	p[me+PL_HEALTH]=INITIALHEALTH;
 	// Nothing is done at once if the keys are held.
 	p[me+PL_ATTACKDOWN]=1:int[32];
 	p[me+PL_USEDOWN]=1:int[32];
@@ -286,11 +304,8 @@ def reborn(const pl:Players,const me:!ℕ)lifted:Players{
 	p[me+PL_PENDING]=1:int[32];
 	p[me+PL_OWNED]=1:int[32];
 	p[me+PL_OWNED+1]=1:int[32];
-	p[me+PL_AMMO]=50:int[32];
-	p[me+PL_MAXAMMO]=200:int[32];
-	p[me+PL_MAXAMMO+1]=50:int[32];
-	p[me+PL_MAXAMMO+2]=300:int[32];
-	p[me+PL_MAXAMMO+3]=50:int[32];
+	p[me+PL_AMMO]=INITIALBULLETS;
+	for k in 0..4{ p[me+PL_MAXAMMO+k]=assetAmmoMost[k]; }
 	return p;
 }
 
@@ -452,7 +467,7 @@ def newObject(
 	// Not through the state change of a running object: no action yet.
 	state:=assetTypeSpawnState[kind];
 	r[MO_STATE]=state;
-	r[MO_TICS]=assetStateTics[state];
+	r[MO_TICS]=ticsOf(pl[LV_OPTIONS],state);
 
 	sector:=sectorAt(pl[LV_MAP],x,y);
 	floor:=se[sectorRecord(sector)+SE_FLOOR];

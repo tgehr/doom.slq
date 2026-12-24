@@ -1008,7 +1008,7 @@ def postsDrawn[width:!ℕ,height:!ℕ](
 			}
 		}else if from<=to{
 			frac:=height0-top*65536+(from-centre)*step;
-			if assetPlayers>1&&clothes≠0{
+			if assetClothes=1&&clothes≠0{
 				pixels=clothesDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice,clothes);
 			}else{
 				pixels=columnDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice);

@@ -1,16 +1,24 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Doom's tables of states, object types, weapons and sounds.
+"""Doom's tables of states, object types, weapons and sounds, and what patches for DeHackEd make of them.
 
 This is data from the Doom source, not from a WAD: states[] and mobjinfo[] of
 info.c, weaponinfo[] of d_items.c, the order of sfxenum_t in sounds.h and
 rndtable[] of m_random.c, as distributed with doomgeneric (Copyright (C)
 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  The
 positions in the lists are the numbers that the original uses.
+
+Some of the tables, and texts and names wherever they are, are different while something
+is done with a patch (``changed``), so they have to be taken from this module each time,
+and texts and names through ``said``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import contextlib
+from dataclasses import dataclass, replace
+from typing import Iterator, Sequence
+
+from tools import dehacked
 
 FULLBRIGHT = "*"
 
@@ -1156,6 +1164,14 @@ bossit bospn bosdth manatk mandth sssit ssdth keenpn keendt skeact skesit skeatk
 radio
 """
 
+# In the order of their numbers, which DeHackEd uses.
+SPRITES = """TROO SHTG PUNG PISG PISF SHTF SHT2 CHGG CHGF MISG MISF SAWG PLSG PLSF BFGG BFGF BLUD PUFF BAL1 BAL2 PLSS PLSE MISL BFS1 BFE1
+BFE2 TFOG IFOG PLAY POSS SPOS VILE FIRE FATB FBXP SKEL MANF FATT CPOS SARG HEAD BAL7 BOSS BOS2 SKUL SPID BSPI APLS APBX CYBR PAIN SSWV KEEN
+BBRN BOSF ARM1 ARM2 BAR1 BEXP FCAN BON1 BON2 BKEY RKEY YKEY BSKU RSKU YSKU STIM MEDI SOUL PINV PSTR PINS MEGA SUIT PMAP PVIS CLIP AMMO ROCK
+BROK CELL CELP SHEL SBOX BPAK BFUG MGUN CSAW LAUN PLAS SHOT SGN2 COLU SMT2 GOR1 POL2 POL5 POL4 POL3 POL1 POL6 GOR2 GOR3 GOR4 GOR5 SMIT COL1
+COL2 COL3 COL4 CAND CBRA COL6 TRE1 TRE2 ELEC CEYE FSKU COL5 TBLU TGRN TRED SMBT SMGT SMRT HDB1 HDB2 HDB3 HDB4 HDB5 HDB6 POB1 POB2 BRS1 TLMP
+TLP2""".split()
+
 # How little each of them matters: one that starts takes the channel of one with
 # the same number or a greater one.
 SOUND_PRIORITIES = tuple(int(value) for value in """
@@ -1192,6 +1208,7 @@ FLAGS = {name: 1 << bit for bit, name in enumerate((
     "COUNTKILL", "COUNTITEM", "SKULLFLY", "NOTDMATCH",
 ))}
 AMMUNITION = ("clip", "shell", "cell", "misl", "max", "noammo")
+AMMO = ((10, 200), (4, 50), (20, 300), (1, 50))  # how much a clip of each kind is, and how much a player can carry
 
 
 # What a line special does (p_spec.c, p_switch.c): number, what triggers it,
@@ -1507,15 +1524,12 @@ def _read_line_specials() -> tuple[LineSpecial, ...]:
 
 
 def _read_pickups() -> tuple[Pickup, ...]:
-    """By object type: what P_TouchSpecialThing finds out from the sprite."""
-    by_sprite = {
+    """By sprite, as in P_TouchSpecialThing."""
+    found = {
         sprite: Pickup(PICKUP_CLASSES.index(kind), int(what), int(amount), MESSAGE_NUMBER[message])
         for sprite, kind, what, amount, message in _entries(_PICKUPS)
     }
-    sprites = {state.name: state.sprite for state in STATES}
-    return tuple(
-        by_sprite.get(sprites[kind.spawn], Pickup()) if kind.flags & FLAGS["SPECIAL"] else Pickup() for kind in TYPES
-    )
+    return tuple(found.get(sprite, Pickup()) for sprite in SPRITES)
 
 
 STATES = _read_states()
@@ -1535,7 +1549,112 @@ TYPE_NUMBER = {kind.name: number for number, kind in enumerate(TYPES)}
 SOUND_NUMBER = {name: number for number, name in enumerate(SOUNDS)}
 PICKUPS = _read_pickups()
 ACTION_NUMBER = {name: number for number, name in enumerate(ACTIONS)}
-TYPE_OF_THING = {kind.ednum: number for number, kind in reversed(list(enumerate(TYPES))) if kind.ednum > 0}
+SPRITE_NUMBER = {name: number for number, name in enumerate(SPRITES)}
+
+
+def _placed() -> dict[int, int]:
+    """By the number of a thing in a map: the first type that has it."""
+    return {kind.ednum: number for number, kind in reversed(list(enumerate(TYPES))) if kind.ednum > 0}
+
+
+TYPE_OF_THING = _placed()
+# Other numbers of the original (deh_misc.h), by the names that DeHackEd has for them.
+MISC = dict(dehacked.MISC)
+_TEXTS: dict[str, str] = {}  # what a patch has instead of others
+CHEATS: dict[str, str] = {}  # by the names in tools/dehacked.py; a star before one says that it can be longer than what it replaces
+PARS: dict[tuple[int, int], int] = {}  # the times to beat that are others, by episode and map
+
+
+def said(text: str) -> str:
+    """A text or a name that the original has in its program, or what a patch says instead."""
+    return _TEXTS.get(text, text)
+
+
+def message_texts() -> list[str]:
+    """What the messages are, by their numbers.  Some come from the same text with a number in it."""
+    found = []
+    for name, text in MESSAGES:
+        if name.startswith("PLAYERLEFT"):
+            line = said("Player 1 left the game")
+            text = line[:7] + chr(ord(line[7]) + int(name[-1])) + line[8:] if len(line) > 7 else line
+        elif name.startswith("MARKEDSPOT"):
+            text = f"{said('Marked Spot')} {name[-1]}"
+        found.append(said(text))
+    return found
+
+
+def pickup_of(kind: ObjectType) -> Pickup:
+    """What a thing of this type is good for, as it is at first."""
+    return PICKUPS[SPRITE_NUMBER[STATES[STATE_NUMBER[kind.spawn]].sprite]] if kind.flags & FLAGS["SPECIAL"] else Pickup()
+
+
+def _patched_states(patch: dehacked.Patch) -> tuple[State, ...]:
+    found = list(STATES)
+    for number, wanted in patch.frames.items():
+        fields: dict = {}
+        if 0 <= wanted.get("sprite", -1) < len(SPRITES):
+            fields["sprite"] = SPRITES[wanted["sprite"]]
+        if "frame" in wanted:
+            fields.update(frame=chr(ord("A") + (wanted["frame"] & 0x7FFF) % 64), bright=bool(wanted["frame"] & 0x8000))
+        if "tics" in wanted:
+            fields["tics"] = wanted["tics"]
+        if 0 <= wanted.get("next", -1) < len(STATES):
+            fields["next"] = STATES[wanted["next"]].name
+        fields["misc"] = tuple(wanted.get(name, old) for name, old in zip(("misc1", "misc2"), found[number].misc))
+        found[number] = replace(found[number], **fields)
+    actions = {action.lower(): action for action in ACTIONS} | {"null": ""}
+    for number, source in patch.pointers.items():
+        action = STATES[source].action if isinstance(source, int) else actions.get(source.lower().removeprefix("a_"), "")
+        found[number] = replace(found[number], action=action)
+    return tuple(found)
+
+
+def _patched_types(patch: dehacked.Patch) -> tuple[ObjectType, ...]:
+    found = list(TYPES)
+    names = {"states": [state.name for state in STATES], "sounds": list(SOUNDS)}
+    kinds = {
+        **dict.fromkeys(("spawn", "see", "pain", "melee", "missile", "death", "gib", "raised"), "states"),
+        **dict.fromkeys(("see_sound", "attack_sound", "pain_sound", "death_sound", "active_sound"), "sounds"),
+    }
+    for number, wanted in patch.things.items():
+        fields = {}
+        for name, value in wanted.items():
+            if name not in kinds:
+                fields[name] = value
+            elif 0 <= value < len(names[kinds[name]]):
+                fields[name] = names[kinds[name]][value]
+        found[number] = replace(found[number], **fields)
+    return tuple(found)
+
+
+def _patched_weapons(patch: dehacked.Patch) -> tuple[Weapon, ...]:
+    found = list(WEAPONS)
+    for number, wanted in patch.weapons.items():
+        fields = {name: value if name == "ammo" else STATES[value].name for name, value in wanted.items() if name == "ammo" or 0 <= value < len(STATES)}
+        found[number] = replace(found[number], **fields)
+    return tuple(found)
+
+
+_ORIGINAL = STATES, TYPES
+
+
+@contextlib.contextmanager
+def changed(patch: dehacked.Patch) -> Iterator[None]:
+    """As long as this lasts, the tables here are what the patch leaves of them, and so are the texts."""
+    global STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
+    before = STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
+    try:
+        TYPES, WEAPONS = _patched_types(patch), _patched_weapons(patch)
+        STATES = _patched_states(patch)
+        AMMO = tuple(
+            tuple(patch.ammo.get(kind, {}).get(name, old) for name, old in zip(("clip", "most"), each)) for kind, each in enumerate(AMMO)
+        )
+        SOUND_PRIORITIES = tuple(patch.sounds.get(number, {}).get("priority", old) for number, old in enumerate(SOUND_PRIORITIES))
+        TYPE_OF_THING = _placed()
+        MISC, _TEXTS, CHEATS, PARS = MISC | patch.misc, _TEXTS | patch.strings, CHEATS | patch.cheats, PARS | patch.pars
+        yield
+    finally:
+        STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS = before
 
 # What an object can bring into the level while it is there: what its actions
 # fire or spawn, and what P_KillMobj makes it drop.
@@ -1554,69 +1673,155 @@ _DROPPED_BY_TYPE = {
 
 
 def reachable_states(names: set[str]) -> set[str]:
-    """Every state that can follow from the given ones by itself."""
+    """These states and every one that can follow from them by itself."""
     found: set[str] = set()
-    pending = [name for name in names if name != "NULL"]
-    while pending:
-        name = pending.pop()
-        if name in found:
-            continue
-        found.add(name)
-        state = STATES[STATE_NUMBER[name]]
-        if state.next != "NULL":
-            pending.append(state.next)
-        # The chaingun and the plasma rifle pick one of two adjacent flashes.
-        if state.action in ("FireCGun", "FirePlasma"):
-            pending.extend(
-                other for weapon in WEAPONS if name in reachable_from(weapon.attack)
-                for other in (weapon.flash, STATES[STATE_NUMBER[weapon.flash] + 1].name)
-            )
+    for name in names:
+        while name != "NULL" and name not in found:
+            found.add(name)
+            name = STATES[STATE_NUMBER[name]].next
     return found
 
 
-def reachable_from(name: str) -> set[str]:
-    """States that follow a state without any outside event."""
-    found: set[str] = set()
-    while name != "NULL" and name not in found:
-        found.add(name)
-        name = STATES[STATE_NUMBER[name]].next
-    return found
+def _actions(states: set[str]) -> set[str]:
+    return {STATES[STATE_NUMBER[name]].action for name in states} - {""}
 
 
 def object_states(kind: ObjectType) -> set[str]:
     """Every state that an object of this type can be in."""
     names = {kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib, kind.raised}
-    if kind.name == "PLAYER":
-        names |= {"PLAY_ATK1", "PLAY_ATK2"}
-    if kind.name == "ROCKET":  # the fires around the brain at the end of Doom II are rockets
-        names.add("BRAINEXPLODE1")
-    if kind.name == "BLOOD":
-        names |= {"BLOOD2", "BLOOD3"}
-    if kind.name == "VILE":  # who raises somebody
-        names.add("VILE_HEAL1")
+    names |= _MORE_STATES.get(kind.name, set())
     if kind.flags & FLAGS["SHOOTABLE"]:
         names.add("GIBS")
-    return reachable_states(names)
+    states = reachable_states(names)
+    return reachable_states(states | {"VILE_HEAL1"}) if "VileChase" in _actions(states) else states
+
+
+# States that code puts somebody into, whatever the tables say.
+_MORE_STATES = {
+    "PLAYER": {"PLAY", "PLAY_RUN1", "PLAY_ATK1", "PLAY_ATK2"}, "PUFF": {"PUFF3"}, "BLOOD": {"BLOOD2", "BLOOD3"},
+    "ROCKET": {"BRAINEXPLODE1"},  # the fires around the brain at the end of Doom II are rockets
+}
+
+
+def flash_states(weapon: Weapon) -> set[str]:
+    """Every state that the flash of a weapon can be in."""
+    first = STATE_NUMBER[weapon.flash]
+    places = {first}
+    for name in reachable_states({weapon.up, weapon.down, weapon.ready, weapon.attack}):
+        # The plasma rifle picks one of two flashes, and the chaingun goes by its own state.
+        action = STATES[STATE_NUMBER[name]].action
+        places |= {first + 1} if action == "FirePlasma" else {first + STATE_NUMBER[name] - STATE_NUMBER["CHAIN1"]} if action == "FireCGun" else set()
+    return reachable_states({STATES[place].name for place in places if 0 < place < len(STATES)})
 
 
 def weapon_states(weapon: Weapon) -> set[str]:
-    return reachable_states({weapon.up, weapon.down, weapon.ready, weapon.attack, weapon.flash})
+    return reachable_states({weapon.up, weapon.down, weapon.ready, weapon.attack}) | flash_states(weapon)
 
 
 def companions(kinds: set[str], weapons: set[int]) -> set[str]:
     """The given object types with every type that they or the weapons can bring in."""
     found: set[str] = set()
-    pending = [*kinds]
-    for number in weapons:
-        for name in weapon_states(WEAPONS[number]):
-            pending.extend(_FIRED_BY_ACTION.get(STATES[STATE_NUMBER[name]].action, ()))
+    pending = [*kinds, *(name for action in actions_of(set(), weapons) for name in _FIRED_BY_ACTION.get(action, ()))]
     while pending:
         name = pending.pop()
         if name in found:
             continue
         found.add(name)
-        for state in object_states(TYPES[TYPE_NUMBER[name]]):
-            pending.extend(_FIRED_BY_ACTION.get(STATES[STATE_NUMBER[state]].action, ()))
+        pending.extend(fired for action in actions_of({name}, set()) for fired in _FIRED_BY_ACTION.get(action, ()))
         if name in _DROPPED_BY_TYPE:
             pending.append(_DROPPED_BY_TYPE[name])
     return found
+
+
+def actions_of(kinds: set[str], weapons: set[int]) -> set[str]:
+    """Every action that objects of these types and these weapons can have."""
+    return _actions({
+        *(state for name in kinds for state in object_states(TYPES[TYPE_NUMBER[name]])),
+        *(state for number in weapons for state in weapon_states(WEAPONS[number])),
+    })
+
+
+# --- How far actions go, for src/actions.slq and src/weapons.slq.
+
+# Actions that hurt nobody, nor lead to anything that does, but for the steps of flying lost souls.
+_CALM = frozenset("""Look Chase Hoof Metal BabyMetal VileChase FaceTarget SpidRefire CPosRefire BossDeath KeenDie FatRaise
+SkelWhoosh Fire StartFire FireCrackle VileStart Fall Pain BrainPain XScream PlayerScream Scream BrainScream""".split())
+# Those that only Doom II needs, as long as nobody changes the tables.
+_OF_DOOM_2 = frozenset("""Tracer FatAttack1 FatAttack2 FatAttack3 PainDie PainAttack SkelMissile VileTarget VileAttack BrainAwake
+BrainSpit BrainDie BrainExplode BrainScream SpawnSound SpawnFly FireShotgun2""".split())
+_CHASES = frozenset("Chase Hoof Metal BabyMetal VileChase".split())
+NESTED = 16  # actions in the middle of others, at most, where these can be attacks
+ENDLESS = 1024  # states at once, at most, where one of them can come again
+
+
+def acts_as_ever() -> bool:
+    """Whether no patch changes what things do, whatever else it changes about them."""
+    def sequence(states: Sequence[State]) -> list[tuple]:
+        return [(state.tics, state.action, state.next) for state in states]
+
+    def uses(types: Sequence[ObjectType]) -> list[tuple]:
+        return [(kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib, kind.raised) for kind in types]
+
+    return sequence(STATES) == sequence(_ORIGINAL[0]) and uses(TYPES) == uses(_ORIGINAL[1])
+
+
+_DEMON = range(STATE_NUMBER["SARG_RUN1"], STATE_NUMBER["SARG_PAIN2"] + 1)
+
+
+def _takes_no_time(name: str) -> bool:
+    """Whether a state is over at once, for a demon also when the game is fast (see LV_PACE in src/world.slq)."""
+    return STATES[STATE_NUMBER[name]].tics in ((0, 1) if STATE_NUMBER[name] in _DEMON else (0,))
+
+
+def _at_once(names: set[str]) -> set[str]:
+    """These states, and those that follow them without any time in between."""
+    found: set[str] = set()
+    for name in names:
+        while name != "NULL" and name not in found:
+            found.add(name)
+            name = STATES[STATE_NUMBER[name]].next if _takes_no_time(name) else "NULL"
+    return found
+
+
+def _is_calm() -> bool:
+    """Whether nobody attacks at once when something changes his state in the middle of another action, as in the original's tables."""
+    names = {"VILE_HEAL1", *(state for states in _MORE_STATES.values() for state in states)}
+    for kind in TYPES:
+        if kind.flags & FLAGS["SHOOTABLE"]:
+            names |= {kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib, kind.raised}
+        elif kind.flags & FLAGS["MISSILE"] and STATES[STATE_NUMBER[kind.death]].action != "Explode":  # which src/actions.slq knows
+            names.add(kind.death)
+    return _actions(_at_once(names)) <= _CALM
+
+
+def _come_again(weapons: set[int]) -> tuple[bool, bool]:
+    """Whether somebody who chases can do so at once again when he attacks, and whether a weapon can fire at once again."""
+    attacks = (_actions(_at_once({kind.melee, kind.missile})) for kind in TYPES)
+    shots = (_actions(_at_once({WEAPONS[number].attack})) for number in weapons)
+    return any(actions & _CHASES for actions in attacks), any(actions & {"ReFire", "CloseShotgun2", "WeaponReady"} for actions in shots)
+
+
+def _longest_run() -> int:
+    """How many states without a duration can follow each other; more than there are if there is no end."""
+    most = 0
+    for state in STATES:
+        length = 0
+        while state.name != "NULL" and _takes_no_time(state.name) and length <= len(STATES):
+            state, length = STATES[STATE_NUMBER[state.next]], length + 1
+        most = max(most, length)
+    return most
+
+
+def depths(actions: set[str], weapons: set[int], commercial: bool) -> list[tuple[str, int]]:
+    """Constants that say how far the functions of the game have to go in a build with these actions and weapons."""
+    everything = commercial or bool(actions & _OF_DOOM_2)
+    calm, run, (chases, fires) = _is_calm(), _longest_run(), _come_again(weapons)
+    endless = run > len(STATES)
+    # Two lost souls that wake each other in their flight, and what has begun it.
+    depth = NESTED if not calm else 3 if everything else 1
+    return [
+        ("assetDepth", depth), ("assetLoud", depth if calm else 1), ("assetEveryAction", int(everything)),
+        ("assetStateChain", ENDLESS if chases or endless else 4 * (run + 1)), ("assetGunChain", ENDLESS if fires or endless else 6 * (run + 1)),
+        ("assetEventLimit", 64 if acts_as_ever() else 512),
+        ("assetFlashDepth", 0 if all(_actions(flash_states(WEAPONS[number])) <= {"Light0", "Light1", "Light2"} for number in weapons) else 4),
+    ]

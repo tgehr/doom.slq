@@ -12,7 +12,9 @@ PLAYERS ?=
 # Which game a WAD with the maps of Doom II is, if it is not known by what it has: doom2, or tnt or
 # plutonia, the two parts of Final Doom.
 PACK ?=
-MAPS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK))
+# Patches for DeHackEd, separated by spaces.
+DEH ?=
+OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(DEH:%=--deh %)
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20
@@ -30,11 +32,11 @@ SLQ2D ?= slq2d/build/slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(MAPS) --output generated/doom1_assets.slq
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(OPTIONS) --output generated/doom1_assets.slq
 
 generate-raw:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(MAPS) --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
+	$(PYTHON) tools/embed_wad.py "$(WAD)" $(PWAD) $(OPTIONS) --output generated/doom1_assets.slq --raw-output generated/doom1_raw.slq --raw-chunk-size "$(RAW_CHUNK_SIZE)"
 
 require-slq2d:
 	@command -v "$(SLQ2D)" >/dev/null 2>&1 || { printf 'slq2d not found: %s\nRun `make slq2d` or set SLQ2D=/path/to/slq2d.\n' "$(SLQ2D)"; exit 2; }
@@ -81,7 +83,7 @@ preview-real: require-slq2d generate
 # there, and start it.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(MAPS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq
