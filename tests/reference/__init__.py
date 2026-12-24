@@ -173,6 +173,26 @@ def build_music(source: Path, directory: Path) -> Path:
     return program
 
 
+def merged(lists: Sequence[Sequence[str]]) -> list[int] | None:
+    """The places of the lumps that are left when Chocolate Doom merges WADs with these into the first one, if CHOCOLATE_DOOM names its source."""
+    source = os.environ.get("CHOCOLATE_DOOM")
+    if not source or not shutil.which("gcc"):
+        return None
+    directory = Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-merge"
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in MUSIC_HEADERS.items():
+        (directory / name).write_text(text)
+    program = directory / "merge"
+    if not program.exists() or program.stat().st_mtime < (HERE / "merge.c").stat().st_mtime:
+        here = Path(source) / "src"
+        subprocess.run(["gcc", *MUSIC_FLAGS, "-DHAVE_DECL_STRNCASECMP", "-DHAVE_DECL_STRCASECMP", f"-I{directory}", f"-I{here}", "-o", str(program), str(HERE / "merge.c"), str(here / "w_merge.c")], check=True)
+    with tempfile.TemporaryDirectory() as name:
+        files = [Path(name) / str(number) for number in range(len(lists))]
+        for file, names in zip(files, lists):
+            file.write_text("".join(f"{each}\n" for each in names))
+        return [int(line) for line in subprocess.run([program, *files], text=True, capture_output=True, check=True).stdout.split()]
+
+
 def play(program: Path, instruments: bytes, songs: dict[int, bytes], once: set[int], samples: int,
          changes: list[tuple[int, int, int, int]]) -> list[int]:
     """Digests of so many samples for each tic; ``changes`` has tics, song, volume (0 to 15) and pause, one after the other."""

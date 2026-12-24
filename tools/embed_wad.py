@@ -546,9 +546,9 @@ def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = Tr
     That is the order of Chocolate Doom.  Without ``lumps``, only the files count.
     """
     patch = dehacked.Patch()
-    there = [(number, lump) for number, lump in enumerate(wad.lumps) if lumps and lump.name == "DEHACKED"]
-    own = [(wad.bytes(lump), "DEHACKED") for number, lump in there if number < wad.own and "FREEDOOM" in wad.game]
-    for data, source in (*own[-1:], *files, *((wad.bytes(lump), "DEHACKED") for number, lump in there if number >= wad.own)):
+    there = [lump for lump in wad.lumps if lumps and lump.name == "DEHACKED" and lump.size]
+    own = [(wad.bytes(lump), "DEHACKED") for lump in there if wad.is_own(lump) and "FREEDOOM" in wad.game]
+    for data, source in (*own[-1:], *files, *((wad.bytes(lump), "DEHACKED") for lump in there if not wad.is_own(lump))):
         dehacked.read(data, patch, source)
     known = doom_screens.macros()
     patch.strings.update({known[name]: text for name, text in patch.named.items() if name in known})
@@ -799,20 +799,21 @@ def write_if_changed(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def with_added(game: Wad, added: Sequence[tuple[bytes, str]]) -> Wad:
+def with_added(game: Wad, added: Sequence[tuple[bytes, str]], merging: Sequence[tuple[bytes, str]] = ()) -> Wad:
     """The game with WADs that add to it, unless it cannot be meant or the original would not run."""
     commercial = "MAP01" in game.game
     if not commercial and "E3M1" not in game.game:
         raise WadError("nothing can be added to the shareware version, as in the original")
-    wad = Wad(game.data, game.source, added)
-    if {lump.name.startswith("MAP") for lump in wad.lumps[len(game.lumps):] if MARKER.fullmatch(lump.name)} == {not commercial}:
+    wad = Wad(game.data, game.source, added, merging)
+    levels = {lump.name for data, source in (*merging, *added) for lump in Wad(data, source).lumps if MARKER.fullmatch(lump.name)}
+    if {name.startswith("MAP") for name in levels} == {not commercial}:
         raise WadError(f"the game is Doom{' II' * commercial}, but what is added has levels for Doom{' II' * (not commercial)}")
     # Of what is between markers, the last ones count.
     used = {state.sprite for state in doom_info.STATES}
     there, here = ({name[:4] + frame for name in each.between("S_START", "S_END") for frame in name[4::2]} for each in (game, wad))
     lost = sorted(frame for frame in there - here if frame[:4] in used)
     if lost:
-        raise WadError(f"what is added has sprites instead of all those in the game, but not {', '.join(lost[:3])}; as for the original, they have to be merged first")
+        raise WadError(f"what is added has sprites instead of all those in the game, but not {', '.join(lost[:3])}; it has to be merged (--merge, or MERGE= with make)")
     return wad
 
 
@@ -820,6 +821,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wad", type=Path, help="the WAD of a game, such as doom1.wad or doom2.wad")
     parser.add_argument("added", type=Path, nargs="*", help="WADs that add to it or replace what it has, as with the original's option -file")
+    parser.add_argument(
+        "--merge", type=Path, action="append", default=[], metavar="FILE",
+        help="a WAD with new sprites or flats, as with Chocolate Doom's option -merge; there can be several",
+    )
     parser.add_argument("--output", type=Path, default=Path("generated/doom1_assets.slq"))
     parser.add_argument("--map", help="map marker; without one, E1M1 or, in Doom II, MAP01")
     parser.add_argument(
@@ -836,15 +841,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.map and not MARKER.fullmatch(args.map.upper()):
         parser.error("--map must look like E1M1 or MAP01")
-    if args.raw_output and args.added:
+    if args.raw_output and (args.added or args.merge):
         parser.error("--raw-output is for a single WAD")
     try:
         data = args.wad.read_bytes()
         wad = Wad(data, str(args.wad))
         if "PLAYPAL" not in wad.game:
             raise WadError(f"{args.wad} is not the WAD of a game; if it adds to one, it has to come after that")
-        if args.added:
-            wad = with_added(wad, [(file.read_bytes(), str(file)) for file in args.added])
+        if args.added or args.merge:
+            wad = with_added(wad, *([(file.read_bytes(), str(file)) for file in files] for files in (args.added, args.merge)))
         present = {lump.name for lump in wad.lumps}
         commercial = "MAP01" in wad.game
         # A fourth episode that is added to the game with three cannot be chosen.

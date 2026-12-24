@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Reading the WAD container: its directory, a map's lumps, fixed-size records.  And WADs that add to another one."""
+"""Reading the WAD container: its directory, a map's lumps, fixed-size records.  And WADs that add to another one.
+
+How one is merged into another one follows w_merge.c of Chocolate Doom (Copyright (C) 2005-2014
+Simon Howard).
+"""
 
 from __future__ import annotations
 
@@ -43,29 +47,92 @@ def _directory(data: bytes) -> list[Lump]:
     return lumps
 
 
+def _section(lumps: Sequence[Lump], *prefixes: str) -> range | None:
+    """The places between the markers with one of these letters, if there are any."""
+    def first(word: str) -> int:
+        return next((place for prefix in prefixes for place, lump in enumerate(lumps) if lump.name == f"{prefix}_{word}"), -1)
+
+    start, end = first("START"), first("END")
+    return range(start + 1, end) if 0 <= start < end else None
+
+
+def merged(game: Sequence[Lump], more: Sequence[Lump]) -> list[Lump]:
+    """The directory of a WAD after another one has been merged into it, as Chocolate Doom's option -merge does it.
+
+    The sprites and the flats of the other one come to the end of those that are there, and
+    take the place of the ones that are the same.  Sprites are if nothing is left that they show.
+    """
+    flats, sprites = ([more[place] for place in _section(more, kind, 2 * kind) or ()] for kind in "FS")
+    if _section(game, "F") is None or _section(game, "S") is None:
+        raise WadError("the WAD of the game has no markers around its sprites or its flats")
+    names = {lump.name for lump in flats}
+    # Which lump shows a frame from an angle, or all of them for 0: the last one that says so.
+    views: dict[str, tuple[str, int]] = {}
+
+    def shown(name: str) -> list[str] | None:
+        """What a lump of that name shows, by sprite, frame and angle, or nothing if this is not the name of a sprite."""
+        pairs = [name[place:place + 2] for place in range(4, len(name), 2)]
+        if not pairs or not all(len(pair) == 2 and pair[1].isdigit() for pair in pairs):
+            return None
+        return [name[:4] + pair[0] + angle for pair in pairs for angle in ("12345678" if pair[1] == "0" else pair[1])]
+
+    here = [("game", place, game[place]) for place in _section(game, "S") or ()]
+    there = [("more", place, lump) for place, lump in enumerate(sprites)]
+    for whose, place, lump in (*here, *there):
+        views.update(dict.fromkeys(shown(lump.name) or (), (whose, place)))
+
+    def needed(whose: str, place: int, lump: Lump) -> bool:
+        seen = shown(lump.name)
+        return seen is None or any(views[view] == (whose, place) for view in seen)
+
+    result, inside = [], ""
+    for place, lump in enumerate(game):
+        if inside and lump.name == f"{inside}_END":
+            result += flats if inside == "F" else [each for whose, number, each in there if needed(whose, number, each)]
+            inside = ""
+        elif inside == "F" and lump.name in names or inside == "S" and not needed("game", place, lump):
+            continue
+        elif not inside and lump.name in ("F_START", "S_START"):
+            inside = lump.name[0]
+        result.append(lump)
+    for lump in more:
+        if inside:
+            inside = "" if lump.name in (f"{inside}_END", 2 * inside + "_END") else inside
+        elif lump.name in ("F_START", "FF_START", "S_START", "SS_START"):
+            inside = lump.name[0]
+        else:
+            result.append(lump)
+    return result
+
+
 class Wad:
     """The WAD of a game, and what others add to it, as with the original's option -file.
 
     All lumps are in one directory then, and of those with the same name the last one
     counts (W_CheckNumForName), so the others can also replace what the game has.  But
-    which game it is depends on what is in its own WAD, whose lumps are the first ones.
+    which game it is depends on what is in its own WAD.  Some can be merged into it before that.
     """
 
-    def __init__(self, data: bytes, source: str, added: Sequence[tuple[bytes, str]] = ()):
-        files = [(data, source), *added]
+    def __init__(self, data: bytes, source: str, added: Sequence[tuple[bytes, str]] = (), merging: Sequence[tuple[bytes, str]] = ()):
+        files = [(data, source), *merging, *added]
         self.data = b"".join(data for data, _ in files)
         self.source = " with ".join(source for _, source in files)
         self.sha256 = hashlib.sha256(self.data).hexdigest()
         lumps, start = [], 0
-        for data, source in files:
+        for number, (data, source) in enumerate(files):
             try:
-                lumps += [Lump(lump.name, start + lump.offset, lump.size) for lump in _directory(data)]
+                each = [Lump(lump.name, start + lump.offset if lump.size else 0, lump.size) for lump in _directory(data)]
             except WadError as error:
-                raise WadError(f"{source}: {error}" if added else str(error)) from None
-            if not start:
-                self.game, self.own = frozenset(lump.name for lump in lumps), len(lumps)
+                raise WadError(f"{source}: {error}" if len(files) > 1 else str(error)) from None
+            if not number:
+                self.game, self._end = frozenset(lump.name for lump in each), len(data)
+            lumps = merged(lumps, each) if 0 < number <= len(merging) else [*lumps, *each]
             start += len(data)
         self.lumps = tuple(lumps)
+
+    def is_own(self, lump: Lump) -> bool:
+        """Whether something with a content is from the WAD of the game."""
+        return lump.offset < self._end
 
     def bytes(self, lump: Lump) -> bytes:
         return self.data[lump.offset : lump.offset + lump.size]

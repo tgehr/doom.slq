@@ -129,12 +129,16 @@ def link(project: Path, slq2d: str, flags: str) -> None:
 
 
 def update(
-    output: Path, slq2d: str, wads: list[Path], patches: list[Path], options: list[str], size: tuple[int, int], rate: int, flags: str,
+    output: Path, slq2d: str, wads: list[Path], more: dict[str, list[Path]], options: list[str], size: tuple[int, int], rate: int, flags: str,
     again: bool = False,
 ) -> Path:
-    """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built."""
+    """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built.
+
+    ``more`` has the files for further options of tools/embed_wad.py.
+    """
     def embed(place: Path) -> None:
-        if embed_wad.main([*map(str, wads), *options, *(f"--deh={patch}" for patch in patches), "--output", str(place / ASSETS)]):
+        files = [f"{option}={file}" for option, files in more.items() for file in files]
+        if embed_wad.main([*map(str, wads), *options, *files, "--output", str(place / ASSETS)]):
             raise RuntimeError(f"cannot use {' with '.join(map(str, wads))}")
 
     def build(place: Path) -> None:
@@ -151,7 +155,8 @@ def update(
         raise RuntimeError(f"{output} is in the way of the link to the build; please remove it")
     this = Path(__file__)
     generator = [file for file in sorted(this.parent.glob("*.py")) if file.name not in ("play.py", "preview.py", "builds.py")]
-    assets = builds.digest(options, len(wads), *wads, *patches, *generator)
+    counts = [len(files) for files in (wads, *more.values())]
+    assets = builds.digest(options, counts, *wads, *(file for files in more.values() for file in files), *generator)
     generated = builds.kept(f"assets-{assets}", embed, again)
     code = [size, rate, identity_of(compiler_of(slq2d), flags), Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
     project = builds.kept(builds.digest(assets, *code), build, again)
@@ -172,6 +177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--map", help="only this map")
     parser.add_argument("--players", type=int, choices=range(1, 5), default=4, help="how many can play together (default: 4)")
     parser.add_argument("--pack", choices=doom_screens.PACKS, help="take a game with the maps of Doom II for this one")
+    parser.add_argument("--merge", type=Path, action="append", default=[], metavar="FILE", help="a WAD with new sprites or flats; there can be several")
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
@@ -201,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
         flags = safe(args.dflags)
-        program = update(args.output, str(Path(slq2d).resolve()), args.wads, args.deh, options, (width, height), args.rate, flags, args.no_cache)
+        program = update(args.output, str(Path(slq2d).resolve()), args.wads, {"--merge": args.merge, "--deh": args.deh}, options, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1

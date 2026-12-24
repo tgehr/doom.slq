@@ -9,12 +9,14 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import struct
 import tempfile
 import unittest
 import zlib
 
+from tests import reference
 from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures, patchwork
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
@@ -25,6 +27,7 @@ from tools.embed_wad import (
     pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
+from tools.wad import Lump, merged
 from tools.level import fine_sine, fine_tangent, gamma_table, marker_of, place_of, spawn_angle
 from tools.tables import packed, packed_list, silq_array
 
@@ -871,7 +874,7 @@ class FileTests(unittest.TestCase):
             for files, message in (
                 (("fourth.wad",), "has to come after"), (("doom1.wad", "fourth.wad"), "shareware"),
                 (("doom2.wad", "bad.wad"), "bad.wad: WAD is shorter"), (("doom2.wad", "missing.wad"), "missing.wad"),
-                (("doom.wad", "level.wad"), "levels for Doom II"), (("doom2.wad", "fourth.wad"), "the game is Doom II"), (("doom2.wad", "sprite.wad"), "but not BFE1A, BFE1B, BFE1C;"),
+                (("doom.wad", "level.wad"), "levels for Doom II"), (("doom2.wad", "fourth.wad"), "the game is Doom II"), (("doom2.wad", "sprite.wad"), "but not BFE1A, BFE1B, BFE1C; it has to be merged"),
             ):
                 with self.subTest(files=files):
                     failed, complaint = embed(*files)
@@ -902,6 +905,78 @@ class FileTests(unittest.TestCase):
         found = joined.between("F_START", "F_END")
         self.assertEqual(found, ["A", "B", "F_END", "C", "B", "D"])
         self.assertEqual([places_of(found, label)["B"] for label in ("texture", "flat")], [1, 4])
+
+    def test_merging(self):
+        def lumps(*names: str, first: int = 0) -> list[Lump]:
+            return [Lump(name, first + place, 1) for place, name in enumerate(" ".join(names).split())]
+
+        def names(found: list[Lump]) -> str:
+            return " ".join(f"{lump.name}{'+' * (lump.offset >= 100)}" for lump in found)
+
+        game = lumps("PNAMES S_START TROOA1 TROOA2A8 TROOB0 POSSA0 S_END F_START F1_START FLOOR CEIL F1_END F_END E1M1 THINGS")
+        # Whatever shows nothing any more goes.  Something else outside the markers stays for itself.
+        more = lumps("TROOA1 FF_START CEIL WET F_END SS_START TROOA2 TROOB1 POSSA0 S_END PNAMES", first=100)
+        self.assertEqual(
+            names(merged(game, more)),
+            "PNAMES S_START TROOA1 TROOA2A8 TROOB0 TROOA2+ TROOB1+ POSSA0+ S_END F_START F1_START FLOOR F1_END CEIL+ WET+ F_END E1M1 THINGS TROOA1+ PNAMES+",
+        )
+        self.assertEqual(names(merged(game, lumps("SS_START TROOA8A2 TROOB0 SS_END", first=100))).split()[2:6], ["TROOA1", "POSSA0", "TROOA8A2+", "TROOB0+"])
+        with self.assertRaisesRegex(WadError, "no markers"):
+            merged(lumps("S_START S_END"), more)
+
+    def test_merging_like_chocolate_doom(self):
+        def some(r: random.Random, own: bool) -> list[str]:
+            """Names of lumps, some of them between markers."""
+            sprites = [
+                r.choice(("TROO", "POSS", "PLAY")) + r.choice("ABC") + r.choice("012345678") + (r.random() < 0.3) * (r.choice("ABCD") + r.choice("012345678"))
+                if r.random() < 0.95 else r.choice(("S1_START", "X", "TROOA", "TROOA1B", "S_START")) for _ in range(r.randint(0, 25))
+            ]
+            parts = [("S", sprites)] * (own or r.random() < 0.8) + [("F", [f"FLOOR{r.randint(1, 9)}" for _ in range(r.randint(0, 9))])] * (own or r.random() < 0.6)
+            r.shuffle(parts)
+            found = r.choices(("E1M1", "THINGS", "PNAMES", "TROOA1"), k=r.randint(0, 4))
+            for kind, inside in parts:
+                start, end = (kind if own or r.random() < 0.5 else 2 * kind for _ in range(2))
+                found += [f"{start}_START", *inside, f"{end}_END", *r.choices(("MAP01", "TEXTURE1", "FLOOR1"), k=r.randint(0, 3))]
+            return found
+
+        for seed in range(60):
+            r = random.Random(seed)
+            lists = [some(r, True), *(some(r, False) for _ in range(r.randint(1, 3)))]
+            theirs = reference.merged(lists)
+            if theirs is None:
+                self.skipTest("set CHOCOLATE_DOOM to a checkout of Chocolate Doom to compare how WADs are merged")
+            ours, count = [], 0
+            for names in lists:
+                more = [Lump(name, count + place, 1) for place, name in enumerate(names)]
+                ours, count = merged(ours, more) if ours else more, count + len(names)
+            self.assertEqual([lump.offset for lump in ours], theirs, f"seed {seed}")
+
+    def test_new_sprites_and_flats(self):
+        game = game_wad([courtyard(peopled=True), gallery()], ["MAP01", "MAP02"], pictures=screen_art(DOOM_2))
+        there = Wad(game, "game.wad")
+        art = [(name, there.bytes(there.lump(name))) for name in there.between("S_START", "S_END")]
+        imp = [name for name, _ in art if name.startswith("TROO")]
+        flat = there.between("F_START", "F_END")[0]
+        self.assertGreater(len(imp), 5)
+        # An imp that looks like others, one of whose pictures is seen from all sides now, a flat, and what is not between markers.
+        more = build_wad([
+            ("SS_START", b""), *((name, data) for name, (_, data) in zip(imp[1:], art)), (imp[0][:5] + "0", art[-1][1]), ("SS_END", b""),
+            ("FF_START", b""), (flat, bytes(range(256)) * 16), ("NEWFLAT", bytes(4096)), ("FF_END", b""), ("DEMO1", demo(3, "MAP02", [(1, 2, 0, 1)] * 5)),
+        ])
+        joined = Wad(game, "game.wad", merging=[(more, "more.wad")])
+        whole = Wad(build_wad([(lump.name, joined.bytes(lump)) for lump in joined.lumps]), "whole.wad")
+        found, expected, before = (read_tables(emit_assets(wad, ["MAP01", "MAP02"])[0]) for wad in (joined, whole, there))
+        self.assertEqual([each for each in found if found[each] != expected[each]], ["assetWadSize"])
+        self.assertLessEqual({"assetDrawn", "assetFlatPacked", "assetDemoMap"}, {each for each in found if found[each] != before.get(each)})
+        with tempfile.TemporaryDirectory() as directory:
+            files = [Path(directory) / name for name in ("game.wad", "more.wad", "assets.slq")]
+            files[0].write_bytes(game)
+            files[1].write_bytes(more)
+            with contextlib.redirect_stderr(io.StringIO()) as complaints:
+                self.assertEqual(main([str(files[0]), "--merge", str(files[1]), "--episode", "all", "--output", str(files[2])]), 0, complaints.getvalue())
+            manifest = json.loads(files[2].with_suffix(".json").read_text())
+            self.assertEqual(manifest["source"], f"{files[0]} with {files[1]}")
+            self.assertEqual(manifest["demos"][0], 5)
 
     def test_what_does_not_matter(self):
         # A side of no line in a sector that is not there, a line with a special that means nothing, and a lump without

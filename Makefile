@@ -12,9 +12,11 @@ PLAYERS ?=
 # Which game a WAD with the maps of Doom II is, if it is not known by what it has: doom2, or tnt or
 # plutonia, the two parts of Final Doom.
 PACK ?=
-# Patches for DeHackEd, separated by spaces.
+# WADs with sprites or flats that are merged with those of the game, and patches for DeHackEd,
+# separated by spaces.
+MERGE ?=
 DEH ?=
-OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(DEH:%=--deh %)
+OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(MERGE:%=--merge %) $(DEH:%=--deh %)
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20

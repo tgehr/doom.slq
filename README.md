@@ -255,6 +255,12 @@ make play WAD=/path/to/doom2.wad PWAD=levels.wad
 make play WAD=/usr/share/games/doom/freedoom2.wad PWAD="levels.wad music.wad"
 ```
 
+In the original, the sprites of such a file count instead of all those in the game, not together with them, and so do its flats. `MERGE` names files whose sprites and flats belong among those of the game, as the option `-merge` of DeuTex and of Chocolate Doom does. Everything else in them counts as with `PWAD`:
+
+```sh
+make play WAD=/path/to/doom2.wad MERGE=monsters.wad PWAD=levels.wad
+```
+
 Levels that have been made for one part of Final Doom can be added to another game, too; `PACK=tnt` or `PACK=plutonia` gives it the names, the texts and the rules of that part, as Chocolate Doom's option `-pack` does.
 
 What works with version 1.9 of Doom or Doom II should work here, too. For this, Freedoom is made to take the place of these games: Phase 1 that of Doom, and Phase 2 that of Doom II. The following have been made for several players, and all of them for Doom II:
@@ -273,7 +279,7 @@ make play WAD=/path/to/doom2.wad PWAD=levels.wad DEH=levels.deh
 
 Everything counts that counts in Chocolate Doom. From the format BEX, which came with Boom, there are also texts and actions by their names, par times, and names for the bits of things. The build lists what it does not understand. A patch can also be in a WAD, as the lump `DEHACKED`; that of Freedoom and those in WADs that are added count without `DEH`, unless `tools/play.py` gets the option `--nodeh`. The tables in the generated module are what a patch leaves of them, so a build is for one set of patches, and whatever they do not touch is as fast as without them. Actions that begin in the middle of others, such as those of barrels that explode at once when another one does, do so to a depth of 16, and 1,024 states can follow each other without any time in between; the original goes on until it crashes.
 
-Levels that need a newer engine, such as Boom or ZDoom, are not supported. As in the original, new sprites have to be merged with those of the game first, and nothing can be added to the shareware version.
+Levels that need a newer engine, such as Boom or ZDoom, are not supported. As in the original, nothing can be added to the shareware version.
 
 ### Starting the game
 
@@ -391,7 +397,7 @@ When somebody saves the game, all have a copy, in the directory `together` next 
 Everything runs through slq2d. Expected values are computed in Python, independently of slq2d, so the tests check both the port and slq2d; where the two disagree, `silq --run` on a small expression tells which is wrong. The WADs are built by the tests from generated patterns; no Doom data is involved.
 
 - `test_render.py` compares views of 640×400 and of 427×241 with those that the original draws when these numbers are compiled into it, and checks the palettes with the gamma correction.
-- `test_embed_wad.py` compares the generated tables with the scenes and with what they are made of, and covers composition, packing, animation order, sprite rotations, texts, menus, demos, sounds, WADs that add to others, and malformed input.
+- `test_embed_wad.py` compares the generated tables with the scenes and with what they are made of, and covers composition, packing, animation order, sprite rotations, texts, menus, demos, sounds, WADs that add to others or are merged with them, for which Chocolate Doom's own code is the model if `CHOCOLATE_DOOM` is set, and malformed input.
 - `test_dehacked.py` checks how patches for DeHackEd are read, what is left of the tables, and where the tools take them from, and compares the names of texts with the source of the original.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
