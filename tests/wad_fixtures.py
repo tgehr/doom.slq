@@ -63,6 +63,17 @@ PARTS = {
 }
 
 
+def shown_colors(palette: bytes, gamma: float = 1) -> list[tuple[int, int, int]]:
+    """The colours of a palette as they get to the screen: corrected, and with the six bits that a VGA card has."""
+    levels = [round(255 * ((step + 1) / 256) ** gamma) & ~3 for step in range(256)]
+    return [tuple(levels[value] for value in palette[place:place + 3]) for place in range(0, len(palette), 3)]
+
+
+def brightness(color: tuple[int, int, int]) -> int:
+    """Of a colour, by Rec. 601."""
+    return (299 * color[0] + 587 * color[1] + 114 * color[2] + 500) // 1000
+
+
 def read_tables(source: str) -> dict[str, int | list[int]]:
     """Everything a generated module defines, by name, and the parts of its entries."""
     found: dict[str, int | list[int]] = {

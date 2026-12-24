@@ -20,11 +20,11 @@ from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
-    Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, grayscale_palette, main,
+    Wad, WadError, compile_flats, compile_sprites, compile_textures, emit_assets, emit_raw, main,
     pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
-from tools.level import fine_sine, marker_of, place_of, spawn_angle
+from tools.level import fine_sine, gamma_table, marker_of, place_of, spawn_angle
 from tools.tables import packed, packed_list, silq_array
 
 NONE = 0xFFFF
@@ -455,17 +455,13 @@ class ImageTests(unittest.TestCase):
                 if pattern.opaque(u, v):
                     self.assertEqual(pixels[place], pattern.at(u, v))
 
-    def test_grayscale_palette(self):
+    def test_palettes(self):
         tables = read_tables(emit_assets(Wad(gallery().wad(), "gallery.wad"), "E1M1")[0])
         palettes = [make_palette(number) for number in range(14)]
         self.assertEqual(bytes(tables["palettes"]), b"".join(palettes))
-        self.assertEqual(bytes(tables["assetGrayscales"]), b"".join(map(grayscale_palette, palettes)))
         # Without the others, the first palette has to do for everything.
         single = replaced(Wad(gallery().wad(), "gallery.wad"), PLAYPAL=palettes[0])
         self.assertEqual(bytes(read_tables(emit_assets(single, "E1M1")[0])["palettes"]), palettes[0] * 14)
-        self.assertEqual(grayscale_palette(bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))), bytes((76, 150, 29)))
-        with self.assertRaises(WadError):
-            grayscale_palette(b"\x00\x00")
 
 
 class ScreenTableTests(unittest.TestCase):
@@ -681,6 +677,7 @@ class SoundTests(unittest.TestCase):
         self.assertEqual({name.lower() for name in started} - everything, set())
 
 
+GAMMA_DIGEST = "e14a1da57838e65bcb7a5bdc3f866eea41361b9e067d1539b08557f0577de63a"
 SINE_DIGEST = "a2a1181edd988c7f3f8220c8ffa82801d7c3bbf7ca9564551e90d877728a2ebb"
 
 
@@ -694,6 +691,11 @@ class TableTests(unittest.TestCase):
         table = tangent_angle_table()
         self.assertEqual(self.digest(table, "I"), "ba4346ce3ac3dcb24c460bcf0ed98d3f8351203ca3bcc1dec1cb822f9dee7e11")
         self.assertEqual([table[index] for index in (0, 512, 1024, 2048)], [0, 0x09FB3860, 0x12E40520, 0x20000000])
+
+    def test_gamma_corrections(self):
+        table = gamma_table()
+        self.assertEqual(self.digest(table, "B"), GAMMA_DIGEST)
+        self.assertEqual([table[256 * number + step] for number in range(5) for step in (0, 63, 255)], [1, 64, 255, 2, 76, 255, 4, 90, 255, 8, 107, 255, 16, 128, 255])
 
     def test_sines(self):
         table = fine_sine()

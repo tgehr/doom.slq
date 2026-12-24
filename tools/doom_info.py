@@ -1352,6 +1352,11 @@ TALKTOSELF1 Who's there?
 TALKTOSELF2 You scare yourself
 TALKTOSELF3 You start to rave
 TALKTOSELF4 You've lost it...
+GAMMALVL0 Gamma correction OFF
+GAMMALVL1 Gamma correction level 1
+GAMMALVL2 Gamma correction level 2
+GAMMALVL3 Gamma correction level 3
+GAMMALVL4 Gamma correction level 4
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the

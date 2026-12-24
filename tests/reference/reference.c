@@ -100,7 +100,7 @@ extern void M_Ticker(void);
 extern boolean chat_on, advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
 extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
 extern short itemOn;
-extern int saveStringEnter, quickSaveSlot;
+extern int saveStringEnter, quickSaveSlot, usegamma;
 extern char *savegamedir;
 extern char *P_SaveGameFile(int slot);
 
@@ -535,7 +535,7 @@ static void describe(void)
     put(!level ? 0 : gamemode == commercial ? texture_number[skytexture] : gameepisode); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
     put(prndindex); put(rndindex);
     put(menuactive); put(itemOn); put(saveStringEnter); put(quickSaveSlot); put(chat_on); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
-    put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
+    put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume); put(usegamma);
     put(song_number()); put(song_waits); put(mus_paused); put(quit);
     int number = 0;
     for (int i = 1; message && i <= messages_known; i++) if (!strcmp(messages[i], message)) number = i;

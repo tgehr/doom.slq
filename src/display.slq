@@ -66,6 +66,7 @@ def displayedAt(const game:Game,const pl:Players)lifted:Game{
 		uncovered:=g[GA_SHOWN]≠ON_LEVEL||(g[GA_COVERED]&1)≠0||(g[GA_COVERED]=2&&g[GA_BLOCKS]<11);
 		if g[GA_BARFRESH]=0&&uncovered{ g[GA_BARFRESH]=2:int[32]; }
 		if showsBar(g){ g=barDrawn(g,pl); }
+		if g[GA_UNTINTED]≠paletteOf(recordFor(pl,g[GA_OWNER]))+1{ g[GA_UNTINTED]=0:int[32]; }
 	}
 	// The border of a small view is only drawn when something may have been in
 	// front of it, but then over the message.
@@ -207,7 +208,7 @@ def screenOf[width:!ℕ,height:!ℕ,shading:!𝔹,testing:!𝔹](const state:Doo
 
 // Which palette it is shown with.
 def screenPalette(const pl:Players,const g:Game)lifted:int[32]{
-	return if g[GA_STATE]=ON_LEVEL then paletteOf(recordFor(pl,g[GA_OWNER])) else 0:int[32];
+	return if g[GA_STATE]=ON_LEVEL&&g[GA_UNTINTED]=0 then paletteOf(recordFor(pl,g[GA_OWNER])) else 0:int[32];
 }
 
 // D_Display after a tic that has led from one state to the next: the screen of a seat and

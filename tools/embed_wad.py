@@ -21,7 +21,7 @@ if __package__ in (None, ""):  # run as a script: only tools/ itself is on the p
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import doom_info, doom_screens, music, screens, sounds
 from tools.level import (
-    MARKER, Level, fine_sine, frames, info_constants, info_tables, level_scalars, level_tables, marker_of, read_texture_order,
+    MARKER, Level, fine_sine, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of, read_texture_order,
 )
 from tools.map_mesh import MeshError, NONE as MESH_NONE, build_map_mesh, longest_walk
 from tools.tables import Table, packed, packed_list, scalars, silq_array, starts
@@ -97,18 +97,6 @@ class AnimationGroup:
     basepic: int
     names: tuple[str, ...]
     speed: int = ANIMATION_SPEED
-
-
-def grayscale_palette(palette: bytes) -> bytes:
-    """Convert RGB triples to one Rec. 601 luminance byte per palette entry."""
-    if len(palette) % 3:
-        raise WadError("palette has a partial RGB triple")
-    grayscale = bytearray()
-    for offset in range(0, len(palette), 3):
-        red, green, blue = palette[offset : offset + 3]
-        level = (299 * red + 587 * green + 114 * blue + 500) // 1000
-        grayscale.append(level)
-    return bytes(grayscale)
 
 
 def read_pnames(wad: Wad) -> list[str]:
@@ -632,7 +620,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ("assetFlatAnimationSpeed", "uint[32]", flat_animation[3]),
         ("assetFlatAnimationFrames", "uint[16]", flat_animation[4]),
         packed("assetPalettes", *(("uint[8]", [each[place] for each in colors]) for place in range(3))),
-        ("assetGrayscales", "uint[8]", [value for each in palettes for value in grayscale_palette(each)]),
+        ("assetGamma", "uint[8]", gamma_table()),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetSlopeAngle", "int[32]", tangent_angle_table()),

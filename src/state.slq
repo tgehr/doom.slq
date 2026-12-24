@@ -97,6 +97,8 @@ GA_BLOCKS:=60;      // size of the view: 3 to 11
 GA_MOUSE:=61;       // mouseSensitivity
 GA_SOUNDVOLUME:=62;
 GA_MUSICVOLUME:=63;
+GA_GAMMA:=69;       // usegamma: 0 for none, up to 4
+GA_UNTINTED:=81;    // the palette that the screen should have, plus 1, if it has the first one instead
 // Messages with a text of their own (MESSAGE_TEXT), as below.
 GA_OWNTEXT:=354:!int[32];   // for the next one
 GA_SHOWNTEXT:=375:!int[32]; // and that of the last one that has been shown

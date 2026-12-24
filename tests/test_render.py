@@ -13,8 +13,8 @@ import unittest
 from tests.map_fixtures import cell, company, courtyard, gallery, haunted, moving_pictures, multitude
 from tests.reference_view import ReferenceView, fine_sine
 from tests.silq_runner import Project
-from tests.wad_fixtures import make_palette
-from tools.embed_wad import Wad, emit_assets, grayscale_palette
+from tests.wad_fixtures import brightness, make_palette, shown_colors
+from tools.embed_wad import Wad, emit_assets
 
 TURN = 1 << 32
 SCENES = {
@@ -160,8 +160,10 @@ ASKED = {
         **{("window", *each): window(*each) for each in WINDOWS.get(name, [])},
         **{
             "courtyard": {
-                "indexed": call(SMALL), "color": f"presentFrame[true]({call(SMALL)},9:int[32])",
-                "gray": f"presentFrame[false]({call(SMALL)},9:int[32])",
+                "indexed": call(SMALL), **{
+                    (kind, gamma): f"presentFrame[{enabled}]({call(SMALL)},9:int[32],{gamma}:int[32])"
+                    for kind, enabled in (("color", "true"), ("gray", "false")) for gamma in (0, 2, 4)
+                },
             },
             "cell": {("awkward", spec): call(spec) for spec in AWKWARD_VIEWS},
             "pictures": {("moving", spec, tic): call(spec, tic) for spec, tic in MOVING_VIEWS},
@@ -259,11 +261,12 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(frames[1], frames[2])
 
     def test_present_frame_applies_the_palette(self):
-        indexed, color, gray = (self.got["courtyard"][name] for name in ("indexed", "color", "gray"))
-        palette = make_palette(9)
-        self.assertGreater(len(set(indexed)), 1)
-        self.assertEqual(color, [palette[3 * index + channel] for index in indexed for channel in range(3)])
-        self.assertEqual(gray, [grayscale_palette(palette)[index] for index in indexed])
+        got = self.got["courtyard"]
+        self.assertGreater(len(set(got["indexed"])), 1)
+        for gamma, exponent in ((0, 1), (2, 0.75), (4, 0.5)):
+            colors = shown_colors(make_palette(9), exponent)
+            self.assertEqual(got["color", gamma], [part for index in got["indexed"] for part in colors[index]])
+            self.assertEqual(got["gray", gamma], [brightness(colors[index]) for index in got["indexed"]])
 
     def test_partly_invisible_things_blur_what_is_behind_them(self):
         width, height = HAUNTED[4:6]

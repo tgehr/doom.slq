@@ -120,6 +120,7 @@ def barStarted(const g:Game,const own:Record)lifted:Game{
 	n[GA_FACE]=0:int[32];
 	n[GA_OLDHEALTH]=-(1:int[32]);
 	n[GA_OLDOWNED]=ownedBits(own);
+	n[GA_UNTINTED]=0:int[32];
 	n[GA_MESSAGE]=0:int[32];
 	n[GA_MESSAGEON]=0:int[32];
 	n[GA_MESSAGEFORCED]=0:int[32];

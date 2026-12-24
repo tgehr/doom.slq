@@ -78,19 +78,33 @@ def samplePicture(const picture:int[32],const x:int[64],const y:int[64])lifted:u
 	return (color,isThere(assetPictureMasks,wide(assetPictureMaskFirst[picture]),texel));
 }
 
-// Palette indices to display bytes: RGB triples, or one luminance byte each.
-def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][],const palette:int[32])lifted:uint[8][]{
-	pixels:=indexed.length;
-	frame:=array(pixels*(if colorEnabled then 3 else 1),0:uint[8]);
-	for i in 0..pixels{
-		if colorEnabled{
-			color:=assetPalettes[256*palette+int8(indexed[i])] as 𝔹^64;
-			frame[3*i]=color[0..8] as uint[8];
-			frame[3*i+1]=color[8..16] as uint[8];
-			frame[3*i+2]=color[16..24] as uint[8];
-		}else{
-			frame[i]=assetGrayscales[256*palette+int8(indexed[i])];
+// The colours of a palette as they get to the screen: red, green and blue, or how bright each
+// is (by Rec. 601).  As in I_SetPalette there is a gamma correction, from 0 for none to 4, and
+// as with Chocolate Doom only the upper six bits count, since a VGA card has no more.
+def shownColors[colorEnabled:!𝔹](const palette:int[32],const gamma:int[32])lifted:uint[8]^768{
+	colors:=vector(768,0:uint[8]);
+	for i in 0..256{
+		parts:=assetPalettes[256*palette+i] as 𝔹^64;
+		level:=500:int[32];
+		for k in 0..3{
+			value:=int8(assetGamma[256*gamma+int8(parts[8*k..8*k+8] as uint[8])])&252;
+			if colorEnabled{ colors[3*i+k]=narrow8(value); }
+			else{ level+=(if k=0 then 299:int[32] else if k=1 then 587:int[32] else 114:int[32])*value; }
 		}
+		if !colorEnabled{ colors[3*i]=narrow8(level div 1000); }
+	}
+	return colors;
+}
+
+// Palette indices to display bytes: RGB triples, or one luminance byte each.
+def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][],const palette:int[32],const gamma:int[32])lifted:uint[8][]{
+	colors:=shownColors[colorEnabled](palette,gamma);
+	parts:=if colorEnabled then 3 else 1;
+	pixels:=indexed.length;
+	frame:=array(pixels*parts,0:uint[8]);
+	for i in 0..pixels{
+		first:=3*int8(indexed[i]);
+		for k in 0..parts{ frame[parts*i+k]=colors[first+k]; }
 	}
 	return frame;
 }

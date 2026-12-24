@@ -35,7 +35,7 @@ TURN_LEFT, TURN_RIGHT = 16, 32
 CLICK, CLICK_RIGHT, CLICK_MIDDLE = (1 << bit for bit in (49, 50, 51))
 # Keys that are typed, by the numbers of doomkeys.h; characters have their own.
 ENTER, ESCAPE_KEY, BACKSPACE = 13, 27, 127
-F1, F2, F3, F4, F5, F6, F7, F8, F9, F10 = range(187, 197)
+F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11 = *range(187, 197), 215
 
 
 def wander(seed: int, tics: int) -> Commands:
@@ -102,7 +102,7 @@ def clatter(seed: int, tics: int) -> list[int]:
     while len(found) < tics:
         kind = chance.random()
         if kind < 0.3:
-            found += typing(chance.choice([F1, F2, F2, F3, F4, F5, F6, F6, F7, F8, F9, F9, F10, "-", "="]))
+            found += typing(chance.choice([F1, F2, F2, F3, F4, F5, F6, F6, F7, F8, F9, F9, F10, F11, "-", "="]))
         elif kind < 0.4:
             found += typing(*chance.choices("nolsrqktihuegm123456", k=chance.randint(1, 3)))
         elif kind < 0.65:
@@ -158,10 +158,13 @@ def cheat(seed: int, tics: int, words: list[str], levels: list[str], skill: int 
 
 
 def cheat_by_cheat(words: list[str], level: str) -> list[int]:
-    """Type each of them twice, with a few steps and shots after it, in a level where there is something to shoot at."""
+    """Type each of them twice, with a few steps and shots after it, in a level where there is something to shoot at.
+
+    Another gamma correction in between takes a tint away.
+    """
     found = new_game(2) + typing(f"idclev{level}") + [0] * 5
     for word in words:
-        found += typing(word) + [UP | FIRE] * 9 + [TURN_LEFT] * 5 + typing(word) + [FIRE] * 9 + [DOWN] * 7
+        found += typing(word) + [UP | FIRE] * 9 + typing(F11) + [TURN_LEFT] * 5 + typing(word) + [FIRE] * 9 + [DOWN] * 7
     return found
 
 

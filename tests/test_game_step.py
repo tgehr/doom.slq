@@ -11,8 +11,8 @@ from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, 
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tests.sound_fixtures import songs, sounds
-from tests.wad_fixtures import make_palette
-from tools.embed_wad import Wad, emit_assets, grayscale_palette
+from tests.wad_fixtures import brightness, make_palette, shown_colors
+from tools.embed_wad import Wad, emit_assets
 
 FIXED = 65536
 WIDTH, HEIGHT = 24, 15
@@ -118,9 +118,8 @@ class GameStepTests(unittest.TestCase):
         self.assertEqual((still[0][0][0], len(frame)), (0, WIDTH * HEIGHT * 3))
         # Neither colour nor sound changes the game or the picture.
         self.assertEqual((gray[0], silent[0], silent[1]), (state, state, frame))
-        palette = make_palette()
-        shade = dict(zip((palette[3 * index:3 * index + 3] for index in range(256)), grayscale_palette(palette)))
-        self.assertEqual(gray[1], [shade[bytes(frame[3 * index:3 * index + 3])] for index in range(WIDTH * HEIGHT)])
+        self.assertLessEqual({tuple(frame[3 * index:3 * index + 3]) for index in range(WIDTH * HEIGHT)}, {*shown_colors(make_palette())})
+        self.assertEqual(gray[1], [brightness(tuple(frame[3 * index:3 * index + 3])) for index in range(WIDTH * HEIGHT)])
 
     def test_input_words_become_commands(self):
         def command(key: int, held: int, down: int, mouse_right: int, mouse_ahead: int) -> tuple:

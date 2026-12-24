@@ -18,6 +18,7 @@ import src.sounds;
 import src.state;
 import src.player;
 import src.pictures;
+import src.status;
 
 // Keys: the number of the bit of an input word (src/player.slq), for the weapon keys 100
 // plus their number, and for a key that has been typed 200 plus its number.
@@ -42,6 +43,7 @@ TYPED_ENTER:=13:!int[32];
 TYPED_ESCAPE:=27:!int[32];
 TYPED_BACKSPACE:=127:!int[32];
 TYPED_F1:=187:!int[32]; // up to F10
+TYPED_F11:=215:!int[32];
 
 // --- What the items do.
 
@@ -271,6 +273,12 @@ def shortcut(const pl:Players,const seat:!ℕ,const g:Game,const code:int[32])li
 		if assetPlayers>1{ if n[GA_CHATON]≠0{ return (p,n,false); } }
 		(p,n)=itemDone(p,seat,n,DO_SIZE,0:int[32],if code=61 then 1:int[32] else 0:int[32]);
 		return (soundedAt(p,seat,SFX_STNMOV),n,true);
+	}
+	if code=TYPED_F11{
+		// Gamma correction.  A tint of the screen goes with it, until there is another one.
+		if n[GA_STATE]=ON_LEVEL&&n[GA_UNTINTED]=0{ n[GA_UNTINTED]=paletteOf(recordFor(p,n[GA_OWNER]))+1; }
+		n[GA_GAMMA]=(n[GA_GAMMA]+1)%5;
+		return (told(p,seat,MSG_GAMMALVL0+n[GA_GAMMA]),n,true);
 	}
 	number:=code-TYPED_F1+1;
 	if number<1||number>10{ return (p,n,false); }

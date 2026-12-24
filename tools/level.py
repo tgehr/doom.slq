@@ -654,6 +654,14 @@ def info_constants() -> list[tuple[str, int]]:
     ]
 
 
+GAMMAS = (1, 0.875, 0.75, 0.625, 0.5)
+
+
+def gamma_table() -> list[int]:
+    """gammatable[][] of tables.c: how bright each of 256 steps is with each kind of gamma correction, of which the first is none."""
+    return [round(255 * ((step + 1) / 256) ** gamma) for gamma in GAMMAS for step in range(256)]
+
+
 def fine_sine() -> list[int]:
     """finesine[] of tables.c: 5 quarters of a circle in steps of 1/8192, 16.16.
 
