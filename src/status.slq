@@ -171,6 +171,7 @@ def barDrawn(const g:Game,const pl:Players)lifted:Game{
 def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	own:=recordFor(pl,g[GA_OWNER]);
 	l:=placed(list,PIC_STBAR,0:int[32],168:int[32]);
+	if g[GA_FACEBACK]≠0{ l=placed(l,PIC_STFB0-1+g[GA_FACEBACK],143:int[32],168:int[32]); }
 	kind:=assetWeaponAmmo[own[PL_READY]];
 	if kind<4{ l=numbered(l,PIC_STTNUM0,44:int[32],171:int[32],own[PL_AMMO+kind],3:int[32]); }
 	for k in 0..4{
@@ -194,7 +195,6 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 		}
 		l=placed(l,if own[PL_OWNED+k+1]≠0 then PIC_STYSNUM2+k else grey,x,y);
 	}
-	if g[GA_FACEBACK]≠0{ l=placed(l,PIC_STFB0-1+g[GA_FACEBACK],143:int[32],168:int[32]); }
 	l=placed(l,PIC_STFST00+g[GA_FACE],143:int[32],168:int[32]);
 	for k in 0..3{
 		// A skull key hides the card of its colour.

@@ -21,7 +21,7 @@ FULL = {
 # Width, height and origin by the beginning of the name; the first that fits counts.
 _SIZES = (
     ("STBAR", 320, 32), ("STARMS", 40, 32), ("STTNUM1", 11, 16, -2, 0), ("STTNUM", 14, 16), ("STTPRCNT", 14, 16),
-    ("STTMINUS", 8, 6, 0, -5), ("STYSNUM", 4, 6), ("STGNUM", 4, 6), ("STKEYS", 7, 5), ("AMMNUM", 5, 6), ("BRDR", 8, 8),
+    ("STTMINUS", 8, 6, 0, -5), ("STYSNUM", 4, 6), ("STGNUM", 4, 6), ("STFB", 35, 31), ("STKEYS", 7, 5), ("AMMNUM", 5, 6), ("BRDR", 8, 8),
     ("M_DOOM", 123, 50), ("M_PAUSE", 68, 15), ("M_SKULL", 20, 19), ("M_LS", 8, 12, 0, 7), ("M_THERMO", 5, 13), ("M_THERM", 8, 13),
     ("M_GD", 58, 12, -1, -1), ("M_MSGO", 44, 11, 0, -1),
     ("WINUM", 11, 13), ("WICOLON", 5, 12), ("WIPCNT", 14, 12), ("WISUCKS", 90, 13), ("STPB", 33, 30),
