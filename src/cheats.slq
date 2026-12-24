@@ -64,9 +64,11 @@ def powerToggled(const pl:Players,const me:!ℕ,const power:int[32])lifted:Playe
 }
 
 // Another song.  In Doom that is by episode and level, and in Doom II by level.  The original does
-// the latter in all versions before The Ultimate Doom, and ends since there is no such song.
+// the latter in all versions before The Ultimate Doom, and ends since there is no such song, but for
+// 00, which is that of the title.
 def songByCheat(const g:Game)lifted:int[32]{
 	number:=if assetCommercial=1 then cheatNumber(g,CHEAT_MUS,10:int[32],48:int[32]) else cheatNumber(g,CHEAT_MUS,9:int[32],49:int[32])+1;
+	if assetCommercial=0&&assetRetail=0&&number=-9{ return MUS_INTRO:int[32]; }
 	if number<1||number>(if assetCommercial=1 then 35 else 32){ return 0:int[32]; }
 	song:=if assetCommercial=1 then number+31 else if number=32 then MUS_INTRO:int[32] else dup(number);
 	return if assetSongFirst[song]<0 then 0:int[32] else song;

@@ -815,7 +815,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["notes"] = Program("shareware", notes())
     for seed in (1, 2, 3):
         found[f"clatter-{seed}"] = Program("shareware", clatter(seed, 900))
-    found["cheat-by-cheat"] = Program("shareware", cheat_by_cheat([*CHEATS, "idspispopd"], "17"))
+    found["cheat-by-cheat"] = Program("shareware", cheat_by_cheat([*CHEATS, "idspispopd", "idmus00"], "17"))
     found["cheat-anywhere"] = Program("shareware", cheat(1, 1500, [*CHEATS, "idspispopd"], [str(level) for level in range(9, 20)] + ["21", "x1"]))
     found["cheat-in-a-fight"] = Program("shareware", cheat(2, 1500, ["iddqd", "idspispopd", "idkfa", "idbeholda", "idbeholdi"], ["19", "18", "17"], 3))
     # On the highest skill level, only one works.
