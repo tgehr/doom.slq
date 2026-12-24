@@ -15,7 +15,7 @@ private string problem(){ return SDL_GetError().fromStringz.idup; }
 
 struct Window{
 	private int width;
-	private bool full, holding; // whether it fills the screen, and has the mouse for itself
+	private bool full, holding, writing; // whether it fills the screen, has the mouse for itself, and takes texts
 	private SDL_Window* window;
 	private SDL_Renderer* renderer;
 	private SDL_Texture* texture;
@@ -63,6 +63,15 @@ struct Window{
 		SDL_GetRelativeMouseState(null,null); // forget what that was
 	}
 
+	/// Whether the game needs a text, such as the name of a saved game. If so, what the
+	/// keyboard makes of the keys counts, and one appears on the screen where there is none.
+	void write(bool needed,ref Controls controls){
+		if(needed==writing) return;
+		writing=controls.texts=needed;
+		if(needed) SDL_StartTextInput();
+		else SDL_StopTextInput();
+	}
+
 	/// Tell the controls what has happened to the keys and the mouse. The result is
 	/// whether the window is still open.
 	bool events(ref Controls controls){
@@ -72,6 +81,7 @@ struct Window{
 			if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){
 				controls.put(SDL_Keysym(mouseButton+event.button.button),event.type==SDL_MOUSEBUTTONDOWN,false);
 			}
+			if(event.type==SDL_TEXTINPUT) controls.write(event.text.text.ptr.fromStringz);
 			if(event.type!=SDL_KEYDOWN&&event.type!=SDL_KEYUP) continue;
 			const down=event.type==SDL_KEYDOWN, again=event.key.repeat!=0, key=event.key.keysym;
 			if(down&&key.scancode==SDL_SCANCODE_RETURN&&key.mod&KMOD_ALT){

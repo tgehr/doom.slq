@@ -223,15 +223,16 @@ def nextEyes(const pl:Players,const watched:int[32],const own:int[32])lifted:int
 
 // G_Responder at a seat, and before that the menu's.  What is left for the player are
 // the keys that nothing else has used when they went down: bits is what they are in
-// an input word.
+// an input word.  One that is used up goes down for nobody.
 def keyChanged(
 	const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,
-	const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹
+	const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹,const usedUp:𝔹
 )lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	used:=false:𝔹;
 	n[GA_KEYS]&=~bits;
+	if down&&usedUp{ return (p,n); }
 	if down{
 		(p,n,used)=menuPressed(p,seat,n,key);
 		if used{ return (p,n); }
@@ -256,6 +257,21 @@ def keyChanged(
 		if key=KEY_PAUSE{ n[GA_SENDPAUSE]=1:int[32]; }else{ n[GA_KEYS]=n[GA_KEYS]|bits; }
 	}
 	return (p,n);
+}
+
+// The same for a key that is typed, but not held.  The last part of the result says whether
+// something has used it: then what else it is in the same word means nothing.
+def keyTyped(const pl:Players,const seat:!ℕ,const g:Game,const code:int[32])lifted:Players×Game×𝔹{
+	(p,n,used):=menuPressed(pl,seat,g,KEY_TYPED+code);
+	if used{ return (p,n,true); }
+	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){ return (p,menuOpened(n),true); }
+	// HU_Responder: Enter shows the last message again.
+	if n[GA_STATE]=ON_LEVEL&&code=TYPED_ENTER{ return (p,messageShown(n),true); }
+	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2{
+		(p,n)=castKilled(p,seat,n);
+		return (p,n,true);
+	}
+	return (p,n,false);
 }
 
 // What M_Responder and G_Responder do with a mouse that has moved, or has other buttons
@@ -299,24 +315,26 @@ def mouseUsed(const pl:Players,const seat:!ℕ,const g:Game,const mouse:Mouse)li
 	return (p,n);
 }
 
-// D_ProcessEvents at a seat: every key that has gone up or down since the last tic, in
-// the order of the bits, and then the mouse.
+// D_ProcessEvents at a seat: a key that has been typed since the last tic, then every one
+// that has gone up or down, in the order of the bits, and then the mouse.
 def responded(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const input:Input)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	before:=n[GA_INPUT];
 	(now,mouse):=inputParts(input);
+	used:=false:𝔹;
+	if typedKey(input)≠0{ (p,n,used)=keyTyped(p,seat,n,typedKey(input)); }
 	special:=(now&INPUT_MAPKEYS)≠0;
 	for bit in 0..18{
 		if bit=9{
 			(old,new):=((before div INPUT_WEAPON)&7,(now div INPUT_WEAPON)&7);
 			if old≠new{
-				if old≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special); }
-				if new≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special); }
+				if old≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special,used); }
+				if new≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special,used); }
 			}
 		}
 		if bit<9||bit>=12&&bit≠15{
-			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,seat,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special); }
+			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,seat,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special,used); }
 		}
 	}
 	n[GA_INPUT]=now;
@@ -478,6 +496,7 @@ def demoRead(const pl:Players,const games:Games,const commands:Commands)lifted:P
 
 // What the buttons of a command mean to the game itself: to stop it or to let it go on,
 // and to save it.
+netGameName:=([78,69,84,32,71,65,77,69]:!int[32][]); // NET GAME
 def buttonsPressed(const games:Games,const buttons:int[32])lifted:Games{
 	all:=dup(games);
 	for seat in 0..assetPlayers{
@@ -487,6 +506,8 @@ def buttonsPressed(const games:Games,const buttons:int[32])lifted:Games{
 			n=songPaused(n,n[GA_PAUSED]);
 		}
 		if (buttons&BTS_MASK)=BTS_SAVEGAME{
+			// Whoever has not typed a name for it has another one.
+			if n[GA_NEWNAME]=0{ for k in 0..8{ n=letterAdded(n,GA_NEWNAME,netGameName[k]); } }
 			n[GA_SAVESLOT]=(buttons div 4)&7;
 			n[GA_ACTION]=ACT_SAVEGAME:int[32];
 		}

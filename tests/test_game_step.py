@@ -7,7 +7,7 @@ from typing import NamedTuple
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad, together
-from tests.scenarios import DOWN, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, RUN, TURN_LEFT, UP, press
+from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, OPEN, RIGHT, RUN, TURN_LEFT, UP, press, typing
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import Project
 from tests.sound_fixtures import songs, sounds
@@ -64,7 +64,8 @@ def session(start: str, script: list[int]) -> str:
 
 NEW_GAME = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE)[:-1]
 # The menu remembers what has been chosen last: saving is the fourth item, loading the third.
-SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE]
+# A game is saved when the tic with its name is over.
+SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE] + typing("a", ENTER) + [0]
 PLAY = [UP | RUN] * 9 + [TURN_LEFT] * 5 + [FIRE] * 3 + [LEFT] * 12 + [0] * 4
 LOAD = press(ESCAPE, UP, FIRE, DOWN) + [FIRE]
 CHOOSE = press(ESCAPE, DOWN, DOWN, FIRE, FIRE)
@@ -81,7 +82,8 @@ ASKED = {
     "end of a game": session(START, press(ESCAPE, DOWN, FIRE, FIRE) + [FIRE] + [0] * 80),
     "saved and loaded": session(START, [UP] * 6 + SAVE + PLAY + LOAD + PLAY),
     "nothing to load": session(TITLE, CHOOSE),
-    "offered": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
+    "offered": session(f"offering({TITLE},asSaved({START},3:int[32]),0:int[32])", CHOOSE),
+    "without a name": session(f"offering({TITLE},{START},0:int[32])", CHOOSE),
     "sounding step": f"measure(soundStep[{WIDTH},{HEIGHT},1260,true,true]({START},{ESCAPE}:uint[64]))",
     "same step": f"measure(gameStep[{WIDTH},{HEIGHT},true,true,true]({START},{ESCAPE}:uint[64]))",
     "musical step": f"measure(musicStep[{WIDTH},{HEIGHT},315,true,true]({START},newMusic(),{ESCAPE}:uint[64]))",
@@ -99,7 +101,7 @@ class GameStepTests(unittest.TestCase):
         project = Project(emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0])
         try:
             values = project.evaluate(
-                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/music.slq", "src/doom.slq", "src/replay.slq"]
+                list(ASKED.values()), ["src/world.slq", "src/player.slq", "src/music.slq", "src/doom.slq", "src/replay.slq", "src/trace.slq"]
             )
         finally:
             project.close()
@@ -229,7 +231,8 @@ class GameStepTests(unittest.TestCase):
         self.assertNotEqual(steps[saved].level, steps[saved + len(PLAY)].level)
         self.assertEqual({each.melt for each in steps}, {0})
         # A slot without a game cannot be chosen, unless the caller has one from before.
-        self.assertEqual({each.request for each in self.steps("nothing to load")}, {0})
+        for name in ("nothing to load", "without a name"):
+            self.assertEqual({each.request for each in self.steps(name)}, {0})
         self.assertEqual([each.request for each in self.steps("offered") if each.request], [32])
 
     def test_quitting_is_up_to_the_caller(self):
@@ -253,7 +256,7 @@ class NetworkTests(unittest.TestCase):
 
     PLAYER, MENU, QUESTION = 0, 2, 3  # what keys are for
     WAY = press(ESCAPE, UP, FIRE, FIRE)[:-1]  # to the end of the program
-    SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE, 0]
+    SAVE = press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN) + [FIRE] + typing("a", ENTER) + [0]
 
     @classmethod
     def setUpClass(cls):

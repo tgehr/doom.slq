@@ -118,6 +118,11 @@ def last_picture(episode: int, retail: bool) -> str:
     return "CREDIT" if retail and episode == 1 else _LAST_PICTURES[episode]
 
 
+def help_picture(commercial: bool, retail: bool) -> str:
+    """The page of help that comes first."""
+    return "HELP" if commercial else "HELP1" if retail else "HELP2"
+
+
 def between_picture(episode: int) -> str:
     """What is behind the numbers between two levels."""
     return f"WIMAP{episode - 1}" if episode in PLACES else "INTERPIC"
@@ -126,7 +131,7 @@ def between_picture(episode: int) -> str:
 def episode_pictures(episode: int) -> list[str]:
     """Pictures that only one episode shows: its map, level names, and its end."""
     if episode == DOOM_2:
-        return [*(f"CWILV{level:02d}" for level in range(32)), between_picture(episode), last_picture(episode, False)]
+        return [*(f"CWILV{level:02d}" for level in range(32)), between_picture(episode), last_picture(episode, False), help_picture(True, False)]
     found = [*(f"WILV{episode - 1}{level}" for level in range(9)), between_picture(episode)]
     for number, (_, _, pictures, _, _) in enumerate(ANIMATIONS.get(episode, ())):
         # The last one of the second episode is the fifth again.
@@ -147,7 +152,8 @@ def pictures(episodes: Sequence[int]) -> list[str]:
 
 
 # --- Texts.
-SPACE, NEWLINE = 255, 254
+SPACE, NAME = 255, 253  # in the place of a character: also the name of a saved game (NAMEHERE of src/pictures.slq)
+_NAME = "\0"  # that in a text
 
 _LEVELS = """E1M1: Hangar|E1M2: Nuclear Plant|E1M3: Toxin Refinery|E1M4: Command Control|E1M5: Phobos Lab
 E1M6: Central Processing|E1M7: Computer Station|E1M8: Phobos Anomaly|E1M9: Military Base
@@ -365,6 +371,10 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
         ("NETLOAD", "you can't do load while in a net game!" + _KEY),
         ("NETEND", "you can't end a netgame!" + _KEY),
         ("EMPTY", "empty slot"),
+        ("QUICKSAVE", f"quicksave over your game named\n\n'{_NAME}'?" + _YES),
+        ("QUICKLOAD", f"do you want to quickload the game named\n\n'{_NAME}'?" + _YES),
+        ("NOQUICKSLOT", "you haven't picked a quicksave slot yet!" + _KEY),
+        ("NETQUICKLOAD", "you can't quickload during a netgame!" + _KEY),
         *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),
         *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
@@ -374,7 +384,8 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
 def encoded(line: str) -> list[int]:
     """A line as places in the font; everything that the font lacks is a space."""
     return [
-        ord(character) - FONT_FIRST if FONT_FIRST <= ord(character) <= FONT_LAST else SPACE for character in line.upper()
+        NAME if character == _NAME else ord(character) - FONT_FIRST if FONT_FIRST <= ord(character) <= FONT_LAST else SPACE
+        for character in line.upper()
     ]
 
 
@@ -383,8 +394,8 @@ def encoded(line: str) -> list[int]:
 class Item:
     picture: str = ""  # nothing is drawn for ""
     action: str = ""  # what happens when it is chosen
+    key: str = ""  # the character that goes there; without one, the pause key does
     slider: bool = False  # left and right change something
-    key: int = -1  # the number key that goes there, or 0 for one that the pause key goes to
 
 
 @dataclass(frozen=True)
@@ -399,40 +410,42 @@ class Menu:
 
 _MENUS = (
     Menu("MAIN", 97, 64, (
-        Item("M_NGAME", "newgame"), Item("M_OPTION", "options"), Item("M_LOADG", "loadgame"), Item("M_SAVEG", "savegame"),
-        Item("M_RDTHIS", "readthis"), Item("M_QUITG", "quit"),
+        Item("M_NGAME", "newgame", "n"), Item("M_OPTION", "options", "o"), Item("M_LOADG", "loadgame", "l"),
+        Item("M_SAVEG", "savegame", "s"), Item("M_RDTHIS", "readthis", "r"), Item("M_QUITG", "quit", "q"),
     )),
-    Menu("EPISODES", 48, 63, tuple(Item(f"M_EPI{number}", "episode") for number in range(1, 5)), "MAIN"),
+    Menu("EPISODES", 48, 63, tuple(Item(f"M_EPI{number}", "episode", key) for number, key in enumerate("ktit", 1)), "MAIN"),
     Menu("SKILLS", 48, 63, tuple(
-        Item(picture, "skill") for picture in ("M_JKILL", "M_ROUGH", "M_HURT", "M_ULTRA", "M_NMARE")
+        Item(picture, "skill", key) for picture, key in zip(("M_JKILL", "M_ROUGH", "M_HURT", "M_ULTRA", "M_NMARE"), "ihhun")
     ), "EPISODES", 2),
     Menu("OPTIONS", 60, 37, (
-        Item("M_ENDGAM", "endgame"), Item("M_MESSG", "messages"), Item("M_DETAIL", "detail"),
-        Item("M_SCRNSZ", "size", True), Item(key=0), Item("M_MSENS", "mouse", True), Item(key=0), Item("M_SVOL", "sound"),
+        Item("M_ENDGAM", "endgame", "e"), Item("M_MESSG", "messages", "m"), Item("M_DETAIL", "detail", "g"),
+        Item("M_SCRNSZ", "size", "s", True), Item(), Item("M_MSENS", "mouse", "m", True), Item(), Item("M_SVOL", "sound", "s"),
     ), "MAIN"),
-    Menu("READ1", 280, 185, (Item("", "read2", key=0),), "MAIN"),
-    Menu("READ2", 330, 175, (Item("", "readdone", key=0),), "READ1"),
+    Menu("READ1", 280, 185, (Item("", "read2"),), "MAIN"),
+    Menu("READ2", 330, 175, (Item("", "readdone"),), "READ1"),
     Menu("SOUND", 80, 64, (
-        Item("M_SFXVOL", "soundvolume", True), Item(key=0), Item("M_MUSVOL", "musicvolume", True), Item(key=0),
+        Item("M_SFXVOL", "soundvolume", "s", True), Item(), Item("M_MUSVOL", "musicvolume", "m", True), Item(),
     ), "OPTIONS"),
-    Menu("LOAD", 80, 54, tuple(Item("", "load", key=slot) for slot in range(1, 7)), "MAIN"),
-    Menu("SAVE", 80, 54, tuple(Item("", "save", key=slot) for slot in range(1, 7)), "MAIN"),
+    Menu("LOAD", 80, 54, tuple(Item("", "load", key) for key in "123456"), "MAIN"),
+    Menu("SAVE", 80, 54, tuple(Item("", "save", key) for key in "123456"), "MAIN"),
 )
-ITEM_ACTIONS = ("", *dict.fromkeys(item.action for menu in _MENUS for item in menu.items if item.action))
+# The last two only come from function keys.
+ITEM_ACTIONS = ("", *dict.fromkeys(item.action for menu in _MENUS for item in menu.items if item.action), "quicksave", "quickload")
 
 
 def menus(ultimate: bool = False, commercial: bool = False) -> tuple[Menu, ...]:
     """The menus, which are not the same in all versions of the game.
 
-    The Ultimate Doom has a fourth episode and one page of help, Doom II neither
-    episodes nor help.
+    The Ultimate Doom has a fourth episode and one page of help.  Doom II has no episodes, and a
+    page of help only for the function key.
     """
     without = {"M_EPI4"}
     changes: dict[str, dict] = {}
     if ultimate:
         without, changes = set(), {"READ1": {"x": 330, "y": 175}}
     if commercial:
-        without, changes = {"M_EPI4", "M_RDTHIS"}, {"MAIN": {"y": 72}, "SKILLS": {"previous": "MAIN"}}
+        without = {"M_EPI4", "M_RDTHIS"}
+        changes = {"MAIN": {"y": 72}, "SKILLS": {"previous": "MAIN"}, "READ1": {"x": 330, "y": 165}}
     return tuple(
         replace(menu, items=tuple(item for item in menu.items if item.picture not in without), **changes.get(menu.name, {}))
         for menu in _MENUS

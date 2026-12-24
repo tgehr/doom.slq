@@ -8,7 +8,7 @@ import src.world;
 
 // One table of int[32] for everything outside the level.  Names in the notes
 // are those of the original's variables.
-GAME:=256;
+GAME:=448;
 
 GA_RANDOM:=0;       // rndindex: position in the table of random numbers for what does not matter
 // The player's face in the status bar.
@@ -33,6 +33,7 @@ GA_BORDER:=7;       // borderdrawcount: how often the border of a small view is 
 GA_COVERED:=17;     // what was in its place in the last tic: 1 a screen of help, 2 the view
 GA_BORDERON:=18;    // the border hides the message
 GA_BEFORE:=19;      // what the last frame had: 1 a menu, 2 the view
+GA_RESIZED:=67;     // setsizeneeded: the view has another size from now on, or could have
 
 // What is going on.
 GA_STATE:=20;       // gamestate: one of the four below
@@ -96,7 +97,14 @@ GA_BLOCKS:=60;      // size of the view: 3 to 11
 GA_MOUSE:=61;       // mouseSensitivity
 GA_SOUNDVOLUME:=62;
 GA_MUSICVOLUME:=63;
-GA_SLOTS:=64;       // 6: the text that names each saved game, or 0
+// The names of the saved games, each a text as below.
+GA_NAMES:=256;      // 6: of those that there are, or empty
+GA_SLOTNAMES:=298;  // 6: savegamestrings: what the menu shows; if the length is -1, that there is no game
+GA_OLDNAME:=340:!int[32]; // saveOldString: what it has shown before a name was typed
+GA_NEWNAME:=347:!int[32]; // savedescription: the name of the game that will be saved
+GA_TYPING:=64;      // saveStringEnter: a name is being typed
+GA_TYPEDSLOT:=65;   // saveSlot: for this one
+GA_QUICKSLOT:=66;   // quickSaveSlot, plus 1; 0 if none has been chosen, and -1 if the next one that is will be it
 
 // Between two levels (wi_stuff.c).
 WI_STAGE:=70;       // state: 0 counting, 1 the way to the next level, 2 leaving
@@ -182,6 +190,41 @@ Games:=Game^assetPlayers; // one for each seat
 DoomState:=World×Games;
 Input:=uint[64]; // an input word; src/player.slq says what the bits are
 Inputs:=Input^assetPlayers; // of every seat
+
+// --- Texts that somebody types: how many characters there are, and in the next numbers their
+// codes, four in each.  The rest is 0.
+NAMELIMIT:=23;      // SAVESTRINGSIZE without the end
+NAME:=7;            // numbers for a name
+letterUnits:=([1,256,65536,16777216]:!int[32][]);
+def letterAt(const g:Game,const text:int[32],const k:int[32])lifted:int[32]{
+	return int8(narrow8(narrow(wideUnsigned(g[text+1+k div 4]) div wide(letterUnits[k&3]))));
+}
+def letterAdded(const g:Game,const text:int[32],const code:int[32])lifted:Game{
+	n:=dup(g);
+	k:=n[text];
+	n[text+1+k div 4]+=code*letterUnits[k&3];
+	n[text]=k+1;
+	return n;
+}
+def letterDropped(const g:Game,const text:int[32])lifted:Game{
+	n:=dup(g);
+	if n[text]>0{
+		k:=n[text]-1;
+		n[text+1+k div 4]-=letterAt(g,text,k)*letterUnits[k&3];
+		n[text]=k;
+	}
+	return n;
+}
+def textCopied(const g:Game,const from:int[32],const to:int[32],size:!ℕ)lifted:Game{
+	n:=dup(g);
+	for k in 0..size{ n[to+k]=g[from+k]; }
+	return n;
+}
+def textEmptied(const g:Game,const text:int[32],size:!ℕ)lifted:Game{
+	n:=dup(g);
+	for k in 0..size{ n[text+k]=0:int[32]; }
+	return n;
+}
 
 // S_ChangeMusic: another song, which does not wait, unless it is the same.
 def songChanged(const g:Game,const song:int[32])lifted:Game{

@@ -68,6 +68,10 @@ def displayedAt(const game:Game,const pl:Players)lifted:Game{
 	}
 	// The border of a small view is only drawn when something may have been in
 	// front of it, but then over the message.
+	if g[GA_RESIZED]≠0{
+		g[GA_RESIZED]=0:int[32];
+		g[GA_BORDER]=3:int[32];
+	}
 	views:=g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0;
 	if views&&g[GA_BLOCKS]<10&&(g[GA_MENU]≠0||g[GA_BEFORE]≠2||g[GA_SHOWN]≠ON_LEVEL){ g[GA_BORDER]=3:int[32]; }
 	g[GA_BORDERON]=0:int[32];

@@ -5,7 +5,8 @@
 // saved games.
 module main;
 
-import game, keys, net, window;
+import game, net, window;
+import keys: Controls, For;
 import core.thread: msecs, Thread;
 import core.time: Duration, MonoTime, nsecs;
 import std.algorithm, std.array, std.conv, std.exception, std.format, std.getopt, std.path, std.range, std.stdio, std.string;
@@ -284,8 +285,10 @@ void play(ref Game game,ref Slots slots,const ref Options options,ref Words word
 		if(late>4*tic) due+=late; // do not try to make up for it
 	}
 	ulong here(){
+		const what=game.keysFor;
 		if(!options.noMouse) window.hold(game.usesMouse);
-		return controls.word(game.keysFor);
+		window.write(what==For.typing,controls);
+		return controls.word(what);
 	}
 	while(window.events(controls)&&!words.over){
 		const step=words.next(here,()=>window.events(controls));

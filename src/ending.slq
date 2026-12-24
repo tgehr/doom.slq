@@ -200,6 +200,6 @@ def endingPictures(const g:Game,const episode:int[32])lifted:Pictures{
 
 // F_CastDrawer without the one on the stage: the background and the name.
 def castPictures(const g:Game)lifted:Pictures{
-	line:=assetTextLine[TEXT_CAST0+g[CA_NUMBER]];
-	return written(placed(noPictures(),assetEpisodeEnding[0],0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32]);
+	line:=lineOf(assetTextLine[TEXT_CAST0+g[CA_NUMBER]]);
+	return written(placed(noPictures(),assetEpisodeEnding[0],0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32],false);
 }

@@ -16,6 +16,10 @@ enum Bit: ulong{
 	weapon=512, menu=4096, map=8192, pause=16384, mapKeys=32768, strafe=1UL<<48,
 	mouseLeft=1UL<<49, mouseRight=1UL<<50, mouseMiddle=1UL<<51, spy=1UL<<52,
 }
+/// A key that is typed: there can be one in an input word, by its number in doomkeys.h, which
+/// is that of the character on it if there is one.
+enum Typed{ enter=13, backspace=127, other=128, f1=187, f11=215 }
+ulong typed(int number){ return cast(ulong)number<<54; } /// ditto
 /// The bits of the weapon keys, which the keys for the automap share.
 enum ulong anyWeapon=7*Bit.weapon|Bit.mapKeys;
 /// How far the mouse has moved, in an input word.
@@ -25,37 +29,67 @@ ulong moved(int right,int ahead){ return cast(ulong)cast(ushort)right<<16|cast(u
 enum mouseButton=SDL_NUM_SCANCODES, places=SDL_NUM_SCANCODES+8;
 
 /// What keys are for: the results of keysFor in src/doom.slq.
-enum For{ player, map, menu, question, any, none }
+enum For{ player, map, menu, question, any, none, typing }
 
-/// What a key is in an input word, or 0. Keys that stand for a word go by the letter on
-/// them, the others by their place on the keyboard.
-ulong meaning(SDL_Keysym key,For what){
-	const place=key.scancode;
+/// Something that has happened to a key, with the character that it has typed, if any. Its place on the
+/// keyboard is negative if there is only a character.
+struct Event{ SDL_Keysym key; bool down, again; int character; private bool counted; }
+
+/// What a key is in an input word: bits for as long as it is held, and a number for one
+/// word, as above, or 0. Keys that stand for a word go by the letter on them, the others by
+/// their place on the keyboard.
+struct Meaning{ ulong bits; int number; }
+Meaning meaning(const Event event,For what){ /// ditto
+	const key=event.key, place=key.scancode;
 	// The game knows itself what the buttons of the mouse are for.
 	if(place>=mouseButton) switch(place-mouseButton){
-		case SDL_BUTTON_LEFT: return Bit.mouseLeft;
-		case SDL_BUTTON_RIGHT: return Bit.mouseRight;
-		case SDL_BUTTON_MIDDLE: return Bit.mouseMiddle;
-		default: return 0;
+		case SDL_BUTTON_LEFT: return Meaning(Bit.mouseLeft);
+		case SDL_BUTTON_RIGHT: return Meaning(Bit.mouseRight);
+		case SDL_BUTTON_MIDDLE: return Meaning(Bit.mouseMiddle);
+		default: return Meaning();
 	}
-	const digit=place>=SDL_SCANCODE_1&&place<SDL_SCANCODE_0?place-SDL_SCANCODE_1+1:0;
-	if(what!=For.none&&place==SDL_SCANCODE_ESCAPE) return Bit.menu;
-	if(what!=For.none&&what!=For.question&&place==SDL_SCANCODE_F12) return Bit.spy;
+	if(what!=For.none&&place==SDL_SCANCODE_ESCAPE) return Meaning(Bit.menu);
+	if(what!=For.none&&what!=For.question&&place==SDL_SCANCODE_F12) return Meaning(Bit.spy);
+	const number=typedBy(event);
 	final switch(what){
-		case For.none: return 0;
+		case For.none: return Meaning();
 		// Any key brings up the menu, except those that are part of a combination.
-		case For.any: return place<SDL_SCANCODE_LCTRL?Bit.menu:0;
-		case For.question: return key.sym=='y'?Bit.fire:key.sym=='n'||place==SDL_SCANCODE_SPACE?Bit.use:0;
+		case For.any: return Meaning(0,number?number:place<SDL_SCANCODE_LCTRL?Typed.other:0);
+		case For.question: return Meaning(0,number);
 		case For.menu:
 			switch(place){
-				case SDL_SCANCODE_UP: return Bit.forward;
-				case SDL_SCANCODE_DOWN: return Bit.back;
-				case SDL_SCANCODE_LEFT: return Bit.turnLeft;
-				case SDL_SCANCODE_RIGHT: return Bit.turnRight;
-				case SDL_SCANCODE_RETURN,SDL_SCANCODE_KP_ENTER: return Bit.fire;
-				case SDL_SCANCODE_BACKSPACE: return Bit.use;
-				default: return digit&&digit<=7?digit*Bit.weapon:0;
+				case SDL_SCANCODE_UP: return Meaning(Bit.forward);
+				case SDL_SCANCODE_DOWN: return Meaning(Bit.back);
+				case SDL_SCANCODE_LEFT: return Meaning(Bit.turnLeft);
+				case SDL_SCANCODE_RIGHT: return Meaning(Bit.turnRight);
+				default: return Meaning(0,number);
 			}
+		case For.typing:
+			// What writes something does nothing else.
+			const writes=number||key.sym>=' '&&key.sym<Typed.backspace;
+			return Meaning(writes?0:held(key,For.player),number);
+		// Plus and equals are the same key.
+		case For.map,For.player: return Meaning(held(key,what),number=='+'?'=':number);
+	}
+}
+/// The number of a key that is typed, or 0.
+private int typedBy(const Event event){
+	const place=event.key.scancode;
+	if(place>=SDL_SCANCODE_F1&&place<=SDL_SCANCODE_F10) return Typed.f1+place-SDL_SCANCODE_F1;
+	switch(place){
+		case SDL_SCANCODE_F11: return Typed.f11;
+		case SDL_SCANCODE_RETURN,SDL_SCANCODE_KP_ENTER: return Typed.enter;
+		case SDL_SCANCODE_BACKSPACE: return Typed.backspace;
+		case SDL_SCANCODE_KP_PLUS: return '+';
+		case SDL_SCANCODE_KP_MINUS: return '-';
+		default: return event.character;
+	}
+}
+/// What a key is for the player, and perhaps for the automap, for as long as it is held.
+private ulong held(const SDL_Keysym key,For what){
+	const place=key.scancode, digit=place>=SDL_SCANCODE_1&&place<SDL_SCANCODE_0?place-SDL_SCANCODE_1+1:0;
+	final switch(what){
+		case For.menu,For.question,For.any,For.none,For.typing: assert(0);
 		case For.map:
 			int number(){
 				switch(key.sym){
@@ -92,7 +126,6 @@ ulong meaning(SDL_Keysym key,For what){
 				case SDL_SCANCODE_PAUSE: return Bit.pause;
 				default: break;
 			}
-			if(key.sym=='p') return Bit.pause;
 			return digit&&digit<=7?digit*Bit.weapon:0;
 	}
 }
@@ -100,7 +133,6 @@ ulong meaning(SDL_Keysym key,For what){
 /// The keys and buttons that are down, and what has happened to them and to the mouse
 /// that no input word shows yet.
 struct Controls{
-	private struct Event{ SDL_Keysym key; bool down, again; }
 	private Event[] events;
 	private ulong[places] held; // what each key is in an input word
 	private int right, ahead; // how far the mouse has moved
@@ -111,13 +143,21 @@ struct Controls{
 	double acceleration=2;
 	int threshold=10; /// ditto
 	int delay; /// For how many steps after the next one a word waits, in a network game.
+	bool texts; /// Whether what is typed comes as text, and not only as keys.
 	private int waiting; // for so many words, nobody knows yet what keys are for
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
 	/// there is something else to do.
 	void put(SDL_Keysym key,bool down,bool again){
 		if(key.scancode<0||key.scancode>=(noMouse?mouseButton:places)||again&&events.length) return;
-		events~=Event(key,down,again);
+		events~=Event(key,down,again,!texts&&key.scancode<mouseButton&&key.sym>=' '&&key.sym<Typed.backspace?key.sym:0);
+	}
+	/// The last key has written something.
+	void write(const(char)[] text){
+		foreach(char each;text) if(each>=' '&&each<Typed.backspace){
+			if(events.length&&events[$-1].down&&events[$-1].key.sym>=' '&&!events[$-1].character) events[$-1].character=each;
+			else events~=Event(SDL_Keysym(-1),true,false,each);
+		}
 	}
 	/// The mouse has moved.
 	void move(int right,int ahead){
@@ -128,11 +168,12 @@ struct Controls{
 
 	/// The input word for the next step. For the game, keys are the bits that change from
 	/// one word to the next, so a bit changes only once in a word, and what else has
-	/// happened to it waits: no key gets lost because it was too quick.
+	/// happened to it waits, like all but the first key that is typed: no key gets lost
+	/// because it was too quick.
 	ulong word(For what){
 		const keys=keyWord(what), mouse=moved(accelerated(right),what==For.menu||!noVert?accelerated(ahead):0);
 		right=ahead=0;
-		return what<=For.menu?keys|mouse:keys;
+		return what<=For.menu||what==For.typing?keys|mouse:keys;
 	}
 	private int accelerated(int way){
 		const far=abs(way), more=far>threshold?(far-threshold)*acceleration+threshold:far;
@@ -143,33 +184,52 @@ struct Controls{
 		const before=all(held);
 		if(waiting){ waiting--; return before; }
 		if(what==For.none) return before;
+		const presses=what==For.menu||what==For.question||what==For.any; // nothing is held there
+		int number; // of the key that is typed in this word
 		while(events.length){
-			const event=events[0];
-			const bits=event.down?meaning(event.key,what):0UL, now=all(held);
-			if(event.again&&what!=For.menu){ events=events[1..$]; continue; }
+			const event=events[0], now=all(held);
+			const mean=event.down?meaning(event,what):Meaning();
+			const bits=event.counted?0:mean.bits;
+			// What the menu, or whatever else knows them by their numbers, may use up.
+			const special=mean.number&&(what>=For.menu||mean.number==Typed.enter||mean.number>=Typed.f1||what==For.player&&(mean.number=='-'||mean.number=='='));
+			if(event.again&&what!=For.menu&&what!=For.typing&&!(what==For.player&&(mean.number=='-'||mean.number=='='))){ events=events[1..$]; continue; }
+			// With one of those, no other key goes down.
+			if(special&&(number||now&~before)) break;
 			auto next=held;
 			if(bits&anyWeapon) foreach(ref each;next) each&=~anyWeapon;
-			if(what>=For.menu&&bits&now){
+			if(presses&&bits&now){
 				// Another key has been the same, or this one repeats: that goes up first.
 				if(bits&(before^now)) break;
 				foreach(ref each;held) each&=~bits;
 				break;
 			}
-			next[event.key.scancode]=bits;
+			if(!event.counted&&event.key.scancode>=0) next[event.key.scancode]=bits;
 			if((all(next)^now)&(before^now)) break;
 			held=next;
+			if(mean.number&&number){ events[0].counted=true; break; } // only what it types waits
+			if(mean.number) number=mean.number;
 			events=events[1..$];
 			// After one of these, keys may be for something else.
-			if(bits&&(what>=For.menu||bits&(Bit.menu|Bit.map))){ waiting=delay; break; }
+			if(special||bits&&(presses||bits&(Bit.menu|Bit.map))){
+				if(what!=For.typing||bits||number==Typed.enter) waiting=delay;
+				break;
+			}
 		}
-		return all(held);
+		return all(held)|typed(number);
 	}
 }
 
 version(unittest) private{
 	SDL_Keysym key(int scancode,int sym=0){ return SDL_Keysym(scancode,sym); }
 	void tap(ref Controls controls,SDL_Keysym key){ controls.put(key,true,false); controls.put(key,false,false); }
-	void expect(ref Controls controls,For what,const ulong[] words...){ foreach(each;words) assert(controls.word(what)==each); }
+	void type(ref Controls controls,string text){ foreach(char each;text) controls.tap(key(300+each,each)); }
+	void expect(ref Controls controls,For what,const ulong[] words...){
+		import std.format: format;
+		foreach(i,each;words){
+			const got=controls.word(what);
+			assert(got==each,format("word %s: %x instead of %x",i,got,each));
+		}
+	}
 }
 unittest{ // A key that goes down and up between two steps is down in one of them.
 	Controls k;
@@ -192,17 +252,89 @@ unittest{ // A key that goes down and up between two steps is down in one of the
 }
 unittest{ // What a key is stays the same until it goes up.
 	Controls k;
-	k.put(key(SDL_SCANCODE_RETURN),true,false);
-	k.expect(For.any,Bit.menu);
-	k.expect(For.menu,Bit.menu,Bit.menu);
-	k.put(key(SDL_SCANCODE_RETURN),false,false);
-	k.tap(key(SDL_SCANCODE_RETURN));
-	k.expect(For.menu,Bit.fire,0);
-	// Enter is nothing for the player, nor are letters that answer a question.
-	foreach(each;[key(SDL_SCANCODE_RETURN),key(SDL_SCANCODE_BACKSPACE),key(28,'y'),key(17,'n'),key(9,'f')]) k.tap(each);
+	k.put(key(SDL_SCANCODE_UP),true,false);
+	k.expect(For.player,Bit.forward,Bit.forward);
+	k.expect(For.menu,Bit.forward,Bit.forward);
+	k.put(key(SDL_SCANCODE_UP),false,false);
+	k.expect(For.menu,0);
+	k.tap(key(SDL_SCANCODE_TAB));
+	k.expect(For.menu,0,0);
+	k.put(key(SDL_SCANCODE_TAB),true,false);
+	k.expect(For.player,Bit.map);
+	k.expect(For.map,Bit.map);
+}
+unittest{ // One key is typed in a word.
+	Controls k;
+	k.type("iddt");
+	k.expect(For.player,typed('i'),typed('d'),typed('d'),typed('t'),0);
+	// Those that are held do not wait for each other, but what they type does.
+	k.put(key(SDL_SCANCODE_W,'w'),true,false);
+	k.put(key(SDL_SCANCODE_D,'d'),true,false);
+	k.put(key(SDL_SCANCODE_LSHIFT),true,false);
+	k.expect(For.player,Bit.forward|Bit.strafeRight|typed('w'),Bit.forward|Bit.strafeRight|Bit.run|typed('d'),Bit.forward|Bit.strafeRight|Bit.run);
+	k.put(key(SDL_SCANCODE_W,'w'),false,false);
+	k.put(key(SDL_SCANCODE_D,'d'),false,false);
+	k.put(key(SDL_SCANCODE_LSHIFT),false,false);
+	k.expect(For.player,0);
+	// What may do something for the menu or the messages comes alone, and what comes after it waits.
+	k.tap(key(SDL_SCANCODE_LCTRL));
+	k.tap(key(SDL_SCANCODE_F1+2));
+	k.tap(key(SDL_SCANCODE_LCTRL));
+	k.expect(For.player,Bit.fire,typed(Typed.f1+2),Bit.fire,0);
+	foreach(each;[key(SDL_SCANCODE_RETURN),key(SDL_SCANCODE_F11),key(48,'+'),key(SDL_SCANCODE_MINUS,'-')]) k.tap(each);
+	k.expect(For.player,typed(Typed.enter),typed(Typed.f11),typed('='),typed('-'),0);
+	// The last ones repeat, others do not.
+	k.put(key(SDL_SCANCODE_KP_MINUS),true,false);
+	k.expect(For.player,typed('-'));
+	k.put(key(SDL_SCANCODE_KP_MINUS),true,true);
+	k.expect(For.player,typed('-'),0);
+	k.put(key(SDL_SCANCODE_KP_MINUS),true,true);
+	k.expect(For.map,0);
+	k.put(key(SDL_SCANCODE_KP_MINUS),false,false);
+	k.tap(key(SDL_SCANCODE_KP_MINUS));
+	k.expect(For.map,Bit.mapKeys|6*Bit.weapon|typed('-'),0);
+	k.put(key(SDL_SCANCODE_F1+4),true,false);
+	k.expect(For.player,typed(Typed.f1+4));
+	k.put(key(SDL_SCANCODE_F1+4),true,true);
 	k.expect(For.player,0,0);
-	k.tap(key(29,'y')); // on a keyboard where Y is in the place of Z
-	k.expect(For.question,Bit.fire,0);
+}
+unittest{ // In a menu and where any key counts.
+	Controls k;
+	foreach(what;[For.menu,For.question,For.any]){
+		k.tap(key(29,'y')); // on a keyboard where Y is in the place of Z
+		k.tap(key(SDL_SCANCODE_RETURN));
+		k.tap(key(SDL_SCANCODE_BACKSPACE));
+		k.tap(key(SDL_SCANCODE_1,'1'));
+		k.expect(what,typed('y'),typed(Typed.enter),typed(Typed.backspace),typed('1'),0);
+	}
+	k.tap(key(SDL_SCANCODE_LEFT));
+	k.tap(key(SDL_SCANCODE_LCTRL));
+	k.expect(For.any,typed(Typed.other),0);
+}
+unittest{ // A name is typed.
+	Controls k;
+	k.type("a b");
+	k.tap(key(SDL_SCANCODE_W,'w'));
+	k.expect(For.typing,typed('a'),typed(' '),typed('b'),typed('w'),0);
+	// With texts, the characters are those that the keyboard makes; one that comes late counts, too.
+	k.texts=true;
+	k.put(key(SDL_SCANCODE_1,'1'),true,false);
+	k.write("!");
+	k.put(key(SDL_SCANCODE_1,'1'),false,false);
+	k.put(key(SDL_SCANCODE_W,'w'),true,false);
+	k.expect(For.typing,typed('!'),0);
+	k.write("W");
+	k.put(key(SDL_SCANCODE_W,'w'),false,false);
+	k.write("äx");
+	k.tap(key(SDL_SCANCODE_BACKSPACE));
+	k.tap(key(SDL_SCANCODE_RETURN));
+	k.tap(key(SDL_SCANCODE_ESCAPE));
+	k.expect(For.typing,typed('W'),typed('x'),typed(Typed.backspace),typed(Typed.enter),Bit.menu,0);
+	// What writes nothing is for the player.
+	k.put(key(SDL_SCANCODE_LEFT),true,false);
+	k.expect(For.typing,Bit.turnLeft,Bit.turnLeft);
+	k.put(key(SDL_SCANCODE_LEFT),false,false);
+	k.expect(For.typing,0);
 }
 unittest{ // In a menu, a key that is held for the player is pressed anew.
 	Controls k;
@@ -229,10 +361,13 @@ unittest{ // There is one weapon key at a time.
 	k.put(key(SDL_SCANCODE_1),false,false);
 	k.expect(For.map,3*Bit.weapon);
 	k.put(key(9,'f'),true,false);
-	k.expect(For.map,Bit.weapon|Bit.mapKeys);
+	k.expect(For.map,Bit.weapon|Bit.mapKeys|typed('f'));
 	k.put(key(9,'f'),false,false);
 	k.put(key(SDL_SCANCODE_1+2),false,false);
 	k.expect(For.map,0);
+	// Letters do something on the automap, and are typed, too.
+	k.tap(key(9,'f'));
+	k.expect(For.map,Bit.weapon|Bit.mapKeys|typed('f'),0);
 }
 unittest{ // Keys wait while the screen melts.
 	Controls k;
@@ -250,9 +385,15 @@ unittest{ // What a key has done to the menu shows later in a network game, and 
 	k.tap(key(SDL_SCANCODE_DOWN));
 	k.tap(key(SDL_SCANCODE_RETURN));
 	k.expect(For.player,Bit.forward|Bit.menu,Bit.forward|Bit.menu,Bit.forward|Bit.menu);
-	k.expect(For.menu,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|Bit.fire);
-	k.expect(For.none,Bit.forward|Bit.fire,Bit.forward|Bit.fire,Bit.forward|Bit.fire);
+	k.expect(For.menu,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|Bit.back,Bit.forward|typed(Typed.enter));
+	k.expect(For.none,Bit.forward,Bit.forward,Bit.forward);
 	k.expect(For.player,Bit.forward,Bit.forward);
+	// The letters of a name need not, but what comes after it does.
+	k.type("ab");
+	k.tap(key(SDL_SCANCODE_RETURN));
+	k.type("c");
+	k.expect(For.typing,Bit.forward|typed('a'),Bit.forward|typed('b'),Bit.forward|typed(Typed.enter),Bit.forward,Bit.forward);
+	k.expect(For.player,Bit.forward|typed('c'),Bit.forward);
 }
 unittest{ // Other eyes.
 	Controls k;

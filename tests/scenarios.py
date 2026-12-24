@@ -33,6 +33,9 @@ UP, DOWN, LEFT, RIGHT, FIRE, OPEN, RUN, WEAPON, ESCAPE, MAP, PAUSE, MAP_KEYS, ST
 )
 TURN_LEFT, TURN_RIGHT = 16, 32
 CLICK, CLICK_RIGHT, CLICK_MIDDLE = (1 << bit for bit in (49, 50, 51))
+# Keys that are typed, by the numbers of doomkeys.h; characters have their own.
+ENTER, ESCAPE_KEY, BACKSPACE = 13, 27, 127
+F1, F2, F3, F4, F5, F6, F7, F8, F9, F10 = range(187, 197)
 
 
 def wander(seed: int, tics: int) -> Commands:
@@ -85,6 +88,62 @@ def moved(right: int, ahead: int) -> int:
 def press(*keys: int) -> list[int]:
     """Words that press one key after the other."""
     return [word for key in keys for word in (key, 0)]
+
+
+def typing(*keys: int | str) -> list[int]:
+    """Words that type one key after the other: all characters of a text, or keys by number."""
+    return [code << 54 for each in keys for code in ([each] if isinstance(each, int) else map(ord, each))]
+
+
+def clatter(seed: int, tics: int) -> list[int]:
+    """Type at random: function keys, letters for the menus, and names, with other keys between and among them."""
+    chance = random.Random(seed)
+    found = [0] * chance.randint(1, 30)
+    while len(found) < tics:
+        kind = chance.random()
+        if kind < 0.3:
+            found += typing(chance.choice([F1, F2, F2, F3, F4, F5, F6, F6, F7, F8, F9, F9, F10, "-", "="]))
+        elif kind < 0.4:
+            found += typing(*chance.choices("nolsrqktihuegm123456", k=chance.randint(1, 3)))
+        elif kind < 0.65:
+            found += typing(chance.choice([ENTER, ENTER, ENTER, BACKSPACE, ESCAPE_KEY, "y", "y", "n", " "]))
+        elif kind < 0.75:
+            found += typing("".join(chance.choices("abcdeXYZ ,.!?'{[1}i", k=chance.randint(1, 30))), chance.choice([ENTER, ENTER, BACKSPACE, ESCAPE_KEY]))
+        elif kind < 0.9:
+            word = chance.choice([UP, UP | TURN_LEFT, DOWN, FIRE, OPEN, LEFT, ESCAPE, MAP, PAUSE, MAP_KEYS | 2 * WEAPON])
+            found += [word] * chance.choice([1, 2, 12]) + [0] * chance.choice([0, 1, 2])
+        else:
+            # A key can be typed and held.  If it does something for the menu, that is all.
+            word = chance.choice([UP, UP | RUN, FIRE, LEFT, 3 * WEAPON])
+            found += [word | typing(chance.choice(["w", "d", "3", F2, F5, ENTER, "-"]))[0]] + [word] * chance.choice([0, 3, 9]) + [0]
+        found += [0] * chance.choice([0, 0, 1, 5])
+    return found[:tics]
+
+
+def names() -> list[int]:
+    """Saved games: their names, and all that the function keys have to do with them."""
+    # Before there is a game, most of that is refused.
+    found = [0] * 5 + typing(F2, " ", F6, F7, F9, "x", F3, ENTER, "3", ENTER, BACKSPACE, ESCAPE_KEY)
+    found += typing(ESCAPE_KEY, "n", ENTER, "k", ENTER, "hh", ENTER) + [0] * 5
+    # Two games, of which the second one is for the quick ones from then on.
+    found += typing(F2, "3", ENTER, "My first game! {5}", ENTER) + [0] * 5
+    found += typing(F6) + press(DOWN) + typing(ENTER, "iiiiiii,.,.iiiiiii.,.,iiiiii", BACKSPACE, "!", ENTER) + [0] * 5
+    found += typing(F6, "x", "n", F6, "y") + [0] * 5 + typing(F9, ENTER, " ", F9, ESCAPE_KEY, F9, "y") + [0] * 5
+    # A name can be changed, but not to nothing, and what is typed can be forgotten.
+    found += typing(F2, ENTER, *[BACKSPACE] * 5, "?", ESCAPE_KEY, "5", ENTER, ENTER, ENTER, "ab", ESCAPE_KEY, "3", ENTER, *[BACKSPACE] * 20, ENTER)
+    found += typing(ENTER, "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww", ENTER) + [0] * 5
+    # Buttons and the mouse do it, too.  What moves in a menu does nothing here.
+    found += typing(F2, "6", ENTER, "abc") + press(UP, TURN_LEFT, 7 * WEAPON, OPEN, PAUSE, MAP) + [moved(0, 50), 0, CLICK_RIGHT] + [0] * 17 + [CLICK, 0] + [0] * 20
+    found += typing(F3, "6", ENTER) + [0] * 5
+    # Enter shows the last message again, but not that of another level.
+    found += typing(ENTER) + [0] * 150 + typing(ENTER) + [0] * 5 + typing(F8, ENTER, F8) + [0] * 5
+    found += typing(F7, "y", ESCAPE_KEY, "n", ENTER, ENTER, ENTER) + [0] * 5 + typing(ENTER) + [0] * 5
+    # Every other function key, with the letters of its menu, and the size of the view.
+    for key, letters in ((F1, "r"), (F4, "ssm"), (F5, ""), (F5, ""), (F10, "xn")):
+        found += typing(key, letters) + [0] * 3 + typing(ENTER) + [0] * 2 + typing(ESCAPE_KEY) + [0] * 2
+        found += typing(ESCAPE_KEY)[:key == F4] + [0]
+    found += typing("----------") + press(MAP) + typing("-=") + [0] * 3 + press(MAP) + typing("=======") + [0] * 5
+    return found + typing(ESCAPE_KEY, "osssmgmme", *"smsm" * 2) + [0] * 3 + typing(BACKSPACE, "q", ENTER, "y") + [0] * 5
 
 
 def hammer(seed: int, tics: int) -> list[int]:
@@ -547,6 +606,9 @@ def scenarios() -> dict[str, Scenario | Program]:
     for seed in (1, 2, 3):
         found[f"sweep-{seed}"] = Program("shareware", sweep(seed, 900))
         found[f"click-{seed}"] = Program("shareware", click(seed, 900))
+    found["names"] = Program("shareware", names())
+    for seed in (1, 2, 3):
+        found[f"clatter-{seed}"] = Program("shareware", clatter(seed, 900))
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
     found["read-on"] = Program("shareware", read_on())
@@ -569,6 +631,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     for marker in ("E1M8", "E2M8", "E3M8", "E4M6", "E4M7", "E4M8"):
         commands = fight(27, 330, KILL, 0.3) if marker in ("E2M8", "E4M6") else straight
         found[f"ultimate-guests-{marker}"] = Scenario("ultimate", marker, [(25, 0, 0, 0)] * 14 + commands, 2, closed("ultimate", marker))
+    found["ultimate-clatter"] = Program("ultimate", clatter(4, 600))
     found["ultimate-title"] = Program("ultimate", [0] * 180 + press(ESCAPE, UP, UP, FIRE, FIRE, FIRE, ESCAPE) + [0] * 700)
     for level, skill, seed, tics, weapons in BATTLES:
         found[f"doom2-{level}-skill-{skill}"] = Scenario(
@@ -580,6 +643,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
     found["doom2-title"] = Program("doom2", [0] * 1500)
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
+    found["doom2-clatter"] = Program("doom2", [0] * 5 + typing(F1) + [0] * 5 + typing(ENTER) + [0] * 3 + clatter(5, 600))
     return found | network_games()
 
 
@@ -612,6 +676,16 @@ def network_games() -> dict[str, Scenario | Program]:
     for scene, seed, players, seat in (("yard", 7, 3, 1), ("infantry", 13, 4, 0)):
         found[f"together-hammer-{seat}"] = Program(
             "together", side_by_side(*(hammer(seed + player, 700) for player in range(players))), scene, seat,
+        )
+    for scene, seed, players, seat in (("yard", 21, 3, 2), ("infantry", 31, 4, 1)):
+        found[f"together-clatter-{seat}"] = Program(
+            "together", side_by_side(*(clatter(seed + player, 700) for player in range(players))), scene, seat,
+        )
+    # Who has typed the name of a saved game keeps it.  The others call it something else.
+    name = typing(F2, "2", ENTER, "ours", ENTER) + [0] * 5
+    for seat in (0, 1):
+        found[f"together-names-{seat}"] = Program(
+            "together", by_turns((0, name), (1, typing(F2) + [0] * 5 + typing(F9, F3)), (0, typing(F2, F6, F6, "y") + [0] * 5), players=2), "yard", seat,
         )
     found["together-map"] = Program(
         "together", side_by_side(look_around(5, 600), sweep(5, 600), hammer(6, 600), click(6, 600)), "infantry", 0, 4,

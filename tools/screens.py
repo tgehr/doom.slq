@@ -43,7 +43,7 @@ def menu_tables(picture: dict[str, int], menus: tuple[doom_screens.Menu, ...], c
         ("assetItemPicture", i32, [picture[item.picture] if item.picture else -1 for item in every]),
         ("assetItemAction", i32, [doom_screens.ITEM_ACTIONS.index(item.action) for item in every]),
         ("assetItemSlider", i32, [int(item.slider) for item in every]),
-        ("assetItemKey", i32, [item.key for item in every]),
+        ("assetItemKey", i32, [ord(item.key) if item.key else 0 for item in every]),
         ("assetQuitSound", i32, [
             doom_info.SOUND_NUMBER[name] for name in (doom_screens.QUIT_SOUNDS_2 if commercial else doom_screens.QUIT_SOUNDS_1)
         ]),

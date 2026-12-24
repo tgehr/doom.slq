@@ -594,6 +594,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
+        f"PIC_HELPPAGE:={picture_numbers[doom_screens.help_picture(commercial, retail)]}:!int[32];",
         "\n".join(f"{name}:={value}:!int[32];" for name, value in screens.constants(episodes)),
         f"FLAT_BORDER:={flat_indices.get(border_flat, MESH_NONE)}:!int[32];",
     ]

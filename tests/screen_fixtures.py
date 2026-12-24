@@ -15,7 +15,7 @@ from tools.level import place_of
 # What the original loads, but never shows.
 UNUSED = [f"WIBP{player}" for player in range(1, 5)]
 FULL = {
-    "TITLEPIC", "CREDIT", "HELP1", "HELP2", "WIMAP0", "WIMAP1", "WIMAP2", "INTERPIC", "VICTORY2", "PFUB1", "PFUB2", "ENDPIC",
+    "TITLEPIC", "CREDIT", "HELP1", "HELP2", "HELP", "WIMAP0", "WIMAP1", "WIMAP2", "INTERPIC", "VICTORY2", "PFUB1", "PFUB2", "ENDPIC",
     "BOSSBACK",
 }
 # Width, height and origin by the beginning of the name; the first that fits counts.

@@ -118,7 +118,7 @@ def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 	list:=[
 		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[LV_MAP]] else 0:!int[32],
 		if level then pl[LV_SKILL]-1 else 0:!int[32],if level then pl[LV_TIC] else 0:!int[32],pl[LV_RANDOM],g[GA_RANDOM],
-		g[GA_MENU],g[GA_MENUITEM],if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
+		g[GA_MENU],g[GA_MENUITEM],g[GA_TYPING],g[GA_QUICKSLOT]-1,if g[GA_QUESTION]=0 then 0:!int[32] else 1:!int[32],g[GA_PAUSED],g[GA_PLAYING],
 		if g[GA_DEMO]=0 then 0:!int[32] else 1:!int[32],g[AM_ON],g[GA_SHOWMESSAGES],g[GA_DETAIL],g[GA_BLOCKS],g[GA_MOUSE],
 		g[GA_SOUNDVOLUME],g[GA_MUSICVOLUME],g[GA_MUSIC],g[GA_MUSICPAUSED],g[GA_SONGPAUSED],if g[GA_REQUEST]=REQUEST_QUIT then 1:!int[32] else 0:!int[32],
 		if level then messageOf(pl,g) else 0:!int[32],(samples as !𝔹^32) as !int[32]
@@ -397,6 +397,13 @@ def traceMusic[samples:!ℕ](const runs:!int[32][],first:!ℤ,last:!ℤ){
 	return (digests,tracks);
 }
 
+// A state as it is when it has just been saved in a slot, under the name of A.
+def asSaved(const state:DoomState,const slot:int[32])lifted:DoomState{
+	(w,all):=dup(state);
+	all[0]=letterAdded(all[0],nameOf(slot),65:int[32]);
+	all[0][GA_REQUEST]=REQUEST_SAVE+slot;
+	return (w,all);
+}
 // A state with more to see in it: a key, the shotgun, and a long message.
 def furnished(const state:DoomState)lifted:DoomState{
 	((pl,th,se,li,od,bl),all):=dup(state);

@@ -34,7 +34,7 @@ WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong")
 
 # In Doom II the episode is the number of the texture that is the sky.
-HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item question paused usergame
+HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item typing quickslot question paused usergame
 demoplayback automapactive showmessages detail blocks mouse soundvolume musicvolume song musicpaused songpaused quit message samples""".split() + [
     f"channel{k}.{part}" for k in range(8) for part in ("sound", "volume", "side", "place")
 ]

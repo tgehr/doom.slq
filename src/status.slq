@@ -119,6 +119,7 @@ def barStarted(const g:Game,const own:Record)lifted:Game{
 	n[GA_FACE]=0:int[32];
 	n[GA_OLDHEALTH]=-(1:int[32]);
 	n[GA_OLDOWNED]=ownedBits(own);
+	n[GA_MESSAGE]=0:int[32];
 	n[GA_MESSAGEON]=0:int[32];
 	n[GA_MESSAGEFORCED]=0:int[32];
 	n[GA_MESSAGEKEPT]=0:int[32];
@@ -148,6 +149,14 @@ def barTicked(const g:Game,const own:Record,const th:int[32]^thingEntries)lifted
 		n[GA_MESSAGEFORCED]=0:int[32];
 	}
 	return (n,shows);
+}
+
+// The last message once more.
+def messageShown(const g:Game)lifted:Game{
+	n:=dup(g);
+	n[GA_MESSAGEON]=1:int[32];
+	n[GA_MESSAGETICS]=140:int[32];
+	return n;
 }
 
 // The original draws only what changes.  Before it draws the number of a weapon
@@ -219,7 +228,7 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 // HU_Drawer without the automap's part.
 def withMessage(const list:Pictures,const g:Game)lifted:Pictures{
 	if g[GA_MESSAGEON]=0{ return list; }
-	return written(list,assetTextLine[g[GA_MESSAGE]],0:int[32],0:int[32]);
+	return written(list,lineOf(assetTextLine[g[GA_MESSAGE]]),0:int[32],0:int[32],false);
 }
 
 // ST_doPaletteStuff: the palette for the screen, red from pain or rage, golden

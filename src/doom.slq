@@ -52,11 +52,14 @@ def shared(const state:DoomState)lifted:DoomState{
 // is saved game n (REQUEST_LOAD+n).
 def requestOf(const state:DoomState,const seat:!ℕ)lifted:uint[8]{ return narrow8(state[1][seat][GA_REQUEST]); }
 
-// A state whose menus offer a copy as saved game n, for a caller that has kept it
-// from an earlier run of the program.
+// A state whose menus offer a copy as saved game n, under its name, for a caller that has
+// kept it from an earlier run of the program.
 def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{
 	(w,all):=dup(state);
-	all[0][GA_SLOTS+n]=slotName(copy[0][0]);
+	// It has been called for as another one, perhaps, and still knows that.
+	request:=copy[1][0][GA_REQUEST];
+	name:=nameOf(if request>=REQUEST_SAVE&&request<REQUEST_SAVE+6 then request-REQUEST_SAVE else n);
+	for k in 0..NAME{ all[0][nameOf(n)+k]=copy[1][0][name+k]; }
 	return (w,all);
 }
 
@@ -68,9 +71,11 @@ KEYS_MENU:=2:!uint[8];
 KEYS_QUESTION:=3:!uint[8]; // yes (fire) or no (use)
 KEYS_ANY:=4:!uint[8];      // any key brings up the menu, or takes a notice away
 KEYS_NONE:=5:!uint[8];     // none counts, since the screen melts
+KEYS_TYPING:=6:!uint[8];   // a text is typed
 def keysFor(const state:DoomState,const seat:!ℕ)lifted:uint[8]{
 	g:=state[1][seat];
 	if g[GA_MELT]≠0{ return KEYS_NONE; }
+	if g[GA_TYPING]≠0{ return KEYS_TYPING; }
 	if g[GA_QUESTION]≠0{ return if g[GA_ANSWER]≠0 then KEYS_QUESTION else KEYS_ANY; }
 	if g[GA_MENU]≠0{ return KEYS_MENU; }
 	if g[GA_DEMO]≠0||g[GA_STATE]=ON_PAGE{ return KEYS_ANY; }

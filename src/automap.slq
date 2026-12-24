@@ -387,5 +387,5 @@ def withMapNotes(const list:Pictures,const g:Game,const pl:Players)lifted:Pictur
 		}
 	}
 	name:=TEXT_LEVEL1-1+assetMapLevel[pl[LV_MAP]];
-	return written(l,assetTextLine[name],0:int[32],167-assetPictureHeight[PIC_STCFN033]);
+	return written(l,lineOf(assetTextLine[name]),0:int[32],167-assetPictureHeight[PIC_STCFN033],false);
 }

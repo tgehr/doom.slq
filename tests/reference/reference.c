@@ -99,9 +99,8 @@ extern void M_Ticker(void);
 extern boolean advancedemo, sendpause, messageNeedsInput, inhelpscreens, netdemo;
 extern int messageToPrint, screenblocks, detailLevel, mouseSensitivity, showMessages;
 extern short itemOn;
-extern int saveStringEnter, saveSlot;
+extern int saveStringEnter, quickSaveSlot;
 extern char *savegamedir;
-extern char *mapnames[], *mapnames_commercial[];
 extern char *P_SaveGameFile(int slot);
 
 // --- What doomgeneric asks of a platform.
@@ -530,7 +529,7 @@ static void describe(void)
     // Doom II has no episodes, but skies that are not always those of their maps.
     put(!level ? 0 : gamemode == commercial ? texture_number[skytexture] : gameepisode); put(level ? gamemap : 0); put(level ? gameskill : 0); put(level ? leveltime : 0);
     put(prndindex); put(rndindex);
-    put(menuactive); put(itemOn); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
+    put(menuactive); put(itemOn); put(saveStringEnter); put(quickSaveSlot); put(messageToPrint); put(paused); put(usergame != 0); put(demoplayback); put(automapactive);
     put(showMessages); put(detailLevel); put(screenblocks); put(mouseSensitivity); put(sfxVolume); put(musicVolume);
     put(song_number()); put(song_waits); put(mus_paused); put(quit);
     int number = 0;
@@ -619,11 +618,28 @@ static void keep_known_switches(void)
 extern boolean gamekeydown[]; // of g_game.c: the keys that count for the player
 static boolean held[256]; // those that count and have not gone up since
 
+// A key is typed.  The result says whether something has used it.
+static boolean type(int key)
+{
+    event_t event = {ev_keydown, key, key};
+    if (M_Responder(&event)) return true;
+    // The automap and the player do not know it by this name: what it is for them is
+    // in other bits of the word.
+    if (key != key_message_refresh) event.data1 = 1;
+    gamekeydown[event.data1] = false;
+    G_Responder(&event);
+    boolean used = !gamekeydown[event.data1];
+    gamekeydown[event.data1] = false;
+    return used;
+}
+
 // A key goes down or up.  The menu and the rest know it by different names if
-// it is a weapon key that works on the automap.
+// it is a weapon key that works on the automap.  One that is used up is not noticed.
+static boolean used_up;
 static void press(int key, int map_key, boolean down)
 {
     event_t event = {down ? ev_keydown : ev_keyup, key, key == KEY_PAUSE ? 0 : key};
+    if (down && used_up) { held[map_key] = gamekeydown[map_key] = false; return; }
     if (M_Responder(&event)) return;
     event.data1 = map_key;
     event.data2 = map_key == KEY_PAUSE ? 0 : map_key;
@@ -640,40 +656,11 @@ static void build_command(ticcmd_t *command)
     G_BuildTiccmd(command, 0);
 }
 
-// The original has the player type a name for a saved game, and calls one that another
-// player has saved "NET GAME".  The port names all of them after their levels, and leaves
-// saving to its caller; a file with nothing but the name shows up in the menus, and
-// loading it does nothing.
-static void name_saved_game(int slot)
+// The port leaves keeping saved games to its caller, and here there is none.  Of a file only
+// the name stays, which shows up in the menus; loading it does nothing.
+static void cut_saved_games(void)
 {
-    char name[24] = {0};
-    strncpy(name, gamemode == commercial ? mapnames_commercial[gamemap - 1] : mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
-    FILE *file = fopen(P_SaveGameFile(slot), "wb");
-    fwrite(name, 1, sizeof(name), file);
-    fclose(file);
-}
-// The slot of the game that will be saved because of these commands (BTS_SAVEGAME in G_Ticker), or -1.
-static int slot_to_save(const ticcmd_t *commands)
-{
-    int slot = -1;
-    if (gameaction == ga_savegame) for (int i = 0; i < MAXPLAYERS; i++)
-    {
-        int buttons = playeringame[i] ? commands[i].buttons : 0;
-        if (buttons & BT_SPECIAL && (buttons & BT_SPECIALMASK) == BTS_SAVEGAME) slot = (buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT;
-    }
-    return slot;
-}
-static void finish_saving(void)
-{
-    if (!saveStringEnter) return;
-    saveStringEnter = 0;
-    menuactive = false;
-    if (netgame) G_SaveGame(saveSlot, "");
-    else
-    {
-        name_saved_game(saveSlot);
-        players[0].message = "game saved.";
-    }
+    for (int slot = 0; slot < 6; slot++) truncate(P_SaveGameFile(slot), 24);
 }
 
 // The time that menus go by.
@@ -682,14 +669,15 @@ static void pass_tic(void)
     for (int now = I_GetTime(); I_GetTime() == now;) clock_ms++;
 }
 
-// Every key that has changed since the last word, in the order of the bits, and
-// then the mouse, as I_GetEvent and I_ReadMouse of Chocolate Doom report it: first its
-// buttons, and then how far it has moved.
+// The key that has been typed, then every key that has changed since the last word, in the order
+// of the bits, and then the mouse, as I_GetEvent and I_ReadMouse of Chocolate Doom report it: first
+// its buttons, and then how far it has moved.
 static void press_keys(long long before, long long now)
 {
     static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, KEY_STRAFE_L, KEY_STRAFE_R, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
                                  KEY_RSHIFT, 0, 0, 0, KEY_ESCAPE, KEY_TAB, KEY_PAUSE};
     static int name; // of the weapon key that is down
+    used_up = now >> 54 & 255 && type(now >> 54 & 255);
     for (int bit = 0; bit < 15; bit++)
     {
         if (bit == 9 && (before >> 9 & 7) != (now >> 9 & 7))
@@ -706,7 +694,6 @@ static void press_keys(long long before, long long now)
         boolean down = now >> bit & 1;
         if ((before >> bit & 1) == down) continue;
         int key = keys[bit];
-        finish_saving();
         if (key == KEY_FIRE && menuactive) key = messageToPrint && messageNeedsInput ? 'y' : KEY_ENTER;
         if (key == KEY_USE && menuactive) key = messageToPrint && messageNeedsInput ? 'n' : KEY_BACKSPACE;
         press(key, keys[bit], down);
@@ -718,7 +705,6 @@ static void press_keys(long long before, long long now)
     {
         event_t used = {ev_mouse, buttons, motion ? (short)(now >> 16) : 0, motion ? (short)(now >> 32) : 0};
         if (motion ? !used.data2 && !used.data3 : (before >> 49 & 7) == buttons) continue;
-        finish_saving();
         if (!M_Responder(&used)) G_Responder(&used);
     }
 }
@@ -759,7 +745,7 @@ static void leave(int player)
 int main(int argc, char **argv)
 {
     static ticcmd_t commands[MAXPLAYERS];
-    int first = 0, last = -1, most = 1 << 20, tic = 0, slot = -1, wanted;
+    int first = 0, last = -1, most = 1 << 20, tic = 0, wanted;
     if (argc < 7) { fprintf(stderr, "usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]\n"); return 2; }
     if (argc > 8) { first = atoi(argv[7]); last = atoi(argv[8]); }
     if (argc > 9) most = atoi(argv[9]);
@@ -805,7 +791,8 @@ int main(int argc, char **argv)
     netcmds = commands;
     ticdup = 1;
     precache = false;
-    for (int i = 0; i < MAXPLAYERS; i++) key_multi_msgplayer[i] = 1 + i; // no key of the port
+    key_multi_msg = 128; // no key of the port
+    for (int i = 0; i < MAXPLAYERS; i++) key_multi_msgplayer[i] = 129 + i;
     // Next to the list of commands, one for each player.
     savegamedir = malloc(strlen(argv[6]) + 16);
     sprintf(savegamedir, "%.*s/%d/", (int)(strrchr(argv[6], '/') - argv[6]), argv[6], seat);
@@ -866,7 +853,6 @@ int main(int argc, char **argv)
         {
             press_keys(before_input, input);
             before_input = input;
-            finish_saving();
             M_Ticker();
             build_command(&commands[seat]);
             if (shared) exchange(commands);
@@ -876,8 +862,7 @@ int main(int argc, char **argv)
         int before = gamemap;
         boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;
         G_Ticker();
-        if (slot >= 0) name_saved_game(slot);
-        slot = slot_to_save(commands);
+        cut_saved_games();
         S_UpdateSounds(players[consoleplayer].mo);
         gametic++;
         if (gamestate == GS_LEVEL && (!playing || before != gamemap)) remember_textures();

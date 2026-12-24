@@ -497,7 +497,7 @@ class ScreenTableTests(unittest.TestCase):
             lines = []
             for line in range(first, first + tables["assetTextLines"][number]):
                 codes = tables["assetText"][tables["assetLineFirst"][line]:][:tables["assetLineLength"][line]]
-                lines.append("".join(" " if code == 255 else chr(code + 33) for code in codes))
+                lines.append("".join({255: " ", 253: "\0"}.get(code) or chr(code + 33) for code in codes))
             self.assertEqual("\n".join(lines), text.upper())
             if number >= len(doom_info.MESSAGES):
                 self.assertEqual(tables[f"TEXT_{key}"], number)
@@ -510,6 +510,7 @@ class ScreenTableTests(unittest.TestCase):
         self.assertEqual(next(menu.previous for menu in menus if menu.name == "SKILLS"), "MAIN")
         tables, _ = self.tables("MAP01")
         self.compare_menus(tables, menus)
+        self.assertEqual(tables["PIC_HELPPAGE"], tables["PIC_HELP"])
         self.assertEqual(tables["assetQuitSound"][2], tables["SFX_BOSCUB"])
 
     def compare_menus(self, tables, menus):
@@ -526,7 +527,7 @@ class ScreenTableTests(unittest.TestCase):
                     [tables[f"assetItem{part}"][place] for part in ("Picture", "Action", "Slider", "Key")],
                     [
                         tables[f"PIC_{item.picture}"] if item.picture else -1,
-                        tables[f"DO_{item.action.upper()}"] if item.action else 0, int(item.slider), item.key,
+                        tables[f"DO_{item.action.upper()}"] if item.action else 0, int(item.slider), ord(item.key or "\0"),
                     ],
                 )
 

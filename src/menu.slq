@@ -8,7 +8,8 @@
 //
 // The movement keys and the mouse move through a menu; fire chooses, and use goes
 // back, like the buttons of the original's mouse and joystick.  Fire also says yes to a question, and
-// use says no.
+// use says no.  Keys that are typed do all that they do in the original: Enter, Backspace, Y and N, the
+// letters of the items, the function keys, and what a name consists of.
 
 import generated.doom1_assets;
 import src.fixed;
@@ -18,8 +19,8 @@ import src.state;
 import src.player;
 import src.pictures;
 
-// Keys: the number of the bit of an input word (src/player.slq), or for the
-// weapon keys 100 plus their number.
+// Keys: the number of the bit of an input word (src/player.slq), for the weapon keys 100
+// plus their number, and for a key that has been typed 200 plus its number.
 KEY_UP:=0:!int[32];
 KEY_DOWN:=1:!int[32];
 KEY_LEFT:=4:!int[32];
@@ -35,6 +36,12 @@ KEY_SPY:=17:!int[32]; // which is bit 52 of an input word
 KEY_CLICK:=20:!int[32];
 KEY_CLICKBACK:=21:!int[32];
 KEY_WEAPON:=100:!int[32];
+KEY_TYPED:=200:!int[32];
+// Of these, the numbers of those that are no characters.
+TYPED_ENTER:=13:!int[32];
+TYPED_ESCAPE:=27:!int[32];
+TYPED_BACKSPACE:=127:!int[32];
+TYPED_F1:=187:!int[32]; // up to F10
 
 // --- What the items do.
 
@@ -86,18 +93,82 @@ REQUEST_QUIT:=1:!int[32];
 REQUEST_SAVE:=16:!int[32];
 REQUEST_LOAD:=32:!int[32];
 
-// What a saved game is called.  The original has the player type a name; here it
-// is that of the level.
-def slotName(const pl:Players)lifted:int[32]{ return TEXT_LEVEL1-1+assetMapLevel[pl[LV_MAP]]; }
+// Where the name of a saved game is, and what the menu shows for it.
+def nameOf(const slot:int[32])lifted:int[32]{ return GA_NAMES+NAME*slot; }
+def shownNameOf(const slot:int[32])lifted:int[32]{ return GA_SLOTNAMES+NAME*slot; }
 
-// The game is to be saved in a slot, as far as one player notices (G_DoSaveGame).
+// The game is saved in a slot, as far as one player notices (G_DoSaveGame).
 def saved(const pl:Players,const seat:!ℕ,const g:Game,const slot:int[32])lifted:Players×Game{
-	p:=dup(pl);
-	n:=dup(g);
+	n:=textEmptied(textCopied(g,GA_NEWNAME,nameOf(slot),NAME),GA_NEWNAME,NAME);
 	n[GA_REQUEST]=REQUEST_SAVE+slot;
-	n[GA_SLOTS+slot]=slotName(p);
-	p=told(p,seat,MSG_GGSAVED:int[32]);
-	return (p,n);
+	return (told(pl,seat,MSG_GGSAVED:int[32]),n);
+}
+
+// M_ReadSaveStrings.
+def namesRead(const g:Game)lifted:Game{
+	n:=dup(g);
+	for slot in 0..6{
+		n=textCopied(n,nameOf(slot as int[32]),shownNameOf(slot as int[32]),NAME);
+		if n[shownNameOf(slot as int[32])]=0{ n[shownNameOf(slot as int[32])]=-(1:int[32]); }
+	}
+	return n;
+}
+// M_SaveSelect: from now on, the name for a saved game is typed.
+def nameStarted(const g:Game,const slot:int[32])lifted:Game{
+	n:=textCopied(g,shownNameOf(slot),GA_OLDNAME,NAME);
+	n[GA_TYPING]=1:int[32];
+	n[GA_TYPEDSLOT]=slot;
+	if n[shownNameOf(slot)]<0{ n[shownNameOf(slot)]=0:int[32]; }
+	return n;
+}
+// M_DoSave: the game is to be saved under the name that the menu shows.  That goes with the
+// commands of the player, so that the others in a network game do the same.
+def savingWanted(const g:Game,const slot:int[32])lifted:Game{
+	n:=textCopied(g,shownNameOf(slot),GA_NEWNAME,NAME);
+	n[GA_SENDSAVE]=slot+1;
+	n[GA_MENU]=0:int[32];
+	if n[GA_QUICKSLOT]<0{ n[GA_QUICKSLOT]=slot+1; }
+	return n;
+}
+// The part of M_Responder where a name is typed.  Letters are always large.
+def nameTyped(const g:Game,const code:int[32],const enter:𝔹,const back:𝔹,const escape:𝔹)lifted:Game{
+	n:=dup(g);
+	text:=shownNameOf(n[GA_TYPEDSLOT]);
+	if back{ return letterDropped(n,text); }
+	if escape{
+		n[GA_TYPING]=0:int[32];
+		return textCopied(n,GA_OLDNAME,text,NAME);
+	}
+	if enter{
+		n[GA_TYPING]=0:int[32];
+		return if n[text]>0 then savingWanted(n,n[GA_TYPEDSLOT]) else n;
+	}
+	letter:=if 97<=code&&code<=122 then code-32 else dup(code);
+	if 32<=letter&&letter<=95&&n[text]<NAMELIMIT&&lineWidth(typedLine(n,text))<8*(NAMELIMIT-1){ n=letterAdded(n,text,letter); }
+	return n;
+}
+
+// M_LoadSelect.
+def loadingWanted(const g:Game,const slot:int[32])lifted:Game{
+	n:=dup(g);
+	n[GA_REQUEST]=REQUEST_LOAD+slot;
+	n[GA_MENU]=0:int[32];
+	return n;
+}
+// M_QuickSave: the first time, it asks where.
+def savedQuickly(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Game{
+	if g[GA_PLAYING]=0{ return (soundedAt(pl,seat,SFX_OOF),g); }
+	if g[GA_STATE]≠ON_LEVEL{ return (pl,g); }
+	if g[GA_QUICKSLOT]>0{ return (pl,asked(g,TEXT_QUICKSAVE,DO_QUICKSAVE)); }
+	n:=menuShown(namesRead(menuOpened(g)),MENU_SAVE);
+	n[GA_QUICKSLOT]=-(1:int[32]);
+	return (pl,n);
+}
+// M_QuickLoad.
+def loadedQuickly(const pl:Players,const g:Game)lifted:Game{
+	if isNetgame(pl){ return asked(g,TEXT_NETQUICKLOAD,0:int[32]); }
+	if g[GA_QUICKSLOT]<=0{ return asked(g,TEXT_NOQUICKSLOT,0:int[32]); }
+	return asked(g,TEXT_QUICKLOAD,DO_QUICKLOAD);
 }
 
 // The answer yes to a question.
@@ -116,6 +187,9 @@ def confirmed(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32]
 		if !isNetgame(p){ p=soundedAt(p,seat,assetQuitSound[(n[GA_TIC] div 4)&7]); }
 		n[GA_REQUEST]=REQUEST_QUIT:int[32];
 	}
+	// M_QuickSaveResponse and M_QuickLoadResponse.
+	if action=DO_QUICKSAVE{ return (soundedAt(p,seat,SFX_SWTCHX),savingWanted(n,n[GA_QUICKSLOT]-1)); }
+	if action=DO_QUICKLOAD{ return (soundedAt(p,seat,SFX_SWTCHX),loadingWanted(n,n[GA_QUICKSLOT]-1)); }
 	return (p,n);
 }
 
@@ -132,12 +206,12 @@ def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],
 	if action=DO_OPTIONS{ return (p,menuShown(n,MENU_OPTIONS)); }
 	if action=DO_LOADGAME{
 		if isNetgame(p){ return (p,asked(n,TEXT_NETLOAD,0:int[32])); }
-		return (p,menuShown(n,MENU_LOAD));
+		return (p,namesRead(menuShown(n,MENU_LOAD)));
 	}
 	if action=DO_SAVEGAME{
 		if n[GA_PLAYING]=0{ return (p,asked(n,TEXT_NOGAME,0:int[32])); }
 		if n[GA_STATE]≠ON_LEVEL{ return (p,n); }
-		return (p,menuShown(n,MENU_SAVE));
+		return (p,namesRead(menuShown(n,MENU_SAVE)));
 	}
 	if action=DO_READTHIS{ return (p,menuShown(n,MENU_READ1)); }
 	if action=DO_QUIT{ return (p,asked(n,TEXT_QUIT0+n[GA_TIC]%8,DO_QUIT)); }
@@ -164,32 +238,57 @@ def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],
 	}
 	if action=DO_DETAIL{
 		n[GA_DETAIL]=1-n[GA_DETAIL];
+		n[GA_RESIZED]=1:int[32];
 		p=told(p,seat,if n[GA_DETAIL]=0 then MSG_DETAILHI:int[32] else MSG_DETAILLO:int[32]);
 	}
 	if action=DO_SOUND{ return (p,menuShown(n,MENU_SOUND)); }
-	if action=DO_READ2{ return (p,menuShown(n,if assetRetail=1 then MENU_MAIN else MENU_READ2)); }
+	if action=DO_READ2{ return (p,menuShown(n,if assetRetail=1||assetCommercial=1 then MENU_MAIN else MENU_READ2)); }
 	if action=DO_READDONE{ return (p,menuShown(n,MENU_MAIN)); }
 	change:=2*up-1;
-	if action=DO_SIZE{ n[GA_BLOCKS]=larger(3:int[32],smaller(11:int[32],n[GA_BLOCKS]+change)); }
+	if action=DO_SIZE{
+		n[GA_BLOCKS]=larger(3:int[32],smaller(11:int[32],n[GA_BLOCKS]+change));
+		n[GA_RESIZED]=1:int[32];
+	}
 	if action=DO_MOUSE{ n[GA_MOUSE]=larger(0:int[32],smaller(9:int[32],n[GA_MOUSE]+change)); }
 	if action=DO_SOUNDVOLUME{
 		n[GA_SOUNDVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_SOUNDVOLUME]+change));
 		p[recordOf(seat)+PL_VOLUME]=8*n[GA_SOUNDVOLUME];
 	}
 	if action=DO_MUSICVOLUME{ n[GA_MUSICVOLUME]=larger(0:int[32],smaller(15:int[32],n[GA_MUSICVOLUME]+change)); }
-	if action=DO_LOAD{
-		n[GA_REQUEST]=REQUEST_LOAD+item;
-		n[GA_MENU]=0:int[32];
-	}
-	if action=DO_SAVE{
-		n[GA_MENU]=0:int[32];
-		if isNetgame(p){
-			n[GA_SENDSAVE]=item+1; // it is saved everywhere, when all know of it
-		}else{
-			(p,n)=saved(p,seat,n,item);
-		}
-	}
+	if action=DO_LOAD{ return (p,loadingWanted(n,item)); }
+	if action=DO_SAVE{ return (p,nameStarted(n,item)); }
 	return (p,n);
+}
+
+// The keys of M_Responder that do something without a menu.
+def shortcut(const pl:Players,const seat:!ℕ,const g:Game,const code:int[32])lifted:Players×Game×𝔹{
+	p:=dup(pl);
+	n:=dup(g);
+	if code=45||code=61{
+		// Minus and equals change the size of the view; on the automap they do something else.
+		if n[AM_ON]≠0{ return (p,n,false); }
+		(p,n)=itemDone(p,seat,n,DO_SIZE,0:int[32],if code=61 then 1:int[32] else 0:int[32]);
+		return (soundedAt(p,seat,SFX_STNMOV),n,true);
+	}
+	number:=code-TYPED_F1+1;
+	if number<1||number>10{ return (p,n,false); }
+	if number=5||number=8{
+		// Detail, and messages.
+		(p,n)=itemDone(p,seat,n,if number=5 then DO_DETAIL else DO_MESSAGES,0:int[32],1:int[32]);
+		return (soundedAt(p,seat,SFX_SWTCHN),n,true);
+	}
+	p=soundedAt(p,seat,SFX_SWTCHN);
+	if number=1||number=4{
+		// Help, and the volumes.
+		n=menuOpened(n);
+		n[GA_MENUNOW]=if number=4 then MENU_SOUND else if assetRetail=1 then MENU_READ2 else MENU_READ1;
+		n[GA_MENUITEM]=0:int[32];
+	}
+	if number=2||number=3{ (p,n)=itemDone(p,seat,menuOpened(n),if number=2 then DO_SAVEGAME else DO_LOADGAME,0:int[32],1:int[32]); }
+	if number=6{ (p,n)=savedQuickly(p,seat,n); }
+	if number=9{ n=loadedQuickly(p,n); }
+	if number=7||number=10{ (p,n)=itemDone(p,seat,n,if number=7 then DO_ENDGAME else DO_QUIT,0:int[32],1:int[32]); }
+	return (p,n,true);
 }
 
 // M_Responder: a key has gone down.  The last part of the result says whether
@@ -197,16 +296,25 @@ def itemDone(const pl:Players,const seat:!ℕ,const g:Game,const action:int[32],
 def menuPressed(const pl:Players,const seat:!ℕ,const g:Game,const key:int[32])lifted:Players×Game×𝔹{
 	p:=dup(pl);
 	n:=dup(g);
+	// The character on it, or its number, for what the original decides by that.
+	code:=if key>KEY_TYPED then key-KEY_TYPED else if key>KEY_WEAPON then 48+key-KEY_WEAPON else 0:int[32];
+	enter:=key=KEY_FIRE||key=KEY_CLICK||code=TYPED_ENTER;
+	back:=key=KEY_USE||key=KEY_CLICKBACK||code=TYPED_BACKSPACE;
+	escape:=key=KEY_ESCAPE||code=TYPED_ESCAPE;
+	if n[GA_TYPING]≠0{ return (p,nameTyped(n,code,enter,back,escape),true); }
 	if n[GA_QUESTION]≠0{
+		// Yes is Y, and no is N, or the space bar.
 		answer:=n[GA_ANSWER];
-		if answer≠0&&key≠KEY_FIRE&&key≠KEY_USE&&key≠KEY_ESCAPE{ return (p,n,false); }
+		yes:=key=KEY_FIRE||code=121;
+		if answer≠0&&!yes&&key≠KEY_USE&&!escape&&code≠110&&code≠32{ return (p,n,false); }
 		n[GA_QUESTION]=0:int[32];
-		if answer≠0&&key=KEY_FIRE{ (p,n)=confirmed(p,seat,n,answer); }
+		if answer≠0&&yes{ (p,n)=confirmed(p,seat,n,answer); }
 		n[GA_MENU]=0:int[32];
 		return (soundedAt(p,seat,SFX_SWTCHX),n,true);
 	}
 	if n[GA_MENU]=0{
-		if key=KEY_ESCAPE{ return (soundedAt(p,seat,SFX_SWTCHN),menuOpened(n),true); }
+		if escape{ return (soundedAt(p,seat,SFX_SWTCHN),menuOpened(n),true); }
+		if key>KEY_TYPED{ return shortcut(p,seat,n,code); }
 		return (p,n,false);
 	}
 	menu:=n[GA_MENUNOW];
@@ -232,21 +340,21 @@ def menuPressed(const pl:Players,const seat:!ℕ,const g:Game,const key:int[32])
 		}
 		return (p,n,true);
 	}
-	if key=KEY_FIRE||key=KEY_CLICK{
+	if enter{
 		// A slot without a saved game cannot be chosen.
-		if assetItemAction[entry]≠0&&(menu≠MENU_LOAD||n[GA_SLOTS+item]≠0){
+		if assetItemAction[entry]≠0&&(menu≠MENU_LOAD||n[shownNameOf(item)]>0){
 			n[GA_MENULAST+menu]=item;
 			(p,n)=itemDone(p,seat,n,assetItemAction[entry],item,1:int[32]);
 			p=soundedAt(p,seat,if assetItemSlider[entry]≠0 then SFX_STNMOV else SFX_PISTOL);
 		}
 		return (p,n,true);
 	}
-	if key=KEY_ESCAPE{
+	if escape{
 		n[GA_MENULAST+menu]=item;
 		n[GA_MENU]=0:int[32];
 		return (soundedAt(p,seat,SFX_SWTCHX),n,true);
 	}
-	if key=KEY_USE||key=KEY_CLICKBACK{
+	if back{
 		n[GA_MENULAST+menu]=item;
 		if assetMenuPrevious[menu]>=0{
 			n=menuShown(n,assetMenuPrevious[menu]);
@@ -254,13 +362,12 @@ def menuPressed(const pl:Players,const seat:!ℕ,const g:Game,const key:int[32])
 		}
 		return (p,n,true);
 	}
-	if key=KEY_PAUSE||key>KEY_WEAPON{
-		// The number keys go to the slots.  In the original the pause key goes to
-		// rows without a letter; that is a slip, but it is so.
-		wanted:=if key=KEY_PAUSE then 0:int[32] else key-KEY_WEAPON;
+	if key=KEY_PAUSE||code≠0{
+		// To the next item with this letter.  In the original the pause key goes to
+		// rows without one; that is a slip, but it is so.
 		for k in 1..9{
 			other:=(item+k)%count;
-			if k<=count&&assetItemKey[assetMenuFirst[menu]+other]=wanted{
+			if k<=count&&assetItemKey[assetMenuFirst[menu]+other]=code{
 				n[GA_MENUITEM]=other;
 				return (soundedAt(p,seat,SFX_PSTOP),n,true);
 			}
@@ -290,6 +397,10 @@ def withSlider(const list:Pictures,const x:int[32],const y:int[32],width:!ℕ,co
 	return placed(l,PIC_M_THERMO,x+8+dot*8,y);
 }
 
+// What the menu shows for a slot.
+def slotLine(const g:Game,const slot:int[32])lifted:Line{
+	return if g[shownNameOf(slot)]<0 then lineOf(assetTextLine[TEXT_EMPTY]) else typedLine(g,shownNameOf(slot));
+}
 // M_DrawLoad and M_DrawSave: the slots with the names of the saved games.
 def withSlots(const list:Pictures,const g:Game)lifted:Pictures{
 	l:=dup(list);
@@ -298,8 +409,7 @@ def withSlots(const list:Pictures,const g:Game)lifted:Pictures{
 		l=placed(l,PIC_M_LSLEFT,72:int[32],y+7);
 		for k in 0..24{ l=placed(l,PIC_M_LSCNTR,(80+8*k) as int[32],y+7); }
 		l=placed(l,PIC_M_LSRGHT,272:int[32],y+7);
-		text:=if g[GA_SLOTS+slot]=0 then TEXT_EMPTY else g[GA_SLOTS+slot];
-		l=partWritten(l,assetTextLine[text],80:int[32],y,23:int[32]); // SAVESTRINGSIZE
+		l=written(l,slotLine(g,slot as int[32]),80:int[32],y,g[GA_TYPING]≠0&&g[GA_TYPEDSLOT]=slot);
 	}
 	return l;
 }
@@ -311,8 +421,19 @@ def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 		first:=assetTextLine[g[GA_QUESTION]];
 		lines:=assetTextLines[g[GA_QUESTION]];
 		size:=assetPictureHeight[PIC_STCFN033];
+		// A text with a name in it has only room for so many characters in the original.
+		quick:=g[GA_ANSWER]=DO_QUICKSAVE||g[GA_ANSWER]=DO_QUICKLOAD;
+		name:=if quick then slotLine(g,g[GA_QUICKSLOT]-1) else noLine();
+		room:=79:int[32];
 		for k in 0..8{
-			if k<lines{ l=written(l,first+k,160-lineWidth(first+k) div 2,100-lines*size div 2+k*size); }
+			if k<lines{
+				line:=lineWith(first+k,name);
+				if quick{
+					line[0]=larger(0:int[32],smaller(line[0],room));
+					room-=line[0]+1;
+				}
+				l=written(l,line,160-lineWidth(line) div 2,100-lines*size div 2+k*size,false);
+			}
 		}
 		return l;
 	}
@@ -336,7 +457,7 @@ def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 		l=withSlider(l,80:int[32],80:int[32],16,g[GA_SOUNDVOLUME]);
 		l=withSlider(l,80:int[32],112:int[32],16,g[GA_MUSICVOLUME]);
 	}
-	if menu=MENU_READ1{ l=placed(l,if assetRetail=1 then PIC_HELP1 else PIC_HELP2,0:int[32],0:int[32]); }
+	if menu=MENU_READ1{ l=placed(l,PIC_HELPPAGE,0:int[32],0:int[32]); }
 	if menu=MENU_READ2{ l=placed(l,PIC_HELP1,0:int[32],0:int[32]); }
 	if menu=MENU_LOAD||menu=MENU_SAVE{
 		l=withSlots(placed(l,if menu=MENU_LOAD then PIC_M_LOADG else PIC_M_SAVEG,72:int[32],28:int[32]),g);

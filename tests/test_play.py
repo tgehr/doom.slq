@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad, together
-from tests.scenarios import DOWN, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, press
+from tests.scenarios import DOWN, ENTER, ESCAPE, FIRE, GONE, LEFT, RIGHT, RUN, STRAFE, TURN_LEFT, UP, moved, press, typing
 from tests.screen_fixtures import screen_art, weapon_art
 from tests.silq_runner import ROOT, Project
 from tests.sound_fixtures import songs, sounds
@@ -25,13 +25,13 @@ from tools.embed_wad import Wad, emit_assets
 WIDTH, HEIGHT, SAMPLES = 32, 20, 315
 WALK = [UP | RUN] * 9 + [TURN_LEFT] * 4 + [moved(-99, 40)] + [FIRE] * 3 + [LEFT] * 9 + [STRAFE | moved(-12, 0)] * 3 + [0] * 4
 # The menu remembers what has been chosen last: saving is the fourth item, loading the third.
-BEFORE = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 50 + [UP] * 6 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + WALK
+BEFORE = [0] * 5 + press(ESCAPE, FIRE, FIRE, FIRE) + [0] * 50 + [UP] * 6 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + typing("yard", ENTER) + WALK
 FIRST = BEFORE + press(ESCAPE, UP, FIRE, DOWN) + [FIRE] + WALK
 SECOND = [0] * 3 + press(ESCAPE, DOWN, DOWN, FIRE) + [DOWN, 0, FIRE] + WALK + press(ESCAPE, UP, UP, UP, FIRE, FIRE) + [0] * 9
 # A network game of three, in which the first one saves the game, and then all go on.
 DELAY = 2
 WALKS = [WALK, [0] * 5 + [RIGHT] * 12 + [FIRE] * 6 + [UP] * 10, [TURN_LEFT | UP] * 8 + [UP | RUN] * 14 + [FIRE] * 11]
-SAVING = [[UP] * 5 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE), [LEFT] * 9, [0] * 7 + [UP] * 9]
+SAVING = [[UP] * 5 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + typing("ours", ENTER), [LEFT] * 9, [0] * 7 + [UP] * 9]
 THREE = [each + [0] * (30 - len(each)) + walk for each, walk in zip(SAVING, WALKS)]
 
 
