@@ -50,6 +50,15 @@ def menu_tables(picture: dict[str, int], menus: tuple[doom_screens.Menu, ...], c
     ]
 
 
+def cheat_tables(commercial: bool) -> list[Table]:
+    every = [text for _, text in doom_screens.cheats(commercial)]
+    return [
+        ("assetCheatText", "uint[8]", [ord(character) for text in every for character in text]),
+        ("assetCheatFirst", "int[32]", starts([len(text) for text in every])),
+        ("assetCheatLength", "int[32]", [len(text) for text in every]),
+    ]
+
+
 def way_tables(places: Sequence[tuple[int, int]], picture: dict[str, int], retail: bool) -> list[Table]:
     """The way from level to level.  ``places`` are episode and number of the embedded maps, in their order."""
     embedded = sorted({episode for episode, _ in places})
@@ -178,10 +187,11 @@ def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1) -
 
 
 def constants(episodes: Sequence[int]) -> list[tuple[str, int]]:
-    """The numbers of texts, menus and what their items do."""
+    """The numbers of texts, menus and what their items do, and of the cheats."""
     first = len(doom_info.MESSAGES)
     return [
         *((f"TEXT_{name}", first + number) for number, (name, _) in enumerate(doom_screens.texts(episodes))),
         *((f"MENU_{menu.name}", number) for number, menu in enumerate(doom_screens.menus())),
         *((f"DO_{name.upper()}", number) for number, name in enumerate(doom_screens.ITEM_ACTIONS) if name),
+        *((f"CHEAT_{name}", number) for number, (name, _) in enumerate(doom_screens.cheats(False))),
     ]

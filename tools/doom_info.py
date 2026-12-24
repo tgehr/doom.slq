@@ -1334,6 +1334,18 @@ PLAYERLEFT0 Player 1 left the game
 PLAYERLEFT1 Player 2 left the game
 PLAYERLEFT2 Player 3 left the game
 PLAYERLEFT3 Player 4 left the game
+DQDON Degreelessness Mode On
+DQDOFF Degreelessness Mode Off
+KFAADDED Very Happy Ammo Added
+FAADDED Ammo (no keys) Added
+MUS Music Change
+NOMUS IMPOSSIBLE SELECTION
+NCON No Clipping Mode ON
+NCOFF No Clipping Mode OFF
+BEHOLD inVuln, Str, Inviso, Rad, Allmap, or Lite-amp
+BEHOLDX Power-up Toggled
+CHOPPERS ... doesn't suck - GM
+CLEV Changing Level...
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the

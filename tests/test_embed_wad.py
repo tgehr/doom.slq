@@ -531,6 +531,17 @@ class ScreenTableTests(unittest.TestCase):
                     ],
                 )
 
+    def test_cheats(self):
+        for marker, commercial, walls in (("E1M1", False, "idspispopd"), ("MAP01", True, "idclip")):
+            tables, _ = self.tables(marker)
+            found = [
+                bytes(tables["assetCheatText"][first:first + length]).decode()
+                for first, length in zip(tables["assetCheatFirst"], tables["assetCheatLength"], strict=True)
+            ]
+            self.assertEqual({name: found[tables[f"CHEAT_{name}"]] for name, _ in doom_screens.cheats(commercial)}, dict(doom_screens.cheats(commercial)))
+            self.assertEqual((found[tables["CHEAT_NOCLIP"]], found[tables["CHEAT_POWER4"]]), (walls, "idbeholda"))
+            self.assertLess(max(tables["CHEAT_MUS"], tables["CHEAT_CLEV"]), 2)  # which others are not
+
     def by_level(self, tables: dict, name: str) -> dict[str, int]:
         """What a table has for the levels, by their names."""
         every = [marker_of(*place) for place in doom_screens.every_level(tables["assetCommercial"] == 1)]

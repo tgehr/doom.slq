@@ -97,6 +97,9 @@ GA_BLOCKS:=60;      // size of the view: 3 to 11
 GA_MOUSE:=61;       // mouseSensitivity
 GA_SOUNDVOLUME:=62;
 GA_MUSICVOLUME:=63;
+// Messages with a text of their own (MESSAGE_TEXT), as below.
+GA_OWNTEXT:=354:!int[32];   // for the next one
+GA_SHOWNTEXT:=375:!int[32]; // and that of the last one that has been shown
 // The names of the saved games, each a text as below.
 GA_NAMES:=256;      // 6: of those that there are, or empty
 GA_SLOTNAMES:=298;  // 6: savegamestrings: what the menu shows; if the length is -1, that there is no game
@@ -161,6 +164,11 @@ AM_GRID:=139;
 AM_NEXTMARK:=140;   // markpointnum
 AM_MARKS:=141;      // 10 times x and y; x is -1 if there is none
 AM_LEVEL:=161;      // the level that it has been set up for, plus 1
+AM_CHEATING:=68;    // cheating: 1 it shows everything, 2 also what is there
+
+// The cheats (src/cheats.slq).
+GA_CHEATS:=396;     // 16: how much of each has been typed: characters, plus 256 for each one after them
+GA_CHEATKEYS:=412;  // 2 for each of the first two: those that come after them
 
 // gamestate.
 ON_LEVEL:=0:!int[32];
@@ -195,6 +203,8 @@ Inputs:=Input^assetPlayers; // of every seat
 // codes, four in each.  The rest is 0.
 NAMELIMIT:=23;      // SAVESTRINGSIZE without the end
 NAME:=7;            // numbers for a name
+MESSAGETEXT:=21;    // numbers for a message (HU_MAXLINELENGTH)
+MESSAGE_TEXT:=(-1):!int[32]; // in the place of the number of a message: its text is in the state
 letterUnits:=([1,256,65536,16777216]:!int[32][]);
 def letterAt(const g:Game,const text:int[32],const k:int[32])lifted:int[32]{
 	return int8(narrow8(narrow(wideUnsigned(g[text+1+k div 4]) div wide(letterUnits[k&3]))));

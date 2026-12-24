@@ -18,6 +18,7 @@ import src.level;
 import src.status;
 import src.menu;
 import src.automap;
+import src.cheats;
 import src.between;
 import src.ending;
 import src.tic;
@@ -221,12 +222,15 @@ def nextEyes(const pl:Players,const watched:int[32],const own:int[32])lifted:int
 	return who;
 }
 
+// The characters on the keys that do something on the automap, by their numbers.
+mapLetters:=([0,102,103,109,99,61,45,48]:!int[32][]); // f g m c = - 0
+
 // G_Responder at a seat, and before that the menu's.  What is left for the player are
 // the keys that nothing else has used when they went down: bits is what they are in
 // an input word.  One that is used up goes down for nobody.
 def keyChanged(
 	const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,
-	const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹,const usedUp:𝔹
+	const key:int[32],const bits:int[32],const down:𝔹,const special:𝔹,const typed:𝔹,const usedUp:𝔹
 )lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
@@ -248,7 +252,13 @@ def keyChanged(
 		return (p,n);
 	}
 	if n[GA_STATE]=ON_LEVEL{
+		// The cheats have to do with characters, but any other key breaks them off.  If one has
+		// been typed, that is what this key is for them.
+		code:=if key<KEY_WEAPON then -(128:int[32]) else if special&&n[AM_ON]≠0 then mapLetters[key-KEY_WEAPON] else 48+key-KEY_WEAPON;
+		if down&&!typed{ (p,n)=cheated(p,th,n,code); }
+		shown:=n[AM_ON]≠0;
 		(p,n,used)=mapKey(p,seat,th,n,key,down,special);
+		if shown&&down&&!typed{ n=mapCheated(p,n,code); }
 		if used{ return (p,n); }
 	}
 	// Any key kills whoever is on the stage.
@@ -261,12 +271,16 @@ def keyChanged(
 
 // The same for a key that is typed, but not held.  The last part of the result says whether
 // something has used it: then what else it is in the same word means nothing.
-def keyTyped(const pl:Players,const seat:!ℕ,const g:Game,const code:int[32])lifted:Players×Game×𝔹{
+def keyTyped(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,const g:Game,const code:int[32])lifted:Players×Game×𝔹{
 	(p,n,used):=menuPressed(pl,seat,g,KEY_TYPED+code);
 	if used{ return (p,n,true); }
 	if n[GA_ACTION]=0&&(n[GA_DEMO]≠0||n[GA_STATE]=ON_PAGE){ return (p,menuOpened(n),true); }
-	// HU_Responder: Enter shows the last message again.
-	if n[GA_STATE]=ON_LEVEL&&code=TYPED_ENTER{ return (p,messageShown(n),true); }
+	if n[GA_STATE]=ON_LEVEL{
+		// HU_Responder: Enter shows the last message again.
+		if code=TYPED_ENTER{ return (p,messageShown(n),true); }
+		(p,n)=cheated(p,th,n,code);
+		if n[AM_ON]≠0{ n=mapCheated(p,n,code); }
+	}
 	if n[GA_STATE]=ON_ENDING&&n[FI_STAGE]=2{
 		(p,n)=castKilled(p,seat,n);
 		return (p,n,true);
@@ -322,19 +336,20 @@ def responded(const pl:Players,const seat:!ℕ,const th:int[32]^thingEntries,con
 	n:=dup(g);
 	before:=n[GA_INPUT];
 	(now,mouse):=inputParts(input);
+	typed:=typedKey(input)≠0;
 	used:=false:𝔹;
-	if typedKey(input)≠0{ (p,n,used)=keyTyped(p,seat,n,typedKey(input)); }
+	if typed{ (p,n,used)=keyTyped(p,seat,th,n,typedKey(input)); }
 	special:=(now&INPUT_MAPKEYS)≠0;
 	for bit in 0..18{
 		if bit=9{
 			(old,new):=((before div INPUT_WEAPON)&7,(now div INPUT_WEAPON)&7);
 			if old≠new{
-				if old≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special,used); }
-				if new≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special,used); }
+				if old≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+old,old*INPUT_WEAPON,false,special,typed,used); }
+				if new≠0{ (p,n)=keyChanged(p,seat,th,n,KEY_WEAPON+new,new*INPUT_WEAPON,true,special,typed,used); }
 			}
 		}
 		if bit<9||bit>=12&&bit≠15{
-			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,seat,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special,used); }
+			if (before&2^bit)≠(now&2^bit){ (p,n)=keyChanged(p,seat,th,n,bit as int[32],(2^bit) as int[32],(now&2^bit)≠0,special,typed,used); }
 		}
 	}
 	n[GA_INPUT]=now;
@@ -654,6 +669,7 @@ def playKeys(const state:DoomState,const inputs:Inputs)lifted:DoomState{
 			commands[seat]=command;
 		}
 	}
+	if (pl[recordOf(0)+PL_CHEATS]&(CF_HEALED|CF_BLURRED))≠0{ (pl,th)=bodyCheated(pl,th); }
 	for player in 0..assetPlayers{ if hasLeft(inputs[player])&&isNetgame(pl)&&plays(pl,player){ pl=without(pl,player); } }
 	if all[0][GA_ADVANCE]≠0{
 		(p,n):=titleAdvanced(pl,all[0]);

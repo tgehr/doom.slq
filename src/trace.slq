@@ -55,7 +55,7 @@ def describePlayer(const w:!World,const places:!int[32][],player:!‚Ñï,looks:!ùî
 	list~=[placeOf(w,places,own[PL_ATTACKER]),own[PL_EXTRALIGHT],own[PL_COLORMAP]];
 	for k in 0..4{ list~=[if own[PL_GUN]=0 then 0:!int[32] else own[PL_GUN+k]]; }
 	for k in 0..4{ list~=[if own[PL_FLASH]=0 then 0:!int[32] else own[PL_FLASH+k]]; }
-	list~=[if looks then own[PL_DIDSECRET] else 0:!int[32]];
+	list~=[if looks then own[PL_DIDSECRET] else 0:!int[32],own[PL_CHEATS]];
 	return list;
 }
 // Where there can be several, each comes with his number and whom he has killed how often.

@@ -120,6 +120,60 @@ def clatter(seed: int, tics: int) -> list[int]:
     return found[:tics]
 
 
+CHEATS = ["iddqd", "idkfa", "idfa", "idchoppers", "idmypos", "idbehold", *(f"idbehold{letter}" for letter in "vsiral")]
+
+
+def new_game(skill: int) -> list[int]:
+    """From the title to the first level, on a skill level from 0 to 3."""
+    return [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER) + press(*[UP] * (2 - skill), *[DOWN] * (skill - 2)) + typing(ENTER) + [0] * 5
+
+
+def cheat(seed: int, tics: int, words: list[str], levels: list[str], skill: int = 2) -> list[int]:
+    """Go around in some levels, with the map or without it, fight, and type cheats, not always as they should be."""
+    chance = random.Random(seed)
+    found = new_game(skill)
+    while len(found) < tics:
+        kind = chance.random()
+        if kind < 0.3:
+            word = chance.choice(words)
+            if chance.random() < 0.25:  # with a slip
+                place = chance.randrange(1, len(word))
+                word = word[:place] + chance.choice(["", "i", "id", word[place - 1]]) + word[place:]
+            held = chance.choice([0, 0, UP, TURN_LEFT, FIRE])
+            found += [held | each for each in typing(word)]
+            found += [held] * chance.randint(0, 20)
+        elif kind < 0.45:
+            # Behind a level that is over, a key is needed to go on.
+            found += press(FIRE, FIRE, FIRE) + [0] * 20 + typing(f"idclev{chance.choice(levels)}") + [0] * chance.randint(1, 5)
+        elif kind < 0.5:
+            # A key that is no character breaks it off, and a weapon key is one.
+            found += typing("idd") + press(RUN) + typing("qd", "idclev", "x") + press(4 * WEAPON) + typing(ENTER)
+        elif kind < 0.6:
+            found += press(MAP) + typing(*chance.choices(["iddt", "iddt", "d", "-", "g"], k=chance.randint(1, 3)))
+            found += press(MAP_KEYS | chance.choice([1, 2, 7]) * WEAPON) + [chance.choice([0, UP, TURN_LEFT])] * chance.randint(3, 30) + press(MAP)
+        else:
+            step = chance.choice([UP | RUN, UP | RUN, UP | TURN_LEFT, UP | TURN_RIGHT, FIRE, FIRE | TURN_LEFT, LEFT | RUN, OPEN])
+            found += [chance.randint(1, 7) * WEAPON] * 2 * (chance.random() < 0.3) + [step] * chance.randint(5, 40) + [0]
+    return found[:tics]
+
+
+def cheat_by_cheat(words: list[str], level: str) -> list[int]:
+    """Type each of them twice, with a few steps and shots after it, in a level where there is something to shoot at."""
+    found = new_game(2) + typing(f"idclev{level}") + [0] * 5
+    for word in words:
+        found += typing(word) + [UP | FIRE] * 9 + [TURN_LEFT] * 5 + typing(word) + [FIRE] * 9 + [DOWN] * 7
+    return found
+
+
+def walk_through_walls() -> list[int]:
+    """Out of the level and far away, past everything that is in the way."""
+    found = new_game(2) + typing("idspispopd", "iddqd") + [0] * 3
+    for turn in (TURN_LEFT, TURN_LEFT, TURN_RIGHT):
+        found += [UP | RUN] * 250 + [turn | UP] * 25
+    found += typing("idmypos") + [UP | RUN] * 200 + press(MAP) + typing("iddt", "iddt") + [0] * 10 + press(MAP)
+    return found + typing("idspispopd") + [UP | RUN] * 40
+
+
 def names() -> list[int]:
     """Saved games: their names, and all that the function keys have to do with them."""
     # Before there is a game, most of that is refused.
@@ -609,6 +663,12 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["names"] = Program("shareware", names())
     for seed in (1, 2, 3):
         found[f"clatter-{seed}"] = Program("shareware", clatter(seed, 900))
+    found["cheat-by-cheat"] = Program("shareware", cheat_by_cheat([*CHEATS, "idspispopd"], "17"))
+    found["cheat-anywhere"] = Program("shareware", cheat(1, 1500, [*CHEATS, "idspispopd"], [str(level) for level in range(9, 20)] + ["21", "x1"]))
+    found["cheat-in-a-fight"] = Program("shareware", cheat(2, 1500, ["iddqd", "idspispopd", "idkfa", "idbeholda", "idbeholdi"], ["19", "18", "17"], 3))
+    # On the highest skill level, only one works.
+    found["cheat-in-vain"] = Program("shareware", [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER, "n", ENTER, "y") + [0] * 5 + typing("iddqd", "idkfa", "idclev12") + [0] * 9 + typing("iddqd"))
+    found["walk-through-walls"] = Program("shareware", walk_through_walls())
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
     found["read-on"] = Program("shareware", read_on())
@@ -632,6 +692,10 @@ def scenarios() -> dict[str, Scenario | Program]:
         commands = fight(27, 330, KILL, 0.3) if marker in ("E2M8", "E4M6") else straight
         found[f"ultimate-guests-{marker}"] = Scenario("ultimate", marker, [(25, 0, 0, 0)] * 14 + commands, 2, closed("ultimate", marker))
     found["ultimate-clatter"] = Program("ultimate", clatter(4, 600))
+    # Any song, by episode and level, and some levels that there are not.
+    found["ultimate-cheat"] = Program("ultimate", cheat_by_cheat(
+        [f"idmus{number}" for number in (11, 39, 45, 44, 27, 46, 14, 99)] + [f"idclev{place}" for place in ("51", "20", "28", "46")], "47",
+    ))
     found["ultimate-title"] = Program("ultimate", [0] * 180 + press(ESCAPE, UP, UP, FIRE, FIRE, FIRE, ESCAPE) + [0] * 700)
     for level, skill, seed, tics, weapons in BATTLES:
         found[f"doom2-{level}-skill-{skill}"] = Scenario(
@@ -643,6 +707,9 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
     found["doom2-title"] = Program("doom2", [0] * 1500)
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
+    songs = [f"idmus{number}" for number in ("01", 32, 33, 34, 35, 36, 77)]
+    found["doom2-cheat-by-cheat"] = Program("doom2", cheat_by_cheat([*CHEATS, "idclip", *songs], "02"))
+    found["doom2-cheat"] = Program("doom2", cheat(6, 1500, [*CHEATS, "idclip", *songs], ["02", "03", "04", "07", "16", "30", "31", "32", "41", "00"], 3))
     found["doom2-clatter"] = Program("doom2", [0] * 5 + typing(F1) + [0] * 5 + typing(ENTER) + [0] * 3 + clatter(5, 600))
     return found | network_games()
 
@@ -681,6 +748,10 @@ def network_games() -> dict[str, Scenario | Program]:
         found[f"together-clatter-{seat}"] = Program(
             "together", side_by_side(*(clatter(seed + player, 700) for player in range(players))), scene, seat,
         )
+    # Only the automap's cheat is for games with others, unless they are after each other.
+    found["together-cheat"] = Program("together", side_by_side(
+        press(MAP) + typing("iddt", "iddt", "iddqd", "idkfa") + [UP] * 40, [0] * 9 + typing("idclev12") + [TURN_LEFT | UP] * 43,
+    ), "infantry", 0)
     # Who has typed the name of a saved game keeps it.  The others call it something else.
     name = typing(F2, "2", ENTER, "ours", ENTER) + [0] * 5
     for seat in (0, 1):
@@ -754,6 +825,7 @@ def duels() -> dict[str, Scenario | Program]:
     found["duels-minute"] = Program(
         "duels", side_by_side(*(each + [0] * 60 + [FIRE] * 3 + hammer(125 + player, 300) for player, each in enumerate(keys))), "hall", 1, 3, (2, 0, 1),
     )
+    found["duels-cheat"] = Program("duels", side_by_side(press(MAP) + typing("iddt") + [UP] * 40, [UP] * 46), "hall", 0, 3, (1, 0, 0))
     found["duels-title"] = Program("duels", [0] * 1250)
     return found
 

@@ -31,7 +31,7 @@ w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 FLAGS = "-O2 -g -w -fwrapv -fcommon -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
 WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
-           "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong")
+           "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong", "cht_CheckCheat")
 
 # In Doom II the episode is the number of the texture that is the sky.
 HEADER = """gamestate gameaction episode map skill leveltime prndindex rndindex menuactive item typing quickslot question paused usergame
@@ -43,7 +43,7 @@ PLAYER = (
     + [f"power{k}" for k in range(6)] + [f"card{k}" for k in range(6)] + ["backpack", "ready", "pending"]
     + [f"owned{k}" for k in range(9)] + [f"{name}{k}" for k in range(4) for name in ("ammo", "maxammo")]
     + "attackdown usedown refire kills items secrets damage bonus attacker extralight colormap".split()
-    + [f"{name}.{part}" for name in ("gun", "flash") for part in ("state", "tics", "x", "y")] + ["didsecret"]
+    + [f"{name}.{part}" for name in ("gun", "flash") for part in ("state", "tics", "x", "y")] + ["didsecret", "cheats"]
 )
 THING = {
     1: """type x y z angle momx momy momz floorz ceilingz radius height state tics flags health movedir movecount

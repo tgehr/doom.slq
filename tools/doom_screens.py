@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Artwork and texts in front of the view and between the levels, and the menus.
 
-Names, places and texts follow st_stuff.c, hu_stuff.c, am_map.c, m_menu.c,
+Names, places, texts and cheats follow st_stuff.c, hu_stuff.c, am_map.c, m_menu.c,
 wi_stuff.c, f_finale.c, d_main.c, dstrings.c and d_englsh.h of the Doom source as
 distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
 Copyright (C) 2005-2014 Simon Howard).  The texts are those of the source; WADs
@@ -152,8 +152,10 @@ def pictures(episodes: Sequence[int]) -> list[str]:
 
 
 # --- Texts.
-SPACE, NAME = 255, 253  # in the place of a character: also the name of a saved game (NAMEHERE of src/pictures.slq)
-_NAME = "\0"  # that in a text
+# In the place of a character: also what the game puts there, such as the name of a saved
+# game (NAMEHERE of src/pictures.slq), and what stands for that in a text.
+SPACE, NAME = 255, 253
+_NAME = "\0"
 
 _LEVELS = """E1M1: Hangar|E1M2: Nuclear Plant|E1M3: Toxin Refinery|E1M4: Command Control|E1M5: Phobos Lab
 E1M6: Central Processing|E1M7: Computer Station|E1M8: Phobos Anomaly|E1M9: Military Base
@@ -375,6 +377,7 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
         ("QUICKLOAD", f"do you want to quickload the game named\n\n'{_NAME}'?" + _YES),
         ("NOQUICKSLOT", "you haven't picked a quicksave slot yet!" + _KEY),
         ("NETQUICKLOAD", "you can't quickload during a netgame!" + _KEY),
+        ("POSITION", f"ang=0x{_NAME};x,y=(0x{_NAME},0x{_NAME})"),
         *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),
         *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
@@ -386,6 +389,16 @@ def encoded(line: str) -> list[int]:
     return [
         NAME if character == _NAME else ord(character) - FONT_FIRST if FONT_FIRST <= ord(character) <= FONT_LAST else SPACE
         for character in line.upper()
+    ]
+
+
+# --- What cheats are typed as.  Two characters follow each of the first two.
+def cheats(commercial: bool) -> list[tuple[str, str]]:
+    return [
+        ("MUS", "idmus"), ("CLEV", "idclev"), ("GOD", "iddqd"), ("FA", "idfa"), ("KFA", "idkfa"),
+        ("NOCLIP", "idclip" if commercial else "idspispopd"),
+        *((f"POWER{number}", f"idbehold{letter}") for number, letter in enumerate("vsiral")),
+        ("BEHOLD", "idbehold"), ("CHOPPERS", "idchoppers"), ("MYPOS", "idmypos"), ("AMAP", "iddt"),
     ]
 
 

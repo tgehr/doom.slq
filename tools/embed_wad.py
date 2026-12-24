@@ -617,6 +617,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
         *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episodes))]),
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
+        *screens.cheat_tables(commercial),
         *screens.way_tables(places, picture_numbers, retail),
         ("assetEndingFlat", "int[32]", [flat_indices.get(flat, MESH_NONE) for flat in ending_flats]),
         *screens.cast_tables(),

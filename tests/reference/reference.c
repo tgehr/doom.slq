@@ -423,6 +423,7 @@ static void describe_player(player_t *player)
     }
     // Everybody's computer keeps in mind for himself whether he has been in the secret level.
     put(player->didsecret && player == &players[consoleplayer]);
+    put(player->cheats);
 }
 
 static void describe_thinker(thinker_t *thinker)
@@ -669,6 +670,11 @@ static void pass_tic(void)
     for (int now = I_GetTime(); I_GetTime() == now;) clock_ms++;
 }
 
+// If a key has been typed, that is what the cheats notice of a word, or else what goes down.
+static boolean typed;
+int __real_cht_CheckCheat(void *cheat, char key);
+int __wrap_cht_CheckCheat(void *cheat, char key) { return typed ? 0 : __real_cht_CheckCheat(cheat, key); }
+
 // The key that has been typed, then every key that has changed since the last word, in the order
 // of the bits, and then the mouse, as I_GetEvent and I_ReadMouse of Chocolate Doom report it: first
 // its buttons, and then how far it has moved.
@@ -677,7 +683,9 @@ static void press_keys(long long before, long long now)
     static const int keys[15] = {KEY_UPARROW, KEY_DOWNARROW, KEY_STRAFE_L, KEY_STRAFE_R, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_FIRE, KEY_USE,
                                  KEY_RSHIFT, 0, 0, 0, KEY_ESCAPE, KEY_TAB, KEY_PAUSE};
     static int name; // of the weapon key that is down
+    typed = false;
     used_up = now >> 54 & 255 && type(now >> 54 & 255);
+    typed = now >> 54 & 255;
     for (int bit = 0; bit < 15; bit++)
     {
         if (bit == 9 && (before >> 9 & 7) != (now >> 9 & 7))

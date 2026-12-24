@@ -99,7 +99,7 @@ def faceTicked(const g:Game,const own:Record,const th:int[32]^thingEntries,const
 			}
 		}
 	}
-	if n[GA_FACERANK]<5&&own[PL_POWERS]≠0{
+	if n[GA_FACERANK]<5&&(own[PL_POWERS]≠0||(own[PL_CHEATS]&CF_GODMODE)≠0){
 		n[GA_FACERANK]=4:int[32];
 		n[GA_FACE]=FACE_GOD:int[32];
 		n[GA_FACETICS]=1:int[32];
@@ -143,6 +143,7 @@ def barTicked(const g:Game,const own:Record,const th:int[32]^thingEntries)lifted
 	shows:=own[PL_MESSAGE]≠0&&(n[GA_MESSAGEFORCED]≠0||(n[GA_SHOWMESSAGES]≠0&&n[GA_MESSAGEKEPT]=0));
 	if shows{
 		n[GA_MESSAGE]=own[PL_MESSAGE];
+		if n[GA_MESSAGE]=MESSAGE_TEXT{ n=textCopied(n,GA_OWNTEXT,GA_SHOWNTEXT,MESSAGETEXT); }
 		n[GA_MESSAGEON]=1:int[32];
 		n[GA_MESSAGETICS]=140:int[32];
 		n[GA_MESSAGEKEPT]=n[GA_MESSAGEFORCED];
@@ -228,7 +229,8 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 // HU_Drawer without the automap's part.
 def withMessage(const list:Pictures,const g:Game)lifted:Pictures{
 	if g[GA_MESSAGEON]=0{ return list; }
-	return written(list,lineOf(assetTextLine[g[GA_MESSAGE]]),0:int[32],0:int[32],false);
+	line:=if g[GA_MESSAGE]=MESSAGE_TEXT then typedLine(g,GA_SHOWNTEXT) else lineOf(assetTextLine[g[GA_MESSAGE]]);
+	return written(list,line,0:int[32],0:int[32],false);
 }
 
 // ST_doPaletteStuff: the palette for the screen, red from pain or rage, golden

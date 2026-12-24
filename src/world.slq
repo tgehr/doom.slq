@@ -107,6 +107,11 @@ PL_AMMO:=55;       // 4: bullets, shells, cells, rockets
 PL_MAXAMMO:=59;    // 4
 PL_GUN:=63;        // the weapon's sprite: state, tics, sx, sy
 PL_FLASH:=67;      // its flash: the same
+PL_CHEATS:=71;     // cheats: the sum of some of these
+CF_NOCLIP:=1:!int[32];
+CF_GODMODE:=2:!int[32];
+CF_HEALED:=256:!int[32];  // the body does not know yet of the player's health ...
+CF_BLURRED:=512:!int[32]; // ... or that it is hardly visible (not in the original)
 // The rest is not about a player, but about a seat, which is a computer with somebody at
 // it.  Most of what each of them has of its own is in a Game (src/state.slq), but this
 // changes in the middle of a tic.  The players of a network game sit at the seats with

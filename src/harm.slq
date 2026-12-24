@@ -352,7 +352,7 @@ def hurt(const w:World,const target:int[32],const inflictor:int[32],const source
 			me:=recordOf(player);
 			// The end of the first episode does not kill.
 			if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]=11&&damage>=th[t+MO_HEALTH]{ damage=th[t+MO_HEALTH]-1; }
-			if damage<1000&&pl[me+PL_POWERS]≠0{ return ((pl,th,se,li,od,bl):World,false); }
+			if damage<1000&&(pl[me+PL_POWERS]≠0||(pl[me+PL_CHEATS]&CF_GODMODE)≠0){ return ((pl,th,se,li,od,bl):World,false); }
 			(p,left):=armored(pl,me,damage,if source<0 then 0:int[32] else referenceTo(th,source));
 			pl=p;
 			damage=left;

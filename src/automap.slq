@@ -271,7 +271,8 @@ def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)
 // runs a few thousand times for a frame.  own is the record of whoever looks at it.
 playerColors:=([112,96,64,176]:!int[32][]); // green, grey, brown and red
 GRIDLINES:=560;
-mapLines:=GRIDLINES+assetLineLimit+7*assetPlayers;
+CHEATARROW:=16; // lines of the arrow of somebody who cheats
+mapLines:=GRIDLINES+assetLineLimit+7*assetPlayers+CHEATARROW;
 def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4×int[32]{
 	nothing:=vector(4,0:int[32]);
 	map:=w[0][LV_MAP];
@@ -295,10 +296,11 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 		if i>=assetMapLines[map]{ return (nothing,none); }
 		line:=assetMapLineFirst[map]+i;
 		flags:=lineFlags(line);
-		if (flags&128)≠0{ return (nothing,none); }
+		all:=g[AM_CHEATING]≠0;
+		if (flags&128)≠0&&!all{ return (nothing,none); }
 		(x,y,dx,dy):=lineDivline(line);
 		ends:=(x,y,x+dx,y+dy):int[32]^4;
-		if (flags&256)=0&&(w[3][lineRecord(line)+LI_SWITCHED]&8)=0{
+		if (flags&256)=0&&(w[3][lineRecord(line)+LI_SWITCHED]&8)=0&&!all{
 			return (ends,if own[PL_POWERS+4]≠0 then 99:int[32] else none);
 		}
 		back:=backSector(line);
@@ -308,13 +310,19 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 		front:=frontSector(line);
 		if w[2][sectorRecord(back)+SE_FLOOR]≠w[2][sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
 		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
-		return (ends,none);
+		return (ends,if all then 96:int[32] else none);
 	}
 	// AM_drawPlayers.  In a network game everybody has a colour, unless he is invisible, but
 	// those who are after each other do not see the others.
-	player:=(n sub (GRIDLINES+assetLineLimit)) div 7;
+	alone:=!isNetgame(w[0]);
 	(slot,color):=(own[PL_THING],209:int[32]);
-	if isNetgame(w[0]){
+	if n>=GRIDLINES+assetLineLimit+7*assetPlayers{
+		if !alone||g[AM_CHEATING]=0{ return (nothing,none); }
+		return (cheatArrow(w[1],slot,n sub (GRIDLINES+assetLineLimit+7*assetPlayers)),color);
+	}
+	player:=(n sub (GRIDLINES+assetLineLimit)) div 7;
+	if alone&&g[AM_CHEATING]≠0{ return (nothing,none); }
+	if !alone{
 		slot=w[0][recordOf(player)+PL_THING];
 		color=if w[0][recordOf(player)+PL_POWERS+2]≠0 then 246:int[32] else playerColors[player]:int[32];
 		if !plays(w[0],player)||(w[0][LV_DEATHMATCH]≠0&&slot≠own[PL_THING]){ color=none; }
@@ -327,15 +335,38 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 		else if part<=4 then (-1048576:int[32],-1348168:int[32],299593:int[32])
 		else (-748983:int[32],-1048576:int[32],299593:int[32]);
 	if part%2=0{ by=-by; }
+	return (placedLine(w[1],slot,(ax,0:int[32],bx,by):int[32]^4),color);
+}
+// A line of AM_drawLineCharacter: turned to where a thing faces, and moved there.
+def placedLine(const th:int[32]^thingEntries,const slot:int[32],const line:int[32]^4)lifted:int[32]^4{
 	t:=THING*slot;
-	(sin,cos):=(sine(w[1][t+MO_ANGLE]),cosine(w[1][t+MO_ANGLE]));
-	if w[1][t+MO_ANGLE]=0{
-		return ((ax+w[1][t+MO_X],w[1][t+MO_Y],bx+w[1][t+MO_X],by+w[1][t+MO_Y]):int[32]^4,color);
-	}
-	return ((
-		fixedMul(ax,cos)+w[1][t+MO_X],fixedMul(ax,sin)+w[1][t+MO_Y],
-		fixedMul(bx,cos)-fixedMul(by,sin)+w[1][t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+w[1][t+MO_Y]
-	):int[32]^4,color);
+	(ax,ay,bx,by):=line;
+	if th[t+MO_ANGLE]=0{ return (ax+th[t+MO_X],ay+th[t+MO_Y],bx+th[t+MO_X],by+th[t+MO_Y]):int[32]^4; }
+	(sin,cos):=(sine(th[t+MO_ANGLE]),cosine(th[t+MO_ANGLE]));
+	return (
+		fixedMul(ax,cos)-fixedMul(ay,sin)+th[t+MO_X],fixedMul(ax,sin)+fixedMul(ay,cos)+th[t+MO_Y],
+		fixedMul(bx,cos)-fixedMul(by,sin)+th[t+MO_X],fixedMul(bx,sin)+fixedMul(by,cos)+th[t+MO_Y]
+	):int[32]^4;
+}
+// cheat_player_arrow, for a radius of 8/7 of the player's.
+arrowPlaces:=([
+	-1048576,0,1198372,0,1198372,0,599186,199728,1198372,0,599186,-199728,-1048576,0,-1348168,199728,
+	-1048576,0,-1348168,-199728,-748983,0,-1048576,199728,-748983,0,-1048576,-199728,-599186,0,-599186,-199728,
+	-599186,-199728,-399458,-199728,-399458,-199728,-399458,299593,-199728,0,-199728,-199728,-199728,-199728,0,-199728,
+	0,-199728,0,299593,199728,299593,199728,-171196,199728,-171196,237177,-208645,237177,-208645,319565,-171196
+]:!int[32][]);
+def cheatArrow(const th:int[32]^thingEntries,const slot:int[32],part:!ℕ)lifted:int[32]^4{
+	return placedLine(th,slot,(arrowPlaces[4*part],arrowPlaces[4*part+1],arrowPlaces[4*part+2],arrowPlaces[4*part+3]):int[32]^4);
+}
+// AM_drawThings: line number n of the triangles for what is in the sectors.
+def thingLine(const th:int[32]^thingEntries,n:!ℕ)lifted:int[32]^4×int[32]{
+	(slot,part):=((n div 3) as int[32],n%3);
+	if th[THING*slot+TH_KIND]≠KIND_OBJECT||(th[THING*slot+MO_FLAGS]&MF_NOSECTOR)≠0{ return (vector(4,0:int[32]),-(1:int[32])); }
+	// thintriangle_guy, 16 units large.
+	(back,side,front):=(-(524288:int[32]),734000:int[32],1048576:int[32]);
+	line:=if part=0 then (back,-side,front,0:int[32]):int[32]^4 else if part=1 then (front,0:int[32],back,side):int[32]^4
+		else (back,side,back,-side):int[32]^4;
+	return (placedLine(th,slot,line),112:int[32]);
 }
 
 def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
@@ -344,8 +375,9 @@ def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
 // given size, of which the map takes so many rows.
 def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:uint[8]^(width*height){
 	pixels:=vector(width*height,0:uint[8]);
-	for n in 0..mapLines{
-		(line,color):=mapLine(w,own,g,n);
+	for n in 0..mapLines+3*assetThingLimit{
+		(line,color):=if n<mapLines then mapLine(w,own,g,n) else if g[AM_CHEATING]=2 then thingLine(w[1],n sub mapLines)
+			else (vector(4,0:int[32]),-(1:int[32]));
 		if color>=0{
 			(ends,visible):=clipped[width,height,rows](g,line);
 			if visible{

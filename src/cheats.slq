@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The cheats: words that are typed in a level.
+//
+// This follows m_cheat.c, the part of ST_Responder in st_stuff.c that is about them, and
+// that of AM_Responder in am_map.c, of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// What they are typed as comes from the generated module.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.world;
+import src.state;
+import src.harm;
+
+// cht_CheckCheat: another key, by its character, and whether it is the last one of a cheat.
+def cheatKey(const g:Game,const cheat:int[32],const key:int[32])lifted:Game×𝔹{
+	n:=dup(g);
+	(count,after):=(n[GA_CHEATS+cheat]&255,n[GA_CHEATS+cheat] div 256);
+	wanted:=if cheat<2 then 2:int[32] else 0:int[32];
+	if count<assetCheatLength[cheat]{
+		count=if key=int8(assetCheatText[assetCheatFirst[cheat]+count]) then count+1 else 0:int[32];
+		after=0:int[32];
+	}else if after<wanted{
+		n[GA_CHEATKEYS+2*cheat+after]=key;
+		after+=1;
+	}
+	done:=count>=assetCheatLength[cheat]&&after>=wanted;
+	n[GA_CHEATS+cheat]=if done then 0:int[32] else count+256*after;
+	return (n,done);
+}
+// The number that two characters after one of them make, if the first one counts so much.
+def cheatNumber(const g:Game,const cheat:int[32],const tens:int[32],const zero:int[32])lifted:int[32]{
+	return (g[GA_CHEATKEYS+2*cheat]-zero)*tens+g[GA_CHEATKEYS+2*cheat+1]-zero;
+}
+
+// All weapons and all the ammunition that fits, and perhaps all keys.
+def armed(const pl:Players,const me:!ℕ,const keys:𝔹)lifted:Players{
+	p:=dup(pl);
+	p[me+PL_ARMOR]=200:int[32];
+	p[me+PL_ARMORTYPE]=2:int[32];
+	for k in 0..9{ p[me+PL_OWNED+k]=1:int[32]; }
+	for k in 0..4{ p[me+PL_AMMO+k]=p[me+PL_MAXAMMO+k]; }
+	if keys{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } }
+	return p;
+}
+
+// P_GivePower for a power that the player does not have, or its end.
+powerTics:=([1050,1,2100,2100,1,4200]:!int[32][]);
+def powerToggled(const pl:Players,const me:!ℕ,const power:int[32])lifted:Players{
+	p:=dup(pl);
+	if p[me+PL_POWERS+power]≠0{
+		p[me+PL_POWERS+power]=if power=1 then 0:int[32] else 1:int[32];
+		return p;
+	}
+	p[me+PL_POWERS+power]=powerTics[power];
+	if power=1{
+		given:=false:𝔹;
+		(p,given)=giveBody(p,me,100:int[32]);
+		if given{ p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_HEALED; }
+	}
+	if power=2{ p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_BLURRED; }
+	return p;
+}
+
+// Another song.  In Doom that is by episode and level, and in Doom II by level.  The original does
+// the latter in all versions before The Ultimate Doom, and ends since there is no such song.
+def songByCheat(const g:Game)lifted:int[32]{
+	number:=if assetCommercial=1 then cheatNumber(g,CHEAT_MUS,10:int[32],48:int[32]) else cheatNumber(g,CHEAT_MUS,9:int[32],49:int[32])+1;
+	if number<1||number>(if assetCommercial=1 then 35 else 32){ return 0:int[32]; }
+	song:=if assetCommercial=1 then number+31 else if number=32 then MUS_INTRO:int[32] else dup(number);
+	return if assetSongFirst[song]<0 then 0:int[32] else song;
+}
+
+// The level that has been asked for, counted through all of the game, or 0.
+def levelByCheat(const g:Game)lifted:int[32]{
+	if assetCommercial=1{
+		number:=cheatNumber(g,CHEAT_CLEV,10:int[32],48:int[32]);
+		return if number<1||number>32 then 0:int[32] else number;
+	}
+	(episode,number):=(g[GA_CHEATKEYS+2*CHEAT_CLEV]-48,g[GA_CHEATKEYS+2*CHEAT_CLEV+1]-48);
+	last:=if assetRetail=1 then 4:int[32] else if assetShareware=1 then 1:int[32] else 3:int[32];
+	return if episode<1||episode>last||number<1||number>9 then 0:int[32] else 9*(episode-1)+number;
+}
+
+// Where the player is and where he looks, as hexadecimal numbers.
+def hexadecimal(const g:Game,const text:int[32],const number:int[32])lifted:Game{
+	n:=dup(g);
+	begun:=false:𝔹;
+	for k in 0..8{
+		digit:=narrow(wideUnsigned(number) div 16^(7 sub k))&15;
+		if digit≠0||k=7{ begun=true:𝔹; }
+		if begun{ n=letterAdded(n,text,if digit<10 then 48+digit else 55+digit); }
+	}
+	return n;
+}
+def positionText(const g:Game,const th:int[32]^thingEntries,const slot:int[32])lifted:Game{
+	n:=textEmptied(g,GA_OWNTEXT,MESSAGETEXT);
+	t:=THING*slot;
+	line:=assetTextLine[TEXT_POSITION];
+	numbers:=0:int[32];
+	for k in 0..32{
+		if k<assetLineLength[line]{
+			code:=int8(assetText[assetLineFirst[line]+k]);
+			if code=253{
+				n=hexadecimal(n,GA_OWNTEXT,if numbers=0 then th[t+MO_ANGLE] else if numbers=1 then th[t+MO_X] else th[t+MO_Y]);
+				numbers+=1;
+			}else{ n=letterAdded(n,GA_OWNTEXT,if code=255 then 32:int[32] else code+33); }
+		}
+	}
+	return n;
+}
+
+// A key goes to all cheats but the automap's, which are only for whoever plays alone and,
+// but for the last one, not on the highest skill level.
+def cheated(const pl:Players,const th:int[32]^thingEntries,const g:Game,const key:int[32])lifted:Players×Game{
+	p:=dup(pl);
+	n:=dup(g);
+	if isNetgame(p){ return (p,n); }
+	me:=recordOf(0);
+	message:=0:int[32];
+	done:=false:𝔹;
+	if p[LV_SKILL]≠5{
+		// Those that come after one that is complete do not notice the key.
+		(n,done)=cheatKey(n,CHEAT_GOD,key);
+		if done{
+			p[me+PL_CHEATS]=if (p[me+PL_CHEATS]&CF_GODMODE)=0 then p[me+PL_CHEATS]|CF_GODMODE else p[me+PL_CHEATS]&~CF_GODMODE;
+			message=MSG_DQDOFF:int[32];
+			if (p[me+PL_CHEATS]&CF_GODMODE)≠0{
+				p[me+PL_HEALTH]=100:int[32];
+				p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_HEALED;
+				message=MSG_DQDON:int[32];
+			}
+		}else{
+			(n,done)=cheatKey(n,CHEAT_FA,key);
+			if done{
+				p=armed(p,me,false);
+				message=MSG_FAADDED:int[32];
+			}else{
+				(n,done)=cheatKey(n,CHEAT_KFA,key);
+				if done{
+					p=armed(p,me,true);
+					message=MSG_KFAADDED:int[32];
+				}else{
+					(n,done)=cheatKey(n,CHEAT_MUS,key);
+					if done{
+						song:=songByCheat(n);
+						if song≠0{ n=songChanged(n,song); }
+						message=if song≠0 then MSG_MUS:int[32] else MSG_NOMUS:int[32];
+					}else{
+						(n,done)=cheatKey(n,CHEAT_NOCLIP,key);
+						if done{
+							p[me+PL_CHEATS]=if (p[me+PL_CHEATS]&CF_NOCLIP)=0 then p[me+PL_CHEATS]|CF_NOCLIP else p[me+PL_CHEATS]&~CF_NOCLIP;
+							message=if (p[me+PL_CHEATS]&CF_NOCLIP)≠0 then MSG_NCON:int[32] else MSG_NCOFF:int[32];
+						}
+					}
+				}
+			}
+		}
+		for power in 0..6{
+			(n,done)=cheatKey(n,CHEAT_POWER0+power,key);
+			if done{
+				p=powerToggled(p,me,power as int[32]);
+				message=MSG_BEHOLDX:int[32];
+			}
+		}
+		(n,done)=cheatKey(n,CHEAT_BEHOLD,key);
+		if done{ message=MSG_BEHOLD:int[32]; }
+		else{
+			(n,done)=cheatKey(n,CHEAT_CHOPPERS,key);
+			if done{
+				p[me+PL_OWNED+7]=1:int[32];
+				p[me+PL_POWERS]=1:int[32];
+				message=MSG_CHOPPERS:int[32];
+			}else{
+				(n,done)=cheatKey(n,CHEAT_MYPOS,key);
+				if done{
+					n=positionText(n,th,p[me+PL_THING]);
+					message=MESSAGE_TEXT:int[32];
+				}
+			}
+		}
+	}
+	(n,done)=cheatKey(n,CHEAT_CLEV,key);
+	if done&&levelByCheat(n)≠0{
+		// G_DeferedInitNew.
+		n[GA_ACTION]=ACT_NEWGAME:int[32];
+		n[GA_NEWSKILL]=p[LV_SKILL];
+		n[GA_NEWMAP]=assetLevelMap[levelByCheat(n)];
+		message=MSG_CLEV:int[32];
+	}
+	if message≠0{ p[me+PL_MESSAGE]=message; }
+	return (p,n);
+}
+// The automap's: show everything, and the second time also what is there.
+def mapCheated(const pl:Players,const g:Game,const key:int[32])lifted:Game{
+	if pl[LV_DEATHMATCH]≠0{ return g; }
+	(n,done):=cheatKey(g,CHEAT_AMAP,key);
+	if done{ n[AM_CHEATING]=(n[AM_CHEATING]+1)%3; }
+	return n;
+}
+// What the cheats of the only player have done to his body.
+def bodyCheated(const pl:Players,const th:int[32]^thingEntries)lifted:Players×int[32]^thingEntries{
+	p:=dup(pl);
+	bodies:=dup(th);
+	me:=recordOf(0);
+	t:=THING*p[me+PL_THING];
+	if (p[me+PL_CHEATS]&CF_HEALED)≠0{ bodies[t+MO_HEALTH]=p[me+PL_HEALTH]; }
+	if (p[me+PL_CHEATS]&CF_BLURRED)≠0{ bodies[t+MO_FLAGS]=bodies[t+MO_FLAGS]|MF_SHADOW; }
+	p[me+PL_CHEATS]&=~(CF_HEALED|CF_BLURRED);
+	return (p,bodies);
+}
