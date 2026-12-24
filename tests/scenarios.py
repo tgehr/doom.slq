@@ -716,6 +716,8 @@ def scenarios() -> dict[str, Scenario | Program]:
             found[f"special-{number}"] = Scenario(
                 "shareware", scene, try_everything(number, 250), specials={line: number for line in triggers}
             )
+    # A step along a wall that leads through a teleporter.
+    found["teleport-on-the-way"] = replace(found["special-97"], commands=try_everything(51, 300))
     # Seeds with which chainguns fire, and sergeants, cacodemons and the player
     # are torn to pieces.
     for scene, skill, seed in (

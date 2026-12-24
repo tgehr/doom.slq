@@ -168,11 +168,11 @@ def slideMove(const w:World,const slot:int[32])lifted:World{
 			n=m;
 			if !went{ return stairStep(n,slot); }
 		}
-		// Then along it.
+		// Then along it.  Whoever has been teleported on the way there has no momentum any more.
 		rest:=smaller(65536-(best+2048),65536:int[32]);
 		if rest<=0{ return n; }
 		(pl,th,se,li,od,bl):=n;
-		(mx,my):=alongLine(th[t+MO_X],th[t+MO_Y],wall,fixedMul(dx,rest),fixedMul(dy,rest));
+		(mx,my):=alongLine(th[t+MO_X],th[t+MO_Y],wall,fixedMul(th[t+MO_MOMX],rest),fixedMul(th[t+MO_MOMY],rest));
 		th[t+MO_MOMX]=mx;
 		th[t+MO_MOMY]=my;
 		n=(pl,th,se,li,od,bl):World;
