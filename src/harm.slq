@@ -202,31 +202,6 @@ def voiced(const pl:Players,const sound:int[32],const th:int[32][],const slot:in
 	return heardFrom(pl,sound,th,slot);
 }
 
-// One of the explosions around the brain at the end of Doom II: a rocket that goes up.
-def flame(const w:World,const x:int[32],const y:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(position,height):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
-	(n,slot):=spawn((pl,th,se,li,od,bl):World,x,y,128+height*2*65536,MT_ROCKET);
-	(pl,th,se,li,od,bl)=n;
-	t:=THING*slot;
-	(next,rise):=random(pl[LV_RANDOM]);
-	(last,early):=random(next);
-	pl[LV_RANDOM]=last;
-	th[t+MO_MOMZ]=rise*512;
-	th[t+MO_STATE]=S_BRAINEXPLODE1;
-	th[t+MO_TICS]=larger(assetStateTics[S_BRAINEXPLODE1]-(early&7),1:int[32]);
-	return (pl,th,se,li,od,bl);
-}
-// A_BrainScream.
-def brainScream(const w:World,const slot:int[32])lifted:World{
-	n:=dup(w);
-	(x,y):=(w[1][THING*slot+MO_X],w[1][THING*slot+MO_Y]);
-	for k in 0..65{ n=flame(n,x+(8*k as int[32])*65536-196*65536,y-320*65536); }
-	(pl,th,se,li,od,bl):=n;
-	return (sounded(pl,SFX_BOSDTH),th,se,li,od,bl);
-}
-
 // Who has killed something, and whom, according to P_KillMobj: that counts for the player
 // whose body the source is, or for the first one if nobody else can play.  Players who
 // die of something else have killed themselves.
@@ -251,9 +226,8 @@ def killCounted(const pl:Players,const th:int[32][],const target:int[32],const s
 	return p;
 }
 
-// P_KillMobj.  Of the states that a thing dies into, few have an action: the biggest
-// spiders and the brain scream at once.
-def killed(const w:World,const target:int[32],const source:int[32])lifted:World{
+// The first part of P_KillMobj, before the new state.  The rest is kill in src/actions.slq.
+def slain(const w:World,const target:int[32],const source:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*target;
 	kind:=th[t+MO_TYPE];
@@ -275,23 +249,18 @@ def killed(const w:World,const target:int[32],const source:int[32])lifted:World{
 	}
 	th[t+MO_FLAGS]=flags;
 	th[t+MO_HEIGHT]=th[t+MO_HEIGHT] div 4;
-	torn:=th[t+MO_HEALTH]<-assetTypeHealth[kind]&&assetTypeGibState[kind]≠S_NULL;
-	state:=if torn then assetTypeGibState[kind] else assetTypeDeathState[kind];
-	if state=S_NULL{ return removed((pl,th,se,li,od,bl):World,target); }
-	th[t+MO_STATE]=state;
-	if assetStateAction[state]=A_SCREAM{ pl=voiced(pl,assetTypeDeathSound[kind],th,target); }
-	if assetCommercial=1&&assetStateAction[state]=A_BRAINSCREAM{ (pl,th,se,li,od,bl)=brainScream((pl,th,se,li,od,bl):World,target); }
-	(position,early):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
-	th[t+MO_TICS]=larger(assetStateTics[state]-(early&3),1:int[32]);
+	return (pl,th,se,li,od,bl);
+}
+// The last part of it: what somebody leaves behind.
+def leftBehind(const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	kind:=w[1][t+MO_TYPE];
 	item:=if kind=MT_POSSESSED||kind=MT_WOLFSS then MT_CLIP else if kind=MT_SHOTGUY then MT_SHOTGUN
 		else if kind=MT_CHAINGUY then MT_CHAINGUN else 0:!int[32];
-	if item≠0{
-		(n,slot):=spawn((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],ONFLOOR,item);
-		(pl,th,se,li,od,bl)=n;
-		th[THING*slot+MO_FLAGS]=th[THING*slot+MO_FLAGS]|MF_DROPPED;
-	}
-	return (pl,th,se,li,od,bl);
+	if item=0{ return dup(w); }
+	(n,dropped):=spawn(w,w[1][t+MO_X],w[1][t+MO_Y],ONFLOOR,item);
+	n[1][THING*dropped+MO_FLAGS]=n[1][THING*dropped+MO_FLAGS]|MF_DROPPED;
+	return n;
 }
 
 // What a player's armor and powers leave of some damage.
@@ -313,13 +282,15 @@ def armored(const pl:Players,const me:!ℕ,const damage:int[32],const source:int
 	return (p,left);
 }
 
-// P_DamageMobj, up to where a monster that was not awake goes to its see
-// state: whether it does is returned, because that takes its first step at
-// once.  The inflictor pushes, the source gets the blame; either can be NOBODY.
-def hurt(const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World×𝔹{
+// The first part of P_DamageMobj: what is left of the health of something, and whether it
+// is hurt and alive, or DEAD now.  The rest is damage in src/actions.slq.
+UNHURT:=0:!int[32];
+HURT:=1:!int[32];
+DEAD:=2:!int[32];
+def wounded(const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*target;
-	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0||th[t+MO_HEALTH]<=0{ return ((pl,th,se,li,od,bl):World,false); }
+	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0||th[t+MO_HEALTH]<=0{ return ((pl,th,se,li,od,bl):World,UNHURT:int[32]); }
 	if (th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		th[t+MO_MOMX]=0:int[32];
 		th[t+MO_MOMY]=0:int[32];
@@ -352,33 +323,12 @@ def hurt(const w:World,const target:int[32],const inflictor:int[32],const source
 			me:=recordOf(player);
 			// The end of the first episode does not kill.
 			if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]=11&&damage>=th[t+MO_HEALTH]{ damage=th[t+MO_HEALTH]-1; }
-			if damage<1000&&(pl[me+PL_POWERS]≠0||(pl[me+PL_CHEATS]&CF_GODMODE)≠0){ return ((pl,th,se,li,od,bl):World,false); }
+			if damage<1000&&(pl[me+PL_POWERS]≠0||(pl[me+PL_CHEATS]&CF_GODMODE)≠0){ return ((pl,th,se,li,od,bl):World,UNHURT:int[32]); }
 			(p,left):=armored(pl,me,damage,if source<0 then 0:int[32] else referenceTo(th,source));
 			pl=p;
 			damage=left;
 		}
 	}
 	th[t+MO_HEALTH]=th[t+MO_HEALTH]-damage;
-	if th[t+MO_HEALTH]<=0{ return (killed((pl,th,se,li,od,bl):World,target,source),false); }
-	(position,chance):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
-	if chance<assetTypePainChance[kind]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0{
-		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; // fight back
-		pain:=assetTypePainState[kind];
-		th[t+MO_STATE]=pain;
-		th[t+MO_TICS]=ticsOf(pl[LV_OPTIONS],pain);
-		if assetStateAction[pain]=A_PAIN{ pl=heardFrom(pl,assetTypePainSound[kind],th,target); }
-		if assetStateAction[pain]=A_BRAINPAIN{ pl=sounded(pl,SFX_BOSPN); }
-	}
-	th[t+MO_REACTION]=0:int[32]; // awake now
-	wakes:=false:𝔹;
-	// Nobody fights back against an arch-vile, which does so against everyone.
-	blamed:=source>=0&&source≠target;
-	if blamed{ blamed=th[THING*source+MO_TYPE]≠MT_VILE; }
-	if (th[t+MO_THRESHOLD]=0||kind=MT_VILE)&&blamed{
-		th[t+MO_TARGET]=referenceTo(th,source);
-		th[t+MO_THRESHOLD]=100:int[32];
-		wakes=th[t+MO_STATE]=assetTypeSpawnState[kind]&&assetTypeSeeState[kind]≠S_NULL;
-	}
-	return ((pl,th,se,li,od,bl):World,wakes);
+	return ((pl,th,se,li,od,bl):World,if th[t+MO_HEALTH]<=0 then DEAD:int[32] else HURT);
 }

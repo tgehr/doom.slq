@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Moving a thing: attempts, sliding along walls, friction.
+// Moving a thing with its momentum: sliding along walls, and friction.
 //
 // These follow the moving half of p_map.c and the end of P_XYMovement of
 // p_mobj.c of the Doom source as distributed with doomgeneric (Copyright (C)
@@ -11,88 +11,12 @@ import src.fixed;
 import src.tables;
 import src.world;
 import src.map;
-import src.harm;
-import src.specials;
+import src.actions;
 
 VIEWHEIGHT:=2686976:!int[32];    // 41 units
 MAXMOVE:=1966080:!int[32];       // 30 units
 STOPSPEED:=4096:!int[32];
 FRICTION:=59392:!int[32];
-FLOATSPEED:=262144:!int[32];
-
-// What P_TryMove reports: whether the thing has moved, whether it would only
-// have to change its height for that (floatok), and what checkPosition found.
-Attempt:=𝔹×𝔹×int[32]^FOUND;
-
-// Whether a thing can go to (x, y), as P_TryMove decides it, without doing it.
-def attempt(
-	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
-	const slot:int[32],const x:int[32],const y:int[32]
-)lifted:Attempt{
-	(free,found):=checkPosition(map,th,se,li,bl,slot,x,y);
-	if !free{ return (false,false,found); }
-	t:=THING*slot;
-	flags:=th[t+MO_FLAGS];
-	if (flags&MF_NOCLIP)≠0{ return (true,false,found); }
-	(height,z,floor):=(th[t+MO_HEIGHT],th[t+MO_Z],found[FO_FLOOR]);
-	if found[FO_CEILING]-floor<height{ return (false,false,found); }
-	if (flags&MF_TELEPORT)=0&&(found[FO_CEILING]-z<height||floor-z>STEP){ return (false,true,found); }
-	if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP{ return (false,true,found); }
-	return (true,true,found);
-}
-
-// P_TryMove: go to (x, y) unless something is in the way.  Pickups count even
-// if the move then fails; lines are crossed after it.
-def tryMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×Attempt{
-	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
-	if found[FO_TOUCHED]=0{
-		if !goes{ return (w,(goes,floats,found):Attempt); }
-		return (moveTo(w,slot,x,y,found),(goes,floats,found):Attempt);
-	}
-	n:=touchAll(w,slot,found);
-	if !goes{ return (n,(goes,floats,found):Attempt); }
-	return (moveTo(n,slot,x,y,found),(goes,floats,found):Attempt);
-}
-
-// The second half of P_TryMove: do what an attempt has found possible.
-def moveTo(const w:World,const slot:int[32],const x:int[32],const y:int[32],const found:int[32]^FOUND)lifted:World{
-	(pl,li,od):=(dup(w[0]),dup(w[3]),dup(w[4]));
-	t:=THING*slot;
-	(oldX,oldY):=(w[1][t+MO_X],w[1][t+MO_Y]);
-	(th,se,bl):=relocated(pl[LV_MAP],w[1],w[2],w[5],slot,x,y);
-	th[t+MO_FLOORZ]=found[FO_FLOOR];
-	th[t+MO_CEILINGZ]=found[FO_CEILING];
-	n:=(pl,th,se,li,od,bl):World;
-	if found[FO_CROSSED]>0&&(w[1][t+MO_FLAGS]&(MF_TELEPORT|MF_NOCLIP))=0{ return crossAll(n,slot,oldX,oldY,found); }
-	return n;
-}
-
-def touchAll(const w:World,const slot:int[32],const found:int[32]^FOUND)lifted:World{
-	n:=dup(w);
-	for k in 0..LISTLIMIT{
-		if k<found[FO_TOUCHED]{ n=touch(n,found[FO_TOUCHLIST+k],slot); }
-	}
-	return n;
-}
-
-// The special lines that a move has touched, last to first: those that are on
-// the other side now have been crossed.
-def crossAll(const w:World,const slot:int[32],const oldX:int[32],const oldY:int[32],const found:int[32]^FOUND)lifted:World{
-	n:=dup(w);
-	t:=THING*slot;
-	for k in 0..LISTLIMIT{
-		i:=found[FO_CROSSED]-1-k;
-		if i<0{ return n; }
-		line:=found[FO_CROSSLIST+i];
-		before:=lineSide(oldX,oldY,line);
-		if lineSide(n[1][t+MO_X],n[1][t+MO_Y],line)≠before{
-			(m,stop):=crossLine(n,line,before,slot);
-			n=m;
-			if stop{ return n; }
-		}
-	}
-	return n;
-}
 
 // --- Sliding along walls.
 
@@ -139,9 +63,9 @@ def alongLine(const x:int[32],const y:int[32],const line:int[32],const dx:int[32
 def stairStep(const w:World,const slot:int[32])lifted:World{
 	t:=THING*slot;
 	th:=w[1];
-	(n,attempt):=tryMove(w,slot,th[t+MO_X],th[t+MO_Y]+th[t+MO_MOMY]);
+	(n,attempt):=tryMove[DEPTH](w,slot,th[t+MO_X],th[t+MO_Y]+th[t+MO_MOMY]);
 	if attempt[0]{ return n; }
-	return tryMove(n,slot,n[1][t+MO_X]+n[1][t+MO_MOMX],n[1][t+MO_Y])[0];
+	return tryMove[DEPTH](n,slot,n[1][t+MO_X]+n[1][t+MO_MOMX],n[1][t+MO_Y])[0];
 }
 
 // P_SlideMove: go on along a wall that is in the way.
@@ -164,7 +88,7 @@ def slideMove(const w:World,const slot:int[32])lifted:World{
 		// Up to the wall, but not quite.
 		best-=2048;
 		if best>0{
-			(m,(went,floats,found)):=tryMove(n,slot,x+fixedMul(dx,best),y+fixedMul(dy,best));
+			(m,(went,floats,found)):=tryMove[DEPTH](n,slot,x+fixedMul(dx,best),y+fixedMul(dy,best));
 			n=m;
 			if !went{ return stairStep(n,slot); }
 		}
@@ -176,7 +100,7 @@ def slideMove(const w:World,const slot:int[32])lifted:World{
 		th[t+MO_MOMX]=mx;
 		th[t+MO_MOMY]=my;
 		n=(pl,th,se,li,od,bl):World;
-		(m,(went,floats,found)):=tryMove(n,slot,n[1][t+MO_X]+mx,n[1][t+MO_Y]+my);
+		(m,(went,floats,found)):=tryMove[DEPTH](n,slot,n[1][t+MO_X]+mx,n[1][t+MO_Y]+my);
 		n=m;
 		if went{ return n; }
 	}
@@ -184,12 +108,6 @@ def slideMove(const w:World,const slot:int[32])lifted:World{
 }
 
 // --- Momentum.
-
-def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
-	if x>limit{ return limit; }
-	if x<-limit{ return -limit; }
-	return x;
-}
 
 // The end of P_XYMovement: friction.
 def slowDown(const w:World,const slot:int[32])lifted:World{
@@ -208,22 +126,21 @@ def slowDown(const w:World,const slot:int[32])lifted:World{
 		me:=recordOf(player);
 		if isBody(th,slot,player){ walks=pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0; }
 	}
-	if absolute(dx)<STOPSPEED&&absolute(dy)<STOPSPEED&&!walks{
-		for player in 0..assetPlayers{
-			if isBody(th,slot,player){
-				// Whoever stops walking stands.
-				body:=THING*pl[recordOf(player)+PL_THING];
-				if S_PLAY_RUN1<=th[body+MO_STATE]&&th[body+MO_STATE]<=S_PLAY_RUN4{
-					th[body+MO_STATE]=S_PLAY;
-					th[body+MO_TICS]=assetStateTics[S_PLAY];
-				}
-			}
-		}
-		th[t+MO_MOMX]=0:int[32];
-		th[t+MO_MOMY]=0:int[32];
-	}else{
+	if absolute(dx)>=STOPSPEED||absolute(dy)>=STOPSPEED||walks{
 		th[t+MO_MOMX]=fixedMul(dx,FRICTION);
 		th[t+MO_MOMY]=fixedMul(dy,FRICTION);
+		return (pl,th,se,li,od,bl);
 	}
-	return (pl,th,se,li,od,bl);
+	n:=(pl,th,se,li,od,bl):World;
+	for player in 0..assetPlayers{
+		if isBody(n[1],slot,player){
+			// Whoever stops walking stands.
+			body:=n[0][recordOf(player)+PL_THING];
+			state:=n[1][THING*body+MO_STATE];
+			if S_PLAY_RUN1<=state&&state<=S_PLAY_RUN4{ n=enter[DEPTH](n,body,S_PLAY); }
+		}
+	}
+	n[1][t+MO_MOMX]=0:int[32];
+	n[1][t+MO_MOMY]=0:int[32];
+	return n;
 }

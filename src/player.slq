@@ -14,6 +14,7 @@ import src.sounds;
 import src.map;
 import src.harm;
 import src.specials;
+import src.actions;
 import src.things;
 import src.weapons;
 
@@ -162,8 +163,8 @@ def walk(const w:World,const me:!ℕ)lifted:World{
 		th[t+MO_MOMY]=th[t+MO_MOMY]+fixedMul(forward,sine(angle))+fixedMul(side,sine(angle-ANG90));
 	}
 	if (pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0)&&th[t+MO_STATE]=S_PLAY{
-		th[t+MO_STATE]=S_PLAY_RUN1;
-		th[t+MO_TICS]=assetStateTics[S_PLAY_RUN1];
+		body:=pl[me+PL_THING];
+		return enter[DEPTH]((pl,th,se,li,od,bl):World,body,S_PLAY_RUN1);
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -220,7 +221,7 @@ def feelFloor(const w:World,const me:!ℕ)lifted:World{
 		harm=20:int[32];
 	}
 	n:=(pl,th,se,li,od,bl):World;
-	if harm≠0&&(pl[LV_TIC]&31)=0{ n=hurt(n,body,NOBODY,NOBODY,harm)[0]; }
+	if harm≠0&&(pl[LV_TIC]&31)=0{ n=damage[DEPTH](n,body,NOBODY,NOBODY,harm); }
 	if special=11&&n[0][me+PL_HEALTH]<=10{
 		(pl,th,se,li,od,bl)=n;
 		pl[LV_EXIT]=1:int[32];

@@ -1,0 +1,1031 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What things do: the actions of their states, and everything that these lead to.
+//
+// All of this is in one file because any part of it can lead to any other one.  An attack
+// hurts somebody, who goes to another state, which has an action of its own; a step can
+// cross a line that teleports, and that can kill whoever stands on the other side.  In the
+// original all of these functions call each other.  Here they also have a parameter, depth,
+// which says how many actions can still begin in the middle of others.
+//
+// With the tables of the original that does not go far, because nobody attacks as a part of
+// being hurt.  Whoever wakes up takes a step at once, but that is all, so only the outermost
+// actions, those from the depth LOUD on, can be attacks.  In Doom II a step can hurt, too: a
+// lost soul that a pain elemental has spat out already looks around and takes steps while it
+// flies, and if one of these leads into somebody, that hurts them.  They can wake up and do
+// the same if they are such a lost soul, too.
+//
+// Many actions end with another state for the same thing.  They return that state, and enter
+// goes on with it.  What nothing of all this can come from is in src/monsters.slq, src/shots.slq
+// and src/harm.slq.
+//
+// These follow p_enemy.c, p_telept.c, P_SetMobjState and the missiles of p_mobj.c, P_KillMobj
+// and P_DamageMobj of p_inter.c, P_CrossSpecialLine of p_spec.c, and P_TryMove,
+// P_TeleportMove, P_LineAttack and P_RadiusAttack of p_map.c, of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
+// 2005-2014 Simon Howard).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.world;
+import src.sounds;
+import src.map;
+import src.harm;
+import src.specials;
+import src.sight;
+import src.monsters;
+import src.shots;
+
+DEPTH:=1+2*((assetCommercial as !ℤ) coerce !ℕ); // where every action begins
+LOUD:=DEPTH;
+
+// --- States.
+
+// P_SetMobjState: a new state with its action, and those after it that take no
+// time or that the action asks for.
+STATECHAIN:=8;
+def enter[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World{
+	if state=S_NULL{ return removed(w,slot); }
+	s:=dup(state);
+	(n,wanted):=entered[depth](w,slot,s);
+	for link in 1..STATECHAIN{
+		if wanted≠SAME{
+			s=wanted;
+		}else if n[1][THING*slot+MO_TICS]≠0{
+			return n;
+		}else{
+			s=assetStateNext[s];
+		}
+		if s=S_NULL{ return removed(n,slot); }
+		(n,wanted)=entered[depth](n,slot,s);
+	}
+	return n;
+}
+// The same in the middle of another action.  At the bottom, nothing that could lead to more
+// happens any more.
+def enterWithin[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World{
+	if depth≠0{ return enter[depth sub 1](w,slot,state); }
+	if state=S_NULL{ return removed(w,slot); }
+	return calmAction(inState(w,slot,state),slot,assetStateAction[state])[0];
+}
+// One of these states, and the one that its action wants next.
+def entered[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
+	action:=assetStateAction[state];
+	if pursues(action){
+		// A step need not go as deep as an attack, so the outermost one is no different from others.
+		return if depth>=LOUD then pursue[depth sub 1](w,slot,state,action) else pursue[depth](w,slot,state,action);
+	}
+	n:=inState(w,slot,state);
+	if action=0{ return (n,SAME); }
+	if depth>=LOUD{
+		if attacks(action){ return (attack[depth](n,slot,action),SAME); }
+		if action=A_BFGSPRAY{ return (spray[depth](n,slot),SAME); }
+		if assetCommercial=1&&attacksInDoom2(action){ return (special[depth](n,slot,action),SAME); }
+	}
+	if action=A_EXPLODE&&depth≠0{ return (blast[depth](n,slot,slotOf(n[1],n[1][THING*slot+MO_TARGET]),128:int[32]),SAME); }
+	if assetCommercial=1&&action=A_BRAINSCREAM{ return (brainScream[depth](n,slot),SAME); }
+	return calmAction(n,slot,action);
+}
+
+// --- Damage and death.
+
+// P_DamageMobj.  The inflictor pushes, the source gets the blame; either can be NOBODY.
+def damage[depth:!ℕ](const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World{
+	(n,outcome):=wounded(w,target,inflictor,source,amount);
+	if outcome=UNHURT{ return n; }
+	if outcome=DEAD{ return kill[depth](n,target,source); }
+	t:=THING*target;
+	kind:=n[1][t+MO_TYPE];
+	(position,chance):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=position;
+	if chance<assetTypePainChance[kind]&&(n[1][t+MO_FLAGS]&MF_SKULLFLY)=0{
+		n[1][t+MO_FLAGS]=n[1][t+MO_FLAGS]|MF_JUSTHIT; // fight back
+		n=enterWithin[depth](n,target,assetTypePainState[kind]);
+	}
+	n[1][t+MO_REACTION]=0:int[32]; // awake now
+	if source<0||source=target{ return n; }
+	// Nobody fights back against an arch-vile, which does so against everyone.
+	if (n[1][t+MO_THRESHOLD]≠0&&kind≠MT_VILE)||n[1][THING*source+MO_TYPE]=MT_VILE{ return n; }
+	n[1][t+MO_TARGET]=referenceTo(n[1],source);
+	n[1][t+MO_THRESHOLD]=100:int[32];
+	if n[1][t+MO_STATE]=assetTypeSpawnState[kind]&&assetTypeSeeState[kind]≠S_NULL{ return enterWithin[depth](n,target,assetTypeSeeState[kind]); }
+	return n;
+}
+
+// P_KillMobj.
+def kill[depth:!ℕ](const w:World,const target:int[32],const source:int[32])lifted:World{
+	n:=slain(w,target,source);
+	t:=THING*target;
+	kind:=n[1][t+MO_TYPE];
+	torn:=n[1][t+MO_HEALTH]<-assetTypeHealth[kind]&&assetTypeGibState[kind]≠S_NULL;
+	n=enterWithin[depth](n,target,if torn then assetTypeGibState[kind] else assetTypeDeathState[kind]);
+	(position,early):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=position;
+	n[1][t+MO_TICS]=larger(n[1][t+MO_TICS]-(early&3),1:int[32]);
+	return leftBehind(n,target);
+}
+
+// One of the explosions around the brain at the end of Doom II: a rocket that goes up.
+def flame[depth:!ℕ](const w:World,const x:int[32],const y:int[32])lifted:World{
+	n:=dup(w);
+	(first,height):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=first;
+	(m,slot):=spawn(n,x,y,128+height*2*65536,MT_ROCKET);
+	t:=THING*slot;
+	(second,rise):=random(m[0][LV_RANDOM]);
+	m[0][LV_RANDOM]=second;
+	m[1][t+MO_MOMZ]=rise*512;
+	m=enterWithin[depth](m,slot,S_BRAINEXPLODE1);
+	(third,early):=random(m[0][LV_RANDOM]);
+	m[0][LV_RANDOM]=third;
+	m[1][t+MO_TICS]=larger(m[1][t+MO_TICS]-(early&7),1:int[32]);
+	return m;
+}
+// A_BrainScream.
+def brainScream[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	(x,y):=(w[1][THING*slot+MO_X],w[1][THING*slot+MO_Y]);
+	for k in 0..65{ n=flame[depth](n,x+(8*k as int[32])*65536-196*65536,y-320*65536); }
+	(pl,th,se,li,od,bl):=n;
+	return (sounded(pl,SFX_BOSDTH),th,se,li,od,bl);
+}
+
+// --- Moving to another place.
+
+// P_TryMove: go to (x, y) unless something is in the way.  Pickups count even
+// if the move then fails; lines are crossed after it.
+def tryMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×Attempt{
+	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	if found[FO_TOUCHED]=0{
+		if !goes{ return (w,(goes,floats,found):Attempt); }
+		return (moveTo[depth](w,slot,x,y,found),(goes,floats,found):Attempt);
+	}
+	n:=touchAll(w,slot,found);
+	if !goes{ return (n,(goes,floats,found):Attempt); }
+	return (moveTo[depth](n,slot,x,y,found),(goes,floats,found):Attempt);
+}
+
+// The second half of P_TryMove: do what an attempt has found possible.
+def moveTo[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y:int[32],const found:int[32]^FOUND)lifted:World{
+	(pl,li,od):=(dup(w[0]),dup(w[3]),dup(w[4]));
+	t:=THING*slot;
+	(oldX,oldY):=(w[1][t+MO_X],w[1][t+MO_Y]);
+	(th,se,bl):=relocated(pl[LV_MAP],w[1],w[2],w[5],slot,x,y);
+	th[t+MO_FLOORZ]=found[FO_FLOOR];
+	th[t+MO_CEILINGZ]=found[FO_CEILING];
+	n:=(pl,th,se,li,od,bl):World;
+	if found[FO_CROSSED]>0&&(w[1][t+MO_FLAGS]&(MF_TELEPORT|MF_NOCLIP))=0{ return crossAll[depth](n,slot,oldX,oldY,found); }
+	return n;
+}
+
+// The pickups that a move has touched.
+def touchAll(const w:World,const slot:int[32],const found:int[32]^FOUND)lifted:World{
+	n:=dup(w);
+	for k in 0..LISTLIMIT{
+		if k<found[FO_TOUCHED]{ n=touch(n,found[FO_TOUCHLIST+k],slot); }
+	}
+	return n;
+}
+
+// The special lines that a move has touched, last to first: those that are on
+// the other side now have been crossed.
+def crossAll[depth:!ℕ](const w:World,const slot:int[32],const oldX:int[32],const oldY:int[32],const found:int[32]^FOUND)lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	for k in 0..LISTLIMIT{
+		i:=found[FO_CROSSED]-1-k;
+		if i<0{ return n; }
+		line:=found[FO_CROSSLIST+i];
+		before:=lineSide(oldX,oldY,line);
+		if lineSide(n[1][t+MO_X],n[1][t+MO_Y],line)≠before{
+			(m,stop):=crossLine[depth](n,line,before,slot);
+			n=m;
+			if stop{ return n; }
+		}
+	}
+	return n;
+}
+
+// P_CrossSpecialLine, and whether it has teleported or tried to, after which
+// the original forgets about the other lines that were crossed.
+def crossLine[depth:!ℕ](const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
+	special:=w[3][lineRecord(line)+LI_SPECIAL];
+	kind:=w[1][THING*slot+MO_TYPE];
+	if assetSpecialTrigger[special]≠TRIGGER_CROSS{ return (w,false); }
+	if w[1][THING*slot+MO_PLAYER]≠0{
+		if assetSpecialMonsters[special]=2{ return (w,false); }
+	}else{
+		if assetSpecialMonsters[special]=0{ return (w,false); }
+		if kind=MT_ROCKET||kind=MT_PLASMA||kind=MT_BFG||kind=MT_TROOPSHOT||kind=MT_HEADSHOT||kind=MT_BRUISERSHOT{ return (w,false); }
+	}
+	n:=dup(w);
+	stop:=false:𝔹;
+	if assetSpecialEffect[special]=EFFECT_TELEPORT{
+		(n,stop)=teleport[depth](n,line,side,slot);
+	}else{
+		n=affect(n,line,special)[0];
+	}
+	(pl,th,se,li,od,bl):=n;
+	if assetSpecialAgain[special]=0{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
+	return ((pl,th,se,li,od,bl):World,stop);
+}
+
+// P_TeleportMove: put a thing somewhere else.  A player kills what stands
+// there; for others that is an obstacle, except on the last map of Doom II.
+def teleportMove[depth:!ℕ](const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×𝔹{
+	n:=dup(w);
+	map:=w[0][LV_MAP];
+	t:=THING*slot;
+	radius:=w[1][t+MO_RADIUS];
+	kills:=w[1][t+MO_PLAYER]≠0||assetMapNumber[map]=30;
+	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
+	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
+	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
+	bx:=(x-radius-assetMapBlockX[map]-MAXRADIUS) div BLOCKSIZE;
+	by:=dup(first);
+	next:=blockFirst(map,n[5],bx,by);
+	done:=false:𝔹;
+	for step in 0..assetThingLimit+36{
+		if !done{
+			if next=0{
+				by+=1;
+				if by>last{ by=dup(first); bx+=1; }
+				if bx>right{ done=true:𝔹; }
+				next=blockFirst(map,n[5],bx,by);
+			}else{
+				o:=THING*(next-1);
+				reach:=n[1][o+MO_RADIUS]+radius;
+				if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(n[1][o+MO_X]-x)<reach&&absolute(n[1][o+MO_Y]-y)<reach&&next≠slot+1{
+					if !kills{ return (n,false); }
+					n=damage[depth](n,next-1,slot,slot,10000:int[32]);
+				}
+				next=n[1][o+MO_BNEXT];
+			}
+		}
+	}
+	(pl,th,se,li,od,bl):=n;
+	pl[LV_LASTLINE]=0:int[32];
+	(th,se,bl)=relocated(map,th,se,bl,slot,x,y);
+	s:=sectorRecord(th[t+MO_SECTOR]);
+	th[t+MO_FLOORZ]=se[s+SE_FLOOR];
+	th[t+MO_CEILINGZ]=se[s+SE_CEILING];
+	return ((pl,th,se,li,od,bl):World,true);
+}
+
+// EV_Teleport: whether a move has been tried.
+def teleport[depth:!ℕ](const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
+	t:=THING*slot;
+	if (w[1][t+MO_FLAGS]&MF_MISSILE)≠0||side=1{ return (w,false); }
+	goal:=destinationOf(w,lineTag(line));
+	if goal<0{ return (w,false); }
+	g:=THING*goal;
+	(oldX,oldY,oldZ):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
+	(n,went):=teleportMove[depth](w,slot,w[1][g+MO_X],w[1][g+MO_Y]);
+	if !went{ return (n,true); }
+	(pl,th,se,li,od,bl):=n;
+	// In Final Doom, whoever has been higher or lower comes down, or up, on the other side.
+	if assetFinal=0{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
+	for player in 0..assetPlayers{
+		me:=recordOf(player);
+		if isBody(th,slot,player){ pl[me+PL_VIEWZ]=th[t+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
+	}
+	angle:=th[g+MO_ANGLE];
+	(m,fog):=spawn((pl,th,se,li,od,bl):World,oldX,oldY,oldZ,MT_TFOG);
+	(pl,th,se,li,od,bl)=m;
+	pl=heardFrom(pl,SFX_TELEPT,th,fog);
+	(k,other):=spawn((pl,th,se,li,od,bl):World,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG);
+	(pl,th,se,li,od,bl)=k;
+	pl=heardFrom(pl,SFX_TELEPT,th,other);
+	if th[t+MO_PLAYER]≠0{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
+	th[t+MO_ANGLE]=angle;
+	th[t+MO_MOMX]=0:int[32];
+	th[t+MO_MOMY]=0:int[32];
+	th[t+MO_MOMZ]=0:int[32];
+	return ((pl,th,se,li,od,bl):World,true);
+}
+
+// --- Steps of monsters.
+
+// A_Chase, or what monsters with loud feet and arch-viles do instead.
+def pursue[depth:!ℕ](const w:World,const slot:int[32],const state:int[32],const action:int[32])lifted:World×int[32]{
+	if action=A_CHASE{ return chase[depth](w,slot,state); }
+	n:=inState(w,slot,state);
+	if action=A_VILECHASE{ return raiseOrChase[depth](n,slot,state); }
+	n[0]=heardFrom(n[0],if action=A_HOOF then SFX_HOOF else if action=A_METAL then SFX_METAL else SFX_BSPWLK,n[1],slot);
+	return chase[depth](n,slot,state);
+}
+def pursues(const action:int[32])lifted:𝔹{ return action=A_CHASE||action=A_HOOF||action=A_METAL||action=A_BABYMETAL||action=A_VILECHASE; }
+
+// A_Chase: go after the target, and attack it when that seems right.  This is what most
+// monsters do most of the time, and every function that changes the world copies it, so
+// this one also does what comes before an action.
+def chase[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
+	(pl,th,se,li,od,bl):=inState(w,slot,state);
+	t:=THING*slot;
+	kind:=th[t+MO_TYPE];
+	map:=pl[LV_MAP];
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if th[t+MO_REACTION]≠0{ th[t+MO_REACTION]=th[t+MO_REACTION]-1; }
+	if th[t+MO_THRESHOLD]≠0{
+		alive:=false:𝔹;
+		if target>=0{ alive=th[THING*target+MO_HEALTH]>0; }
+		th[t+MO_THRESHOLD]=if alive then th[t+MO_THRESHOLD]-1 else 0:int[32];
+	}
+	// Turn towards the direction of movement.
+	if th[t+MO_MOVEDIR]<8{
+		angle:=th[t+MO_ANGLE]&(-536870912);
+		delta:=angle-th[t+MO_MOVEDIR]*ANG45;
+		th[t+MO_ANGLE]=if delta>0 then angle-ANG45 else if delta<0 then angle+ANG45 else angle;
+	}
+	shootable:=false:𝔹;
+	if target>=0{ shootable=(th[THING*target+MO_FLAGS]&MF_SHOOTABLE)≠0; }
+	if !shootable{
+		(player,next):=lookAround(pl,th,se,slot,true);
+		th[t+MO_LASTLOOK]=next;
+		if player>=0{ th[t+MO_TARGET]=referenceTo(th,player); }
+		return ((pl,th,se,li,od,bl):World,if player>=0 then SAME else assetTypeSpawnState[kind]);
+	}
+	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
+		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
+		n:=(pl,th,se,li,od,bl):World;
+		return (if (pl[LV_OPTIONS]&OPTION_EAGER)=0 then turn[depth](n,slot) else n,SAME);
+	}
+	if assetTypeMeleeState[kind]≠S_NULL{
+		if inReach(map,th,se,slot,target){
+			return ((heardFrom(pl,assetTypeAttackSound[kind],th,slot),th,se,li,od,bl):World,assetTypeMeleeState[kind]);
+		}
+	}
+	if assetTypeMissileState[kind]≠S_NULL&&((pl[LV_OPTIONS]&OPTION_EAGER)≠0||th[t+MO_MOVECOUNT]=0){
+		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
+		th[t+MO_FLAGS]=flags;
+		if shoots{
+			th[t+MO_FLAGS]=flags|MF_JUSTATTACKED;
+			return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]);
+		}
+	}
+	// Where there are others to go after, it does not stay with somebody out of sight.
+	if isNetgame(pl)&&th[t+MO_THRESHOLD]=0{
+		if !canSee(map,th,se,slot,target){
+			(player,next):=lookAround(pl,th,se,slot,true);
+			th[t+MO_LASTLOOK]=next;
+			if player>=0{
+				th[t+MO_TARGET]=referenceTo(th,player);
+				return ((pl,th,se,li,od,bl):World,SAME);
+			}
+		}
+	}
+	th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]-1;
+	tired:=th[t+MO_MOVECOUNT]<0;
+	n:=(pl,th,se,li,od,bl):World;
+	walks:=false:𝔹;
+	if !tired{
+		direction:=n[1][t+MO_MOVEDIR];
+		(outcome,found):=step(n,slot,direction);
+		if direction≠NODIR{ n[0]=noted(n[0],slot,found); }
+		if outcome≠0{ (n,walks)=stepOn[depth](n,slot,direction,outcome,found); }
+	}
+	if !walks{ n=turn[depth](n,slot); }
+	if assetTypeActiveSound[kind]≠SFX_NONE{
+		(position,chance):=random(n[0][LV_RANDOM]);
+		n[0][LV_RANDOM]=position;
+		if chance<3{ n[0]=heardFrom(n[0],assetTypeActiveSound[kind],n[1],slot); }
+	}
+	return (n,SAME);
+}
+
+// A_VileChase: raise a body that is in the way, or else chase like all others.
+def raiseOrChase[depth:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
+	((pl,th,se,li,od,bl),other):=bodyAhead(w,slot);
+	if other<0{ return chase[depth]((pl,th,se,li,od,bl):World,slot,state); }
+	(t,o):=(THING*slot,THING*other);
+	target:=th[t+MO_TARGET];
+	th[t+MO_TARGET]=referenceTo(th,other);
+	n:=faceTarget((pl,th,se,li,od,bl):World,slot);
+	n[1][t+MO_TARGET]=target;
+	n=enterWithin[depth](n,slot,S_VILE_HEAL1);
+	n[0]=heardFrom(n[0],SFX_SLOP,n[1],other);
+	kind:=n[1][o+MO_TYPE];
+	n=enterWithin[depth](n,other,assetTypeRaiseState[kind]);
+	n[1][o+MO_HEIGHT]=4*n[1][o+MO_HEIGHT];
+	n[1][o+MO_FLAGS]=assetTypeFlags[kind];
+	n[1][o+MO_HEALTH]=assetTypeHealth[kind];
+	n[1][o+MO_TARGET]=0:int[32];
+	return (n,SAME);
+}
+
+// P_NewChaseDir: towards the target if possible, else around what is there,
+// and back only as a last resort.
+def turn[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	t:=THING*slot;
+	o:=THING*slotOf(w[1],w[1][t+MO_TARGET]);
+	old:=w[1][t+MO_MOVEDIR];
+	back:=opposite(old);
+	dx:=w[1][o+MO_X]-w[1][t+MO_X];
+	dy:=w[1][o+MO_Y]-w[1][t+MO_Y];
+	first:=if dx>655360 then 0:int[32] else if dx<-655360 then 4:int[32] else NODIR;
+	second:=if dy<-655360 then 6:int[32] else if dy>655360 then 2:int[32] else NODIR;
+	diagonal:=if first=NODIR||second=NODIR then NODIR
+		else if dy<0 then (if dx>0 then 7:int[32] else 5:int[32]) else (if dx>0 then 1:int[32] else 3:int[32]);
+	upwards:=false:𝔹;
+	n:=dup(w);
+	// The diagonal, the two sides, the old direction, all eight, and back.  A
+	// random number is drawn before the second and before the fifth of these.
+	for turnTo in 0..13{
+		if turnTo=1||turnTo=4{
+			(position,chance):=random(n[0][LV_RANDOM]);
+			n[0][LV_RANDOM]=position;
+			if turnTo=1{
+				if chance>200||absolute(dy)>absolute(dx){ (first,second)=(second,first); }
+			}else{
+				upwards=(chance&1)≠0;
+			}
+		}
+		direction:=if turnTo=0 then diagonal else if turnTo=1 then first else if turnTo=2 then second else if turnTo=3 then old
+			else if turnTo=12 then back else if upwards then (turnTo-4) as int[32] else (11-turnTo) as int[32];
+		if direction≠NODIR&&(direction≠back||turnTo=3||turnTo=12){
+			(outcome,found):=step(n,slot,direction);
+			n[0]=noted(n[0],slot,found);
+			if outcome≠0{
+				(m,good):=walkOn[depth](n,slot,direction,outcome,found);
+				n=m;
+				if good{ return n; }
+			}
+		}
+	}
+	n[1][t+MO_MOVEDIR]=NODIR;
+	return n;
+}
+
+// P_TryWalk with an outcome of step: a new direction, to be kept for a while.
+def walkOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
+	(n,good):=stepOn[depth](w,slot,direction,outcome,found);
+	if !good{ return (n,false); }
+	(pl,th,se,li,od,bl):=n;
+	(position,count):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	th[THING*slot+MO_MOVECOUNT]=count&15;
+	return ((pl,th,se,li,od,bl):World,true);
+}
+def stepOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
+	if outcome=4{
+		if depth=0{ return (w,false); }
+		return flownInto[depth](w,slot,direction,found[FO_HIT]-1);
+	}
+	t:=THING*slot;
+	flies:=(w[1][t+MO_FLAGS]&MF_FLOAT)≠0;
+	if outcome=1{
+		(x,y):=ahead(w[1],slot,direction);
+		(pl,th,se,li,od,bl):=moveTo[depth](w,slot,x,y,found);
+		th[t+MO_MOVEDIR]=direction;
+		th[t+MO_FLAGS]&=~MF_INFLOAT;
+		if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
+		return ((pl,th,se,li,od,bl):World,true);
+	}
+	(pl,th,se,li,od,bl):=dup(w);
+	if outcome=2{
+		th[t+MO_MOVEDIR]=direction;
+		th[t+MO_Z]=if th[t+MO_Z]<found[FO_FLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
+		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
+		return ((pl,th,se,li,od,bl):World,true);
+	}
+	th[t+MO_MOVEDIR]=NODIR;
+	m:=(pl,th,se,li,od,bl):World;
+	good:=false:𝔹;
+	for k in 0..LISTLIMIT{
+		i:=found[FO_CROSSED]-1-k;
+		if i>=0{
+			(l,used):=useLine(m,found[FO_CROSSLIST+i],0:int[32],slot);
+			m=l;
+			good=good||used;
+		}
+	}
+	return (m,good);
+}
+
+// The rest of P_Move after that, and whether the step counts.  Somebody has moved since
+// then, as a rule the lost soul itself, which looks around again at once, and the
+// original goes by how that ended.
+def flownInto[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],const target:int[32])lifted:World×𝔹{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_MOVEDIR]=direction;
+	(pl,th,se,li,od,bl)=strikeWithSkull[depth]((pl,th,se,li,od,bl):World,slot,target);
+	if pl[LV_LASTFLOATS]=0{ return ((pl,th,se,li,od,bl):World,false); }
+	th[t+MO_Z]=if th[t+MO_Z]<pl[LV_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
+	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
+	return ((pl,th,se,li,od,bl):World,true);
+}
+// PIT_CheckThing for a lost soul: it hurts what it hits, and stops.  If the
+// victim wakes up and tries to move, the original mistakes it for the lost soul
+// and stops that instead.
+def strikeWithSkull[depth:!ℕ](const w:World,const skull:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	n:=damage[depth]((pl,th,se,li,od,bl):World,target,skull,skull,(times%8+1)*assetTypeDamage[th[THING*skull+MO_TYPE]]);
+	return recover[depth](n,n[0][LV_LASTTRY]-1);
+}
+// A lost soul that has hit something, or stopped, comes to its senses.
+def recover[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_FLAGS]&=~MF_SKULLFLY;
+	th[t+MO_MOMX]=0:int[32];
+	th[t+MO_MOMY]=0:int[32];
+	th[t+MO_MOMZ]=0:int[32];
+	return enterWithin[depth]((pl,th,se,li,od,bl):World,slot,assetTypeSpawnState[th[t+MO_TYPE]]);
+}
+
+// --- Shots.
+
+// P_LineAttack: a shot at an angle and a slope, which hits what is first in its way.
+def shoot[depth:!ℕ](const w:World,const shooter:int[32],const angle:int[32],const distance:int[32],const slope:int[32],const amount:int[32])lifted:World{
+	n:=reaching(w,distance);
+	z:=muzzle(w[1],shooter);
+	((count,fractions,what),start):=shotPath(w,shooter,angle,distance);
+	reach:=distance div 65536;
+	t:=THING*shooter;
+	dx:=w[1][t+MO_X]+reach*cosine(angle)-start[0];
+	dy:=w[1][t+MO_Y]+reach*sine(angle)-start[1];
+	for k in 0..PATHLIMIT{
+		if k>=count{ return n; }
+		away:=fixedMul(distance,fractions[k]);
+		if what[k]>=0{
+			line:=what[k];
+			if n[3][lineRecord(line)+LI_SPECIAL]≠0{ n=shootLine(n,line,shooter); }
+			hits:=true:𝔹;
+			if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
+				se:=n[2];
+				(high,low,lowest):=lineOpening(se,line);
+				f:=sectorRecord(frontSector(line));
+				b:=sectorRecord(backSector(line));
+				hits=(se[f+SE_FLOOR]≠se[b+SE_FLOOR]&&fixedDiv(low-z,away)>slope)
+					||(se[f+SE_CEILING]≠se[b+SE_CEILING]&&fixedDiv(high-z,away)<slope);
+			}
+			if hits{
+				// A little in front of the wall.
+				fraction:=fractions[k]-fixedDiv(4*UNIT,distance);
+				height:=z+fixedMul(slope,fixedMul(fraction,distance));
+				front:=frontSector(line);
+				if assetFlatIsSky[ceilingFlat(front)]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
+					return n; // into the sky
+				}
+				return puff[depth](n,start[0]+fixedMul(dx,fraction),start[1]+fixedMul(dy,fraction),height,distance=MELEERANGE);
+			}
+		}else{
+			slot:=-what[k]-1;
+			o:=THING*slot;
+			th:=n[1];
+			if slot≠shooter&&(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0{
+				if fixedDiv(th[o+MO_Z]+th[o+MO_HEIGHT]-z,away)>=slope&&fixedDiv(th[o+MO_Z]-z,away)<=slope{
+					fraction:=fractions[k]-fixedDiv(10*UNIT,distance);
+					x:=start[0]+fixedMul(dx,fraction);
+					y:=start[1]+fixedMul(dy,fraction);
+					height:=z+fixedMul(slope,fixedMul(fraction,distance));
+					bloodless:=(th[o+MO_FLAGS]&MF_NOBLOOD)≠0;
+					n=if bloodless then puff[depth](n,x,y,height,distance=MELEERANGE) else bleed[depth](n,x,y,height,amount);
+					if amount≠0{ n=damage[depth](n,slot,shooter,shooter,amount); }
+					return n;
+				}
+			}
+		}
+	}
+	return n;
+}
+
+// P_SpawnPuff and P_SpawnBlood.
+def splash[depth:!ℕ](const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32],const later:int[32],const rise:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,difference):=randomDifference(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	(n,slot):=spawn((pl,th,se,li,od,bl):World,x,y,z+difference*1024,kind);
+	t:=THING*slot;
+	n[1][t+MO_MOMZ]=rise;
+	(next,early):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=next;
+	n[1][t+MO_TICS]=larger(n[1][t+MO_TICS]-(early&3),1:int[32]);
+	return if later=S_NULL then n else enterWithin[depth](n,slot,later);
+}
+def puff[depth:!ℕ](const w:World,const x:int[32],const y:int[32],const z:int[32],const melee:𝔹)lifted:World{
+	// Punches do not spark.
+	return splash[depth](w,x,y,z,MT_PUFF,if melee then S_PUFF3 else S_NULL,65536:int[32]);
+}
+def bleed[depth:!ℕ](const w:World,const x:int[32],const y:int[32],const z:int[32],const amount:int[32])lifted:World{
+	return splash[depth](w,x,y,z,MT_BLOOD,if amount<9 then S_BLOOD3 else if amount<=12 then S_BLOOD2 else S_NULL,131072:int[32]);
+}
+
+// --- Explosions.
+
+// P_RadiusAttack: harm to everything around a spot that can see it.
+def blast[depth:!ℕ](const w:World,const spot:int[32],const source:int[32],const amount:int[32])lifted:World{
+	n:=dup(w);
+	map:=w[0][LV_MAP];
+	s:=THING*spot;
+	(x,y):=(w[1][s+MO_X],w[1][s+MO_Y]);
+	reach:=(amount+2097152)*65536; // the original's MAXRADIUS is in fixed point already, so this overflows
+	first:=(x-reach-assetMapBlockX[map]) div BLOCKSIZE;
+	right:=(x+reach-assetMapBlockX[map]) div BLOCKSIZE;
+	top:=(y+reach-assetMapBlockY[map]) div BLOCKSIZE;
+	by:=(y-reach-assetMapBlockY[map]) div BLOCKSIZE;
+	bx:=dup(first);
+	next:=blockFirst(map,n[5],bx,by);
+	for step in 0..assetThingLimit+36{
+		if next=0{
+			bx+=1;
+			if bx>right{ bx=dup(first); by+=1; }
+			if by>top{ return n; }
+			next=blockFirst(map,n[5],bx,by);
+		}else{
+			slot:=next-1;
+			o:=THING*slot;
+			kind:=n[1][o+MO_TYPE];
+			if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER{
+				gap:=larger(absolute(n[1][o+MO_X]-x),absolute(n[1][o+MO_Y]-y))-n[1][o+MO_RADIUS];
+				distance:=larger(gap div 65536,0:int[32]);
+				if distance<amount{
+					if canSee(map,n[1],n[2],slot,spot){ n=damage[depth](n,slot,spot,source,amount-distance); }
+				}
+			}
+			next=n[1][o+MO_BNEXT];
+		}
+	}
+	return n;
+}
+
+// A_BFGSpray: forty rays from whoever fired, in the direction of the ball.
+def spray[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	n:=reaching(w,AIMRANGE);
+	t:=THING*slot;
+	source:=slotOf(w[1],w[1][t+MO_TARGET]);
+	if source<0{ return n; }
+	angle:=w[1][t+MO_ANGLE]-ANG90 div 2;
+	for ray in 0..40{
+		(slope,target):=aim(n,source,angle+(ANG90 div 40)*ray,AIMRANGE);
+		if target>=0{
+			o:=THING*target;
+			(m,flash):=spawn(n,n[1][o+MO_X],n[1][o+MO_Y],n[1][o+MO_Z]+n[1][o+MO_HEIGHT] div 4,MT_EXTRABFG);
+			(pl,th,se,li,od,bl):=m;
+			harm:=0:int[32];
+			for k in 0..15{
+				(position,part):=random(pl[LV_RANDOM]);
+				pl[LV_RANDOM]=position;
+				harm+=(part&7)+1;
+			}
+			n=damage[depth]((pl,th,se,li,od,bl):World,target,source,source,harm);
+		}
+	}
+	return n;
+}
+
+// --- Missiles.
+
+// P_SpawnMissile and P_SpawnPlayerMissile from where the direction is known:
+// it starts at the source, 32 units up, with half a tic's move, and may burst
+// at once (P_CheckMissileSpawn).  The other result is its slot.
+def launch[depth:!ℕ](const w:World,const source:int[32],const kind:int[32],const angle:int[32],const rise:int[32],const target:int[32])lifted:World×int[32]{
+	s:=THING*source;
+	(n,slot):=spawn(w,w[1][s+MO_X],w[1][s+MO_Y],w[1][s+MO_Z]+32*65536,kind);
+	(pl,th,se,li,od,bl):=n;
+	t:=THING*slot;
+	pl=heardFrom(pl,assetTypeSeeSound[kind],th,slot);
+	th[t+MO_TARGET]=referenceTo(th,source);
+	direction:=dup(angle);
+	if target>=0{
+		// Shots at the partly invisible go astray.
+		if (th[THING*target+MO_FLAGS]&MF_SHADOW)≠0{
+			(position,difference):=randomDifference(pl[LV_RANDOM]);
+			pl[LV_RANDOM]=position;
+			direction+=difference*1048576;
+		}
+	}
+	speed:=missileSpeed(pl[LV_OPTIONS],kind);
+	th[t+MO_ANGLE]=direction;
+	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
+	th[t+MO_MOMX]=dx;
+	th[t+MO_MOMY]=dy;
+	th[t+MO_MOMZ]=rise;
+	(next,early):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=next;
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	th[t+MO_X]=th[t+MO_X]+dx div 2;
+	th[t+MO_Y]=th[t+MO_Y]+dy div 2;
+	th[t+MO_Z]=th[t+MO_Z]+rise div 2;
+	(m,(went,floats,found)):=tryMove[depth]((pl,th,se,li,od,bl):World,slot,th[t+MO_X],th[t+MO_Y]);
+	if went{ return (m,slot); }
+	if found[FO_HIT]≠0{ return (burst[depth](strike[depth](m,slot,found[FO_HIT]-1),slot),slot); }
+	return (burst[depth](m,slot),slot);
+}
+
+// P_SpawnMissile: at something, or where there is nothing, at the origin of the map.
+def thrown[depth:!ℕ](const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World×int[32]{
+	s:=THING*source;
+	th:=w[1];
+	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
+	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
+	(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
+	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][LV_OPTIONS],kind)),1:int[32]);
+	return launch[depth](w,source,kind,angleOf(dx,dy),quotient(z-th[s+MO_Z],tics),target);
+}
+def throwAt[depth:!ℕ](const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown[depth](w,source,target,kind)[0]; }
+
+// What a missile does to the thing that it hits (PIT_CheckThing).
+def strike[depth:!ℕ](const w:World,const missile:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*missile;
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	return damage[depth](
+		(pl,th,se,li,od,bl):World,target,missile,slotOf(th,th[t+MO_TARGET]),(times%8+1)*assetTypeDamage[th[t+MO_TYPE]]
+	);
+}
+
+// P_ExplodeMissile.  A rocket's first state after that is the explosion, which can begin at any
+// depth, since nothing that it leads to does so, too.
+def burst[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	n:=dup(w);
+	t:=THING*slot;
+	kind:=n[1][t+MO_TYPE];
+	state:=assetTypeDeathState[kind];
+	n[1][t+MO_MOMX]=0:int[32];
+	n[1][t+MO_MOMY]=0:int[32];
+	n[1][t+MO_MOMZ]=0:int[32];
+	if assetStateAction[state]=A_EXPLODE{
+		n=inState(n,slot,state);
+		n=blast[depth](n,slot,slotOf(n[1],n[1][t+MO_TARGET]),128:int[32]);
+	}else{
+		n=enterWithin[depth](n,slot,state);
+	}
+	(position,early):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=position;
+	n[1][t+MO_TICS]=larger(n[1][t+MO_TICS]-(early&3),1:int[32]);
+	n[1][t+MO_FLAGS]&=~MF_MISSILE;
+	n[0]=heardFrom(n[0],assetTypeDeathSound[kind],n[1],slot);
+	return n;
+}
+
+// --- The attacks of monsters.
+
+// The actions of monsters that attack; those of Doom II follow below.
+def attack[depth:!ℕ](const w:World,const slot:int[32],const action:int[32])lifted:World{
+	t:=THING*slot;
+	target:=slotOf(w[1],w[1][t+MO_TARGET]);
+	if target<0{ return dup(w); }
+	map:=w[0][LV_MAP];
+	if action=A_BRUISATTACK{
+		// Barons do not turn to their target for this.
+		if inReach(map,w[1],w[2],slot,target){ return bite[depth](w,slot,target,8:int[32],10:int[32],SFX_CLAW); }
+		return throwAt[depth](w,slot,target,MT_BRUISERSHOT);
+	}
+	if action=A_SKULLATTACK{ return flyAt(w,slot); }
+	(pl,th,se,li,od,bl):=dup(w);
+	if action=A_SPOSATTACK||action=A_CPOSATTACK{ pl=heardFrom(pl,SFX_SHOTGN,th,slot); }
+	(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
+	n:=(pl,th,se,li,od,bl):World;
+	if action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK{
+		angle:=th[t+MO_ANGLE];
+		(slope,goal):=aim(n,slot,angle,MISSILERANGE);
+		if action=A_POSATTACK{ return bullet[depth]((heardFrom(pl,SFX_PISTOL,th,slot),th,se,li,od,bl):World,slot,angle,slope); }
+		if action=A_CPOSATTACK{ return bullet[depth](n,slot,angle,slope); }
+		for pellet in 0..3{ n=bullet[depth](n,slot,angle,slope); }
+		return n;
+	}
+	if action=A_CYBERATTACK{ return throwAt[depth](n,slot,target,MT_ROCKET); }
+	if action=A_BSPIATTACK{ return throwAt[depth](n,slot,target,MT_ARACHPLAZ); }
+	near:=inReach(map,th,se,slot,target);
+	if action=A_TROOPATTACK{
+		if near{ return bite[depth](n,slot,target,8:int[32],3:int[32],SFX_CLAW); }
+		return throwAt[depth](n,slot,target,MT_TROOPSHOT);
+	}
+	if action=A_SARGATTACK{
+		if near{ return bite[depth](n,slot,target,10:int[32],4:int[32],SFX_NONE); }
+		return n;
+	}
+	if action=A_HEADATTACK{
+		if near{ return bite[depth](n,slot,target,6:int[32],10:int[32],SFX_NONE); }
+		return throwAt[depth](n,slot,target,MT_HEADSHOT);
+	}
+	if action=A_SKELFIST&&near{ return bite[depth](n,slot,target,10:int[32],6:int[32],SFX_SKEPCH); }
+	return n;
+}
+
+// One bullet, a little off (A_PosAttack, A_SPosAttack, A_CPosAttack).
+def bullet[depth:!ℕ](const w:World,const slot:int[32],const angle:int[32],const slope:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(position,difference):=randomDifference(pl[LV_RANDOM]);
+	(next,strength):=random(position);
+	pl[LV_RANDOM]=next;
+	return shoot[depth]((pl,th,se,li,od,bl):World,slot,angle+difference*1048576,MISSILERANGE,slope,(strength%5+1)*3);
+}
+
+// A bite or a scratch, of so many times some harm.
+def bite[depth:!ℕ](const w:World,const slot:int[32],const target:int[32],const sides:int[32],const each:int[32],const sound:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl=heardFrom(pl,sound,th,slot);
+	(position,times):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	return damage[depth]((pl,th,se,li,od,bl):World,target,slot,slot,(times%sides+1)*each);
+}
+
+// --- What only monsters of Doom II do.
+
+FATSPREAD:=134217728:!int[32]; // ANG90/8
+
+// The actions of all of these.
+def special[depth:!ℕ](const w:World,const slot:int[32],const action:int[32])lifted:World{
+	target:=slotOf(w[1],w[1][THING*slot+MO_TARGET]);
+	if action=A_TRACER{ return follow[depth](w,slot); }
+	if action=A_FATATTACK1||action=A_FATATTACK2||action=A_FATATTACK3{ return throwPair[depth](w,slot,target,action); }
+	if action=A_PAINDIE{ return burstIntoSouls[depth](w,slot); }
+	if action=A_BRAINSPIT{ return spitCube[depth](w,slot); }
+	if action=A_SPAWNFLY{ return hatch[depth](w,slot); }
+	if action=A_BRAINEXPLODE{
+		(pl,th,se,li,od,bl):=dup(w);
+		(position,aside):=randomDifference(pl[LV_RANDOM]);
+		pl[LV_RANDOM]=position;
+		return flame[depth]((pl,th,se,li,od,bl):World,th[THING*slot+MO_X]+aside*2048,th[THING*slot+MO_Y]);
+	}
+	if action=A_SPAWNSOUND||action=A_BRAINAWAKE||action=A_BRAINDIE{
+		(pl,th,se,li,od,bl):=dup(w);
+		if action=A_BRAINAWAKE{
+			pl[LV_BRAINTARGET]=0:int[32];
+			pl=sounded(pl,SFX_BOSSIT);
+		}
+		if action=A_BRAINDIE{ pl[LV_EXIT]=1:int[32]; }
+		if action≠A_SPAWNSOUND{ return (pl,th,se,li,od,bl); }
+		pl=heardFrom(pl,SFX_BOSCUB,th,slot);
+		return hatch[depth]((pl,th,se,li,od,bl):World,slot);
+	}
+	if target<0{ return dup(w); }
+	if action=A_SKELMISSILE{ return sendTracer[depth](faceTarget(w,slot),slot,target); }
+	if action=A_VILETARGET{ return lightFire[depth](w,slot,target); }
+	if action=A_VILEATTACK{ return ignite[depth](w,slot,target); }
+	if action=A_PAINATTACK{
+		n:=faceTarget(w,slot);
+		return spitSoul[depth](n,slot,n[1][THING*slot+MO_ANGLE]);
+	}
+	return dup(w);
+}
+
+// A_SkelMissile: a missile from a little higher, which starts with a whole tic's move
+// more, without looking at what is in the way.
+def sendTracer[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_Z]+=16*UNIT;
+	(n,missile):=thrown[depth]((pl,th,se,li,od,bl):World,slot,target,MT_TRACER);
+	(pl,th,se,li,od,bl)=n;
+	th[t+MO_Z]-=16*UNIT;
+	m:=THING*missile;
+	th[m+MO_X]+=th[m+MO_MOMX];
+	th[m+MO_Y]+=th[m+MO_MOMY];
+	th[m+MO_TRACER]=th[t+MO_TARGET];
+	return (pl,th,se,li,od,bl);
+}
+
+// A_Tracer: every fourth tic it leaves smoke and turns to its target.
+def follow[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	if (w[0][LV_GAMETIC]&3)≠0{ return dup(w); }
+	t:=THING*slot;
+	(x,y,z):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
+	(n,smoke):=spawn(puff[depth](w,x,y,z,w[0][LV_PUNCHED]≠0),x-w[1][t+MO_MOMX],y-w[1][t+MO_MOMY],z,MT_SMOKE);
+	(position,early):=random(n[0][LV_RANDOM]);
+	n[0][LV_RANDOM]=position;
+	s:=THING*smoke;
+	n[1][s+MO_MOMZ]=65536:int[32];
+	n[1][s+MO_TICS]=larger(n[1][s+MO_TICS]-(early&3),1:int[32]);
+	return guided(n,slot);
+}
+
+// A_VileTarget: light the fire.  It starts in the wrong place, with the original's slip.
+def lightFire[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=faceTarget(w,slot);
+	(t,o):=(THING*slot,THING*target);
+	(n,fire):=spawn((pl,th,se,li,od,bl):World,th[o+MO_X],th[o+MO_X],th[o+MO_Z],MT_FIRE);
+	(pl,th,se,li,od,bl)=n;
+	th[t+MO_TRACER]=referenceTo(th,fire);
+	th[THING*fire+MO_TARGET]=referenceTo(th,slot);
+	th[THING*fire+MO_TRACER]=th[t+MO_TARGET];
+	return burnOn((pl,th,se,li,od,bl):World,fire);
+}
+
+// A_VileAttack: harm and lift the target, and let the fire explode.
+def ignite[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=faceTarget(w,slot);
+	(t,o):=(THING*slot,THING*target);
+	if !canSee(pl[LV_MAP],th,se,slot,target){ return (pl,th,se,li,od,bl); }
+	pl=heardFrom(pl,SFX_BAREXP,th,slot);
+	(pl,th,se,li,od,bl)=damage[depth]((pl,th,se,li,od,bl):World,target,slot,slot,20:int[32]);
+	th[o+MO_MOMZ]=quotient(1000*UNIT,assetTypeMass[th[o+MO_TYPE]]);
+	fire:=slotOf(th,th[t+MO_TRACER]);
+	if fire<0{ return (pl,th,se,li,od,bl); }
+	angle:=th[t+MO_ANGLE];
+	th[THING*fire+MO_X]=th[o+MO_X]-fixedMul(24*UNIT,cosine(angle));
+	th[THING*fire+MO_Y]=th[o+MO_Y]-fixedMul(24*UNIT,sine(angle));
+	return blast[depth]((pl,th,se,li,od,bl):World,fire,slot,70:int[32]);
+}
+
+// A missile that has been turned a little after its start.
+def thrownAside[depth:!ℕ](const w:World,const slot:int[32],const target:int[32],const aside:int[32])lifted:World{
+	((pl,th,se,li,od,bl),missile):=thrown[depth](w,slot,target,MT_FATSHOT);
+	m:=THING*missile;
+	angle:=th[m+MO_ANGLE]+aside;
+	speed:=assetTypeSpeed[MT_FATSHOT];
+	th[m+MO_ANGLE]=angle;
+	th[m+MO_MOMX]=fixedMul(speed,cosine(angle));
+	th[m+MO_MOMY]=fixedMul(speed,sine(angle));
+	return (pl,th,se,li,od,bl);
+}
+// A_FatAttack1 to A_FatAttack3.
+def throwPair[depth:!ℕ](const w:World,const slot:int[32],const target:int[32],const action:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=faceTarget(w,slot);
+	if action=A_FATATTACK3{
+		n:=thrownAside[depth]((pl,th,se,li,od,bl):World,slot,target,-(FATSPREAD div 2));
+		return thrownAside[depth](n,slot,target,FATSPREAD div 2);
+	}
+	first:=action=A_FATATTACK1;
+	th[THING*slot+MO_ANGLE]+=if first then FATSPREAD else -FATSPREAD;
+	return thrownAside[depth](throwAt[depth]((pl,th,se,li,od,bl):World,slot,target,MT_FATSHOT),slot,target,if first then FATSPREAD else -2*FATSPREAD);
+}
+
+// A_PainShootSkull: another lost soul, unless there are more than 20.  Where it has no
+// room, it dies at once.
+def spitSoul[depth:!ℕ](const w:World,const slot:int[32],const angle:int[32])lifted:World{
+	t:=THING*slot;
+	count:=0:int[32];
+	for i in 0..assetThingLimit{
+		if i<w[4][OD_COUNT]{
+			o:=THING*w[4][OD_LIST+i];
+			if w[1][o+TH_KIND]=KIND_OBJECT&&w[1][o+MO_TYPE]=MT_SKULL{ count+=1; }
+		}
+	}
+	if count>20{ return dup(w); }
+	away:=4*UNIT+quotient(3*(assetTypeRadius[w[1][t+MO_TYPE]]+assetTypeRadius[MT_SKULL]),2:int[32]);
+	(x,y):=(w[1][t+MO_X]+fixedMul(away,cosine(angle)),w[1][t+MO_Y]+fixedMul(away,sine(angle)));
+	(n,soul):=spawn(w,x,y,w[1][t+MO_Z]+8*UNIT,MT_SKULL);
+	(m,(went,floats,found)):=tryMove[depth](n,soul,x,y);
+	if !went{ return damage[depth](m,soul,slot,slot,10000:int[32]); }
+	(pl,th,se,li,od,bl):=m;
+	th[THING*soul+MO_TARGET]=th[t+MO_TARGET];
+	return flyAt((pl,th,se,li,od,bl):World,soul);
+}
+// A_PainDie.
+def burstIntoSouls[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	th[THING*slot+MO_FLAGS]&=~MF_SOLID;
+	angle:=th[THING*slot+MO_ANGLE];
+	n:=spitSoul[depth]((pl,th,se,li,od,bl):World,slot,angle+ANG90);
+	n=spitSoul[depth](n,slot,angle+ANG180);
+	return spitSoul[depth](n,slot,angle+ANG90+ANG180);
+}
+
+// A_BrainSpit: a cube with a monster on its way to the next place.
+def spitCube[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[LV_BRAINEASY]=1-pl[LV_BRAINEASY];
+	if pl[LV_SKILL]<=2&&pl[LV_BRAINEASY]=0{ return (pl,th,se,li,od,bl); }
+	(count,target):=brainTargets(w,pl[LV_BRAINTARGET]);
+	if target<0{ return (pl,th,se,li,od,bl); }
+	pl[LV_BRAINTARGET]=(pl[LV_BRAINTARGET]+1)%count;
+	(n,cube):=thrown[depth]((pl,th,se,li,od,bl):World,slot,target,MT_SPAWNSHOT);
+	(pl,th,se,li,od,bl)=n;
+	c:=THING*cube;
+	th[c+MO_TARGET]=referenceTo(th,target);
+	// So many states later it arrives.
+	step:=th[c+MO_MOMY];
+	if step≠0{
+		th[c+MO_REACTION]=quotient(quotient(th[THING*target+MO_Y]-th[THING*slot+MO_Y],step),assetStateTics[th[c+MO_STATE]]);
+	}
+	return (sounded(pl,SFX_BOSPIT),th,se,li,od,bl);
+}
+
+// A_SpawnFly: the cube flies on, or it has arrived and becomes a monster, which kills
+// whatever is there on the last map.
+def hatch[depth:!ℕ](const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	th[t+MO_REACTION]-=1;
+	if th[t+MO_REACTION]≠0{ return (pl,th,se,li,od,bl); }
+	target:=slotOf(th,th[t+MO_TARGET]);
+	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
+	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
+	(n,fog):=spawn((pl,th,se,li,od,bl):World,x,y,z,MT_SPAWNFIRE);
+	(pl,th,se,li,od,bl)=n;
+	pl=heardFrom(pl,SFX_TELEPT,th,fog);
+	(position,which):=random(pl[LV_RANDOM]);
+	pl[LV_RANDOM]=position;
+	kind:=if which<50 then MT_TROOP else if which<90 then MT_SERGEANT else if which<120 then MT_SHADOWS else if which<130 then MT_PAIN
+		else if which<160 then MT_HEAD else if which<162 then MT_VILE else if which<172 then MT_UNDEAD else if which<192 then MT_BABY
+		else if which<222 then MT_FATSO else if which<246 then MT_KNIGHT else MT_BRUISER;
+	(m,monster):=spawn((pl,th,se,li,od,bl):World,x,y,z,kind);
+	(player,next):=lookAround(m[0],m[1],m[2],monster,true);
+	k:=dup(m);
+	k[1][THING*monster+MO_LASTLOOK]=next;
+	if player>=0{
+		k[1][THING*monster+MO_TARGET]=referenceTo(k[1],player);
+		k=enterWithin[depth](k,monster,assetTypeSeeState[kind]);
+	}
+	k=teleportMove[depth](k,monster,k[1][THING*monster+MO_X],k[1][THING*monster+MO_Y])[0];
+	return removed(k,slot);
+}

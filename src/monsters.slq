@@ -1,22 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// What monsters decide: look, chase, turn, and the states they go through.
+// What monsters notice and decide, and those of their actions that neither harm nor move
+// anybody.  The others are in src/actions.slq.
 //
-// The original calls an action from every change of state, and actions change
-// states.  All of these calls come last in their action, so an action here
-// returns the state that it wants next, and enterQuietly goes on with it.
-// "Quiet" are the actions that harm nobody; those that shoot, bite or explode
-// are in src/objects.slq.  That a monster that gets hurt wakes up and takes a
-// step at once, as part of being hurt, is why there are two layers.
-//
-// In Doom II there is an exception.  A lost soul that a pain elemental has spat out
-// already looks around and takes steps while it flies, and if one of these steps leads
-// into somebody, that hurts them.  They can wake up and do the same if they are such a
-// lost soul, too.  How often that can go on is the parameter souls of what is concerned.
-//
-// These follow p_enemy.c, and P_SetMobjState of p_mobj.c, of the Doom source as
-// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).
+// These follow p_enemy.c of the Doom source as distributed with doomgeneric (Copyright (C)
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -25,10 +13,8 @@ import src.sounds;
 import src.map;
 import src.harm;
 import src.specials;
-import src.things;
 import src.sight;
 
-SOULS:=2*((assetCommercial as !ℤ) coerce !ℕ);
 MELEERANGE:=4194304:!int[32]; // 64 units
 NODIR:=8:!int[32];
 SAME:=(-1):!int[32];          // no other state is wanted
@@ -100,133 +86,9 @@ def noted(const pl:Players,const slot:int[32],const found:int[32]^FOUND)lifted:P
 	p[LV_LASTFLOATS]=found[FO_FLOATS];
 	return p;
 }
-def stepOn[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
-	if outcome=4{
-		if souls=0{ return (w,false); }
-		return flownInto[souls sub 1](w,slot,direction,found[FO_HIT]-1);
-	}
-	t:=THING*slot;
-	flies:=(w[1][t+MO_FLAGS]&MF_FLOAT)≠0;
-	if outcome=1{
-		(x,y):=ahead(w[1],slot,direction);
-		(pl,th,se,li,od,bl):=moveTo(w,slot,x,y,found);
-		th[t+MO_MOVEDIR]=direction;
-		th[t+MO_FLAGS]&=~MF_INFLOAT;
-		if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
-		return ((pl,th,se,li,od,bl):World,true);
-	}
-	(pl,th,se,li,od,bl):=dup(w);
-	if outcome=2{
-		th[t+MO_MOVEDIR]=direction;
-		th[t+MO_Z]=if th[t+MO_Z]<found[FO_FLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
-		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
-		return ((pl,th,se,li,od,bl):World,true);
-	}
-	th[t+MO_MOVEDIR]=NODIR;
-	m:=(pl,th,se,li,od,bl):World;
-	good:=false:𝔹;
-	for k in 0..LISTLIMIT{
-		i:=found[FO_CROSSED]-1-k;
-		if i>=0{
-			(l,used):=useLine(m,found[FO_CROSSLIST+i],0:int[32],slot);
-			m=l;
-			good=good||used;
-		}
-	}
-	return (m,good);
-}
-
-// PIT_CheckThing for a lost soul: it hurts what it hits, and stops.  If the
-// victim wakes up and tries to move, the original mistakes it for the lost soul
-// and stops that instead.
-def strikeWithSkull[souls:!ℕ](const w:World,const skull:int[32],const target:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(position,times):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
-	n:=damaged[souls]((pl,th,se,li,od,bl):World,target,skull,skull,(times%8+1)*assetTypeDamage[th[THING*skull+MO_TYPE]]);
-	return recover[souls](n,n[0][LV_LASTTRY]-1);
-}
-// A lost soul that has hit something, or stopped, comes to its senses.
-def recover[souls:!ℕ](const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	th[t+MO_FLAGS]&=~MF_SKULLFLY;
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
-	th[t+MO_MOMZ]=0:int[32];
-	return enterQuietly[souls]((pl,th,se,li,od,bl):World,slot,assetTypeSpawnState[th[t+MO_TYPE]]);
-}
-// The rest of P_Move after that, and whether the step counts.  Somebody has moved since
-// then, as a rule the lost soul itself, which looks around again at once, and the
-// original goes by how that ended.
-def flownInto[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],const target:int[32])lifted:World×𝔹{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	th[t+MO_MOVEDIR]=direction;
-	(pl,th,se,li,od,bl)=strikeWithSkull[souls]((pl,th,se,li,od,bl):World,slot,target);
-	if pl[LV_LASTFLOATS]=0{ return ((pl,th,se,li,od,bl):World,false); }
-	th[t+MO_Z]=if th[t+MO_Z]<pl[LV_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
-	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
-	return ((pl,th,se,li,od,bl):World,true);
-}
-
-// P_TryWalk with an outcome of step: a new direction, to be kept for a while.
-def walkOn[souls:!ℕ](const w:World,const slot:int[32],const direction:int[32],const outcome:int[32],const found:int[32]^FOUND)lifted:World×𝔹{
-	(n,good):=stepOn[souls](w,slot,direction,outcome,found);
-	if !good{ return (n,false); }
-	(pl,th,se,li,od,bl):=n;
-	(position,count):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
-	th[THING*slot+MO_MOVECOUNT]=count&15;
-	return ((pl,th,se,li,od,bl):World,true);
-}
-
 def opposite(const direction:int[32])lifted:int[32]{
 	if direction=NODIR{ return NODIR; }
 	return (direction+4)&7;
-}
-
-// P_NewChaseDir: towards the target if possible, else around what is there,
-// and back only as a last resort.
-def turn[souls:!ℕ](const w:World,const slot:int[32])lifted:World{
-	t:=THING*slot;
-	o:=THING*slotOf(w[1],w[1][t+MO_TARGET]);
-	old:=w[1][t+MO_MOVEDIR];
-	back:=opposite(old);
-	dx:=w[1][o+MO_X]-w[1][t+MO_X];
-	dy:=w[1][o+MO_Y]-w[1][t+MO_Y];
-	first:=if dx>655360 then 0:int[32] else if dx<-655360 then 4:int[32] else NODIR;
-	second:=if dy<-655360 then 6:int[32] else if dy>655360 then 2:int[32] else NODIR;
-	diagonal:=if first=NODIR||second=NODIR then NODIR
-		else if dy<0 then (if dx>0 then 7:int[32] else 5:int[32]) else (if dx>0 then 1:int[32] else 3:int[32]);
-	upwards:=false:𝔹;
-	n:=dup(w);
-	// The diagonal, the two sides, the old direction, all eight, and back.  A
-	// random number is drawn before the second and before the fifth of these.
-	for turnTo in 0..13{
-		if turnTo=1||turnTo=4{
-			(position,chance):=random(n[0][LV_RANDOM]);
-			n[0][LV_RANDOM]=position;
-			if turnTo=1{
-				if chance>200||absolute(dy)>absolute(dx){ (first,second)=(second,first); }
-			}else{
-				upwards=(chance&1)≠0;
-			}
-		}
-		direction:=if turnTo=0 then diagonal else if turnTo=1 then first else if turnTo=2 then second else if turnTo=3 then old
-			else if turnTo=12 then back else if upwards then (turnTo-4) as int[32] else (11-turnTo) as int[32];
-		if direction≠NODIR&&(direction≠back||turnTo=3||turnTo=12){
-			(outcome,found):=step(n,slot,direction);
-			n[0]=noted(n[0],slot,found);
-			if outcome≠0{
-				(m,good):=walkOn[souls](n,slot,direction,outcome,found);
-				n=m;
-				if good{ return n; }
-			}
-		}
-	}
-	n[1][t+MO_MOVEDIR]=NODIR;
-	return n;
 }
 
 // Whether a monster notices somebody who is alive.
@@ -319,84 +181,6 @@ def look(const w:World,const slot:int[32])lifted:World×int[32]{
 		pl=voiced(p,sound,th,slot);
 	}
 	return ((pl,th,se,li,od,bl):World,assetTypeSeeState[kind]);
-}
-
-// A_Chase: go after the target, and attack it when that seems right.  This is what most
-// monsters do most of the time, and every function that changes the world copies it, so
-// this one also does what enterState does before an action.
-def chase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
-	(pl,th,se,li,od,bl):=inState(w,slot,state);
-	t:=THING*slot;
-	kind:=th[t+MO_TYPE];
-	map:=pl[LV_MAP];
-	target:=slotOf(th,th[t+MO_TARGET]);
-	if th[t+MO_REACTION]≠0{ th[t+MO_REACTION]=th[t+MO_REACTION]-1; }
-	if th[t+MO_THRESHOLD]≠0{
-		alive:=false:𝔹;
-		if target>=0{ alive=th[THING*target+MO_HEALTH]>0; }
-		th[t+MO_THRESHOLD]=if alive then th[t+MO_THRESHOLD]-1 else 0:int[32];
-	}
-	// Turn towards the direction of movement.
-	if th[t+MO_MOVEDIR]<8{
-		angle:=th[t+MO_ANGLE]&(-536870912);
-		delta:=angle-th[t+MO_MOVEDIR]*ANG45;
-		th[t+MO_ANGLE]=if delta>0 then angle-ANG45 else if delta<0 then angle+ANG45 else angle;
-	}
-	shootable:=false:𝔹;
-	if target>=0{ shootable=(th[THING*target+MO_FLAGS]&MF_SHOOTABLE)≠0; }
-	if !shootable{
-		(player,next):=lookAround(pl,th,se,slot,true);
-		th[t+MO_LASTLOOK]=next;
-		if player>=0{ th[t+MO_TARGET]=referenceTo(th,player); }
-		return ((pl,th,se,li,od,bl):World,if player>=0 then SAME else assetTypeSpawnState[kind]);
-	}
-	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
-		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
-		n:=(pl,th,se,li,od,bl):World;
-		return (if (pl[LV_OPTIONS]&OPTION_EAGER)=0 then turn[souls](n,slot) else n,SAME);
-	}
-	if assetTypeMeleeState[kind]≠S_NULL{
-		if inReach(map,th,se,slot,target){
-			return ((heardFrom(pl,assetTypeAttackSound[kind],th,slot),th,se,li,od,bl):World,assetTypeMeleeState[kind]);
-		}
-	}
-	if assetTypeMissileState[kind]≠S_NULL&&((pl[LV_OPTIONS]&OPTION_EAGER)≠0||th[t+MO_MOVECOUNT]=0){
-		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[LV_RANDOM]);
-		pl[LV_RANDOM]=position;
-		th[t+MO_FLAGS]=flags;
-		if shoots{
-			th[t+MO_FLAGS]=flags|MF_JUSTATTACKED;
-			return ((pl,th,se,li,od,bl):World,assetTypeMissileState[kind]);
-		}
-	}
-	// Where there are others to go after, it does not stay with somebody out of sight.
-	if isNetgame(pl)&&th[t+MO_THRESHOLD]=0{
-		if !canSee(map,th,se,slot,target){
-			(player,next):=lookAround(pl,th,se,slot,true);
-			th[t+MO_LASTLOOK]=next;
-			if player>=0{
-				th[t+MO_TARGET]=referenceTo(th,player);
-				return ((pl,th,se,li,od,bl):World,SAME);
-			}
-		}
-	}
-	th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]-1;
-	tired:=th[t+MO_MOVECOUNT]<0;
-	n:=(pl,th,se,li,od,bl):World;
-	walks:=false:𝔹;
-	if !tired{
-		direction:=n[1][t+MO_MOVEDIR];
-		(outcome,found):=step(n,slot,direction);
-		if direction≠NODIR{ n[0]=noted(n[0],slot,found); }
-		if outcome≠0{ (n,walks)=stepOn[souls](n,slot,direction,outcome,found); }
-	}
-	if !walks{ n=turn[souls](n,slot); }
-	if assetTypeActiveSound[kind]≠SFX_NONE{
-		(position,chance):=random(n[0][LV_RANDOM]);
-		n[0][LV_RANDOM]=position;
-		if chance<3{ n[0]=heardFrom(n[0],assetTypeActiveSound[kind],n[1],slot); }
-	}
-	return (n,SAME);
 }
 
 // A_FaceTarget.
@@ -533,26 +317,6 @@ def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 	return ((pl,th,se,li,od,bl):World,NOBODY:int[32]);
 }
 
-// A_VileChase: raise a body that is in the way, or else chase like all others.
-def raiseOrChase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
-	((pl,th,se,li,od,bl),other):=bodyAhead(w,slot);
-	if other<0{ return chase[souls]((pl,th,se,li,od,bl):World,slot,state); }
-	(t,o):=(THING*slot,THING*other);
-	target:=th[t+MO_TARGET];
-	th[t+MO_TARGET]=referenceTo(th,other);
-	(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
-	th[t+MO_TARGET]=target;
-	pl=heardFrom(pl,SFX_SLOP,th,other);
-	kind:=th[o+MO_TYPE];
-	th[o+MO_STATE]=assetTypeRaiseState[kind];
-	th[o+MO_TICS]=assetStateTics[assetTypeRaiseState[kind]];
-	th[o+MO_HEIGHT]=4*th[o+MO_HEIGHT];
-	th[o+MO_FLAGS]=assetTypeFlags[kind];
-	th[o+MO_HEALTH]=assetTypeHealth[kind];
-	th[o+MO_TARGET]=0:int[32];
-	return ((pl,th,se,li,od,bl):World,S_VILE_HEAL1);
-}
-
 // A_Fire: the fire goes to just in front of whom it is after, unless the arch-vile
 // has lost sight of them.
 def burnOn(const w:World,const slot:int[32])lifted:World{
@@ -579,25 +343,17 @@ def inState(const w:World,const slot:int[32],const state:int[32])lifted:World{
 	return (pl,th,se,li,od,bl);
 }
 
-// The action of the state that something is in, if it harms nobody, and the state that
-// is wanted next.
-def quietAction[souls:!ℕ](const w:World,const slot:int[32])lifted:World×int[32]{
+// An action that neither harms nor moves anybody, and the state that is wanted next.
+def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:World×int[32]{
 	t:=THING*slot;
 	kind:=w[1][t+MO_TYPE];
-	state:=w[1][t+MO_STATE];
-	action:=assetStateAction[state];
 	if action=A_LOOK{ return look(w,slot); }
 	if action=A_FACETARGET{ return (faceTarget(w,slot),SAME); }
 	if action=A_SPIDREFIRE{ return keepShooting(w,slot,10:int[32]); }
 	if action=A_CPOSREFIRE{ return keepShooting(w,slot,40:int[32]); }
 	if action=A_BOSSDEATH{ return (bossDeath(w,slot),SAME); }
 	if action=A_KEENDIE{ return (keenDeath(w,slot),SAME); }
-	if action=A_VILECHASE{ return raiseOrChase[souls](w,slot,state); }
 	(pl,th,se,li,od,bl):=dup(w);
-	if action=A_HOOF||action=A_METAL||action=A_BABYMETAL{
-		pl=heardFrom(pl,if action=A_HOOF then SFX_HOOF else if action=A_METAL then SFX_METAL else SFX_BSPWLK,th,slot);
-		return chase[souls]((pl,th,se,li,od,bl):World,slot,state);
-	}
 	if action=A_FATRAISE||(action=A_SKELWHOOSH&&slotOf(th,th[t+MO_TARGET])>=0){
 		(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
 		return ((heardFrom(pl,if action=A_FATRAISE then SFX_MANATK else SFX_SKESWG,th,slot),th,se,li,od,bl):World,SAME);
@@ -612,6 +368,8 @@ def quietAction[souls:!ℕ](const w:World,const slot:int[32])lifted:World×int[3
 		th[t+MO_FLAGS]&=~MF_SOLID;
 	}else if action=A_PAIN{
 		pl=heardFrom(pl,assetTypePainSound[kind],th,slot);
+	}else if action=A_BRAINPAIN{
+		pl=sounded(pl,SFX_BOSPN);
 	}else if action=A_XSCREAM{
 		pl=heardFrom(pl,SFX_SLOP,th,slot);
 	}else if action=A_PLAYERSCREAM{
@@ -625,40 +383,19 @@ def quietAction[souls:!ℕ](const w:World,const slot:int[32])lifted:World×int[3
 	return ((pl,th,se,li,od,bl):World,SAME);
 }
 
-// P_SetMobjState for states whose actions, and those that they lead to, are
-// quiet: the seeing, chasing and falling asleep of monsters.
-STATECHAIN:=8;
-def enterQuietly[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World{
-	if state=S_NULL{ return removed(w,slot); }
-	s:=dup(state);
-	(n,wanted):=entered[souls](w,slot,s);
-	for link in 1..STATECHAIN{
-		if wanted≠SAME{
-			s=wanted;
-		}else if n[1][THING*slot+MO_TICS]≠0{
-			return n;
-		}else{
-			s=assetStateNext[s];
-		}
-		if s=S_NULL{ return removed(n,slot); }
-		(n,wanted)=entered[souls](n,slot,s);
-	}
-	return n;
-}
-// One of these states, and the one that its action wants next.
-def entered[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
-	if assetStateAction[state]=A_CHASE{ return chase[souls](w,slot,state); }
-	n:=inState(w,slot,state);
-	if assetStateAction[state]=0{ return (n,SAME); }
-	return quietAction[souls](n,slot);
-}
+// --- The brain at the end of Doom II.
 
-// P_DamageMobj.
-def damaged[souls:!ℕ](const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World{
-	(n,wakes):=hurt(w,target,inflictor,source,amount);
-	if wakes{ return enterQuietly[souls](n,target,assetTypeSeeState[n[1][THING*target+MO_TYPE]]); }
-	return n;
-}
-def damage(const w:World,const target:int[32],const inflictor:int[32],const source:int[32],const amount:int[32])lifted:World{
-	return damaged[SOULS](w,target,inflictor,source,amount);
+// Where it can send monsters: how many such places there are, or which one has a number.
+def brainTargets(const w:World,const number:int[32])lifted:int[32]×int[32]{
+	(count,found):=(0:int[32],NOBODY:int[32]);
+	for i in 0..assetThingLimit{
+		if i<w[4][OD_COUNT]{
+			slot:=w[4][OD_LIST+i];
+			if w[1][THING*slot+TH_KIND]=KIND_OBJECT&&w[1][THING*slot+MO_TYPE]=MT_BOSSTARGET{
+				if count=number{ found=slot; }
+				count+=1;
+			}
+		}
+	}
+	return (count,found);
 }

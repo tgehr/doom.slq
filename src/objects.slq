@@ -3,8 +3,8 @@
 // What every object does each tic: move by its momentum, fall, and go through
 // its states.
 //
-// These follow P_XYMovement, P_ZMovement, P_MobjThinker, P_SetMobjState and
-// P_NightmareRespawn of p_mobj.c of the Doom source as distributed with
+// These follow P_XYMovement, P_ZMovement, P_MobjThinker, P_NightmareRespawn and
+// P_RespawnSpecials of p_mobj.c of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
 // 2005-2014 Simon Howard).
 
@@ -15,42 +15,8 @@ import src.world;
 import src.sounds;
 import src.map;
 import src.harm;
+import src.actions;
 import src.things;
-import src.monsters;
-import src.shots;
-import src.doom2;
-
-// P_SetMobjState: a new state with its action, and those after it that take no
-// time or that the action asks for.
-def enterState(const w:World,const slot:int[32],const state:int[32])lifted:World{
-	if state=S_NULL{ return removed(w,slot); }
-	s:=dup(state);
-	(n,wanted):=enteredAny(w,slot,s);
-	for link in 1..STATECHAIN{
-		if wanted≠SAME{
-			s=wanted;
-		}else if n[1][THING*slot+MO_TICS]≠0{
-			return n;
-		}else{
-			s=assetStateNext[s];
-		}
-		if s=S_NULL{ return removed(n,slot); }
-		(n,wanted)=enteredAny(n,slot,s);
-	}
-	return n;
-}
-// One of them, like entered in src/monsters.slq, with any action.
-def enteredAny(const w:World,const slot:int[32],const state:int[32])lifted:World×int[32]{
-	action:=assetStateAction[state];
-	if action=A_EXPLODE||action=A_BFGSPRAY||attacks(action)||(assetCommercial=1&&isSpecial(action)){
-		n:=inState(w,slot,state);
-		if action=A_EXPLODE{ return (blast(n,slot,slotOf(n[1],n[1][THING*slot+MO_TARGET]),128:int[32]),SAME); }
-		if action=A_BFGSPRAY{ return (spray(n,slot),SAME); }
-		if attacks(action){ return (attack(n,slot,action),SAME); }
-		return (special(n,slot,action),SAME);
-	}
-	return entered[SOULS](w,slot,state);
-}
 
 def clamped(const x:int[32],const limit:int[32])lifted:int[32]{
 	if x>limit{ return limit; }
@@ -63,7 +29,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*slot;
 	isPlayer:=th[t+MO_PLAYER]≠0;
-	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover[SOULS]((pl,th,se,li,od,bl):World,slot); }
+	if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recover[DEPTH]((pl,th,se,li,od,bl):World,slot); }
 	th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
 	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
 	xmove:=th[t+MO_MOMX];
@@ -82,7 +48,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 				xmove=0:int[32];
 				ymove=0:int[32];
 			}
-			(m,(went,floats,found)):=tryMove(n,slot,x,y);
+			(m,(went,floats,found)):=tryMove[DEPTH](n,slot,x,y);
 			n=m;
 			if !went{
 				n=blocked(n,slot,isPlayer,found);
@@ -99,19 +65,19 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 	hit:=found[FO_HIT]-1;
 	n:=dup(w);
 	if isPlayer{ return slideMove(n,slot); }
-	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull[SOULS](startTrying(n,slot),slot,hit); }
+	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull[DEPTH](startTrying(n,slot),slot,hit); }
 	if (n[1][t+MO_FLAGS]&MF_MISSILE)≠0{
 		line:=found[FO_CEILINGLINE];
 		if hit>=0{
 			// A victim that wakes up and tries to move leaves another line there.
-			n=strike(startTrying(n,slot),slot,hit);
+			n=strike[DEPTH](startTrying(n,slot),slot,hit);
 			line=n[0][LV_LASTLINE];
 		}
 		if line≠0{
 			// Missiles vanish into the sky instead of hitting the wall below it.
 			if skyBehind(line-1){ return removed(n,slot); }
 		}
-		return burst(n,slot);
+		return burst[DEPTH](n,slot);
 	}
 	(pl,th,se,li,od,bl):=n;
 	th[t+MO_MOMX]=0:int[32];
@@ -165,7 +131,7 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 		}
 		th[t+MO_Z]=th[t+MO_FLOORZ];
 		if bounce&&assetRetail=0&&assetFinal=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
-		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst((pl,th,se,li,od,bl):World,slot); }
+		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst[DEPTH]((pl,th,se,li,od,bl):World,slot); }
 	}else if (flags&MF_NOGRAVITY)=0{
 		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;
 	}
@@ -173,7 +139,7 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 		if th[t+MO_MOMZ]>0{ th[t+MO_MOMZ]=0:int[32]; }
 		th[t+MO_Z]=th[t+MO_CEILINGZ]-th[t+MO_HEIGHT];
 		if bounce{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
-		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst((pl,th,se,li,od,bl):World,slot); }
+		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst[DEPTH]((pl,th,se,li,od,bl):World,slot); }
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -233,7 +199,7 @@ def rests(const th:int[32][],const slot:int[32])lifted:𝔹{
 // P_MobjThinker.
 def runObject(const w:World,const slot:int[32])lifted:World{
 	t:=THING*slot;
-	if rests(w[1],slot)&&w[1][t+MO_TICS]=1{ return enterState(w,slot,assetStateNext[w[1][t+MO_STATE]]); }
+	if rests(w[1],slot)&&w[1][t+MO_TICS]=1{ return enter[DEPTH](w,slot,assetStateNext[w[1][t+MO_STATE]]); }
 	n:=dup(w);
 	if n[1][t+MO_MOMX]≠0||n[1][t+MO_MOMY]≠0||(n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		n=moveSideways(n,slot);
@@ -246,7 +212,7 @@ def runObject(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=n;
 	if th[t+MO_TICS]≠-1{
 		th[t+MO_TICS]=th[t+MO_TICS]-1;
-		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
+		if th[t+MO_TICS]=0{ return enter[DEPTH]((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
 		return (pl,th,se,li,od,bl);
 	}
 	if (pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{

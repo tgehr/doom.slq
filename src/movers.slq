@@ -16,8 +16,8 @@ import src.sounds;
 import src.map;
 import src.harm;
 import src.sectors;
-import src.things;
 import src.monsters;
+import src.actions;
 import src.objects;
 
 // --- Everything near a sector whose height has changed.
@@ -31,7 +31,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,found); }
 	if found[FO_HIT]≠0&&(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 		// Whoever moves because of this leaves other heights behind.
-		(pl,th,se,li,od,bl)=strikeWithSkull[SOULS]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);
+		(pl,th,se,li,od,bl)=strikeWithSkull[DEPTH]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);
 		found[FO_FLOOR]=pl[LV_LASTFLOOR];
 		found[FO_CEILING]=pl[LV_LASTCEILING];
 	}
@@ -45,8 +45,7 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	if found[FO_CEILING]-found[FO_FLOOR]>=th[t+MO_HEIGHT]{ return ((pl,th,se,li,od,bl):World,false); }
 	if th[t+MO_HEALTH]<=0{
 		// Bodies are crushed to a pool of blood.
-		th[t+MO_STATE]=S_GIBS;
-		th[t+MO_TICS]=assetStateTics[S_GIBS];
+		(pl,th,se,li,od,bl)=enter[DEPTH]((pl,th,se,li,od,bl):World,slot,S_GIBS);
 		th[t+MO_FLAGS]&=~MF_SOLID;
 		th[t+MO_HEIGHT]=0:int[32];
 		th[t+MO_RADIUS]=0:int[32];
@@ -55,8 +54,8 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 	if (th[t+MO_FLAGS]&MF_DROPPED)≠0{ return (removed((pl,th,se,li,od,bl):World,slot),false); }
 	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0{ return ((pl,th,se,li,od,bl):World,false); }
 	if crush&&(pl[LV_TIC]&3)=0{
-		(hurtWorld,wakes):=hurt((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
-		(m,blood):=spawn(hurtWorld,th[t+MO_X],th[t+MO_Y],hurtWorld[1][t+MO_Z]+quotient(hurtWorld[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
+		n:=damage[DEPTH]((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
+		(m,blood):=spawn(n,n[1][t+MO_X],n[1][t+MO_Y],n[1][t+MO_Z]+quotient(n[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
 		(pl,th,se,li,od,bl)=m;
 		(first,a):=random(pl[LV_RANDOM]);
 		(second,b):=random(first);

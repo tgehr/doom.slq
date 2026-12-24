@@ -21,6 +21,7 @@ SECRETLINE:=32:!int[32];
 
 MAXRADIUS:=2097152:!int[32];   // no thing that others can bump into is wider
 STEP:=1572864:!int[32];        // 24 units: the highest step
+FLOATSPEED:=262144:!int[32];   // of what flies towards something higher or lower
 BLOCKSIZE:=8388608;            // 128 units
 
 // P_PointOnLineSide: 0 in front of the line, 1 behind it.
@@ -82,7 +83,7 @@ FO_CEILINGLINE:=3;  // the line that lowered the ceiling last, plus 1
 FO_HIT:=4;          // what a flying missile or skull hits, as slot+1
 FO_TOUCHED:=5;      // number of pickups touched
 FO_CROSSED:=6;      // number of special lines touched
-FO_FLOATS:=7;       // floatok, which src/monsters.slq keeps here
+FO_FLOATS:=7;       // floatok, which step in src/monsters.slq keeps here
 FO_TOUCHLIST:=8;    // their slots
 FO_CROSSLIST:=32;   // the lines
 LISTLIMIT:=24;
@@ -223,6 +224,27 @@ def checkPosition(
 	(free,more):=checkThings(map,th,bl,slot,x,y,found);
 	if !free{ return (false,more); }
 	return checkLines(map,flags,th[THING*slot+MO_PLAYER]≠0,th[THING*slot+MO_RADIUS],se,li,x,y,more);
+}
+
+// What P_TryMove reports: whether the thing has moved, whether it would only
+// have to change its height for that (floatok), and what checkPosition found.
+Attempt:=𝔹×𝔹×int[32]^FOUND;
+
+// Whether a thing can go to (x, y), as P_TryMove decides it, without doing it.
+def attempt(
+	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
+	const slot:int[32],const x:int[32],const y:int[32]
+)lifted:Attempt{
+	(free,found):=checkPosition(map,th,se,li,bl,slot,x,y);
+	if !free{ return (false,false,found); }
+	t:=THING*slot;
+	flags:=th[t+MO_FLAGS];
+	if (flags&MF_NOCLIP)≠0{ return (true,false,found); }
+	(height,z,floor):=(th[t+MO_HEIGHT],th[t+MO_Z],found[FO_FLOOR]);
+	if found[FO_CEILING]-floor<height{ return (false,false,found); }
+	if (flags&MF_TELEPORT)=0&&(found[FO_CEILING]-z<height||floor-z>STEP){ return (false,true,found); }
+	if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP{ return (false,true,found); }
+	return (true,true,found);
 }
 
 // --- What a path crosses, nearest first.

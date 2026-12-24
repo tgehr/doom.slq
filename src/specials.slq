@@ -185,48 +185,6 @@ def popButtons(const w:World)lifted:World{
 
 // --- Teleports.
 
-// P_TeleportMove: put a thing somewhere else.  A player kills what stands
-// there; for others that is an obstacle, except on the last map of Doom II.
-def teleportMove(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World×𝔹{
-	n:=dup(w);
-	map:=w[0][LV_MAP];
-	t:=THING*slot;
-	radius:=w[1][t+MO_RADIUS];
-	kills:=w[1][t+MO_PLAYER]≠0||assetMapNumber[map]=30;
-	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
-	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
-	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
-	bx:=(x-radius-assetMapBlockX[map]-MAXRADIUS) div BLOCKSIZE;
-	by:=dup(first);
-	next:=blockFirst(map,n[5],bx,by);
-	done:=false:𝔹;
-	for step in 0..assetThingLimit+36{
-		if !done{
-			if next=0{
-				by+=1;
-				if by>last{ by=dup(first); bx+=1; }
-				if bx>right{ done=true:𝔹; }
-				next=blockFirst(map,n[5],bx,by);
-			}else{
-				o:=THING*(next-1);
-				reach:=n[1][o+MO_RADIUS]+radius;
-				if (n[1][o+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(n[1][o+MO_X]-x)<reach&&absolute(n[1][o+MO_Y]-y)<reach&&next≠slot+1{
-					if !kills{ return (n,false); }
-					n=hurt(n,next-1,slot,slot,10000:int[32])[0];
-				}
-				next=n[1][o+MO_BNEXT];
-			}
-		}
-	}
-	(pl,th,se,li,od,bl):=n;
-	pl[LV_LASTLINE]=0:int[32];
-	(th,se,bl)=relocated(map,th,se,bl,slot,x,y);
-	s:=sectorRecord(th[t+MO_SECTOR]);
-	th[t+MO_FLOORZ]=se[s+SE_FLOOR];
-	th[t+MO_CEILINGZ]=se[s+SE_CEILING];
-	return ((pl,th,se,li,od,bl):World,true);
-}
-
 // The teleport man, by slot, who marks where a line leads: the first in the
 // running order of those in the first sector with its tag that has one.
 def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
@@ -249,63 +207,7 @@ def destinationOf(const w:World,const tag:int[32])lifted:int[32]{
 	return best;
 }
 
-// EV_Teleport: whether a move has been tried.
-def teleport(const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
-	t:=THING*slot;
-	if (w[1][t+MO_FLAGS]&MF_MISSILE)≠0||side=1{ return (w,false); }
-	goal:=destinationOf(w,lineTag(line));
-	if goal<0{ return (w,false); }
-	g:=THING*goal;
-	(oldX,oldY,oldZ):=(w[1][t+MO_X],w[1][t+MO_Y],w[1][t+MO_Z]);
-	(n,went):=teleportMove(w,slot,w[1][g+MO_X],w[1][g+MO_Y]);
-	if !went{ return (n,true); }
-	(pl,th,se,li,od,bl):=n;
-	// In Final Doom, whoever has been higher or lower comes down, or up, on the other side.
-	if assetFinal=0{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
-	for player in 0..assetPlayers{
-		me:=recordOf(player);
-		if isBody(th,slot,player){ pl[me+PL_VIEWZ]=th[t+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
-	}
-	angle:=th[g+MO_ANGLE];
-	(m,fog):=spawn((pl,th,se,li,od,bl):World,oldX,oldY,oldZ,MT_TFOG);
-	(pl,th,se,li,od,bl)=m;
-	pl=heardFrom(pl,SFX_TELEPT,th,fog);
-	(k,other):=spawn((pl,th,se,li,od,bl):World,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG);
-	(pl,th,se,li,od,bl)=k;
-	pl=heardFrom(pl,SFX_TELEPT,th,other);
-	if th[t+MO_PLAYER]≠0{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
-	th[t+MO_ANGLE]=angle;
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
-	th[t+MO_MOMZ]=0:int[32];
-	return ((pl,th,se,li,od,bl):World,true);
-}
-
 // --- Triggers.
-
-// P_CrossSpecialLine, and whether it has teleported or tried to, after which
-// the original forgets about the other lines that were crossed.
-def crossLine(const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
-	special:=w[3][lineRecord(line)+LI_SPECIAL];
-	kind:=w[1][THING*slot+MO_TYPE];
-	if assetSpecialTrigger[special]≠TRIGGER_CROSS{ return (w,false); }
-	if w[1][THING*slot+MO_PLAYER]≠0{
-		if assetSpecialMonsters[special]=2{ return (w,false); }
-	}else{
-		if assetSpecialMonsters[special]=0{ return (w,false); }
-		if kind=MT_ROCKET||kind=MT_PLASMA||kind=MT_BFG||kind=MT_TROOPSHOT||kind=MT_HEADSHOT||kind=MT_BRUISERSHOT{ return (w,false); }
-	}
-	n:=dup(w);
-	stop:=false:𝔹;
-	if assetSpecialEffect[special]=EFFECT_TELEPORT{
-		(n,stop)=teleport(n,line,side,slot);
-	}else{
-		n=affect(n,line,special)[0];
-	}
-	(pl,th,se,li,od,bl):=n;
-	if assetSpecialAgain[special]=0{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
-	return ((pl,th,se,li,od,bl):World,stop);
-}
 
 // Whether something is a player who has the card or the skull of a colour (1 to 3); if the
 // player has none of them, a grunt that everybody hears, and a message.

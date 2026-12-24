@@ -25,14 +25,14 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/weapons.slq` — the weapon in hand: raising, firing, running out of ammunition.
 - `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
 - `src/objects.slq` — what every object does each tic: momentum, gravity, states.
-- `src/shots.slq` — shots, bites, missiles, explosions.
-- `src/monsters.slq` — what monsters decide: looking, chasing, turning, raising the dead.
-- `src/doom2.slq` — what only monsters of Doom II do: missiles that follow their target, fire, spitting out others.
+- `src/actions.slq` — states and their actions, and everything that these lead to: steps, shots, missiles, explosions, damage, death, teleports.
+- `src/monsters.slq` — what monsters notice and decide.
+- `src/shots.slq` — where shots go and what they hit.
 - `src/sight.slq` — lines of sight, and how far noise carries.
-- `src/things.slq` — moving a thing: attempts, sliding along walls, friction.
-- `src/specials.slq` — lines that do something when crossed, used or shot; switches; teleports.
+- `src/things.slq` — moving a thing with its momentum: sliding along walls, friction.
+- `src/specials.slq` — lines that do something when crossed, used or shot; switches.
 - `src/sectors.slq` — starting doors, floors, ceilings, platforms, stairs and lights.
-- `src/harm.slq` — damage, death, and picking things up.
+- `src/harm.slq` — what damage, death and pickups change about somebody.
 - `src/level.slq` — entering a level, and coming back to one in which others have gone on.
 - `src/sounds.slq` — which sounds play, how loud and from which side, and mixing them.
 - `src/music.slq` — the music: the driver of the sound card, and the synthesizer on it.

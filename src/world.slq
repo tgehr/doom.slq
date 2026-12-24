@@ -35,7 +35,7 @@ LV_DEATHMATCH:=11; // deathmatch: 1 the players are after each other, 2 and item
 // Some of the original's global variables show through: who tried last to move
 // (tmthing), as slot+1, the line that lowered the ceiling there (ceilingline),
 // plus 1, the floor and the ceiling (tmfloorz, tmceilingz), and whether only the
-// height was wrong (floatok).  See strikeWithSkull and flownInto in src/monsters.slq,
+// height was wrong (floatok).  See strikeWithSkull and flownInto in src/actions.slq,
 // and blocked in src/objects.slq.
 LV_LASTTRY:=12;
 LV_LASTLINE:=13;

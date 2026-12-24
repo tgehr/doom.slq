@@ -3,7 +3,7 @@
 // The player's weapons.
 //
 // The weapon in hand and its flash go through states of their own.  As with
-// monsters, an action returns the state that it wants next.
+// other things, an action returns the state that it wants next.
 //
 // These follow p_pspr.c, and P_SpawnPlayerMissile of p_mobj.c, of the Doom
 // source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software,
@@ -17,18 +17,13 @@ import src.harm;
 import src.sight;
 import src.monsters;
 import src.shots;
+import src.actions;
 
 BT_ATTACK:=1:!int[32];
 SLIGHTLY:=67108864:!int[32]; // 1<<26: how far to the sides a shot looks for a target
 
-// The pose of the player's body; none of these states has an action.
-def posed(const w:World,const me:!ℕ,const state:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*pl[me+PL_THING];
-	th[t+MO_STATE]=state;
-	th[t+MO_TICS]=assetStateTics[state];
-	return (pl,th,se,li,od,bl);
-}
+// The pose of the player's body.
+def posed(const w:World,const me:!ℕ,const state:int[32])lifted:World{ return enter[DEPTH](w,w[0][me+PL_THING],state); }
 def heardFromPlayer(const w:World,const me:!ℕ,const sound:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	return (heardFrom(pl,sound,th,pl[me+PL_THING]),th,se,li,od,bl);
@@ -142,7 +137,7 @@ def gunShot(const w:World,const me:!ℕ,const slope:int[32],const accurate:𝔹)
 		pl[LV_RANDOM]=next;
 		angle+=difference*262144;
 	}
-	return shoot((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope,5*(strength%3+1));
+	return shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope,5*(strength%3+1));
 }
 
 // A_FirePistol, A_FireShotgun and A_FireCGun.
@@ -180,7 +175,7 @@ def fireBothBarrels(const w:World,const me:!ℕ)lifted:World{
 		(third,rise):=randomDifference(second);
 		pl[LV_RANDOM]=third;
 		angle:=th[THING*body+MO_ANGLE]+aside*524288;
-		n=shoot((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope+rise*32,5*(strength%3+1));
+		n=shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,slope+rise*32,5*(strength%3+1));
 	}
 	return n;
 }
@@ -199,8 +194,8 @@ def fireMissile(const w:World,const me:!ℕ,const action:int[32])lifted:World{
 	body:=pl[me+PL_THING];
 	kind:=if action=A_FIREMISSILE then MT_ROCKET else if action=A_FIREBFG then MT_BFG else MT_PLASMA;
 	(slope,target,angle):=seek(n,body);
-	if target<0{ return launch(n,body,kind,th[THING*body+MO_ANGLE],0:int[32],NOBODY)[0]; }
-	return launch(n,body,kind,angle,fixedMul(assetTypeSpeed[kind],slope),NOBODY)[0];
+	if target<0{ return launch[DEPTH](n,body,kind,th[THING*body+MO_ANGLE],0:int[32],NOBODY)[0]; }
+	return launch[DEPTH](n,body,kind,angle,fixedMul(assetTypeSpeed[kind],slope),NOBODY)[0];
 }
 
 // A_Punch and A_Saw.
@@ -216,7 +211,7 @@ def strikeByHand(const w:World,const me:!ℕ,const saw:𝔹)lifted:World{
 	reach:=if saw then MELEERANGE+1 else MELEERANGE;
 	n:=(pl,th,se,li,od,bl):World;
 	(slope,target):=aim(n,body,angle,reach);
-	n=shoot(n,body,angle,reach,slope,amount);
+	n=shoot[DEPTH](n,body,angle,reach,slope,amount);
 	if target<0{
 		if saw{ return heardFromPlayer(n,me,SFX_SAWFUL); }
 		return n;
