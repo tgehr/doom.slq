@@ -13,8 +13,10 @@
 // actions, those from the depth LOUD on, can be attacks.  In Doom II a step can hurt, too: a
 // lost soul that a pain elemental has spat out already looks around and takes steps while it
 // flies, and if one of these leads into somebody, that hurts them.  They can wake up and do
-// the same if they are such a lost soul, too.  Patches for DeHackEd can change the tables so
-// that there are attacks at any depth (see depths in tools/doom_info.py).
+// the same if they are such a lost soul, too, of which there can be 21.  More than two in a row
+// are rare; a compiler that makes a function of its own for each depth can do with less.
+// Patches for DeHackEd can change the tables so that there are attacks at any depth (see depths
+// in tools/doom_info.py).
 //
 // Many actions end with another state for the same thing.  They return that state, and enter
 // goes on with it.  What nothing of all this can come from is in src/monsters.slq, src/shots.slq

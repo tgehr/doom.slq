@@ -1750,7 +1750,8 @@ SkelWhoosh Fire StartFire FireCrackle VileStart Fall Pain BrainPain XScream Play
 _OF_DOOM_2 = frozenset("""Tracer FatAttack1 FatAttack2 FatAttack3 PainDie PainAttack SkelMissile VileTarget VileAttack BrainAwake
 BrainSpit BrainDie BrainExplode BrainScream SpawnSound SpawnFly FireShotgun2""".split())
 _CHASES = frozenset("Chase Hoof Metal BabyMetal VileChase".split())
-NESTED = 16  # actions in the middle of others, at most, where these can be attacks
+NESTED = 128  # actions in the middle of others, at most, where these can be attacks
+SOULS = 21  # that pain elementals can have spat out at a time
 ENDLESS = 1024  # states at once, at most, where one of them can come again
 
 
@@ -1817,8 +1818,8 @@ def depths(actions: set[str], weapons: set[int], commercial: bool) -> list[tuple
     everything = commercial or bool(actions & _OF_DOOM_2)
     calm, run, (chases, fires) = _is_calm(), _longest_run(), _come_again(weapons)
     endless = run > len(STATES)
-    # Two lost souls that wake each other in their flight, and what has begun it.
-    depth = NESTED if not calm else 3 if everything else 1
+    # Lost souls that have been spat out can wake each other in their flight, all of them in the end.
+    depth = NESTED if not calm else SOULS + 1 if everything else 1
     return [
         ("assetDepth", depth), ("assetLoud", depth if calm else 1), ("assetEveryAction", int(everything)),
         ("assetStateChain", ENDLESS if chases or endless else 4 * (run + 1)), ("assetGunChain", ENDLESS if fires or endless else 6 * (run + 1)),

@@ -1058,6 +1058,26 @@ def battlefield(guests: list[int], at_hand: tuple[int, ...] = (), targets: bool 
     return scene
 
 
+def chorus() -> TileScene:
+    """Pain elementals before somebody with a BFG, where nobody can see anybody.
+
+    They die together, and their lost souls fly into each other.  Whoever is hit wakes up and does not
+    see by whom, so he takes a step instead of attacking; and since he still flies, that hits the next one.
+    With these places and the commands of the test, three of them do that in the middle of each other.
+    """
+    scene = battlefield([])
+    x, y = scene.place(8.5, 7)
+    scene.start = (x, y, 90)
+    scene.things = [Thing(x, y, 0, kind) for kind in (2006, 17, 17, 17, 2022)] + [
+        Thing(x + right, y + ahead, angle, 71) for right, ahead, angle in (
+            (-104, 204, 90), (-223, 147, 315), (8, 106, 225), (-48, 275, 225), (153, 104, 315), (39, 169, 45),
+            (153, 168, 315), (-147, 94, 45), (71, 270, 0), (-71, 112, 0), (70, 85, 135), (-34, 180, 135),
+        )
+    ]
+    scene.blind = {(looker, target) for looker in range(len(scene.sectors)) for target in range(len(scene.sectors))}
+    return scene
+
+
 def arena(guests: list[int], turned: bool = False, at_hand: tuple[int, ...] = ()) -> TileScene:
     """A hall to fight in, with every weapon and item of Doom around the start.
 

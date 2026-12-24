@@ -17,7 +17,7 @@ import random
 
 from tests import patches, reference
 from tests.map_fixtures import (
-    arena, battlefield, cell, courtyard, gallery, game_wad, grating, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
+    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
     pit, springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
@@ -668,8 +668,8 @@ SCENES = {
     },
     # The first part of Final Doom, as far as it is not the same as Doom II.
     "tnt": {
-        marker: springboard() if number == 2 else battlefield([SOUL] * 14, HEAVIER) if number == 3 else battlefield(*HALLS[30]) if number == 30 else junction()
-        for number, marker in enumerate(_markers(DOOM_2), 1) if number in (1, 2, 3, 6, 7, 11, 12, 15, 16, 20, 21, 30, 31, 32)
+        marker: {2: springboard, 3: lambda: battlefield([SOUL] * 14, HEAVIER), 4: chorus, 30: lambda: battlefield(*HALLS[30])}.get(number, junction)()
+        for number, marker in enumerate(_markers(DOOM_2), 1) if number in (1, 2, 3, 4, 6, 7, 11, 12, 15, 16, 20, 21, 30, 31, 32)
     },
 }
 
@@ -941,6 +941,12 @@ def scenarios() -> dict[str, Scenario | Program]:
     for seed, tics in ((151, 700), (152, 900)):
         found[f"tnt-springboard-{seed}"] = Scenario("tnt", "MAP02", fight(seed, tics, (2, 2, 0), 0.3), 4)
     found["tnt-souls"] = Scenario("tnt", "MAP03", [(25, 0, 0, 0)] * 14 + fight(153, 900, BIG, 0.5), 4, closed("tnt", "MAP03"))
+    steps = (
+        ((25, 0, 0, 0), 2), ((0, 0, 0, CHANGE | 6 << 3), 1), ((0, 0, 0, 0), 29), ((0, 0, 0, ATTACK), 4), ((0, 0, 0, 0), 37), ((25, -24, -640, 0), 18),
+        ((0, 0, 640, ATTACK), 14), ((-25, -24, 640, 0), 8), ((-25, 0, 0, 0), 11), ((0, 24, -640, 0), 11), ((-25, 0, 640, ATTACK), 9),
+        ((25, 0, 0, ATTACK), 11), ((0, 0, 0, ATTACK), 8), ((25, -24, 640, ATTACK), 60),
+    )
+    found["tnt-chorus"] = Scenario("tnt", "MAP04", [step for step, tics in steps for _ in range(tics)], 2)
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
     for seed in (4, 5, 6):
         found[f"doom2-back-and-forth-{seed}"] = Program(
