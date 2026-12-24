@@ -816,10 +816,11 @@ int main(int argc, char **argv)
     V_Init();
     if (!W_AddFile(argv[1])) I_Error("cannot read %s", argv[1]);
     W_GenerateHashTable();
-    gamemission = W_CheckNumForName("MAP01") >= 0 ? doom2 : doom;
-    gamemode = gamemission == doom2 ? commercial
+    gamemission = W_CheckNumForName("MAP01") < 0 ? doom : W_CheckNumForName("FREEDOOM") >= 0 ? doom2
+        : W_CheckNumForName("REDTNT2") >= 0 ? pack_tnt : W_CheckNumForName("CAMO1") >= 0 ? pack_plut : doom2;
+    gamemode = gamemission != doom ? commercial
         : W_CheckNumForName("E4M1") >= 0 ? retail : W_CheckNumForName("E3M1") >= 0 ? registered : shareware;
-    gameversion = gamemode == retail ? exe_ultimate : exe_doom_1_9;
+    gameversion = gamemode == retail ? exe_ultimate : gamemission > doom2 ? exe_final : exe_doom_1_9;
     I_VideoBuffer = Z_Malloc(SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);
     V_RestoreBuffer();
     R_Init();

@@ -169,12 +169,29 @@ _DOOM_2_LEVELS = """entryway|underhalls|the gantlet|the focus|the waste tunnels|
 the pit|refueling base|'o' of destruction!|the factory|downtown|the inmost dens|industrial zone|suburbs|tenements
 the courtyard|the citadel|gotcha!|nirvana|the catacombs|barrels o' fun|the chasm|bloodfalls|the abandoned mines|monster condo
 the spirit world|the living end|icon of sin|wolfenstein|grosse"""
-_NAMES = [line.split("|") for line in _LEVELS.splitlines()]
-# By episode, in the order of the maps.
-LEVEL_NAMES = {
-    **{episode: [name for names in _NAMES for name in names if name.startswith(f"E{episode}")] for episode in range(1, 5)},
-    DOOM_2: [f"level {number}: {name}" for number, name in enumerate("|".join(_DOOM_2_LEVELS.splitlines()).split("|"), 1)],
+# The two parts of Final Doom are Doom II with other maps, names and texts.
+DOOM_2_LEVELS = {
+    "doom2": _DOOM_2_LEVELS,
+    "tnt": """system control|human bbq|power control|wormhole|hanger|open season|prison|metal|stronghold|redemption|storage facility
+crater|nukage processing|steel works|dead zone|deepest reaches|processing area|mill|shipping/respawning|central processing
+administration center|habitat|lunar mining project|quarry|baron's den|ballistyx|mount pain|heck|river styx|last call
+pharaoh|caribbean""",
+    "plutonia": """congo|well of souls|aztec|caged|ghost town|baron's lair|caughtyard|realm|abattoire|onslaught|hunted|speed|the crypt
+genesis|the twilight|the omen|compound|neurosphere|nme|the death domain|slayer|impossible mission|tombstone
+the final frontier|the temple of darkness|bunker|anti-christ|the sewers|odyssey of noises|the gateway of hell|cyberden
+go 2 it""",
 }
+PACKS = tuple(DOOM_2_LEVELS)
+_NAMES = [line.split("|") for line in _LEVELS.splitlines()]
+
+
+def level_names(commercial: bool, pack: str = "doom2") -> list[str]:
+    """What the automap calls the levels, in the order in which they are counted."""
+    if commercial:
+        return [f"level {number}: {name}" for number, name in enumerate("|".join(DOOM_2_LEVELS[pack].splitlines()).split("|"), 1)]
+    return [name for names in _NAMES for name in names]
+
+
 
 _LEAVE = "\n\n(press y to quit to dos.)"
 _KEY, _YES = "\n\npress a key.", "\n\npress y or n."
@@ -339,6 +356,115 @@ BLAZE THROUGH THIS ONE!
 """),
     ),
 }
+# Those of Final Doom, which are written in the same places, in the same order.
+_OTHER_TEXTS = {
+    "tnt": (
+        """You've fought your way out of the infested
+experimental labs.   It seems that UAC has
+once again gulped it down.  With their
+high turnover, it must be hard for poor
+old UAC to buy corporate health insurance
+nowadays..
+
+Ahead lies the military complex, now
+swarming with diseased horrors hot to get
+their teeth into you. With luck, the
+complex still has some warlike ordnance
+laying around.""",
+        """You hear the grinding of heavy machinery
+ahead.  You sure hope they're not stamping
+out new hellspawn, but you're ready to
+ream out a whole herd if you have to.
+They might be planning a blood feast, but
+you feel about as mean as two thousand
+maniacs packed into one mad killer.
+
+You don't plan to go down easy.""",
+        """The vista opening ahead looks real damn
+familiar. Smells familiar, too -- like
+fried excrement. You didn't like this
+place before, and you sure as hell ain't
+planning to like it now. The more you
+brood on it, the madder you get.
+Hefting your gun, an evil grin trickles
+onto your face. Time to take some names.""",
+        """Suddenly, all is silent, from one horizon
+to the other. The agonizing echo of Hell
+fades away, the nightmare sky turns to
+blue, the heaps of monster corpses start\x20
+to evaporate along with the evil stench\x20
+that filled the air. Jeeze, maybe you've
+done it. Have you really won?
+
+Something rumbles in the distance.
+A blue light begins to glow inside the
+ruined skull of the demon-spitter.""",
+        """What now? Looks totally different. Kind
+of like King Tut's condo. Well,
+whatever's here can't be any worse
+than usual. Can it?  Or maybe it's best
+to let sleeping gods lie..""",
+        """Time for a vacation. You've burst the
+bowels of hell and by golly you're ready
+for a break. You mutter to yourself,
+Maybe someone else can kick Hell's ass
+next time around. Ahead lies a quiet town,
+with peaceful flowing water, quaint
+buildings, and presumably no Hellspawn.
+
+As you step off the transport, you hear
+the stomp of a cyberdemon's iron shoe.""",
+    ),
+    "plutonia": (
+        """You gloat over the steaming carcass of the
+Guardian.  With its death, you've wrested
+the Accelerator from the stinking claws
+of Hell.  You relax and glance around the
+room.  Damn!  There was supposed to be at
+least one working prototype, but you can't
+see it. The demons must have taken it.
+
+You must find the prototype, or all your
+struggles will have been wasted. Keep
+moving, keep fighting, keep killing.
+Oh yes, keep living, too.""",
+        """Even the deadly Arch-Vile labyrinth could
+not stop you, and you've gotten to the
+prototype Accelerator which is soon
+efficiently and permanently deactivated.
+
+You're good at that kind of thing.""",
+        """You've bashed and battered your way into
+the heart of the devil-hive.  Time for a
+Search-and-Destroy mission, aimed at the
+Gatekeeper, whose foul offspring is
+cascading to Earth.  Yeah, he's bad. But
+you know who's worse!
+
+Grinning evilly, you check your gear, and
+get ready to give the bastard a little Hell
+of your own making!""",
+        """The Gatekeeper's evil face is splattered
+all over the place.  As its tattered corpse
+collapses, an inverted Gate forms and
+sucks down the shards of the last
+prototype Accelerator, not to mention the
+few remaining demons.  You're done. Hell
+has gone back to pounding bad dead folks\x20
+instead of good live ones.  Remember to
+tell your grandkids to put a rocket
+launcher in your coffin. If you go to Hell
+when you die, you'll need it for some
+final cleaning-up ...""",
+        """You've found the second-hardest level we
+got. Hope you have a saved game a level or
+two previous.  If not, be prepared to die
+aplenty. For master marines only.""",
+        """Betcha wondered just what WAS the hardest
+level we had ready for ya?  Now you know.
+No one gets out alive.""",
+    ),
+}
 # At the end of Doom II all monsters are shown, and last the player.
 CAST = (
     ("ZOMBIEMAN", "POSSESSED"), ("SHOTGUN GUY", "SHOTGUY"), ("HEAVY WEAPON DUDE", "CHAINGUY"), ("IMP", "TROOP"),
@@ -358,17 +484,18 @@ CAST_SOUNDS = {
 }
 
 
-def endings(episodes: Sequence[int]) -> list[Ending]:
+def endings(episodes: Sequence[int], pack: str = "doom2") -> list[Ending]:
     """The texts after levels of these episodes."""
+    if pack in _OTHER_TEXTS:
+        return [replace(ending, text=text) for ending, text in zip(ENDINGS[DOOM_2], _OTHER_TEXTS[pack], strict=True)]
     return [ending for episode in episodes for ending in ENDINGS[episode]]
 
 
-def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
+def texts(episodes: Collection[int], pack: str = "doom2") -> list[tuple[str, str]]:
     """Name and text of everything that is written on the screen, except the messages of tools/doom_info.py."""
     commercial = DOOM_2 in episodes
-    levels = [LEVEL_NAMES[episode][number - 1] for episode, number in every_level(commercial)]
     return [
-        *((f"LEVEL{number}", name) for number, name in enumerate(levels, 1)),
+        *((f"LEVEL{number}", name) for number, name in enumerate(level_names(commercial, pack), 1)),
         ("NIGHTMARE", "are you sure? this skill level\nisn't even remotely fair." + _YES),
         ("SHAREWARE", "this is the shareware version of doom.\n\nyou need to order the entire trilogy." + _KEY),
         # The original has no such text: it has all episodes, or is shareware.
@@ -387,7 +514,7 @@ def texts(episodes: Collection[int]) -> list[tuple[str, str]]:
         *((f"MACRO{digit}", text) for digit, text in enumerate(_MACROS)),
         *((f"PLAYER{number}", name) for number, name in enumerate(_PLAYERS)),
         *((f"QUIT{number}", text + _LEAVE) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
-        *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes))),
+        *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes, pack))),
         *((f"CAST{number}", name) for number, (name, _) in enumerate(CAST)),
     ]
 

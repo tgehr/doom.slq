@@ -153,7 +153,7 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 	bounce:=(flags&MF_SKULLFLY)≠0;
 	if th[t+MO_Z]<=th[t+MO_FLOORZ]{
 		// Only later versions of the game make lost souls bounce off the floor.
-		if bounce&&assetRetail≠0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if bounce&&(assetRetail≠0||assetFinal≠0){ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
 		if th[t+MO_MOMZ]<0{
 			for player in 0..assetPlayers{
 				if isBody(th,slot,player)&&th[t+MO_MOMZ]<-(8*65536){
@@ -164,7 +164,7 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 			th[t+MO_MOMZ]=0:int[32];
 		}
 		th[t+MO_Z]=th[t+MO_FLOORZ];
-		if bounce&&assetRetail=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if bounce&&assetRetail=0&&assetFinal=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
 		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst((pl,th,se,li,od,bl):World,slot); }
 	}else if (flags&MF_NOGRAVITY)=0{
 		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;

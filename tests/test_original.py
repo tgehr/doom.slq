@@ -91,6 +91,9 @@ class OriginalTests(unittest.TestCase):
     def test_doom_2(self):
         self.play("doom2")
 
+    def test_final_doom(self):
+        self.play("tnt")
+
     def test_several_players(self):
         self.play("together")
 

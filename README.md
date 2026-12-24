@@ -219,7 +219,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -230,6 +230,7 @@ What is needed is an IWAD, the WAD file of a whole game. One for Doom has maps t
 - `doom1.wad` of the shareware version of Doom, which has the first episode. Debian and Ubuntu have it as the package `doom-wad-shareware`, in `non-free` and in `multiverse`.
 - `doom.wad` of the registered version, with three episodes, or of The Ultimate Doom, with four.
 - `doom2.wad` of Doom II. It has not been tried here, for lack of one; what has been is the next one.
+- `tnt.wad` or `plutonia.wad` of Final Doom, which are Doom II with other levels, other names for them and other texts. They are known by textures that Doom II has not (Freedoom has them as well, but says that it is Freedoom). Their rules are those of the program that came with them first, in which lost souls bounce off the floor, and who goes through a teleport stays as high as he was and falls. They have not been tried here either, only a made-up WAD that is taken for the first of them.
 - `freedoom1.wad` and `freedoom2.wad` of [Freedoom](https://freedoom.github.io/download.html), two free games: Phase 1 is for Doom and has four episodes, and Phase 2 is for Doom II. They are in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
 - `freedm.wad` of FreeDM, the third game of that project, which is for several players: it has 32 levels for Doom II that are made for deathmatches, without any monsters. It is the download "FreeDM" on the same page and the package `freedm`.
 - `lt1.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), a free game made from Freedoom, from its "Main build"; the "Demo build" is smaller and has a single episode. Neither has been tried here yet.
@@ -243,7 +244,7 @@ make play WAD=/usr/share/games/doom/freedoom2.wad
 make play WAD=/usr/share/games/doom/freedoom2.wad MAP=MAP07
 ```
 
-The two WADs of Final Doom would be taken for Doom II, with its texts, its names of levels and its rules, which differ a little when something teleports; they have not been tried. Freedoom, FreeDM and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+Freedoom, FreeDM and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
 
 ### Adding to a game
 
@@ -254,7 +255,9 @@ make play WAD=/path/to/doom2.wad PWAD=levels.wad
 make play WAD=/usr/share/games/doom/freedoom2.wad PWAD="levels.wad music.wad"
 ```
 
-So what works with version 1.9 of Doom or Doom II should work here, too. For this, Freedoom is made to take the place of these games: Phase 1 that of Doom, and Phase 2 that of Doom II. The following have been made for several players, and all of them for Doom II:
+Levels that have been made for one part of Final Doom can be added to another game, too; `PACK=tnt` or `PACK=plutonia` gives it the names, the texts and the rules of that part, as Chocolate Doom's option `-pack` does.
+
+What works with version 1.9 of Doom or Doom II should work here, too. For this, Freedoom is made to take the place of these games: Phase 1 that of Doom, and Phase 2 that of Doom II. The following have been made for several players, and all of them for Doom II:
 
 - [Memento Mori](https://www.doomworld.com/idgames/themes/mm/mm_allup), 32 levels, most of them for cooperative play;
 - [Cooperative](https://www.doomworld.com/idgames/levels/doom2/a-c/co), six levels for nothing else;
@@ -395,8 +398,8 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 
 `tests/scenarios.py` has two kinds of scenarios:
 
-- Commands in a level, 106,747 tics in all: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, fights on all skill levels with every monster, weapon and item of Doom and of Doom II, fights of two to four players, who also shoot each other and come back up to 40 times, and deathmatches with all rules, and walks through nine levels for everything that can be seen. The textures of these have a grain, so that a pixel from the wrong place shows; some consist of several patches, have holes, are too low, or have a width that the original cannot repeat, and some levels have mistakes, such as ceilings below the floor, missing textures, and sides that are missing or belong to several lines. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
-- Keys for the program from its title on, 73,645 tics, with the frames of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, function keys, letters, names and cheats that are typed at random and to see what they do, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another; all sizes of the view, with high and low detail; and with several players a game with all of this at once, players who write to each other, a game that some of them leave, a journey through four levels, a deathmatch with a time limit, and demos.
+- Commands in a level, 109,261 tics in all: walks over obstacles, a level with one of everything that a line special can work on, played once with each of the 138 specials, fights on all skill levels with every monster, weapon and item of Doom and of Doom II, fights of two to four players, who also shoot each other and come back up to 40 times, and deathmatches with all rules, and walks through nine levels for everything that can be seen. The textures of these have a grain, so that a pixel from the wrong place shows; some consist of several patches, have holes, are too low, or have a width that the original cannot repeat, and some levels have mistakes, such as ceilings below the floor, missing textures, and sides that are missing or belong to several lines. Between them they go through 852 of the 866 states that these things and weapons can be in. Eight of the others last no time, so no tic ends in them, and in the last six a pain elemental gets up again.
+- Keys for the program from its title on, 81,154 tics, with the frames of the melting screen: the title sequences with their demos, keys pressed at random in the menus and on the automap, a mouse that moves, turns and clicks at random there and in a level, keys that stay down after a menu has used them, messages that have to wait for others, function keys, letters, names and cheats that are typed at random and to see what they do, and journeys through all levels of the four episodes and of Doom II, with the secret ones, the texts and the endings, and from one episode into another; what is different in Final Doom; all sizes of the view, with high and low detail; and with several players a game with all of this at once, players who write to each other, a game that some of them leave, a journey through four levels, a deathmatch with a time limit, and demos.
 
 `tests/reference/music.c` does the same for the music with the driver and the chip of Chocolate Doom, except that time runs in ticks of 1/140 s there. `tests/tunes.py` has it play songs on instruments that are random in everything that an instrument can have, beyond their ends, in MUS and in MIDI format, with changes of song and volume and with pauses, 6,141 tics in all, some at 22,050 and 44,100 samples a second. Every sample has to be the same. So it is, though that is not part of the tests, in all 76 songs of Freedoom 0.13.0, each played until it has begun again.
 
@@ -426,7 +429,7 @@ Known differences:
 - A deathmatch needs four places to start. Where a map has fewer, the original ends; here those from which the players start otherwise count, too.
 - After a demo with fast monsters, demons and some shots stay fast in the original, and the next such demo makes demons faster still. Here they are as they should be.
 - In versions before The Ultimate Doom, `idmus` asks for the songs of Doom II, which ends the game if that is Doom. Here it does what it does in The Ultimate Doom, and says that the selection is impossible where a song is not there.
-- The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
+- The rules are those of version 1.9, of The Ultimate Doom if the WAD has a fourth episode, and of the first version of Final Doom for that. The latter ends when it looks for a fourth demo, which its WADs do not have; here the title sequence goes on. As in version 1.9, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence
 

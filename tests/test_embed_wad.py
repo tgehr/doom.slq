@@ -13,6 +13,7 @@ import re
 import struct
 import tempfile
 import unittest
+import zlib
 
 from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures, patchwork
 from tests.screen_fixtures import demo, screen_art, screen_flats
@@ -552,6 +553,36 @@ class ScreenTableTests(unittest.TestCase):
                     [ending.text for episode in episodes for ending in doom_screens.ENDINGS[episode]],
                 )
                 self.compare_texts(self.tables(*maps)[0], [*doom_info.MESSAGES, *texts])
+
+    def test_final_doom(self):
+        # A name that Doom II has not says which it is, unless it is Freedoom, or somebody knows better.
+        for pack, extra in (("doom2", {}), ("tnt", {"REDTNT2": b""}), ("plutonia", {"CAMO1": b""}), ("doom2", {"REDTNT2": b"", "FREEDOOM": b""})):
+            tables, metadata = self.tables("MAP01", **extra)
+            self.assertEqual((metadata["pack"], tables["assetFinal"]), (pack, int(pack != "doom2")))
+            self.compare_texts(tables, [*doom_info.MESSAGES, *doom_screens.texts([DOOM_2], pack)])
+        wad = Wad(game_wad([gallery()], ["MAP01"], extra={"CAMO1": b""}), "level.wad")
+        self.assertEqual(emit_assets(wad, "MAP01", pack="tnt")[1]["pack"], "tnt")
+        self.assertEqual(self.tables("E1M1", REDTNT2=b"")[1]["pack"], "doom2")  # nothing of the kind
+
+    def test_texts_of_the_source(self):
+        """The names of the levels and the texts between them, as digests; with DOOMGENERIC, there is also what it has."""
+        source = os.environ.get("DOOMGENERIC")
+        header = (Path(source) / "doomgeneric" / "d_englsh.h").read_text(encoding="latin-1") if source else ""
+
+        def there(key: str) -> str:
+            found = re.search(rf'#define\s+{key}\s*\\?\n?((?:\s*"(?:[^"\\]|\\.)*"\s*\\?\n)+)', header)
+            return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', found[1])).replace("\\n", "\n").replace('\\"', '"')
+
+        for pack, letter, digest in (("doom2", "", 0x9a1b62a8), ("tnt", "T", 0x43fa402c), ("plutonia", "P", 0x278809f2)):
+            endings = doom_screens.endings([DOOM_2], pack)
+            self.assertEqual([ending.level for ending in endings], [6, 11, 20, 30, 15, 31])
+            mine = [*doom_screens.level_names(True, pack), *(ending.text for ending in endings)]
+            with self.subTest(pack):
+                if header:
+                    self.assertEqual(mine, [
+                        *(there(f"{letter}HUSTR_{number}") for number in range(1, 33)), *(there(f"{letter or 'C'}{number}TEXT") for number in range(1, 7)),
+                    ])
+                self.assertEqual(zlib.crc32("\0".join(mine).encode()), digest)
 
     def compare_texts(self, tables, texts):
         self.assertEqual(len(tables["assetTextLine"]), len(texts))

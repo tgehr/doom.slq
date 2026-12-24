@@ -22,7 +22,7 @@ if __package__ in (None, ""):  # run as a script: only tools/ itself is on the p
 from tools import doom_info, doom_screens, music, screens, sounds
 from tools.level import (
     MARKER, NONE, Level, fine_sine, fine_tangent, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of,
-    read_texture_order,
+    pack_of, read_texture_order,
 )
 from tools.tables import Table, packed, packed_list, scalars, silq_array, starts
 from tools.wad import Wad, WadError, checked_slice, name_bytes
@@ -535,10 +535,13 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": most}
 
 
-def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1) -> tuple[str, dict]:
+def emit_assets(
+    wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None,
+) -> tuple[str, dict]:
     """The generated module for one or more maps and up to so many players, and its manifest.
 
-    It has the songs that belong to the maps, or every song of the WAD.
+    It has the songs that belong to the maps, or every song of the WAD.  A ``pack`` of
+    doom_screens.PACKS makes it that game, whatever is in the WAD.
     """
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players) for marker in markers]
@@ -556,6 +559,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     all_sectors = [sector for level in levels for sector in level.sectors]
     required_flats = {name for sector in all_sectors for name in (sector.floor_flat, sector.ceiling_flat)}
     commercial, retail = levels[0].commercial, levels[0].retail
+    pack = (pack or pack_of(wad)) if commercial else "doom2"
     places = [(level.episode, level.number) for level in levels]
     if not set(places) <= set(doom_screens.every_level(commercial)):
         raise WadError("the maps have to be of episodes 1 to 4, or MAP01 to MAP32 of Doom II")
@@ -571,7 +575,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
 
     flat_order = wad.between("F_START", "F_END")
-    ending_flats = [ending.flat for ending in doom_screens.endings(episodes)]
+    ending_flats = [ending.flat for ending in doom_screens.endings(episodes, pack)]
     border_flat = doom_screens.BORDER_FLATS[episodes[0]]
     required_flats.update({*ending_flats, border_flat} & set(flat_order))
     flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
@@ -616,6 +620,8 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
             ("assetFrameCount", len(embedded_frames)),
             ("assetSpriteCount", len(sprites)),
             ("assetColormapCount", len(colormap) // 256),
+            # The first version of the program that came with Final Doom.
+            ("assetFinal", int(pack != "doom2")),
             ("assetHasSky", int(has_sky)),
             ("assetHasTextureAnimation", int(bool(texture_animations))),
             ("assetHasFlatAnimation", int(bool(flat_animations))),
@@ -644,7 +650,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         *picture_images,
         ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
         ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
-        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episodes))]),
+        *screens.text_tables([text for _, text in (*doom_info.MESSAGES, *doom_screens.texts(episodes, pack))]),
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
         *screens.cheat_tables(commercial),
         *screens.way_tables(places, picture_numbers, retail),
@@ -686,6 +692,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
+        "pack": pack,
         "game": "commercial" if commercial else "retail" if retail else "shareware" if levels[0].shareware else "registered",
         "maps": [
             {
@@ -788,6 +795,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--episode", choices=[*map(str, range(1, 10)), "all"], help="embed every map of an episode instead, or of all; in Doom II, 1 is all of them",
     )
     parser.add_argument("--players", type=int, choices=range(1, 5), default=1, help="how many can play together (default: 1)")
+    parser.add_argument(
+        "--pack", choices=doom_screens.PACKS, help="take a game with the maps of Doom II for this one, as with the original's option -pack",
+    )
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
@@ -812,7 +822,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             markers = [marker for marker in every if marker in present and (whole or marker[1] == args.episode)]
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
-        source, metadata = emit_assets(wad, markers, players=args.players)
+        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack)
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")
         write_if_changed(manifest, json.dumps(metadata, indent=2, sort_keys=True) + "\n")

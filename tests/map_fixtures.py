@@ -901,6 +901,32 @@ def switchboard(tagged: str = "dpxkosl", shares_sides: bool = False) -> TileScen
     return scene
 
 
+def springboard() -> TileScene:
+    """A ledge with stairs at one end; whoever steps off it anywhere else is somewhere else, which is lower but not at the bottom."""
+    rows = [
+        "aaaaaaaaaa",
+        "aaaabbbbaa",
+        "deabbbbbaa",
+        "bbbbbbbbaa",
+        "bbbbbbbaaa",
+        "bbbaaaaaaa",
+        "aaaaaaaccc",
+        "aaaaaaaccc",
+        "aaaaaaaccc",
+    ]
+    textures = {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}
+    flats = {"FLOOR": Pattern(96), "CEIL": Pattern(112)}
+    sectors = [Sector([], floor, 200, "FLOOR", "CEIL", light, tag=tag) for floor, light, tag in (
+        (0, 160, 0), (72, 192, 0), (30, 144, 5), (24, 176, 0), (48, 208, 0),
+    )]
+    scene = TileScene([], sectors, textures, flats, rows=rows, keys="abcde", cell=64, borders={("b", "a"): {"special": 97, "tag": 5}})
+    scene.start = (*scene.place(4.5, 4.5), 0)
+    scene.things = [Thing(*scene.place(*place), angle, kind) for kind, angle, *place in (
+        (14, 90, 8.5, 1.5), (3002, 0, 1.5, 4.5), (3006, 270, 5.5, 6.5), (3006, 180, 2.5, 4.5), (3004, 0, 6.5, 5.5), (2002, 0, 4.5, 5.5), (2048, 0, 5, 5.5),
+    )]
+    return scene
+
+
 def junction(guests: list[int] | None = None, at_hand: tuple[int, ...] = (), hall: int = 0) -> TileScene:
     """A small room with an exit on the left and a secret one on the right, and something to count between them.
 

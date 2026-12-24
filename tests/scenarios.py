@@ -11,13 +11,14 @@ the tests have only as many modules to build.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from collections.abc import Iterable
 from pathlib import Path
 import random
 
 from tests import reference
 from tests.map_fixtures import (
     arena, battlefield, cell, courtyard, gallery, game_wad, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
-    switchboard, together,
+    springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
@@ -414,9 +415,10 @@ def travel(episode: int, route: str, seed: int, after: int, before: int = 1) -> 
     return found + [0] * after
 
 
-def journey(route: str, seed: int) -> list[int]:
+def journey(route: Iterable[str], seed: int) -> list[int]:
     """A new game of Doom II, through the exits of a route and the texts after some levels (t).
 
+    A cheat leads to a level that is on the route by its number.
     On the last level there is a brain to kill (k), and after that everyone who is shown.
     """
     chance = random.Random(seed)
@@ -427,6 +429,9 @@ def journey(route: str, seed: int) -> list[int]:
             # A button that comes too early does nothing, and one that is held starts the cast again and again.
             texts += 1
             found += [0] * 20 + [FIRE] * 2 + [0] * (500 if texts == 3 else chance.randint(32, 60)) + [FIRE] * 3 + [0] * 14
+            continue
+        if way.isdigit():
+            found += typing(f"idclev{way}") + [0] * 50
             continue
         if way == "k":
             found += [UP] * 14 + press(5 * WEAPON) + [0] * 30 + [FIRE] * 60 + [0] * 160
@@ -574,6 +579,11 @@ SCENES = {
     "doom2": {
         marker: battlefield(*HALLS[number]) if number in HALLS else junction() for number, marker in enumerate(_markers(DOOM_2), 1)
     },
+    # The first part of Final Doom, as far as it is not the same as Doom II.
+    "tnt": {
+        marker: springboard() if number == 2 else battlefield([SOUL] * 14, HEAVIER) if number == 3 else battlefield(*HALLS[30]) if number == 30 else junction()
+        for number, marker in enumerate(_markers(DOOM_2), 1) if number in (1, 2, 3, 6, 7, 11, 12, 15, 16, 20, 21, 30, 31, 32)
+    },
 }
 
 
@@ -660,6 +670,7 @@ MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "together": _markers(1), "duels": _markers(1)[:5],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
+OTHERS = {"tnt": {"REDTNT2": b""}}  # what else is in a WAD: by this name everybody knows this one
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
 # after 331, and the second baron after 1318.
@@ -682,6 +693,7 @@ DEMOS = {
     "ultimate": {f"DEMO{number}": (number, f"E{5 - number}M{number}", wander(number, 30)) for number in range(1, 5)},
     # The rockets of revenants in the second go by the time since the start of the program.
     "doom2": {"DEMO1": (3, "MAP12", wander(31, 102)), "DEMO2": (4, "MAP02", fight(6, 150)), "DEMO3": (2, "MAP31", fight(33, 120))},
+    "tnt": {f"DEMO{number}": (number, f"MAP{place:02d}", fight(33 + number, 40)) for number, place in ((1, 3), (2, 2), (3, 30), (4, 20))},
     "together": {
         "DEMO1": (4, "E1M2", side_by_side(*(fight(41 + player, 150) for player in range(3))), 2),
         "DEMO2": (3, "E1M9", side_by_side(*(wander(51 + player, 60) for player in range(4))), 1),
@@ -799,6 +811,12 @@ def scenarios() -> dict[str, Scenario | Program]:
     # comes between them and at the end.  The secret exit of the fifth leads back to it.
     found["doom2-journey"] = Program("doom2", journey("nnnnsnntnnnnntnnnststnnnnnt" + "n" * 9 + "kt", 1))
     found["doom2-title"] = Program("doom2", [0] * 1500)
+    # In Final Doom the texts are others, one demo more is shown, teleports do not change how high somebody is, and lost souls bounce.
+    found["tnt-journey"] = Program("tnt", journey(["06", "n", "t", "11", "n", "t", "15", "s", "t", "s", "t", "n", "20", "n", "t", "30", "k", "t"], 2))
+    found["tnt-title"] = Program("tnt", [0] * 1700)
+    for seed, tics in ((151, 700), (152, 900)):
+        found[f"tnt-springboard-{seed}"] = Scenario("tnt", "MAP02", fight(seed, tics, (2, 2, 0), 0.3), 4)
+    found["tnt-souls"] = Scenario("tnt", "MAP03", [(25, 0, 0, 0)] * 14 + fight(153, 900, BIG, 0.5), 4, closed("tnt", "MAP03"))
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
     songs = [f"idmus{number}" for number in ("01", 32, 33, 34, 35, 36, 77)]
     found["doom2-cheat-by-cheat"] = Program("doom2", cheat_by_cheat([*CHEATS, "idclip", *songs], "02"))
@@ -950,7 +968,7 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
     wad = game_wad(
         list(SCENES[name].values()), maps, name in ("registered", "views", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
-        screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes)}, name == "views",
+        screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes), **OTHERS.get(name, {})}, name == "views",
     )
     return wad, maps
 

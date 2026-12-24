@@ -186,7 +186,7 @@ def titleAdvanced(const pl:Players,const g:Game)lifted:Players×Game{
 	n[GA_PLAYING]=0:int[32];
 	n[GA_PAUSED]=0:int[32];
 	n[GA_ACTION]=0:int[32];
-	part:=(n[GA_SEQUENCE]+1)%(if assetRetail=1 then 7 else 6);
+	part:=(n[GA_SEQUENCE]+1)%(if assetRetail=1||assetFinal=1 then 7 else 6);
 	n[GA_SEQUENCE]=part;
 	if part%2=1||part=6{
 		n[GA_ACTION]=ACT_PLAYDEMO:int[32];

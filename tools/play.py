@@ -21,7 +21,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import builds, embed_wad
+from tools import builds, doom_screens, embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = "doom1_assets.slq"
@@ -170,6 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--episode", default="all", help="only this episode instead of all, which is quicker to build")
     parser.add_argument("--map", help="only this map")
     parser.add_argument("--players", type=int, choices=range(1, 5), default=4, help="how many can play together (default: 4)")
+    parser.add_argument("--pack", choices=doom_screens.PACKS, help="take a game with the maps of Doom II for this one")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
@@ -194,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
-        maps = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
+        maps = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players), *(["--pack", args.pack] if args.pack else [])]
         flags = safe(args.dflags)
         program = update(args.output, str(Path(slq2d).resolve()), args.wads, maps, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:

@@ -112,6 +112,16 @@ def marker_of(episode: int, number: int) -> str:
     return f"MAP{number:02d}" if episode == doom_screens.DOOM_2 else f"E{episode}M{number}"
 
 
+def pack_of(wad: Wad) -> str:
+    """Which of the games with the 32 levels of Doom II this is.
+
+    The parts of Final Doom have walls that Doom II has not.  Freedoom has them, too, but says who it is.
+    """
+    if "FREEDOOM" in wad.game:
+        return "doom2"
+    return "tnt" if "REDTNT2" in wad.game else "plutonia" if "CAMO1" in wad.game else "doom2"
+
+
 def spawn_angle(raw: int) -> int:
     """ANG45 * (mthing->angle / 45), with C's truncating division."""
     angle = raw - 0x10000 if raw & 0x8000 else raw

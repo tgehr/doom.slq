@@ -260,7 +260,8 @@ def teleport(const w:World,const line:int[32],const side:int[32],const slot:int[
 	(n,went):=teleportMove(w,slot,w[1][g+MO_X],w[1][g+MO_Y]);
 	if !went{ return (n,true); }
 	(pl,th,se,li,od,bl):=n;
-	th[t+MO_Z]=th[t+MO_FLOORZ];
+	// In Final Doom, whoever has been higher or lower comes down, or up, on the other side.
+	if assetFinal=0{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
 	for player in 0..assetPlayers{
 		me:=recordOf(player);
 		if isBody(th,slot,player){ pl[me+PL_VIEWZ]=th[t+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
