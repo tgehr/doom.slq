@@ -6,7 +6,7 @@ It plays all of Doom or of Doom II, from the title and its demos through the men
 
 No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
-To play it in a window, see [Playing](#playing).
+To play it in a window, see [Playing](#playing), and with others, [Playing together](#playing-together).
 
 ## Layout
 
@@ -222,6 +222,7 @@ What is needed is an IWAD, the WAD file of a whole game. One for Doom has maps t
 - `doom.wad` of the registered version, with three episodes, or of The Ultimate Doom, with four.
 - `doom2.wad` of Doom II. It has not been tried here, for lack of one; what has been is the next one.
 - `freedoom1.wad` and `freedoom2.wad` of [Freedoom](https://freedoom.github.io/download.html), two free games: Phase 1 is for Doom and has four episodes, and Phase 2 is for Doom II. They are in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
+- `freedm.wad` of FreeDM, the third game of that project, which is for several players: it has 32 levels for Doom II that are made for deathmatches, without any monsters. It is the download "FreeDM" on the same page and the package `freedm`.
 - `lt1.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), a free game made from Freedoom, from its "Main build"; the "Demo build" is smaller and has a single episode. Neither has been tried here yet.
 
 The packages put these files into `/usr/share/games/doom`. A WAD can have any name:
@@ -233,7 +234,7 @@ make play WAD=/usr/share/games/doom/freedoom2.wad
 make play WAD=/usr/share/games/doom/freedoom2.wad MAP=MAP07
 ```
 
-The two WADs of Final Doom would be taken for Doom II, with its texts, its names of levels and its rules, which differ a little when something teleports; they have not been tried, and neither has FreeDM, which is for several players. Freedoom and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
+The two WADs of Final Doom would be taken for Doom II, with its texts, its names of levels and its rules, which differ a little when something teleports; they have not been tried. Freedoom, FreeDM and Lotan's Tomb are under the BSD licence with three clauses, so their copyright notice and licence have to go along with copies, and also with a program from `make play`, which contains data from its WAD.
 
 ### Starting the game
 
@@ -243,7 +244,7 @@ make play WAD=/path/to/doom1.wad
 
 builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
 
-A build takes about a minute and one to two gigabytes of memory for one episode, and for all of Freedoom's Phase 1 or Phase 2 less than two minutes and 4 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+A build takes about a minute and one to two gigabytes of memory for one episode, as long and 2.7 GB for FreeDM, and for all of Freedoom's Phase 1 or Phase 2 less than two minutes and 4 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -285,6 +286,7 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 | a game of three players on E1M3, as one of them sees it, 500 steps | 2 to 3 ms | 4 to 7 ms | 5 to 39 ms |
 | the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 5 to 6 ms | 7 to 9 ms | 9 to 16 ms |
 | the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 4 to 5 ms | 7 to 9 ms | 9 to 13 ms |
+| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 4 to 5 ms | 5 to 8 ms | 7 to 13 ms |
 
 In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three to four times as long, 12 to 14 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 4 to 7 ms. Room for one player only does not make it faster.
 
@@ -302,6 +304,13 @@ build/play/doom --join HOST                      # each of the others, with the 
 Or `make play` with these options in `ARGS`. All of them need the same version of this code, built for the same WAD, the same maps and as many players; the program checks that. The size of the frames and the number of samples can differ. The others reach the host through UDP port 5029 with IPv4, or another port that he chooses with `--port N` and they add to his address as `HOST:N`; a router or a firewall in between has to let that through. They need not reach each other. There is no password: whoever can reach the port while the host waits can join. With `--host 1` one can see alone what is different in such a game.
 
 The players are friends unless the host says `--deathmatch 1` or `--deathmatch 2`, which are the two kinds of [deathmatch](#several-players); with `--timer N` a level of one ends after N minutes. `--respawn`, `--fast` and `--no-monsters` are the options.
+
+All levels of the shareware version and of Freedoom have places to start for four players and at least four more for deathmatches, and most of them have more in them when there are several players. Those of FreeDM are for deathmatches only: without `--deathmatch` there is nothing to do in them (see [Getting a WAD](#getting-a-wad)).
+
+```sh
+make play WAD=/usr/share/games/doom/freedm.wad ARGS="--host 2 --deathmatch 2 --timer 10"
+make play WAD=/usr/share/games/doom/freedm.wad ARGS="--join HOST"
+```
 
 Only input words go over the network. The host sends those of all players to everybody, and nobody takes a step before he has them, so the game is as fast as the slowest computer and stops while a connection does. A word is for a step that comes some tics after it, so that it has the time to get around; the program finds out how many that takes, one in a local network, and `--delay N` sets it. Messages can get lost or overtake each other. Once a second every computer tells the host a digest of its state, so if one of them ever computes something else than the others, that shows at once. Whoever quits, or has not been heard for ten seconds, has left, and the others go on; the program of the host does its part until they have left, too.
 
@@ -347,7 +356,7 @@ DOOM1_WAD=/path/to/doom1.wad make test
 
 With both doomgeneric and the shareware WAD, they also compare the view with the one that the original draws, after every 50 tics of the demos. The two cannot be the same in every pixel, because the renderers take the pixels of a texture at different places. So what counts are pixels that have nothing like them near their place in the other picture. These are 0.15 % of a view on average, and 3.6 % in the worst of 218: textures that are one texel off, with large ones right in front of the eye. A thing that is missing or a texture that is shifted by more shows clearly.
 
-Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps and of the nine of the shareware WAD, with 1,500 random commands or more for every player. The views after every 100 tics of a single player differ by 0.22 % on average, and by 6.7 % at most; those after every 50 tics of several, seen by one of them, by 0.34 % and by 2.4 %. With other commands, one map (MAP11) showed the first of the differences below.
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same states and screens as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps, of the nine of the shareware WAD and of the 32 of FreeDM 0.13.0, with 1,500 random commands or more for every player, and the three demos of FreeDM, deathmatches of three or four players with 11,722 tics, each seen by two of them. The views after every 100 tics of a single player differ by 0.22 % on average, and by 6.7 % at most; those after every 50 tics of several, seen by one of them, by 0.34 % and by 2.4 %. With other commands, one map (MAP11) showed the first of the differences below.
 
 Known differences:
 
