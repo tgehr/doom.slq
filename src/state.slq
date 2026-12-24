@@ -29,8 +29,12 @@ GA_BARFRESH:=14;    // the next time, everything is drawn anew; 1 if that is for
 GA_BAROWNED:=15;    // the weapons that it shows
 GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn
 GA_FACEBACK:=210;   // the player whose colour is behind the face, plus 1; 0 for none
+GA_BARICONS:=13;    // the face and the keys that it shows
+GA_REMAINS:=47;     // what shows through of a screen of help that has gone; see barDrawn
 GA_BORDER:=7;       // borderdrawcount: how often the border of a small view is still to be drawn
-GA_COVERED:=17;     // what was in its place in the last tic: 1 a screen of help, 2 the view
+// What was in its place in the last tic: 1 a screen of help, plus 4 if it was there in the tic
+// before that already, 8 if it was the second one and 16 with the second skull; 2 the view.
+GA_COVERED:=17;
 GA_BORDERON:=18;    // the border hides the message
 GA_BEFORE:=19;      // what the last frame had: 1 a menu, 2 the view
 GA_RESIZED:=67;     // setsizeneeded: the view has another size from now on, or could have

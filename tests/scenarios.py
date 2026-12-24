@@ -404,6 +404,25 @@ def read_on() -> list[int]:
     return found + options + press(follow) + [0] * 160 + press(follow, MAP) + [0] * 10
 
 
+def look_up(seed: int, tics: int) -> list[int]:
+    """Somebody who runs around and shoots, and looks at the pages of help now and then, often for a moment only."""
+    chance = random.Random(seed)
+    found = []
+    while len(found) < tics:
+        held = chance.choice([UP, UP, UP | RUN, UP | TURN_LEFT, UP | TURN_RIGHT, 0]) | chance.choice([0, FIRE, FIRE])
+        found += [held] * chance.choice([1, 3, 10, 20]) + press(chance.randint(1, 7) * WEAPON)
+        for _ in range(chance.choice([1, 1, 2])):
+            keys = [F1] + [ENTER] * chance.choice([0, 0, 1, 2]) + [chance.choice([ESCAPE_KEY, BACKSPACE, ENTER])]
+            found += [held] * 2
+            for key in keys:
+                found += [held | word for word in typing(key)] + [held] * chance.choice([0, 0, 1, 5])
+        if chance.random() < 0.3:
+            found += press(MAP)
+        if chance.random() < 0.2:
+            found += typing(chance.choice(["-", "="]))
+    return found[:tics]
+
+
 def travel(episode: int, route: str, seed: int, after: int, before: int = 1) -> list[int]:
     """A new game of an episode of junctions, through the exits (n) and secret exits (s) of a route.
 
@@ -798,6 +817,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["hold-on"] = Program("shareware", hold_on())
     found["hold-through"] = Program("shareware", hold_through())
     found["read-on"] = Program("shareware", read_on())
+    found["look-up"] = Program("shareware", new_game(3) + look_up(1, 900))
     # Whoever dies in front of the automap sees it, but can look at the map again.
     found["die-on-the-map"] = Program("shareware", [0] * 5 + press(ESCAPE, FIRE, FIRE, DOWN, FIRE) + [0] * 5 + press(MAP) + [0] * 800 + press(MAP, MAP))
     # Through all levels; then the text, and in the third episode what follows it.
@@ -848,6 +868,7 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"tnt-springboard-{seed}"] = Scenario("tnt", "MAP02", fight(seed, tics, (2, 2, 0), 0.3), 4)
     found["tnt-souls"] = Scenario("tnt", "MAP03", [(25, 0, 0, 0)] * 14 + fight(153, 900, BIG, 0.5), 4, closed("tnt", "MAP03"))
     found["doom2-hammer"] = Program("doom2", hammer(4, 900))
+    found["doom2-look-up"] = Program("doom2", [0] * 5 + typing(ESCAPE_KEY, ENTER, ENTER, ENTER) + [0] * 5 + look_up(2, 600))
     songs = [f"idmus{number}" for number in ("01", 32, 33, 34, 35, 36, 77)]
     found["doom2-cheat-by-cheat"] = Program("doom2", cheat_by_cheat([*CHEATS, "idclip", *songs], "02"))
     found["doom2-cheat"] = Program("doom2", cheat(6, 1500, [*CHEATS, "idclip", *songs], ["02", "03", "04", "07", "16", "30", "31", "32", "41", "00"], 3))
@@ -896,6 +917,7 @@ def network_games() -> dict[str, Scenario | Program]:
         )
     found["together-chatter-of-two"] = Program("together", side_by_side(chatter(51, 400), chatter(52, 400)), "yard", 1)
     found["together2-chatter"] = Program("together2", side_by_side(*(chatter(61 + player, 500) for player in range(3))), "MAP01", 2)
+    found["together-look-up"] = Program("together", side_by_side(*(look_up(3 + player, 900) for player in range(4))), "infantry", 2, 4)
     found["together-options"] = Program("together", side_by_side(
         options(mouse=9, sounds=3) + sweep(7, 200), [0] * 9 + options(0, 1, 5, 0, 12, 3, 4) + sweep(8, 191),
     ), "yard", 1)
@@ -977,6 +999,7 @@ def duels() -> dict[str, Scenario | Program]:
         "duels", side_by_side(*(each + [0] * 60 + [FIRE] * 3 + hammer(125 + player, 300) for player, each in enumerate(keys))), "hall", 1, 3, (2, 0, 1),
     )
     found["duels-chatter"] = Program("duels", side_by_side(*(chatter(71 + player, 400) for player in range(3))), "hall", 0, 3, (1, 0, 0))
+    found["duels-look-up"] = Program("duels", side_by_side(*(look_up(81 + player, 700) for player in range(3))), "hall", 1, 3, (1, 0, 0))
     found["duels-cheat"] = Program("duels", side_by_side(press(MAP) + typing("iddt") + [UP] * 40, [UP] * 46), "hall", 0, 3, (1, 0, 0))
     found["duels-title"] = Program("duels", [0] * 1250)
     return found

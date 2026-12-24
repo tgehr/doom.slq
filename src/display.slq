@@ -62,8 +62,9 @@ def showsHelp(const g:Game)lifted:𝔹{
 def displayedAt(const game:Game,const pl:Players)lifted:Game{
 	g:=dup(game);
 	if g[GA_STATE]=ON_LEVEL{
-		// The status bar is drawn anew when something else was in its place.
-		uncovered:=g[GA_SHOWN]≠ON_LEVEL||(g[GA_COVERED]&1)≠0||(g[GA_COVERED]=2&&g[GA_BLOCKS]<11);
+		// The status bar is drawn anew when something else was in its place, but if that was a
+		// screen of help, one tic late.
+		uncovered:=g[GA_SHOWN]≠ON_LEVEL||(g[GA_COVERED]&5)=4||(g[GA_COVERED]&2)≠0&&g[GA_BLOCKS]<11;
 		if g[GA_BARFRESH]=0&&uncovered{ g[GA_BARFRESH]=2:int[32]; }
 		if showsBar(g){ g=barDrawn(g,pl); }
 		if g[GA_UNTINTED]≠paletteOf(recordFor(pl,g[GA_OWNER]))+1{ g[GA_UNTINTED]=0:int[32]; }
@@ -82,7 +83,8 @@ def displayedAt(const game:Game,const pl:Players)lifted:Game{
 		g[GA_BORDERON]=1:int[32];
 	}
 	g[GA_BEFORE]=(if g[GA_MENU]≠0 then 1:int[32] else 0:int[32])+(if views then 2:int[32] else 0:int[32]);
-	covered:=if showsHelp(g) then 1:int[32] else 0:int[32];
+	covered:=4*(g[GA_COVERED]&1);
+	if showsHelp(g){ covered+=1+(if g[GA_MENUNOW]=MENU_READ2 then 8:int[32] else 0:int[32])+16*g[GA_SKULL]; }
 	if g[GA_STATE]=ON_LEVEL{ covered+=if g[GA_BLOCKS]=11 then 2:int[32] else 0:int[32]; }else{ covered+=g[GA_COVERED]&2; }
 	g[GA_COVERED]=covered;
 	g[GA_SHOWN]=g[GA_STATE];
@@ -115,7 +117,10 @@ def overBackground(const pl:Players,const g:Game)lifted:Pictures{
 	(x,y,width,height):=viewPlace(g);
 	if g[GA_STATE]=ON_LEVEL{
 		if g[AM_ON]≠0{ list=withMarks(list,g); }
-		if showsBar(g){ list=withBar(list,g,pl); }
+		if showsBar(g){
+			left:=g[GA_REMAINS];
+			list=if left≠0 then barChanged(helpLeft(list,if (left&2)≠0 then MENU_READ2 else MENU_READ1,(left div 4)&1),g,pl) else withBar(list,g,pl);
+		}
 		if g[GA_BORDERON]=0{ list=withMessage(list,g); }
 		// The border hides what is written, too, but that can reach into the view.
 		if assetPlayers>1{ if g[GA_CHATON]≠0{ list=withChat(list,g,if g[GA_BORDERON]=0 then (0,0,320,200):int[32]^4 else (x,y,width,height):int[32]^4); } }

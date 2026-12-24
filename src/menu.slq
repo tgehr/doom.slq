@@ -424,6 +424,16 @@ def withSlots(const list:Pictures,const g:Game)lifted:Pictures{
 	return l;
 }
 
+// What of a screen of help is where the status bar will be: of the page, and of the skull next to
+// its only item.
+def helpLeft(const list:Pictures,const menu:int[32],const second:int[32])lifted:Pictures{
+	skull:=PIC_M_SKULL1+second*(PIC_M_SKULL2-PIC_M_SKULL1);
+	(x,y):=(assetMenuX[menu]-32,assetMenuY[menu]-5);
+	above:=larger(168-(y-assetPictureTopOffset[skull]),0:int[32]); // rows that belong to the view
+	l:=partPlaced(list,if menu=MENU_READ2 then PIC_HELP1 else PIC_HELPPAGE,0:int[32],0:int[32],0:int[32],168:int[32],320:int[32],32:int[32]);
+	return if above<assetPictureHeight[skull] then partPlaced(l,skull,x,y,0:int[32],above,assetPictureWidth[skull],assetPictureHeight[skull]-above) else l;
+}
+
 // M_Drawer: a question alone, or the menu.
 def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 	l:=dup(list);

@@ -162,14 +162,33 @@ def messageShown(const g:Game)lifted:Game{
 	return n;
 }
 
+// The icons of a player: the face, and for each of the three colours the key that shows, plus 1.
+def iconsOf(const g:Game,const own:Record)lifted:int[32]{
+	icons:=g[GA_FACE];
+	for k in 0..3{
+		// A skull key hides the card of its colour.
+		if own[PL_CARDS+k+3]≠0{ icons+=2^(6+3*k)*(k+4); }else if own[PL_CARDS+k]≠0{ icons+=2^(6+3*k)*(k+1); }
+	}
+	return icons;
+}
+
 // The original draws only what changes.  Before it draws the number of a weapon
 // again, it restores the bare bar there, without the panel that the numbers are
 // on.  So the panel is only whole after everything has been drawn for the first
 // time in a level, and the boxes of the numbers show the bar from then on: of
 // one that changes, and of all of them if everything is drawn again.
+//
+// The tic after a screen of help is an exception: until the next one, that stays under what changes.
+// Then GA_REMAINS says which screen that is (1, plus 2 for the second one and 4 for the second skull),
+// and which icons have changed: from bit 3 on what GA_BARICONS has been, and from bit 18 on the
+// weapons whose numbers are not the same any more.
 def barDrawn(const g:Game,const pl:Players)lifted:Game{
 	n:=dup(g);
-	owned:=ownedBits(recordFor(pl,g[GA_OWNER]));
+	own:=recordFor(pl,g[GA_OWNER]);
+	owned:=ownedBits(own);
+	icons:=iconsOf(g,own);
+	n[GA_REMAINS]=if n[GA_BARFRESH]=0&&(n[GA_COVERED]&1)≠0 then 1+(n[GA_COVERED] div 8)*2+8*n[GA_BARICONS]+262144*(((owned|n[GA_BAROWNED])&~(owned&n[GA_BAROWNED])) div 2) else 0:int[32];
+	n[GA_BARICONS]=icons;
 	// Behind the face there is the colour of whoever sits here.  Whose demo this is does not matter.
 	if n[GA_BARFRESH]≠0{ n[GA_FACEBACK]=if !isNetgame(pl) then 0:int[32] else if n[GA_DEMO]≠0 then 1:int[32] else n[GA_OWNER]+1; }
 	n[GA_BARPATCHED]=if n[GA_BARFRESH]=1 then 0:int[32] else if n[GA_BARFRESH]≠0 then 511:int[32]
@@ -195,6 +214,13 @@ def wiped(const list:Pictures,const x:int[32],const y:int[32])lifted:Pictures{
 	return partPlaced(list,PIC_STBAR,0:int[32],168:int[32],x-width,y-168,width,assetPictureHeight[PIC_STYSNUM0]);
 }
 
+// How often a player has killed somebody else, less the times that it was himself.
+def fragsOf(const own:Record,const player:int[32])lifted:int[32]{
+	frags:=0:int[32];
+	for k in 0..4{ frags+=if player=k then -own[PL_FRAGS+k] else own[PL_FRAGS+k]; }
+	return frags;
+}
+
 // ST_drawWidgets with the background: everything in the status bar.
 def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	own:=recordFor(pl,g[GA_OWNER]);
@@ -216,10 +242,7 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	l=placed(l,PIC_STTPRCNT,221:int[32],171:int[32]);
 	l=counted(l,PIC_STTNUM0,221:int[32],171:int[32],own[PL_ARMOR],3:int[32]);
 	if pl[LV_DEATHMATCH]≠0{
-		// How often this player has killed somebody else, less the times that it was himself.
-		frags:=0:int[32];
-		for k in 0..4{ frags+=if g[GA_OWNER]=k then -own[PL_FRAGS+k] else own[PL_FRAGS+k]; }
-		l=counted(l,PIC_STTNUM0,138:int[32],171:int[32],frags,2:int[32]);
+		l=counted(l,PIC_STTNUM0,138:int[32],171:int[32],fragsOf(own,g[GA_OWNER]),2:int[32]);
 	}else{
 		l=placed(l,PIC_STARMS,104:int[32],168:int[32]);
 		for k in 0..6{
@@ -236,14 +259,63 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	}
 	l=placed(l,PIC_STFST00+g[GA_FACE],143:int[32],168:int[32]);
 	for k in 0..3{
-		// A skull key hides the card of its colour.
-		if own[PL_CARDS+k+3]≠0{
-			l=placed(l,PIC_STKEYS0+k+3,239:int[32],(171+10*k) as int[32]);
-		}else if own[PL_CARDS+k]≠0{
-			l=placed(l,PIC_STKEYS0+k,239:int[32],(171+10*k) as int[32]);
-		}
+		key:=(iconsOf(g,own) div 2^(6+3*k))&7;
+		if key≠0{ l=placed(l,PIC_STKEYS0-1+key,239:int[32],(171+10*k) as int[32]); }
 	}
 	return l;
+}
+
+// A part of the bare bar, given by where it is on the screen.
+def bared(const list:Pictures,const g:Game,const x:int[32],const y:int[32],const width:int[32],const height:int[32])lifted:Pictures{
+	l:=partPlaced(list,PIC_STBAR,0:int[32],168:int[32],x,y-168,width,height);
+	if g[GA_FACEBACK]=0{ return l; }
+	back:=PIC_STFB0-1+g[GA_FACEBACK];
+	(left,top):=(143-assetPictureLeftOffset[back],168-assetPictureTopOffset[back]);
+	(from,above):=(larger(x,left),larger(y,top));
+	(to,below):=(smaller(x+width,left+assetPictureWidth[back]),smaller(y+height,top+assetPictureHeight[back]));
+	return if from<to&&above<below then partPlaced(l,back,143:int[32],168:int[32],from-left,above-top,to-from,below-above) else l;
+}
+// An icon in the place of another one.
+def replaced(const list:Pictures,const g:Game,const old:int[32],const new:int[32],const x:int[32],const y:int[32])lifted:Pictures{
+	return placed(bared(list,g,x-assetPictureLeftOffset[old],y-assetPictureTopOffset[old],assetPictureWidth[old],assetPictureHeight[old]),new,x,y);
+}
+// A number in the place of what is there.
+def recounted(const list:Pictures,const g:Game,const zero:int[32],const x:int[32],const y:int[32],const number:int[32],const digits:int[32])lifted:Pictures{
+	width:=digits*assetPictureWidth[zero];
+	return counted(bared(list,g,x-width,y,width,assetPictureHeight[zero]),zero,x,y,number,digits);
+}
+// ST_diffDraw: what the original draws of the status bar if it does not draw everything.  That
+// takes all numbers, but only the icons that have changed.
+def barChanged(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
+	own:=recordFor(pl,g[GA_OWNER]);
+	(icons,old,weapons):=(iconsOf(g,own),(g[GA_REMAINS] div 8)&32767,g[GA_REMAINS] div 262144);
+	kind:=assetWeaponAmmo[own[PL_READY]];
+	l:=recounted(list,g,PIC_STTNUM0,44:int[32],171:int[32],if kind<4 then own[PL_AMMO+kind] else 1994:int[32],3:int[32]);
+	for k in 0..4{
+		y:=if k=0 then 173:int[32] else if k=1 then 179:int[32] else if k=2 then 191:int[32] else 185:int[32];
+		l=recounted(l,g,PIC_STYSNUM0,288:int[32],y,own[PL_AMMO+k],3:int[32]);
+		l=recounted(l,g,PIC_STYSNUM0,314:int[32],y,own[PL_MAXAMMO+k],3:int[32]);
+	}
+	l=recounted(l,g,PIC_STTNUM0,90:int[32],171:int[32],own[PL_HEALTH],3:int[32]);
+	l=recounted(l,g,PIC_STTNUM0,221:int[32],171:int[32],own[PL_ARMOR],3:int[32]);
+	if pl[LV_DEATHMATCH]=0{
+		for k in 0..6{
+			if (weapons&(2^k))≠0{
+				(grey,yellow):=(PIC_STGNUM2+k,PIC_STYSNUM2+k);
+				has:=own[PL_OWNED+k+1]≠0;
+				l=replaced(l,g,if has then grey else yellow,if has then yellow else grey,(111+k%3*12) as int[32],(172+k div 3*10) as int[32]);
+			}
+		}
+	}
+	if (icons&63)≠(old&63){ l=replaced(l,g,PIC_STFST00+(old&63),PIC_STFST00+(icons&63),143:int[32],168:int[32]); }
+	for k in 0..3{
+		(before,now):=((old div 2^(6+3*k))&7,(icons div 2^(6+3*k))&7);
+		y:=(171+10*k) as int[32];
+		if now≠before&&now≠0{
+			l=if before≠0 then replaced(l,g,PIC_STKEYS0-1+before,PIC_STKEYS0-1+now,239:int[32],y) else placed(l,PIC_STKEYS0-1+now,239:int[32],y);
+		}
+	}
+	return if pl[LV_DEATHMATCH]≠0 then recounted(l,g,PIC_STTNUM0,138:int[32],171:int[32],fragsOf(own,g[GA_OWNER]),2:int[32]) else l;
 }
 
 // HU_Drawer without the automap's part.

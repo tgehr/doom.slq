@@ -318,9 +318,7 @@ static uint32_t screen; // a digest of all since the last tic
 static int palette;
 static boolean melting; // let the screen melt
 
-// The original draws the status bar anew one tic late when a screen of help has
-// covered it, and shows remains of that until then.
-static boolean fresh;
+static boolean fresh; // draw the status bar anew, as when the screen melts
 void __real_ST_Drawer(boolean fullscreen, boolean refresh);
 void __wrap_ST_Drawer(boolean fullscreen, boolean refresh)
 {
@@ -331,12 +329,10 @@ void __wrap_ST_Drawer(boolean fullscreen, boolean refresh)
 
 static void show(void)
 {
-    static boolean helped;
-    fresh = wipegamestate != gamestate || helped;
+    fresh = wipegamestate != gamestate;
     if (!melting) wipegamestate = gamestate;
     screen = noise = 0;
     D_Display();
-    helped = inhelpscreens;
 }
 
 #ifdef VIEW_ONLY
