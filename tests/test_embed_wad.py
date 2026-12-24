@@ -276,6 +276,18 @@ class ThingTableTests(unittest.TestCase):
             found, _ = self.spawns(things[:4 + count], players=2)
             self.assertEqual(found, [first, ghoul, second, *starts, *arenas[:count], *(starts if count < 4 else [])])
 
+    def test_there_is_more_room_where_more_happens(self):
+        def limits(*kinds: int) -> tuple[int, int]:
+            self.spawns([Thing(10, 20, 0, kind) for kind in kinds])
+            return self.tables["assetThingLimit"], self.tables["assetEventLimit"]
+
+        things, sounds = limits()
+        # Lamps only stand there.  A barrel does not shoot, but imps do, and zombies leave something behind as well.
+        self.assertEqual(limits(*[2028] * 64), (things + 64, sounds))
+        self.assertEqual(limits(*[2035] * 64), (things + 64, sounds))
+        self.assertEqual(limits(*[3001] * 64), (things + 3 * 64, sounds + 16))
+        self.assertEqual(limits(*[3004] * 64), (things + 4 * 64, sounds + 16))
+
     def test_monsters_of_doom_2(self):
         # In Doom, the original stops reading at the first of them.
         things = [Thing(10, 20, 0, 3004), Thing(11, 21, 0, 64), Thing(12, 22, 0, 3001)]
@@ -289,6 +301,8 @@ class ThingTableTests(unittest.TestCase):
         first, last = metadata["maps"]
         self.assertLess({"FIRE", "SPAWNSHOT", "BABY", "ARACHPLAZ", "FATSO", "UNDEAD", "TRACER", "SMOKE"}, set(first["object_types"]))
         self.assertGreaterEqual(first["thing_limit"], last["thing_limit"] + 256)  # for what comes out of the cubes
+        limits = [read_tables(emit_assets(Wad(game_wad([scene], ["MAP03"]), "two.wad"), "MAP03", room=room)[0])["assetThingLimit"] for room in (0, 1000)]
+        self.assertEqual(limits[1], limits[0] + 1000)
         self.assertEqual(tables["assetTypeRaiseState"][tables["MT_TROOP"]], tables["S_TROO_RAISE1"])
         self.assertEqual(tables["assetTypeRaiseState"][tables["MT_VILE"]], 0)
 

@@ -51,7 +51,7 @@ LV_OPTIONS:=21;    // respawnmonsters, fastparm and nomonsters: the bits below
 LV_TIMER:=22;      // timelimit: a deathmatch goes on to the next level after so many minutes, unless it is 0
 LV_EVENTS:=23;     // number of sounds started in this tic
 LV_EVENTLIST:=24;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
-EVENTLIMIT:=assetEventLimit; // 64, or more if a patch can make more of them
+EVENTLIMIT:=assetEventLimit; // 64, and more with many monsters, or if a patch can make more of them
 // In network games, the bodies of those who have died and started again.
 LV_BODYCOUNT:=24+3*EVENTLIMIT; // bodyqueslot: how many there have been
 LV_BODIES:=LV_BODYCOUNT+1; // bodyque: references to the last of them

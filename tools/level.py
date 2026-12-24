@@ -48,6 +48,8 @@ MOST_DEATHMATCH_STARTS = 10
 RETURNING_ITEMS = 128  # at a time, in a deathmatch (ITEMQUESIZE)
 # Doom II monsters: P_LoadThings stops reading at the first of them in Doom 1.
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
+# These drop their weapon, or ammunition for it (P_KillMobj).
+_LEAVE_SOMETHING = {"POSSESSED", "SHOTGUY", "CHAINGUY", "WOLFSS"}
 # What a line has that means nothing to the original gets this number, which does not either.
 UNKNOWN_SPECIAL = 78
 SCROLLING = 48
@@ -433,12 +435,18 @@ class Level:
         """Slots for things: what the map starts with, and room for what comes later.
 
         A sector has at most one light effect and hardly ever more than one
-        mover; shots, puffs and dropped items share the fixed part.  Pain
-        elementals stop at 21 lost souls, but the brain at the end of Doom II goes
-        on putting monsters into its level, and a patch can make anything shoot anything.
+        mover.  Some monsters leave something behind when they die, and there can be two
+        shots of each that shoots, or what comes of them.  All else, such as the shots of players,
+        fog and blood, shares the fixed part.  Pain elementals stop at 21 lost souls, but
+        the brain at the end of Doom II goes on putting monsters into its level, and a
+        patch can make anything shoot anything.
         """
+        def room(spawn: Spawn) -> int:
+            kind = doom_info.TYPES[spawn.kind]
+            return 1 + (kind.name in _LEAVE_SOMETHING) + 2 * (kind.missile != "NULL")
+
         busy = sum(sector.special != 0 or sector.tag != 0 for sector in self.sectors)
-        most = max(sum(bool(spawn.options & bit) for spawn in self.spawns) for bit in (1, 2, 4))
+        most = max(sum(room(spawn) for spawn in self.spawns if spawn.options & bit) for bit in (1, 2, 4))
         actions = self.actions()
         more = 256 if {"BrainSpit", "SpawnSound", "SpawnFly"} & actions else 32 if {"PainAttack", "PainDie"} & actions else 0
         if self.players > 1:
@@ -446,6 +454,15 @@ class Level:
         if not doom_info.acts_as_ever():
             more += 256  # who knows
         return (most + 2 * busy + 128 + more + 31) // 32 * 32
+
+
+    def sound_limit(self) -> int:
+        """How many sounds there is room for that start in one tic.
+
+        Most of them come from monsters who wake up together, but they only look around every ten tics.
+        """
+        monsters = max(sum(bool(spawn.options & bit and doom_info.TYPES[spawn.kind].flags & doom_info.FLAGS["COUNTKILL"]) for spawn in self.spawns) for bit in (1, 2, 4))
+        return (64 if doom_info.acts_as_ever() else 512) + monsters // 4
 
 
 def frames(levels: list[Level]) -> list[tuple[str, str]]:
@@ -461,7 +478,7 @@ def _power_of_two(least: int, count: int) -> int:
     return least
 
 
-def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
+def level_scalars(levels: list[Level], room: int = 0) -> list[tuple[str, int]]:
     lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
@@ -482,7 +499,8 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
         ("assetSectorPlaces", _power_of_two(64, sectors)),
         ("assetBlockLimit", max(len(level.block_lists) for level in levels)),
         ("assetSpawnLimit", max(len(level.spawns) for level in levels)),
-        ("assetThingLimit", max(level.thing_limit() for level in levels)),
+        ("assetThingLimit", max(level.thing_limit() for level in levels) + room),
+        ("assetEventLimit", max(level.sound_limit() for level in levels)),
         # Loop bounds.
         ("assetNodeDepth", max(level.node_depth() for level in levels)),
         ("assetNodeLimit", max(len(level.nodes) + len(level.subsectors) for level in levels)),

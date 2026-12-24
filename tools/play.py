@@ -180,6 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--merge", type=Path, action="append", default=[], metavar="FILE", help="a WAD with new sprites or flats; there can be several")
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
+    parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
@@ -206,6 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
         options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
+        options += ["--things", str(args.things)] if args.things else []
         flags = safe(args.dflags)
         program = update(args.output, str(Path(slq2d).resolve()), args.wads, {"--merge": args.merge, "--deh": args.deh}, options, (width, height), args.rate, flags, args.no_cache)
     except (OSError, RuntimeError) as error:

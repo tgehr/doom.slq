@@ -16,7 +16,9 @@ PACK ?=
 # separated by spaces.
 MERGE ?=
 DEH ?=
-OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(MERGE:%=--merge %) $(DEH:%=--deh %)
+# Room for so many more things in a level than it usually needs.
+THINGS ?=
+OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(MERGE:%=--merge %) $(DEH:%=--deh %) $(if $(THINGS),--things $(THINGS))
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20

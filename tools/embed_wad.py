@@ -558,20 +558,21 @@ def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = Tr
 
 def emit_assets(
     wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None, patch: dehacked.Patch | None = None,
+    room: int = 0,
 ) -> tuple[str, dict]:
     """The generated module for one or more maps and up to so many players, and its manifest.
 
     It has the songs that belong to the maps, or every song of the WAD.  A ``pack`` of
     doom_screens.PACKS makes it that game, whatever is in the WAD.  Without a ``patch`` it
-    is that of the WADs, if they have one.
+    is that of the WADs, if they have one.  There is ``room`` for so many things more than usual.
     """
     patch = patch_of(wad) if patch is None else patch
     with doom_info.changed(patch):
-        source, metadata = _emit(wad, markers, every_song, players, pack)
+        source, metadata = _emit(wad, markers, every_song, players, pack, room)
     return source, {**metadata, "ignored": patch.ignored}
 
 
-def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None) -> tuple[str, dict]:
+def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
@@ -646,7 +647,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         header,
         scalars((
             ("assetWadSize", len(wad.data)),
-            *level_scalars(levels),
+            *level_scalars(levels, room),
             ("assetPostLimit", posts),
             ("assetTextureCount", len(textures)),
             ("assetFlatCount", len(flats)),
@@ -841,11 +842,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
+    parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
     if args.map and not MARKER.fullmatch(args.map.upper()):
         parser.error("--map must look like E1M1 or MAP01")
+    if args.things < 0:
+        parser.error("there cannot be less room than usual")
     if args.raw_output and (args.added or args.merge):
         parser.error("--raw-output is for a single WAD")
     try:
@@ -866,7 +870,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
         patch = patch_of(wad, [(file.read_bytes(), str(file)) for file in args.deh], not args.nodeh)
-        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack, patch=patch)
+        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack, patch=patch, room=args.things)
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")
         write_if_changed(manifest, json.dumps(metadata, indent=2, sort_keys=True) + "\n")
