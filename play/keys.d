@@ -127,14 +127,19 @@ struct Controls{
 	string[10] macros; /// What Alt with a digit writes to them, or null for the usual text.
 	/// The number of the weapon key for the next weapon that the player has, or for the one before.
 	int delegate(bool next) weapon;
+	/// The keys that count after the last step, as bits of an input word: the game forgets
+	/// what is down when a level starts.
+	ulong delegate() counting;
 	/// How long the name of a saved game is so far that is typed, or -1 if it is something
 	/// else; and one for whoever has no keyboard.
 	int delegate() nameLength;
 	string delegate() newName; /// ditto
 	private int waiting; // for so many words, nobody knows yet what keys are for
+	private ulong[] given; // the last words, from the one on that the last step has had
+	private ulong forgotten; // what is down in all of them without counting
 
 	/// A key goes down or up. The keyboard repeats one that is down; that is dropped if
-	/// there is something else to do.
+	/// there is something else to do, but lets a key count again that the game has forgotten.
 	void put(SDL_Keysym key,bool down,bool again){
 		if(key.scancode<0||key.scancode>=places||noMouse&&key.scancode>=mouseButton&&key.scancode<padButton||again&&events.length) return;
 		events~=Event(key,down,again,!texts&&key.scancode<mouseButton&&key.sym>=' '&&key.sym<Typed.backspace?key.sym:0);
@@ -158,10 +163,14 @@ struct Controls{
 	/// happened to it waits, like all but the first key that is typed: no key gets lost
 	/// because it was too quick.
 	ulong word(For what){
+		forgotten=counting&&given.length>delay?given.fold!((a,b)=>a&b)&~counting()&(Bit.weapon-1|Bit.strafe):0;
 		const plays=what==For.player||what==For.map||what==For.typing, keys=keyWord(what);
 		const mouse=moved(clamp(accelerated(right)+(plays?turn:0),short.min,short.max),what==For.menu||!noVert?accelerated(ahead):0);
 		right=ahead=0;
-		return plays?(alwaysRun?keys^Bit.run:keys)|mouse:what==For.menu?keys|mouse:keys;
+		// Whoever always runs has no key that repeats for that.
+		const next=plays?(alwaysRun?(keys^Bit.run)&~(forgotten&Bit.run):keys)|mouse:what==For.menu?keys|mouse:keys;
+		given=given[given.length>delay?$-delay:0..$]~next;
+		return next;
 	}
 	/// Let these characters be typed next, and then Enter.
 	private void dictate(string text){
@@ -200,6 +209,13 @@ struct Controls{
 			// What the menu, or whatever else knows them by their numbers, may use up.
 			const special=mean.number&&(what>=For.menu||mean.number==Typed.enter||mean.number>=Typed.f1||what==For.player&&(mean.number=='-'||mean.number=='=')
 				||chats&&"tgibr".canFind(cast(char)mean.number));
+			if(event.again&&(what==For.player||what==For.map)&&event.key.scancode>=0&&held[event.key.scancode]&forgotten){
+				// That goes up first, too.
+				if(held[event.key.scancode]&(before^now)) break;
+				held[event.key.scancode]=0;
+				events[0].again=false;
+				break;
+			}
 			if(event.again&&what!=For.menu&&what!=For.typing&&!(what==For.player&&(mean.number=='-'||mean.number=='='))){ events=events[1..$]; continue; }
 			// With one of those, no other key goes down.
 			if(special&&(number||now&~before)) break;
@@ -271,6 +287,37 @@ unittest{ // What a key is stays the same until it goes up.
 	k.put(key(SDL_SCANCODE_TAB),true,false);
 	k.expect(For.player,Bit.map);
 	k.expect(For.map,Bit.map);
+}
+unittest{ // The game forgets what is down when a level starts. A key that repeats goes up and down again.
+	foreach(delay;0..3){
+		Controls k;
+		ulong[] words;
+		ulong heard;
+		k.delay=delay;
+		k.counting=()=>heard;
+		k.put(key(SDL_SCANCODE_UP),true,false);
+		foreach(step;0..12){
+			if(step==4) heard=0;
+			if(step>5) k.put(key(SDL_SCANCODE_UP),true,true);
+			words~=k.word(For.player);
+			// The game does its step, and notices what changes.
+			const now=step<delay?0:words[step-delay], old=step<=delay?0:words[step-delay-1];
+			heard=heard&now|now&~old;
+		}
+		foreach(step,each;words) assert(each==(step==6?0:Bit.forward));
+		assert(heard==Bit.forward);
+	}
+	// Running has no key that repeats if it is the usual thing.
+	Controls k;
+	ulong heard;
+	k.alwaysRun=true;
+	k.counting=()=>heard;
+	k.expect(For.player,Bit.run);
+	heard=Bit.run;
+	k.expect(For.player,Bit.run);
+	heard=0;
+	k.expect(For.player,0);
+	k.expect(For.player,Bit.run);
 }
 unittest{ // One key is typed in a word.
 	Controls k;

@@ -287,7 +287,7 @@ void play(ref Game game,ref Slots slots,const ref Options options,ref Settings s
 	auto controls=Controls(
 		bindings: settings.bindings, macros: settings.macros, noMouse: noMouse, noVert: options.noVert||settings.noVert, alwaysRun: settings.alwaysRun,
 		acceleration: options.acceleration<0?settings.acceleration:options.acceleration, threshold: options.threshold<0?settings.threshold:options.threshold,
-		delay: words.delay, chats: words.together, weapon: &game.weapon, nameLength: &game.nameLength, newName: ()=>nameOfNow,
+		delay: words.delay, chats: words.together, weapon: &game.weapon, counting: &game.countingKeys, nameLength: &game.nameLength, newName: ()=>nameOfNow,
 	);
 	// The first word says which options the player has, if they are not the usual ones.
 	ulong first=settings.options!=game.options?settings.options:0;

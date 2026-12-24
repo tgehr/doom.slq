@@ -72,6 +72,14 @@ def offering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:D
 // word can come in the place of any other.
 def optionsAt(const state:DoomState,const seat:!ℕ)lifted:Input{ return optionsOf(state[1][seat]); }
 
+// The keys that count for the player after a tic, where they are in an input word.  What is down
+// there and missing here has been used by a menu, or it has been down since before the level
+// started.  When the keyboard repeats such a key, a caller can let it go up and down again.
+def countingKeys(const state:DoomState,const seat:!ℕ)lifted:uint[64]{
+	keys:=state[1][seat][GA_KEYS] as 𝔹^32;
+	return (keys[0..16]~vector(32,0:𝔹)~(keys[16],keys[17])~vector(14,0:𝔹)) as uint[64];
+}
+
 // For a caller with fewer keys: the weapon key that leads to the next weapon that a player has, or
 // to the one before (G_NextWeapon of Chocolate Doom), and how long the name of a saved game is
 // so far that is being typed, or -1 if there is none.

@@ -65,6 +65,8 @@ struct Game{
 	}
 	int request(){ return slq_playRequest(state,seat).to!int; }
 	For keysFor(){ return slq_playKeysFor(state,seat).to!int.to!For; }
+	/// The keys that count for the player here, as bits of an input word.
+	ulong countingKeys(){ return cast(ulong)slq_playCountingKeys(state,seat); }
 	bool usesMouse(){ return slq_playUsesMouse(state,seat)!=0; }
 	/// The options of the player here, as an input word that sets them.
 	ulong options(){ return cast(ulong)slq_playOptions(state,seat); }

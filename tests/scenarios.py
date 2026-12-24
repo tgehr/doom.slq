@@ -384,6 +384,17 @@ def hold_on() -> list[int]:
     return found + press(MAP) + [knife] * 2 + [knife | MAP] * 2 + [WEAPON] * 30 + [0] * 3 + [WEAPON] * 3 + [0] * 40
 
 
+def hold_through() -> list[int]:
+    """Keys that are down when a level starts, which forgets them until they go down again."""
+    def to(level: int, held: int) -> list[int]:
+        return [held] * 10 + [held | word for word in typing(f"idclev1{level}")] + [held] * 15
+    found = new_game(2) + to(2, UP | RUN) + [UP | RUN | FIRE] * 10 + [RUN] * 2 + [UP | RUN] * 10 + [UP] * 3 + [UP | RUN] * 10
+    found += to(3, LEFT | TURN_LEFT | FIRE | OPEN | WEAPON) + [LEFT] * 5 + [LEFT | STRAFE | TURN_RIGHT] * 5 + to(1, STRAFE | TURN_RIGHT) + [TURN_RIGHT] * 5
+    # The buttons of the mouse, too, but there the next that it says is about all of them.
+    found += to(2, CLICK) + [CLICK | moved(20, 0)] * 10 + to(3, CLICK_MIDDLE | UP) + [UP] * 5 + [CLICK_MIDDLE | UP] * 10
+    return found + [0] * 10
+
+
 def read_on() -> list[int]:
     """Messages that come while others are switched off, or while one is there that has to be read."""
     follow, options = MAP_KEYS | WEAPON, press(ESCAPE, FIRE, FIRE, ESCAPE)
@@ -785,6 +796,7 @@ def scenarios() -> dict[str, Scenario | Program]:
     )
     found["look-around"] = Program("shareware", look_around(1, 900))
     found["hold-on"] = Program("shareware", hold_on())
+    found["hold-through"] = Program("shareware", hold_through())
     found["read-on"] = Program("shareware", read_on())
     # Whoever dies in front of the automap sees it, but can look at the map again.
     found["die-on-the-map"] = Program("shareware", [0] * 5 + press(ESCAPE, FIRE, FIRE, DOWN, FIRE) + [0] * 5 + press(MAP) + [0] * 800 + press(MAP, MAP))

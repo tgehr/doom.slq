@@ -48,6 +48,7 @@ def levelBegunAt(const g:Game,const pl:Players,const seat:!ℕ)lifted:Game{
 	n[GA_STATE]=ON_LEVEL:int[32];
 	n[GA_PAUSED]=0:int[32];
 	n[GA_SENDPAUSE]=0:int[32];
+	n[GA_KEYS]=0:int[32]; // what is held counts when it goes down again
 	n[GA_MOUSEDOWN]=0:int[32];
 	n[GA_SENDSAVE]=0:int[32];
 	if n[GA_SHOWN]=ON_LEVEL{ n[GA_SHOWN]=-(1:int[32]); }

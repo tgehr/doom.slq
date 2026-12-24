@@ -631,7 +631,6 @@ static void keep_known_switches(void)
 
 // --- Keys.
 extern boolean gamekeydown[]; // of g_game.c: the keys that count for the player
-static boolean held[256]; // those that count and have not gone up since
 
 // A key is typed; those from 1 to 10 are the digits from 0 to 9 together with Alt.  The
 // result says whether something has used it.
@@ -666,21 +665,12 @@ static boolean used_up;
 static void press(int key, int map_key, boolean down)
 {
     event_t event = {down ? ev_keydown : ev_keyup, key, key == KEY_PAUSE ? 0 : key};
-    if (down && used_up) { held[map_key] = gamekeydown[map_key] = false; return; }
+    if (down && used_up) { gamekeydown[map_key] = false; return; }
     if (M_Responder(&event)) return;
     event.data1 = map_key;
     event.data2 = 0; // characters are only typed
     gamekeydown[map_key] = false;
     G_Responder(&event);
-    held[map_key] = gamekeydown[map_key];
-}
-
-// The original forgets all keys when a level starts; after that, the keyboard
-// repeats the one that has been pressed last.  Here all that are held go on.
-static void build_command(ticcmd_t *command)
-{
-    memcpy(gamekeydown, held, sizeof(held));
-    G_BuildTiccmd(command, 0);
 }
 
 // The port leaves keeping saved games to its caller, and here there is none.  Of a file only
@@ -916,7 +906,7 @@ int main(int argc, char **argv)
                 before_input = input;
             }
             M_Ticker();
-            build_command(&commands[seat]);
+            G_BuildTiccmd(&commands[seat], 0);
             if (shared) exchange(commands);
         }
         for (int i = 0; i < present; i++) if (gone[i]) leave(i);
