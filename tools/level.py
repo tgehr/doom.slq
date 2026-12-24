@@ -44,6 +44,7 @@ MOST_PLAYERS = 4
 # Marks of starts: those of the players have their numbers, and the others are for deathmatches.
 DEATHMATCH_START = 11
 MOST_DEATHMATCH_STARTS = 10
+RETURNING_ITEMS = 128  # at a time, in a deathmatch (ITEMQUESIZE)
 # Doom II monsters: P_LoadThings stops reading at the first of them in Doom 1.
 _DOOM_2_ONLY = {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}
 _TELEPORTS = {39, 97, 125, 126}
@@ -228,7 +229,8 @@ class Level:
                 if number <= self.players:
                     chosen.append(starts[number])
         self.starts = [starts[number] for number in range(1, MOST_PLAYERS + 1)]
-        self.arenas = arenas[:MOST_DEATHMATCH_STARTS]
+        # The original refuses a deathmatch where there are fewer than four places to start.
+        self.arenas = (arenas if len(arenas) >= MOST_PLAYERS else arenas + self.starts)[:MOST_DEATHMATCH_STARTS]
         return chosen
 
     def _group_lines(self) -> None:
@@ -312,7 +314,9 @@ class Level:
     def object_types(self) -> set[str]:
         """Every type of object that can be in this level at some time."""
         names = {doom_info.TYPES[spawn.kind].name for spawn in self.spawns} | {"PUFF", "BLOOD"}
-        if self.players > 1 or any(line.special in _TELEPORTS for line in self.lines):
+        if self.players > 1:
+            names |= {"TFOG", "IFOG"}  # somebody starts again, or an item comes back
+        if any(line.special in _TELEPORTS for line in self.lines):
             names.add("TFOG")
         return doom_info.companions(names, self.weapons())
 
@@ -369,6 +373,7 @@ def level_scalars(levels: list[Level]) -> list[tuple[str, int]]:
     return [
         ("assetMapCount", len(levels)),
         ("assetPlayers", levels[0].players),
+        ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
         ("assetShareware", int(levels[0].shareware)),
         ("assetRetail", int(levels[0].retail)),
         ("assetCommercial", int(levels[0].commercial)),

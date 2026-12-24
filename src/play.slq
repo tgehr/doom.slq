@@ -26,7 +26,11 @@ def playSeats()lifted:int[32]{ return assetPlayers as int[32]; }
 def playMaps()lifted:int[32]{ return assetMapCount as int[32]; }
 def playMapName(const map:int[32])lifted:int[32]×int[32]{ return (assetMapEpisode[map],assetMapNumber[map]); }
 def playStart()lifted:DoomState{ return titleDoomState(); }
-def playNetStart(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{ return netDoomState(map,skill,players); }
+// A network game: map, skill level and number of players, then the kind of deathmatch or 0,
+// options, and the minutes after which a level of a deathmatch ends, or 0.
+def playNetStart(
+	const map:int[32],const skill:int[32],const players:int[32],const deathmatch:int[32],const options:int[32],const minutes:int[32]
+)lifted:DoomState{ return netDoomState(map,skill,players,(deathmatch,options,minutes)); }
 // How many seats are taken, which are the first ones.
 def playPlayers(const state:DoomState)lifted:int[32]{
 	count:=0:int[32];

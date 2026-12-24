@@ -66,11 +66,12 @@ def levelLoaded(const pl:Players,const games:Games,const map:int[32])lifted:Doom
 }
 
 // G_InitNew.  Only here the sky is chosen.
-def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill:int[32])lifted:DoomState{
+def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill:int[32],const options:int[32])lifted:DoomState{
 	p:=dup(pl);
 	p[LV_RANDOM]=0:int[32];
 	for player in 0..assetPlayers{ p[recordOf(player)+PL_LIFE]=2:int[32]; }
 	p[LV_SKILL]=skill;
+	p[LV_OPTIONS]=optionsOn(skill,options);
 	p[LV_SKY]=assetMapSky[map];
 	all:=dup(games);
 	for seat in 0..assetPlayers{
@@ -105,23 +106,29 @@ def newGames()lifted:Games{
 	return all;
 }
 // A new game at tic 0 of a level, already on the screen.
-def begun(const pl:Players,const map:int[32],const skill:int[32])lifted:DoomState{
-	(w,all):=gameStarted(pl,newGames(),map,skill);
+def begun(const pl:Players,const map:int[32],const skill:int[32],const options:int[32])lifted:DoomState{
+	(w,all):=gameStarted(pl,newGames(),map,skill,options);
 	for seat in 0..assetPlayers{ all[seat][GA_SHOWN]=ON_LEVEL:int[32]; }
 	return (w,all);
 }
-def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map,skill),map,skill); }
+def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map,skill),map,skill,0:int[32]); }
+
+// What the players of a network game have agreed on: the kind of deathmatch or 0, the
+// options (OPTION_), and after how many minutes a level of a deathmatch ends, or 0.
+Rules:=int[32]^3;
 // The same for so many players, each at a seat of his own (D_CheckNetGame).
-def startNetGame(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{
+def startNetGame(const map:int[32],const skill:int[32],const players:int[32],const rules:Rules)lifted:DoomState{
 	p:=newPlayers(map,skill);
 	p[LV_NETGAME]=1:int[32];
+	p[LV_DEATHMATCH]=rules[0];
+	p[LV_TIMER]=rules[2];
 	for player in 0..assetPlayers{
 		if player<players{
 			p[recordOf(player)+PL_HERE]=1:int[32];
 			p[recordOf(player)+PL_EARS]=(player+1) as int[32];
 		}
 	}
-	return begun(p,map,skill);
+	return begun(p,map,skill,rules[1]);
 }
 
 // G_DoLoadGame: the game of a saved state in the place of the one that is going
@@ -410,16 +417,16 @@ def demoStarted(const w:World,const games:Games)lifted:DoomState{
 		return (w,all);
 	}
 	p:=alone(w[0]);
+	who:=assetDemoPlayers[demo]:int[32];
 	if assetPlayers>1{
 		// Who is in it, and through whose eyes one looks.
-		who:=assetDemoPlayers[demo]:int[32];
 		for player in 0..assetPlayers{ p[recordOf(player)+PL_HERE]=(who div 2^player)&1; }
 		p[recordOf(0)+PL_EARS]=((who div 16)&3)+1;
 		p[LV_NETGAME]=(who div 2)&1;
-		p[LV_DEATHMATCH]=who div 64;
+		p[LV_DEATHMATCH]=(who div 64)&3;
 	}
 	n:=dup(w);
-	(n,all)=gameStarted(p,all,assetDemoMap[demo],assetDemoSkill[demo]);
+	(n,all)=gameStarted(p,all,assetDemoMap[demo],assetDemoSkill[demo],who div 256);
 	all[0][GA_PLAYING]=0:int[32];
 	all[0][GA_DEMO]=demo+1;
 	all[0][GA_DEMOTIC]=0:int[32];
@@ -429,7 +436,7 @@ def demoStarted(const w:World,const games:Games)lifted:DoomState{
 // The actions that a tic can begin with.
 def acted(const w:World,const games:Games,const action:int[32])lifted:DoomState{
 	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],games,w[0][LV_MAP]); }
-	if action=ACT_NEWGAME{ return gameStarted(alone(w[0]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL]); }
+	if action=ACT_NEWGAME{ return gameStarted(alone(w[0]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL],0:int[32]); }
 	if action=ACT_WORLDDONE{ return levelLoaded(w[0],games,assetLevelMap[games[0][WI_NEXT]]); }
 	if action=ACT_PLAYDEMO{ return demoStarted(w,games); }
 	(pl,th,se,li,od,bl):=dup(w);
@@ -456,6 +463,7 @@ def demoRead(const pl:Players,const games:Games,const commands:Commands)lifted:P
 	if place>=assetDemoLength[demo]{
 		all[0][GA_DEMO]=0:int[32];
 		all[0][GA_ADVANCE]=1:int[32];
+		if p[LV_SKILL]≠5{ p[LV_OPTIONS]&=~OPTION_EAGER; }
 		return (alone(p),all,orders);
 	}
 	for player in 0..assetPlayers{

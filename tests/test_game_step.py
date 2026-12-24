@@ -269,7 +269,7 @@ class NetworkTests(unittest.TestCase):
         for players in (1, 4):
             asked = {"alone": replay(MIXED)}
             if players == 4:
-                asked |= {seat: f"netSession[{WIDTH},{HEIGHT},315](measure(netDoomState(0:int[32],3:int[32],3:int[32])),{flat},{seat})" for seat in range(3)}
+                asked |= {seat: f"netSession[{WIDTH},{HEIGHT},315](measure(netDoomState(0:int[32],3:int[32],3:int[32],TOGETHER)),{flat},{seat})" for seat in range(3)}
             project = Project(emit_assets(wad, "E1M1", players=players)[0])
             try:
                 values = project.evaluate(list(asked.values()), ["src/doom.slq", "src/replay.slq"])

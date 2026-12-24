@@ -167,7 +167,7 @@ ASKED = {
             "pictures": {("moving", spec, tic): call(spec, tic) for spec, tic in MOVING_VIEWS},
             "haunted": {skill: seen(HAUNTED, skill, tic=BLUR_TIC) for skill in (3, 1, 4)},
             "company": {
-                ("together", spec): f"renderView[{spec[4]},{spec[5]},{str(spec[6]).lower()}](startNetGame(0:int[32],3:int[32],4:int[32])[0],{eye(spec)})"
+                ("together", spec): f"renderView[{spec[4]},{spec[5]},{str(spec[6]).lower()}](startNetGame(0:int[32],3:int[32],4:int[32],(0,0,0):int[32]^3)[0],{eye(spec)})"
                 for spec in COMPANY
             },
             "crowd": {

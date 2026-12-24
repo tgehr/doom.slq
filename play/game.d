@@ -35,8 +35,11 @@ struct Game{
 		auto size=slq_playSize();
 		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playSeats().to!int,0,slq_playStart(),slq_playMusic());
 	}
-	/// A network game of so many players instead, on a map and a skill level from 1 to 5.
-	void together(int map,int skill,int players){ state=slq_playNetStart(map,skill,players); }
+	/// A network game instead: a map, a skill level from 1 to 5, how many play, and as rules the
+	/// kind of deathmatch or 0, options, and the minutes after which a level of one ends, or 0.
+	void together(int map,int skill,int players,const int[3] rules){
+		state=slq_playNetStart(map,skill,players,rules[0],rules[1],rules[2]);
+	}
 	/// How many play, with those who have left.
 	int players(){ return slq_playPlayers(state).to!int; }
 	/// The maps that there are, by the names that they have in a WAD.

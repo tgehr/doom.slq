@@ -20,6 +20,8 @@ import src.player;
 // end; the slots of things that were removed are free from the next tic on.
 def runThings(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
+	options:=pl[LV_OPTIONS];
+	comeBack:=(options&OPTION_RESPAWN)≠0;
 	for i in 0..assetThingLimit{
 		if i<od[OD_COUNT]{
 			slot:=od[OD_LIST+i];
@@ -29,11 +31,11 @@ def runThings(const w:World)lifted:World{
 				still:=rests(th,slot);
 				// The copies that the general case makes of the world are the bulk of
 				// the work of a tic, so what happens most is done in place.
-				calm:=still&&th[t+MO_TICS]>=1&&(pl[LV_SKILL]≠5||th[t+MO_TICS]≠-1);
+				calm:=still&&th[t+MO_TICS]>=1&&(!comeBack||th[t+MO_TICS]≠-1);
 				next:=assetStateNext[th[t+MO_STATE]];
 				place:=0:int[32]; // where it looks next time
 				if calm&&th[t+MO_TICS]=1{
-					calm=next≠S_NULL&&ticsOf(pl[LV_SKILL],next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
+					calm=next≠S_NULL&&ticsOf(options,next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
 					if calm&&assetStateAction[next]=A_LOOK{ (calm,place)=looksInVain(pl,th,se,slot); }
 				}
 				if calm{
@@ -41,13 +43,13 @@ def runThings(const w:World)lifted:World{
 						th[t+MO_TICS]=th[t+MO_TICS]-1;
 					}else{
 						th[t+MO_STATE]=next;
-						th[t+MO_TICS]=ticsOf(pl[LV_SKILL],next);
+						th[t+MO_TICS]=ticsOf(options,next);
 						if assetStateAction[next]=A_LOOK{
 							th[t+MO_THRESHOLD]=0:int[32];
 							th[t+MO_LASTLOOK]=place;
 						}
 					}
-				}else if !still||th[t+MO_TICS]≠-1||(pl[LV_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
+				}else if !still||th[t+MO_TICS]≠-1||(comeBack&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
 					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
 				}
 			}else if kind>=KIND_FLICKER{
@@ -93,6 +95,11 @@ def playTic(const w:World,const gametic:int[32])lifted:World{
 	if assetCommercial=1{ n[0][LV_GAMETIC]=gametic; }
 	for player in 0..assetPlayers{ if plays(n[0],player){ n=playerThink(n,recordOf(player)); } }
 	n=popButtons(runThings(n));
+	if assetPlayers>1&&n[0][LV_DEATHMATCH]≠0{
+		// The timer of P_UpdateSpecials, and P_RespawnSpecials.
+		if n[0][LV_TIMER]≠0&&n[0][LV_TIC]+1=2100*n[0][LV_TIMER]{ n[0][LV_EXIT]=1:int[32]; }
+		if n[0][LV_DEATHMATCH]=2{ n=itemReturned(n); }
+	}
 	n[0][LV_TIC]+=1;
 	return n;
 }

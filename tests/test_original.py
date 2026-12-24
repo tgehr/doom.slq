@@ -44,10 +44,12 @@ def trace_call(place: int, scenario: scenarios.Scenario | scenarios.Program, fir
     asked = f"{script},{first},{last},1000000)"
     where = f"{place}:!int[32],{scenario.skill}:!int[32]"
     net = scenarios.net_of(scenario)
+    if net:
+        where += ",{},{},({},{},{}):!int[32]^3".format(*net)
     if keys:
-        return f"traceNetProgram({where},{net[0]},{net[1]},{asked}" if net else f"traceProgram({asked}"
+        return f"traceNetProgram({where},{asked}" if net else f"traceProgram({asked}"
     changes = f"[{','.join(str(value) for change in scenario.specials.items() for value in change)}]:!int[32][]"
-    return f"traceNet({where},{net[0]},{net[1]},{changes},{asked}" if net else f"traceLevel({where},{changes},{asked}"
+    return f"trace{'Net' if net else 'Level'}({where},{changes},{asked}"
 
 
 def read_demo(wad: Wad, name: str) -> tuple[int, scenarios.Commands]:
@@ -90,6 +92,9 @@ class OriginalTests(unittest.TestCase):
 
     def test_several_players_in_doom_2(self):
         self.play("together2")
+
+    def test_deathmatches(self):
+        self.play("duels")
 
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)

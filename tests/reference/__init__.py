@@ -152,13 +152,14 @@ class Trace:
 
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
-        specials: dict[int, int] | None = None, view: int = 0, net: tuple[int, int] | None = None, keys: bool = False) -> Trace:
+        specials: dict[int, int] | None = None, view: int = 0, net: tuple[int, ...] | None = None, keys: bool = False) -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
-    ``net`` has the number of players of a network game, and the one whose computer this
-    is.  There the commands of a tic, or with ``keys`` the input words, are a list with one
-    for each player.  The pictures are those of the tics from first to last, with a pattern
-    in place of the view, or, with the view, those after every ``view`` tics.
+    ``net`` has the number of players of a network game, the one whose computer this is, and
+    its rules (see reference.c).  There the commands of a tic, or with ``keys`` the input
+    words, are a list with one for each player.  The pictures are those of the tics from
+    first to last, with a pattern in place of the view, or, with the view, those after
+    every ``view`` tics.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -174,7 +175,7 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         )
         environment = {"SCREENS": str(directory / "screens"), "VIEW": str(view), "SEVERAL": str(metadata["players"])}
         if net:
-            environment["NET"] = "%d %d" % net
+            environment["NET"] = " ".join(map(str, net))
         if keys:
             environment["KEYS"] = "1"
         ran = subprocess.run(

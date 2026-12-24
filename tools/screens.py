@@ -130,8 +130,8 @@ class Demo:
     map: int  # among the embedded maps, or -1 if it cannot be played
     skill: int  # 1 to 5
     commands: list[int]  # of each player for every tic: forward, side, turn and buttons, a byte each
-    # A bit for each player, then the number of the one through whose eyes one looks, and
-    # from bit 6 on the kind of deathmatch.
+    # A bit for each player, then the number of the one through whose eyes one looks, from bit 6
+    # on the kind of deathmatch, and from bit 8 on the options as src/world.slq has them.
     who: int = 1
 
     def players(self) -> int:
@@ -140,7 +140,7 @@ class Demo:
 
 def read_demo(data: bytes, places: Sequence[tuple[int, int]], players: int = 1) -> Demo:
     """A demo of version 1.9 for at most so many players, on one of the embedded maps."""
-    if len(data) < 14 or data[0] != 109 or any(data[5:8]) or data[4] > 2 or not data[9] or any(data[9 + players:13]):
+    if len(data) < 14 or data[0] != 109 or data[4] > 2 or not data[9] or any(data[9 + players:13]):
         return Demo(-1, 0, [])
     present = [player for player in range(4) if data[9 + player]]
     if data[8] not in present or data[4] and len(present) == 1:
@@ -155,7 +155,8 @@ def read_demo(data: bytes, places: Sequence[tuple[int, int]], players: int = 1) 
         commands.append(int.from_bytes(data[position:position + 4], "little"))
         position += 4
     del commands[len(commands) // len(present) * len(present):]
-    who = sum(1 << player for player in present) | data[8] << 4 | data[4] << 6
+    options = sum(bool(value) << number for number, value in enumerate(data[5:8]))  # respawn, fast, no monsters
+    who = sum(1 << player for player in present) | data[8] << 4 | data[4] << 6 | options << 8
     return Demo(places.index(place), min(data[1], 4) + 1, commands, who)
 
 

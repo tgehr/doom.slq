@@ -233,8 +233,8 @@ def strike(const w:World,const missile:int[32],const target:int[32])lifted:World
 }
 
 // The speed of a missile: most are faster on the highest skill level.
-def missileSpeed(const skill:int[32],const kind:int[32])lifted:int[32]{
-	if skill=5&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 20*UNIT; }
+def missileSpeed(const options:int[32],const kind:int[32])lifted:int[32]{
+	if (options&OPTION_FAST)≠0&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){ return 20*UNIT; }
 	return assetTypeSpeed[kind];
 }
 
@@ -257,7 +257,7 @@ def launch(const w:World,const source:int[32],const kind:int[32],const angle:int
 			direction+=difference*1048576;
 		}
 	}
-	speed:=missileSpeed(pl[LV_SKILL],kind);
+	speed:=missileSpeed(pl[LV_OPTIONS],kind);
 	th[t+MO_ANGLE]=direction;
 	(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
 	th[t+MO_MOMX]=dx;
@@ -282,7 +282,7 @@ def thrown(const w:World,const source:int[32],const target:int[32],const kind:in
 	(x,y,z):=(0:int[32],0:int[32],0:int[32]);
 	if target>=0{ (x,y,z)=(th[THING*target+MO_X],th[THING*target+MO_Y],th[THING*target+MO_Z]); }
 	(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
-	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][LV_SKILL],kind)),1:int[32]);
+	tics:=larger(quotient(distanceEstimate(dx,dy),missileSpeed(w[0][LV_OPTIONS],kind)),1:int[32]);
 	return launch(w,source,kind,angleOf(dx,dy),quotient(z-th[s+MO_Z],tics),target);
 }
 def throwAt(const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown(w,source,target,kind)[0]; }

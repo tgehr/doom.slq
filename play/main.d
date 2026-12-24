@@ -23,7 +23,8 @@ struct Options{
 	int threshold=Controls.init.threshold;
 	string saves, record, replay;
 	// Of a network game.
-	int host, skill=3, player, delay, load;
+	int host, skill=3, player, delay, load, deathmatch, minutes;
+	bool respawn, fast, noMonsters;
 	ushort port=usualPort;
 	string join, map;
 
@@ -83,10 +84,12 @@ struct Slots{
 
 /// The input words of a run, for each step one for each player. As text these are runs of
 /// steps, such as 1*35,17*8 in the notation of tools/preview.py, or 1/0*35 for two players.
-/// Before that, a network game has a line with its map and skill level.
+/// Before that, a network game has a line with its map and skill level, and after those, if
+/// there is anything to say about them, the kind of deathmatch, options and minutes.
 struct Recording{
 	string map; /// Of a network game.
 	int skill;
+	int[3] rules;
 	ulong[][] steps;
 
 	static Recording parse(string text){
@@ -94,9 +97,10 @@ struct Recording{
 		text=text.strip;
 		if(text.startsWith("together ")){
 			const line=text.findSplit("\n"), start=line[0].split;
-			enforce(start.length==3,"this is no recording");
+			enforce(start.length==3||start.length==6,"this is no recording");
 			found.map=start[1];
 			found.skill=start[2].to!int;
+			foreach(i,each;start[3..$]) found.rules[i]=each.to!int;
 			text=line[2];
 		}
 		foreach(part;text.strip.splitter(',')){
@@ -110,7 +114,7 @@ struct Recording{
 	}
 	string toString()const{
 		const list=steps.group.map!(run=>format("%-(%s/%)%s",run[0],run[1]>1?text("*",run[1]):"")).join(",")~"\n";
-		return map.length?format("together %s %s\n",map,skill)~list:list;
+		return map.length?format("together %s %s%s\n",map,skill,rules==[0,0,0]?"":format("%( %s%)",rules[]))~list:list;
 	}
 }
 
@@ -169,7 +173,11 @@ Link meet(ref Game game,ref Slots slots,const ref Options options){
 		enforce(map>=0,format("there is no map %s in this build, but %-(%s, %)",options.map,game.maps));
 		enforce(options.skill>=1&&options.skill<=5,"there are five skill levels, from 1 to 5");
 		enforce(options.delay>=0&&options.delay<=35,"a delay is a number of tics up to 35");
-		auto host=new Host(new Internet(options.port),build,Rules(cast(int)map,options.skill,options.host,options.delay),uniform!uint);
+		enforce(options.deathmatch>=0&&options.deathmatch<=2,"there are two kinds of deathmatches, 1 and 2");
+		enforce(options.minutes>=0&&options.minutes<=1_000_000&&(!options.minutes||options.deathmatch),"--timer has the minutes for a level of a deathmatch");
+		auto host=new Host(new Internet(options.port),build,Rules(
+			cast(int)map,options.skill,options.host,options.delay,options.deathmatch,options.respawn|options.fast<<1|options.noMonsters<<2,options.minutes,
+		),uniform!uint);
 		host.told=(text)=>stderr.writeln(text);
 		if(options.host>1) stderr.writefln("waiting for %s to join this computer on port %s",options.host-1,options.port);
 		ready=()=>host.ready(now);
@@ -178,7 +186,8 @@ Link meet(ref Game game,ref Slots slots,const ref Options options){
 	while(!ready()) Thread.sleep(2.msecs);
 	enforce(link.rules.map<game.maps.length&&link.rules.players<=game.seats,"the host plays something that this build does not have");
 	game.seat=link.seat;
-	if(!options.load) game.together(link.rules.map,link.rules.skill,link.rules.players);
+	const rules=link.rules;
+	if(!options.load) game.together(rules.map,rules.skill,rules.players,[rules.deathmatch,rules.options,rules.minutes]);
 	return link;
 }
 /// Start a network game that has been recorded, for one of its players.
@@ -187,7 +196,7 @@ void watch(ref Game game,const ref Recording recording,int seat){
 	enforce(map>=0&&recording.steps.length&&recording.steps[0].length<=game.seats,"this recording is for another build");
 	const players=cast(int)recording.steps[0].length;
 	enforce(seat<players,format("there are only %s players",players));
-	game.together(cast(int)map,recording.skill,players);
+	game.together(cast(int)map,recording.skill,players,recording.rules);
 	game.seat=seat;
 }
 /// Take the state of a saved game, and tell which one that is.
@@ -205,12 +214,10 @@ struct Words{
 	Recording kept; /// All words so far.
 	bool together()const{ return link||kept.map.length; } /// Whether this is a network game.
 
-	this(Link link,const ref Recording recording,bool replays,string map,int skill){
+	this(Link link,const ref Recording recording,bool replays){
 		this.link=link;
 		this.recorded=recording.steps;
 		this.replays=replays;
-		kept.map=map;
-		kept.skill=skill;
 	}
 	/// Whether nothing is left of a recording.
 	bool over()const{ return replays&&kept.steps.length==recorded.length; }
@@ -333,6 +340,11 @@ int main(string[] arguments){
 			"port",format("with --host: the UDP port where the others join (default: %s)",usualPort),&options.port,
 			"map","with --host: where to start (default: the first map)",&options.map,
 			"skill","with --host: the skill level, from 1 to 5 (default: 3)",&options.skill,
+			"deathmatch","with --host: play against each other, with 1 so that weapons stay where they are, or with 2 so that all items come back",&options.deathmatch,
+			"timer","with --deathmatch: so many minutes for each level",&options.minutes,
+			"respawn","with --host: dead monsters come back",&options.respawn,
+			"fast","with --host: demons and some shots are faster, and monsters shoot more often",&options.fast,
+			"no-monsters","with --host: there are none",&options.noMonsters,
 			"delay","with --host: tics from a key to what it does; all have to wait for each other (default: as many as the network needs)",&options.delay,
 			"player","with --join: be this player if possible, from 2 to 4; with a recording of several players: look through the eyes of this one",&options.player,
 			"load","with --host and --join: go on with the network game that all have saved in this place, from 1 to 6",&options.load,
@@ -360,7 +372,12 @@ int main(string[] arguments){
 			enforce(!recording.map.length,"this recording has the words of all players");
 			link=meet(game,slots,options);
 		}else if(recording.map.length) watch(game,recording,max(options.player-1,0));
-		auto words=Words(link,recording,options.replay.length>0,link?game.maps[link.rules.map]:recording.map,link?link.rules.skill:recording.skill);
+		auto words=Words(link,recording,options.replay.length>0);
+		words.kept=Recording(recording.map,recording.skill,recording.rules);
+		if(link){
+			const rules=link.rules;
+			words.kept=Recording(game.maps[rules.map],rules.skill,[rules.deathmatch,rules.options,rules.minutes]);
+		}
 		scope(exit) if(options.record.length) write(options.record,words.kept.toString);
 		if(options.digests) printDigests(game,slots,words);
 		else play(game,slots,options,words);

@@ -207,6 +207,23 @@ def respawn(const w:World,const slot:int[32])lifted:World{
 	return removed((pl,th,se,li,od,bl):World,slot);
 }
 
+// P_RespawnSpecials: 30 seconds after somebody has taken it, an item comes back where it has
+// been.  No more than one does in a tic.
+def itemReturned(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	place:=itemStart+2*od[OD_ITEMTAIL];
+	if od[OD_ITEMHEAD]=od[OD_ITEMTAIL]||pl[LV_TIC]-od[place+1]<1050{ return (pl,th,se,li,od,bl); }
+	index:=od[place]-1;
+	od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1);
+	(kind,x,y):=(spawnType(index),spawnX(index),spawnY(index));
+	(n,fog):=spawn((pl,th,se,li,od,bl):World,x,y,ONFLOOR,MT_IFOG);
+	n[0]=heardFrom(n[0],SFX_ITMBK,n[1],fog);
+	(m,again):=spawn(n,x,y,if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind);
+	m[1][THING*again+MO_SPAWN]=index+1;
+	m[1][THING*again+MO_ANGLE]=spawnAngle(index);
+	return m;
+}
+
 // Whether something neither moves nor is about to.
 def rests(const th:int[32][],const slot:int[32])lifted:𝔹{
 	t:=THING*slot;
@@ -232,7 +249,7 @@ def runObject(const w:World,const slot:int[32])lifted:World{
 		if th[t+MO_TICS]=0{ return enterState((pl,th,se,li,od,bl):World,slot,assetStateNext[th[t+MO_STATE]]); }
 		return (pl,th,se,li,od,bl);
 	}
-	if pl[LV_SKILL]=5&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
+	if (pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
 		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]+1;
 		if th[t+MO_MOVECOUNT]>=420&&(pl[LV_TIC]&31)=0{
 			(position,chance):=random(pl[LV_RANDOM]);

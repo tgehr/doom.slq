@@ -85,16 +85,20 @@ def screen_flats(*episodes: int) -> dict[str, Pattern]:
     }
 
 
-def demo(skill: int, marker: str, commands: list, console: int = 0) -> bytes:
+def demo(skill: int, marker: str, commands: list, console: int = 0, rules: tuple[int, ...] = (0, 0)) -> bytes:
     """A demo of version 1.9 on a map; turns are rounded to what fits into it.
 
     With several players there is a list of their commands for each tic, and ``console`` is the one
-    whose computer has recorded it.
+    whose computer has recorded it.  The rules are the kind of deathmatch, and options as src/game.slq
+    has them.
     """
     episode, number = place_of(marker)
     tics = [each if isinstance(each, list) else [each] for each in commands]
     here = [int(player < len(tics[0])) for player in range(4)]
-    header = bytes((109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, 0, 0, 0, 0, console, *here))
+    against, options = rules[:2]
+    header = bytes((
+        109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, against, *(options >> bit & 1 for bit in range(3)), console, *here,
+    ))
     return header + b"".join(
         bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for tic in tics for forward, side, turn, buttons in tic
     ) + b"\x80"

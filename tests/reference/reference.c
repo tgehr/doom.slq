@@ -17,8 +17,10 @@
 // tic.  If EPISODE is 0, the program starts with its title instead of a level,
 // and each line of COMMANDS is an input word of the port: the keys that are held.
 //
-// If the environment variable NET is "PLAYERS SEAT", this is a network game of so many
-// players, and what comes out is what the computer of one of them shows, counted from 0.
+// If the environment variable NET is "PLAYERS SEAT DEATHMATCH OPTIONS MINUTES", this is a
+// network game of so many players, and what comes out is what the computer of one of them
+// shows, counted from 0.  The options are 1 for monsters that come back, 2 for fast ones and
+// 4 for none, and a level of a deathmatch ends after so many minutes, unless that is 0.
 // COMMANDS then has the commands of all of them in each line, or, if KEYS is set, their
 // input words.  With those there is a process for each player, and they exchange their
 // commands.  If the port has been built for SEVERAL players, the list says more
@@ -638,21 +640,40 @@ static void build_command(ticcmd_t *command)
     G_BuildTiccmd(command, 0);
 }
 
-// The original has the player type a name for a saved game.  The port names it
-// after the level, and leaves saving to its caller; a file with nothing but the
-// name shows up in the menus, and loading it does nothing.
+// The original has the player type a name for a saved game, and calls one that another
+// player has saved "NET GAME".  The port names all of them after their levels, and leaves
+// saving to its caller; a file with nothing but the name shows up in the menus, and
+// loading it does nothing.
+static void name_saved_game(int slot)
+{
+    char name[24] = {0};
+    strncpy(name, gamemode == commercial ? mapnames_commercial[gamemap - 1] : mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
+    FILE *file = fopen(P_SaveGameFile(slot), "wb");
+    fwrite(name, 1, sizeof(name), file);
+    fclose(file);
+}
+// The slot of the game that will be saved because of these commands (BTS_SAVEGAME in G_Ticker), or -1.
+static int slot_to_save(const ticcmd_t *commands)
+{
+    int slot = -1;
+    if (gameaction == ga_savegame) for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        int buttons = playeringame[i] ? commands[i].buttons : 0;
+        if (buttons & BT_SPECIAL && (buttons & BT_SPECIALMASK) == BTS_SAVEGAME) slot = (buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT;
+    }
+    return slot;
+}
 static void finish_saving(void)
 {
     if (!saveStringEnter) return;
-    char name[24] = {0};
-    strncpy(name, gamemode == commercial ? mapnames_commercial[gamemap - 1] : mapnames[(gameepisode - 1) * 9 + gamemap - 1], sizeof(name) - 1);
-    FILE *file = fopen(P_SaveGameFile(saveSlot), "wb");
-    fwrite(name, 1, sizeof(name), file);
-    fclose(file);
     saveStringEnter = 0;
     menuactive = false;
-    if (netgame) G_SaveGame(saveSlot, name);
-    else players[0].message = "game saved.";
+    if (netgame) G_SaveGame(saveSlot, "");
+    else
+    {
+        name_saved_game(saveSlot);
+        players[0].message = "game saved.";
+    }
 }
 
 // The time that menus go by.
@@ -703,6 +724,7 @@ static void press_keys(long long before, long long now)
 }
 
 // --- Several players.
+extern int timelimit; // of g_game.c
 static int present = 1, seat; // of those of a network game, whose computer this is
 static struct { pthread_barrier_t barrier; ticcmd_t commands[MAXPLAYERS]; } *shared; // by all of them
 
@@ -737,13 +759,14 @@ static void leave(int player)
 int main(int argc, char **argv)
 {
     static ticcmd_t commands[MAXPLAYERS];
-    int first = 0, last = -1, most = 1 << 20, tic = 0, wanted;
+    int first = 0, last = -1, most = 1 << 20, tic = 0, slot = -1, wanted;
     if (argc < 7) { fprintf(stderr, "usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]\n"); return 2; }
     if (argc > 8) { first = atoi(argv[7]); last = atoi(argv[8]); }
     if (argc > 9) most = atoi(argv[9]);
     myargc = 1; myargv = argv;
     several = getenv("SEVERAL") && atoi(getenv("SEVERAL")) > 1;
-    boolean net = getenv("NET") && sscanf(getenv("NET"), "%d %d", &present, &seat) == 2;
+    int against = 0, options = 0, minutes = 0;
+    boolean net = getenv("NET") && sscanf(getenv("NET"), "%d %d %d %d %d", &present, &seat, &against, &options, &minutes) == 5;
     boolean keys = atoi(argv[3]) == 0 || getenv("KEYS");
     wanted = seat;
     if (net && keys) meet();
@@ -767,6 +790,11 @@ int main(int argc, char **argv)
     keep_known_switches();
     P_Init();
     netgame = netdemo = net; // nobody checks whether the games of the players are the same
+    deathmatch = against;
+    respawnparm = options & 1;
+    fastparm = options >> 1 & 1;
+    nomonsters = options >> 2 & 1;
+    timelimit = minutes;
     for (int i = 0; i < present; i++) playeringame[i] = true;
     consoleplayer = displayplayer = seat;
     S_Init(sfxVolume * 8, musicVolume * 8);
@@ -848,6 +876,8 @@ int main(int argc, char **argv)
         int before = gamemap;
         boolean playing = gamestate == GS_LEVEL && gameaction == ga_nothing;
         G_Ticker();
+        if (slot >= 0) name_saved_game(slot);
+        slot = slot_to_save(commands);
         S_UpdateSounds(players[consoleplayer].mo);
         gametic++;
         if (gamestate == GS_LEVEL && (!playing || before != gamemap)) remember_textures();

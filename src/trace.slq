@@ -310,8 +310,8 @@ def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!
 	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,1,0,runs,first,last,most);
 }
 // The same for a network game, as one of the players sees it.
-def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
-	(w,all):=measure(startNetGame(map,skill,players as !int[32])):!DoomState;
+def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
+	(w,all):=measure(startNetGame(map,skill,players as !int[32],rules)):!DoomState;
 	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,players,seat,runs,first,last,most);
 }
 
@@ -330,8 +330,8 @@ def viewsFrom(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[32][
 def traceViews(map:!int[32],skill:!int[32],const runs:!int[32][],every:!ℕ){
 	return viewsFrom(measure(startGame(map,skill)):!DoomState,1,0,runs,every);
 }
-def traceNetViews(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const runs:!int[32][],every:!ℕ){
-	return viewsFrom(measure(startNetGame(map,skill,players as !int[32])):!DoomState,players,seat,runs,every);
+def traceNetViews(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const runs:!int[32][],every:!ℕ){
+	return viewsFrom(measure(startNetGame(map,skill,players as !int[32],rules)):!DoomState,players,seat,runs,every);
 }
 
 // Run the program from its title with a list of times and input words, by turns.
@@ -369,8 +369,8 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 def traceProgram(const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
 	return traceInputs(measure(startProgram()):!DoomState,1,0,runs,first,last,most);
 }
-def traceNetProgram(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
-	return traceInputs(measure(startNetGame(map,skill,players as !int[32])):!DoomState,players,seat,runs,first,last,most);
+def traceNetProgram(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const runs:!Input[],first:!ℤ,last:!ℤ,most:!ℕ){
+	return traceInputs(measure(startNetGame(map,skill,players as !int[32],rules)):!DoomState,players,seat,runs,first,last,most);
 }
 
 // Play music without a game, from a list of tics, song, volume (0 to 15) and

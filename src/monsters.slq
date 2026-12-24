@@ -353,14 +353,14 @@ def chase[souls:!ℕ](const w:World,const slot:int[32],const state:int[32])lifte
 	if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 		th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
 		n:=(pl,th,se,li,od,bl):World;
-		return (if pl[LV_SKILL]≠5 then turn[souls](n,slot) else n,SAME);
+		return (if (pl[LV_OPTIONS]&OPTION_EAGER)=0 then turn[souls](n,slot) else n,SAME);
 	}
 	if assetTypeMeleeState[kind]≠S_NULL{
 		if inReach(map,th,se,slot,target){
 			return ((heardFrom(pl,assetTypeAttackSound[kind],th,slot),th,se,li,od,bl):World,assetTypeMeleeState[kind]);
 		}
 	}
-	if assetTypeMissileState[kind]≠S_NULL&&(pl[LV_SKILL]=5||th[t+MO_MOVECOUNT]=0){
+	if assetTypeMissileState[kind]≠S_NULL&&((pl[LV_OPTIONS]&OPTION_EAGER)≠0||th[t+MO_MOVECOUNT]=0){
 		(shoots,flags,position):=wantsToShoot(map,th,se,slot,target,pl[LV_RANDOM]);
 		pl[LV_RANDOM]=position;
 		th[t+MO_FLAGS]=flags;
@@ -575,7 +575,7 @@ def burnOn(const w:World,const slot:int[32])lifted:World{
 def inState(const w:World,const slot:int[32],const state:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	th[THING*slot+MO_STATE]=state;
-	th[THING*slot+MO_TICS]=ticsOf(pl[LV_SKILL],state);
+	th[THING*slot+MO_TICS]=ticsOf(pl[LV_OPTIONS],state);
 	return (pl,th,se,li,od,bl);
 }
 

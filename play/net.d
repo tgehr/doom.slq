@@ -18,8 +18,9 @@ enum mostPlayers=4;
 /// In an input word (src/player.slq): the player has left, and does not come back.
 enum ulong gone=1UL<<53;
 
-/// What the host decides about a game.
-struct Rules{ int map, skill, players, delay; }
+/// What the host decides about a game: also the kind of deathmatch or 0, options, and the
+/// minutes after which a level of a deathmatch ends, as src/game.slq has them.
+struct Rules{ int map, skill, players, delay, deathmatch, options, minutes; }
 
 /// How messages get from one computer to another. Who is there has a number; for those who
 /// join, the host has number 0.
@@ -446,7 +447,7 @@ unittest{ // All get the same words for the same steps, however bad the network 
 	foreach(seed,loss,slowest;zip(iota(1,7),[0.0,0.0,0.2,0.4,0.2,0.4],[1,40,10,30,120,80])){
 		auto net=new Net(seed,loss,slowest);
 		const players=2+seed%3;
-		auto host=new Host(net.at(0),"build",Rules(3,4,players),77);
+		auto host=new Host(net.at(0),"build",Rules(3,4,players,0,2,4,20),77);
 		auto guests=iota(1,players).map!(i=>new Guest(net.at(i),"build",100+i)).array;
 		while(!host.ready(net.now)){
 			foreach(guest;guests) guest.ready(net.now);

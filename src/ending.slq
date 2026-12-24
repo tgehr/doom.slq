@@ -47,12 +47,12 @@ def endingLength(const text:int[32])lifted:int[32]{
 // Who is on the stage.
 def castType(const g:Game)lifted:int[32]{ return assetCastType[g[CA_NUMBER]]; }
 // F_StartCast.
-def castStarted(const g:Game,const skill:int[32])lifted:Game{
+def castStarted(const g:Game,const options:int[32])lifted:Game{
 	n:=dup(g);
 	n[GA_SHOWN]=-(1:int[32]);
 	n[CA_NUMBER]=0:int[32];
 	n[CA_STATE]=assetTypeSeeState[castType(n)];
-	n[CA_TICS]=ticsOf(skill,n[CA_STATE]);
+	n[CA_TICS]=ticsOf(options,n[CA_STATE]);
 	n[CA_DYING]=0:int[32];
 	n[CA_FRAMES]=0:int[32];
 	n[CA_MELEE]=0:int[32];
@@ -67,7 +67,7 @@ def castKilled(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Gam
 	if n[CA_DYING]≠0{ return (p,n); }
 	n[CA_DYING]=1:int[32];
 	n[CA_STATE]=assetTypeDeathState[castType(n)];
-	n[CA_TICS]=ticsOf(p[LV_SKILL],n[CA_STATE]);
+	n[CA_TICS]=ticsOf(p[LV_OPTIONS],n[CA_STATE]);
 	n[CA_FRAMES]=0:int[32];
 	n[CA_ATTACKING]=0:int[32];
 	return (soundedAt(p,seat,assetTypeDeathSound[castType(n)]),n);
@@ -111,7 +111,7 @@ def castTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Gam
 		n[CA_FRAMES]=0:int[32];
 		n[CA_STATE]=assetTypeSeeState[castType(n)];
 	}
-	n[CA_TICS]=ticsOf(p[LV_SKILL],n[CA_STATE]);
+	n[CA_TICS]=ticsOf(p[LV_OPTIONS],n[CA_STATE]);
 	if n[CA_TICS]=-1{ n[CA_TICS]=15:int[32]; }
 	return (p,n);
 }
@@ -126,7 +126,7 @@ def endingTicked(const pl:Players,const seat:!ℕ,const g:Game,const pressed:�
 	if assetCommercial=1{
 		// Any button goes on to the next level, or to the cast, and starts that again.
 		if n[FI_TICS]>50&&pressed{
-			if assetMapNumber[p[LV_MAP]]=30{ n=castStarted(n,p[LV_SKILL]); }else{ n[GA_ACTION]=ACT_WORLDDONE:int[32]; }
+			if assetMapNumber[p[LV_MAP]]=30{ n=castStarted(n,p[LV_OPTIONS]); }else{ n[GA_ACTION]=ACT_WORLDDONE:int[32]; }
 		}
 		n[FI_TICS]+=1;
 		if n[FI_STAGE]=FI_CASTING{ return castTicked(p,seat,n); }

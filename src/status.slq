@@ -183,17 +183,26 @@ def withBar(const list:Pictures,const g:Game,const pl:Players)lifted:Pictures{
 	l=numbered(l,PIC_STTNUM0,90:int[32],171:int[32],own[PL_HEALTH],3:int[32]);
 	l=placed(l,PIC_STTPRCNT,221:int[32],171:int[32]);
 	l=numbered(l,PIC_STTNUM0,221:int[32],171:int[32],own[PL_ARMOR],3:int[32]);
-	l=placed(l,PIC_STARMS,104:int[32],168:int[32]);
-	for k in 0..6{
-		// Weapons 2 to 7: grey, or yellow if the player has them.
-		x:=(111+k%3*12) as int[32];
-		y:=(172+k div 3*10) as int[32];
-		grey:=PIC_STGNUM2+k;
-		if (g[GA_BARPATCHED]&(2^(k+1)))≠0{
-			l=partPlaced(l,PIC_STBAR,0:int[32],168:int[32],x-assetPictureLeftOffset[grey],y-assetPictureTopOffset[grey]-168,
-				assetPictureWidth[grey],assetPictureHeight[grey]);
+	if pl[LV_DEATHMATCH]≠0{
+		// How often this player has killed somebody else, less the times that it was himself.
+		frags:=0:int[32];
+		for k in 0..4{ frags+=if g[GA_OWNER]=k then -own[PL_FRAGS+k] else own[PL_FRAGS+k]; }
+		shown:=smaller(absolute(frags),if frags<0 then 9:int[32] else 9999:int[32]);
+		l=numbered(l,PIC_STTNUM0,138:int[32],171:int[32],shown,2:int[32]);
+		if frags<0{ l=placed(l,PIC_STTMINUS,138-assetPictureWidth[PIC_STTNUM0]-8,171:int[32]); }
+	}else{
+		l=placed(l,PIC_STARMS,104:int[32],168:int[32]);
+		for k in 0..6{
+			// Weapons 2 to 7: grey, or yellow if the player has them.
+			x:=(111+k%3*12) as int[32];
+			y:=(172+k div 3*10) as int[32];
+			grey:=PIC_STGNUM2+k;
+			if (g[GA_BARPATCHED]&(2^(k+1)))≠0{
+				l=partPlaced(l,PIC_STBAR,0:int[32],168:int[32],x-assetPictureLeftOffset[grey],y-assetPictureTopOffset[grey]-168,
+					assetPictureWidth[grey],assetPictureHeight[grey]);
+			}
+			l=placed(l,if own[PL_OWNED+k+1]≠0 then PIC_STYSNUM2+k else grey,x,y);
 		}
-		l=placed(l,if own[PL_OWNED+k+1]≠0 then PIC_STYSNUM2+k else grey,x,y);
 	}
 	l=placed(l,PIC_STFST00+g[GA_FACE],143:int[32],168:int[32]);
 	for k in 0..3{

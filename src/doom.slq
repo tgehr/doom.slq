@@ -22,8 +22,12 @@ import src.game;
 // the program as it starts, with the title.
 def initialDoomState()lifted:DoomState{ return startGame(0:int[32],3:int[32]); }
 def titleDoomState()lifted:DoomState{ return startProgram(); }
-// A map and a skill level, from 1 to 5, for so many players, each at a seat of his own.
-def netDoomState(const map:int[32],const skill:int[32],const players:int[32])lifted:DoomState{ return startNetGame(map,skill,players); }
+// A map and a skill level, from 1 to 5, for so many players, each at a seat of his own, who
+// play together, or by other rules (Rules of src/game.slq) against each other.
+def netDoomState(const map:int[32],const skill:int[32],const players:int[32],const rules:Rules)lifted:DoomState{
+	return startNetGame(map,skill,players,rules);
+}
+TOGETHER:=(0,0,0):!int[32]^3;
 
 // Every player of a network game has a computer, which computes the whole state from the
 // input words of all of them, and so they all have the same.  What it shows is the screen

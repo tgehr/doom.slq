@@ -47,14 +47,21 @@ LV_ONGROUND:=17;   // onground: whether the player who has moved last stands on 
 LV_BRAINTARGET:=18; // braintargeton: where the brain at the end of Doom II sends its next monster
 LV_BRAINEASY:=19;  // whether it lets this chance pass in an easy game
 LV_PUNCHED:=20;    // whether attackrange is that of a punch, which decides what smoke looks like
-LV_EVENTS:=21;     // number of sounds started in this tic
-LV_EVENTLIST:=22;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
+LV_OPTIONS:=21;    // respawnmonsters, fastparm and nomonsters: the bits below
+LV_TIMER:=22;      // timelimit: a deathmatch goes on to the next level after so many minutes, unless it is 0
+LV_EVENTS:=23;     // number of sounds started in this tic
+LV_EVENTLIST:=24;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
 EVENTLIMIT:=64;
 // In network games, the bodies of those who have died and started again.
-LV_BODYCOUNT:=214; // bodyqueslot: how many there have been
-LV_BODIES:=215;    // bodyque: references to the last of them
+LV_BODYCOUNT:=216; // bodyqueslot: how many there have been
+LV_BODIES:=217;    // bodyque: references to the last of them
 BODIES:=32;
 LV_SIZE:=LV_BODIES+BODIES;
+// Options for a game.  On the highest skill level it has the first two in any case.
+OPTION_RESPAWN:=1:!int[32]; // dead monsters come back
+OPTION_FAST:=2:!int[32];    // demons and the shots of some monsters are faster ...
+OPTION_NOMONSTERS:=4:!int[32];
+OPTION_EAGER:=8:!int[32];   // ... and all of them shoot whenever they can, but for the end of a demo
 
 // The records of the players come after that.  me is where the one in question starts.
 PLAYER:=144;       // entries per record
@@ -210,8 +217,11 @@ buttonStart:=LINE*assetLinePlaces;
 OD_COUNT:=0;       // things in the list
 OD_NEXTFREE:=1;    // head of the queue
 OD_FREE:=2;        // its length
+OD_ITEMHEAD:=3;    // iquehead and iquetail: the ends of another queue, of the items that will come back
+OD_ITEMTAIL:=4;
 OD_LIST:=8;
 queueStart:=OD_LIST+2*assetThingLimit;
+itemStart:=OD_LIST+3*assetThingLimit; // itemrespawnque and itemrespawntime: entry of the generated list plus 1, and the time, of each
 
 // --- Blocks: the first thing of the chain in each block, as slot+1, or 0.
 
@@ -219,7 +229,7 @@ queueStart:=OD_LIST+2*assetThingLimit;
 thingEntries:=THING*(assetThingLimit+1);
 sectorEntries:=SECTOR*assetSectorPlaces;
 lineEntries:=buttonStart+BUTTON*BUTTONS;
-orderEntries:=OD_LIST+3*assetThingLimit;
+orderEntries:=itemStart+2*assetItemPlaces;
 blockEntries:=assetBlockLimit;
 
 // players, things, sectors, lines, order, blocks
@@ -250,6 +260,12 @@ def recordFor(const pl:Players,const player:int[32])lifted:Record{
 // Whether something is the body of a player, as long as that one is in it.
 def isBody(const th:int[32][],const slot:int[32],const player:!ℕ)lifted:𝔹{ return th[THING*slot+MO_PLAYER]=player+1; }
 
+// The options of a game on a skill level.
+def optionsOn(const skill:int[32],const options:int[32])lifted:int[32]{
+	given:=if skill=5 then options|OPTION_RESPAWN|OPTION_FAST else dup(options);
+	return if (given&OPTION_FAST)≠0 then given|OPTION_EAGER else given;
+}
+
 // G_PlayerReborn: what a player starts a game with, or starts again with.
 def reborn(const pl:Players,const me:!ℕ)lifted:Players{
 	p:=dup(pl);
@@ -275,6 +291,7 @@ def newPlayers(const map:int[32],const skill:int[32])lifted:Players{
 	pl:=vector(LV_SIZE+PLAYER*assetPlayers,0:int[32]);
 	pl[LV_MAP]=map;
 	pl[LV_SKILL]=skill;
+	pl[LV_OPTIONS]=optionsOn(skill,0:int[32]);
 	pl[LV_SKY]=assetMapSky[map];
 	pl[recordOf(0)+PL_HERE]=1:int[32];
 	pl[recordOf(0)+PL_EARS]=1:int[32];
@@ -505,6 +522,14 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	pl=silenced(pl,slot+1);
 	t:=THING*slot;
+	if assetPlayers>1&&pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
+		// It will come back.  Only so many are remembered.
+		head:=od[OD_ITEMHEAD];
+		od[itemStart+2*head]=th[t+MO_SPAWN];
+		od[itemStart+2*head+1]=pl[LV_TIC];
+		od[OD_ITEMHEAD]=(head+1)&(assetItemPlaces-1);
+		if od[OD_ITEMHEAD]=od[OD_ITEMTAIL]{ od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1); }
+	}
 	if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		next:=th[t+MO_BNEXT];
 		before:=th[t+MO_BPREV];
@@ -543,8 +568,9 @@ def embodied(const pl:Players,const me:!ℕ,const slot:int[32])lifted:Players{
 def appears(const pl:Players,const index:int[32],const present:int[32])lifted:𝔹{
 	options:=spawnOptions(index);
 	if (options&present)=0{ return false; }
-	if assetPlayers=1{ return true; }
 	kind:=spawnType(index);
+	if (pl[LV_OPTIONS]&OPTION_NOMONSTERS)≠0&&(kind=MT_SKULL||(assetTypeFlags[kind]&MF_COUNTKILL)≠0){ return false; }
+	if assetPlayers=1{ return true; }
 	if kind=MT_PLAYER{
 		if pl[LV_DEATHMATCH]≠0{ return false; }
 		for player in 0..assetPlayers{ if options div 16=player{ return plays(pl,player); } }

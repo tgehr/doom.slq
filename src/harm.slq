@@ -26,8 +26,8 @@ CHAINSAW:=7:!int[32];
 SUPERSHOTGUN:=8:!int[32];
 
 // The tics of a state.  Demons are twice as fast on the highest skill level.
-def ticsOf(const skill:int[32],const state:int[32])lifted:int[32]{
-	if skill=5&&S_SARG_RUN1<=state&&state<=S_SARG_PAIN2{ return assetStateTics[state] div 2; }
+def ticsOf(const options:int[32],const state:int[32])lifted:int[32]{
+	if (options&OPTION_FAST)≠0&&S_SARG_RUN1<=state&&state<=S_SARG_PAIN2{ return assetStateTics[state] div 2; }
 	return assetStateTics[state];
 }
 
@@ -366,7 +366,7 @@ def hurt(const w:World,const target:int[32],const inflictor:int[32],const source
 		th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; // fight back
 		pain:=assetTypePainState[kind];
 		th[t+MO_STATE]=pain;
-		th[t+MO_TICS]=ticsOf(pl[LV_SKILL],pain);
+		th[t+MO_TICS]=ticsOf(pl[LV_OPTIONS],pain);
 		if assetStateAction[pain]=A_PAIN{ pl=heardFrom(pl,assetTypePainSound[kind],th,target); }
 		if assetStateAction[pain]=A_BRAINPAIN{ pl=sounded(pl,SFX_BOSPN); }
 	}

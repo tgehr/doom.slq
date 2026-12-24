@@ -242,7 +242,12 @@ class ThingTableTests(unittest.TestCase):
         many = metadata["maps"][0]
         self.assertGreaterEqual(many["thing_limit"], few["thing_limit"] + 96)
         self.assertEqual({"TFOG", "POSSESSED", "CLIP"} - set(few["object_types"]), {"TFOG", "POSSESSED", "CLIP"})
-        self.assertLess({"TFOG", "POSSESSED", "CLIP", "PLAYER"}, set(many["object_types"]))
+        self.assertLess({"TFOG", "IFOG", "POSSESSED", "CLIP", "PLAYER"}, set(many["object_types"]))
+        self.assertEqual(self.tables["assetItemPlaces"], 128)
+        # Where there are fewer than four places for a deathmatch, those from before count, too.
+        for count in (3, 4, 1):
+            found, _ = self.spawns(things[:4 + count], players=2)
+            self.assertEqual(found, [first, ghoul, second, *starts, *arenas[:count], *(starts if count < 4 else [])])
 
     def test_monsters_of_doom_2(self):
         # In Doom, the original stops reading at the first of them.
@@ -594,6 +599,11 @@ class ScreenTableTests(unittest.TestCase):
                 tables, metadata = self.tables("E1M1", players=players, **demos)
                 self.assertEqual((metadata["players"], metadata["demos"]), (players, lengths))
                 self.assertEqual(tables["assetDemoPlayers"][-len(who):], who)
+        # The options are three more bytes there, and the kind of deathmatch is another one.
+        rules = {"DEMO1": demo(4, "E1M1", commands, 2, (2, 5)), "DEMO2": demo(2, "E1M1", [(9, 9, 0, 1)], rules=(0, 2)), "DEMO3": demo(2, "E1M1", [(9, 9, 0, 1)], rules=(1, 0))}
+        for players, expected in ((1, [1, 1 + (2 << 8), 1, 1]), (3, [7 + (2 << 4) + (2 << 6) + (5 << 8), 1 + (2 << 8), 1, 1])):
+            others, metadata = self.tables("E1M1", players=players, **rules)
+            self.assertEqual((others["assetDemoPlayers"], metadata["demos"][1:]), (expected, [1, None, None]))
         told = [(player, tic, 0, 0) for tic in range(5) for player in range(3)]
         self.assertEqual(self.commands(tables), [*told, *told, (9, 9, 0, 1)])
         self.assertEqual((tables["assetDemoLength"], tables["assetDemoFirst"]), ([15, 15, 0, 1], [0, 15, 30, 30]))

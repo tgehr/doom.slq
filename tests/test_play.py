@@ -61,10 +61,12 @@ class PlayTests(unittest.TestCase):
         start, words = "measure(titleDoomState())", f"[{','.join(map(str, FIRST))}]:!uint[64][]"
         # Whatever a player does waits for a few steps.
         sent = ([0] * DELAY + words for words in [*THREE, [0] * len(WALK) * 2])
-        together_now = f"measure(netDoomState(0:int[32],3:int[32],3:int[32])),[{','.join(str(word) for each in zip(*sent) for word in each)}]:!uint[64][]"
-        cls.steps, cls.track, *cls.seats = cls.project.evaluate([
+        sent = f"[{','.join(str(word) for each in zip(*sent) for word in each)}]:!uint[64][]"
+        together_now, duel = (f"measure(netDoomState(0:int[32],3:int[32],{players}:int[32],{rules})),{sent}" for players, rules in ((3, "TOGETHER"), (2, "(2,6,1):int[32]^3")))
+        cls.steps, cls.track, *cls.seats, cls.duel = cls.project.evaluate([
             f"session[{WIDTH},{HEIGHT}]({start},{words})", f"soundsFrom[{SAMPLES},true]({start},{words})",
             *(f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({together_now},{seat})" for seat in range(3)),
+            f"netSession[{WIDTH},{HEIGHT},{SAMPLES}]({duel},1)",
         ], ["src/doom.slq", "src/replay.slq"])
 
     @classmethod
@@ -230,6 +232,18 @@ class PlayTests(unittest.TestCase):
             self.assertEqual(ran.returncode, 1)
             self.assertIn(message, ran.stderr)
 
+    def test_a_deathmatch(self):
+        rules = ["--deathmatch", "2", "--timer", "1", "--fast", "--no-monsters"]
+        ended = self.play_together("duel", THREE[:2], "--digests", "--record", "all.txt", *rules)
+        self.assertEqual([status for status, *_ in ended], [0] * 2, ended)
+        got = [[int(value, 16) for value in line.split()[1:]] for line in ended[1][1].splitlines()]
+        self.assertEqual(got, [[common, common, frame, samples] for _, _, common, _, frame, samples in self.duel[:len(THREE[1])]])
+        self.assertTrue((self.path / "duel" / "player1" / "all.txt").read_text().startswith("together E1M1 3 2 6 1\n"))
+        again = subprocess.run(
+            [self.program, "--replay", "duel/player1/all.txt", "--player", "2", "--digests"], cwd=self.path, text=True, capture_output=True, timeout=60,
+        )
+        self.assertEqual((again.returncode, again.stdout), (0, ended[1][1]), again.stderr)
+
     def saved_at(self) -> int:
         """After how many steps the game of three is saved, but for the delay."""
         return next(index for index, step in enumerate(self.seats[0]) if step[0] == 17) + 1 - DELAY
@@ -272,6 +286,7 @@ class PlayTests(unittest.TestCase):
         for options, message in (
             (["--nonsense"], "nonsense"), (["more"], "more"), (["--digests"], "--replay"), (["--replay", "missing.txt", "--digests"], "missing.txt"),
             (["--host", "5"], "up to 4 players"), (["--host", "2", "--map", "E1M7"], "but E1M1"), (["--host", "2", "--skill", "0"], "skill"),
+            (["--host", "2", "--deathmatch", "3"], "two kinds"), (["--host", "2", "--timer", "5"], "of a deathmatch"),
             (["--host", "2", "--join", "localhost"], "nobody"), (["--load", "1"], "network games"), (["--host", "1", "--load", "1"], "no such saved game"),
             (["--host", "1", "--load", "1", "--record", "all.txt"], "recorded"), (["--host", "1", "--replay", "two.txt"], "all players"),
             (["--replay", "uneven.txt"], "no recording"), (["--replay", "alone.txt"], "no recording"), (["--replay", "nowhere.txt"], "another build"),

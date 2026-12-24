@@ -17,25 +17,6 @@ import src.sectors;
 import src.monsters;
 import src.weapons;
 
-// P_SetupLevel: the players' map at tic 0.
-def enterLevel(const players:Players)lifted:World{
-	w:=furnishedLevel(players);
-	map:=players[LV_MAP];
-	for i in 0..assetSectorLimit{
-		if i<assetMapSectors[map]{
-			sector:=assetMapSectorFirst[map]+i;
-			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
-		}
-	}
-	for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } }
-	return w;
-}
-
-// A level at tic 0 of a new game.
-def startLevel(const map:int[32],const skill:int[32])lifted:World{
-	return enterLevel(newPlayers(map,skill));
-}
-
 // --- Coming back in a network game, while the others go on.
 
 // P_SpawnPlayer: the player gets a new body at a start, which is one of the generated list.
@@ -82,12 +63,37 @@ def hasRoom(const w:World,const body:int[32],const start:int[32])lifted:World×�
 	return (m,true);
 }
 
+// G_DeathMatchSpawnPlayer: the player starts at any of the places that a map has for that.  There
+// are no old bodies when a level starts, and only those who have come before him are in the way.
+def startedAnywhere[first:!𝔹](const w:World,const player:!ℕ)lifted:World{
+	n:=dup(w);
+	body:=n[0][recordOf(player)+PL_THING];
+	starts:=assetMapStartFirst[n[0][LV_MAP]];
+	for try in 0..20{
+		(position,chance):=random(n[0][LV_RANDOM]);
+		n[0][LV_RANDOM]=position;
+		start:=starts+4+chance%assetMapArenas[n[0][LV_MAP]];
+		free:=true:𝔹;
+		if first{
+			for other in 0..player{
+				t:=THING*n[0][recordOf(other)+PL_THING];
+				if plays(n[0],other)&&n[1][t+MO_X]=spawnX(start)&&n[1][t+MO_Y]=spawnY(start){ free=false; }
+			}
+		}else{
+			(n,free)=hasRoom(n,body,start);
+		}
+		if free{ return embodiedAt(n,player,start); }
+	}
+	return embodiedAt(n,player,starts+player);
+}
+
 // G_DoReborn: the player comes back at his start, or at that of another one if something is in
 // the way there.
 def startedAgain(const w:World,const player:!ℕ)lifted:World{
 	n:=dup(w);
 	body:=n[0][recordOf(player)+PL_THING];
 	n[1][THING*body+MO_PLAYER]=0:int[32];
+	if n[0][LV_DEATHMATCH]≠0{ return startedAnywhere[false](n,player); }
 	first:=assetMapStartFirst[n[0][LV_MAP]];
 	for try in 0..5{
 		start:=first+(if try=0 then player else try sub 1);
@@ -96,4 +102,27 @@ def startedAgain(const w:World,const player:!ℕ)lifted:World{
 		if free{ return embodiedAt(n,player,start); }
 	}
 	return embodiedAt(n,player,first+player);
+}
+
+// --- Entering a level.
+
+// P_SetupLevel: the players' map at tic 0.
+def enterLevel(const players:Players)lifted:World{
+	w:=furnishedLevel(players);
+	map:=players[LV_MAP];
+	against:=assetPlayers>1&&players[LV_DEATHMATCH]≠0;
+	if against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=startedAnywhere[true](w,player); } } }
+	for i in 0..assetSectorLimit{
+		if i<assetMapSectors[map]{
+			sector:=assetMapSectorFirst[map]+i;
+			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
+		}
+	}
+	if !against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } } }
+	return w;
+}
+
+// A level at tic 0 of a new game.
+def startLevel(const map:int[32],const skill:int[32])lifted:World{
+	return enterLevel(newPlayers(map,skill));
 }

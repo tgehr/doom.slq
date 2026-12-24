@@ -288,7 +288,8 @@ class Program:
     """Input words for the program, from its title on, or for a network game, which starts in a level.
 
     With a ``seat`` it is a network game.  Then the words of a tic are a list with one for each
-    player, and the screen and the sounds are those of that player's computer.
+    player, and the screen and the sounds are those of that player's computer.  The ``rules``
+    are the kind of deathmatch or 0, options and a number of minutes, as src/game.slq has them.
     """
 
     wad: str
@@ -296,6 +297,7 @@ class Program:
     scene: str = ""
     seat: int | None = None
     skill: int = 3
+    rules: tuple[int, int, int] = (0, 0, 0)
 
 
 @dataclass(frozen=True)
@@ -308,12 +310,13 @@ class Scenario:
     skill: int = 3
     specials: dict[int, int] = field(default_factory=dict)  # changes to make at the start: line -> special
     seat: int | None = None
+    rules: tuple[int, int, int] = (0, 0, 0)
 
 
-def net_of(scenario: Scenario | Program) -> tuple[int, int] | None:
-    """The number of players of a network game, and the one whose computer is looked at."""
+def net_of(scenario: Scenario | Program) -> tuple[int, ...] | None:
+    """The number of players of a network game, the one whose computer is looked at, and the rules."""
     each = scenario.words if isinstance(scenario, Program) else scenario.commands
-    return None if scenario.seat is None else (len(each[0]), scenario.seat)
+    return None if scenario.seat is None else (len(each[0]), scenario.seat, *scenario.rules)
 
 
 def side_by_side(*players: list) -> list[list]:
@@ -426,12 +429,50 @@ SCENES["together2"] = {
     "MAP06": _shared(junction(), [(2.5, 0.5, 90, 2), (4.5, 0.5, 90, 3)]),
     "MAP07": _shared(battlefield([MANCUBUS, ARACHNOTRON, MANCUBUS], HEAVIER), [(7.5, 0.5, 90, 2), (9.5, 0.5, 90, 3)]),
 }
+# Where players are after each other.  They start at places of their own, of which only the first ten count.
+ARENA = 11
+SCENES["duels"] = {
+    # More to take than the original remembers, and two things that do not come back.
+    "field": _shared(
+        arena([]), [(1, 4.5, 0, ARENA), (15, 4.5, 180, ARENA), (1, 7.5, 0, ARENA), (15, 7.5, 180, ARENA)],
+        [
+            (1.5 + 0.1 * number, row, 45 * (number % 8), {30: 2022, 60: 2024}.get(number, 2014 + number % 2))
+            for row in (4.5, 7.5) for number in range(130)
+        ],
+    ),
+    # There is something in the way wherever somebody starts.  Nobody gets away from there alive.
+    "pillars": _shared(
+        arena([]), [
+            (*place, kind) for start, *place in (
+                (1, 8, 4.5, 0), (2, 10, 4.5, 180), (3, 6, 4.5, 0), (4, 12, 8.5, 180),
+                (ARENA, 3, 7.5, 0), (ARENA, 6, 7.5, 0), (ARENA, 10, 7.5, 180), (ARENA, 14, 7.5, 180),
+            ) for kind in ((start, PILLAR) if start > 1 else (PILLAR,))
+        ],
+    ),
+    # The fog in front of a start depends on where it faces, all the more so in the west.
+    "hall": _shared(
+        arena([ZOMBIE, IMP, BARREL, DEMON, BARREL, SOUL, BARREL], at_hand=HEAVY), [(10, 4.5, 90, 2), (6, 4.5, 90, 3), (12, 8.5, 180, 4)] + [
+            (*place, 45 * (number % 8), ARENA) for number, place in enumerate((
+                (1.5, 4.5), (5, 1), (8, 8), (13, 9.5), (14, 6.5), (6.5, 6.8), (9.5, 4.5), (11.5, 1), (7.5, 10.5), (3, 6), (2, 1), (15, 3),
+            ))
+        ], [(9, 6, 0, 2003), (8, 3.5, 0, 2006)],
+    ),
+    # A rocket launcher in front of a wall wherever somebody starts.
+    "corners": _shared(
+        arena([]), [(*place, angle, kind) for *place, angle in ((0.2, 4.5, 180), (0.2, 6.5, 180), (17.8, 4.5, 0), (17.8, 6.5, 0)) for kind in (ARENA, 2003)],
+    ),
+    "infantry": _shared(
+        arena([ZOMBIE] * 5 + [SERGEANT] * 4 + [IMP] * 5 + [DEMON] * 6 + [SPECTRE] * 3 + [CACODEMON] * 2 + [BARON] + [SOUL] * 3, at_hand=(2002, 2048, 2048)),
+        [(10, 4.5, 90, 2), (6, 4.5, 90, 3), (12, 8.5, 180, 4)] + [(8 + number, 6, 90 * number, ARENA) for number in range(4)],
+        [(9, 3.5, 0, 2003), (7, 3.5, 0, 2046)],
+    ),
+}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M8"],
-    "together": _markers(1),
+    "together": _markers(1), "duels": _markers(1)[:5],
 }
-PLAYERS = {"together": 4, "together2": 3}  # how many can play together, if that is more than one
+PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
 # after 331, and the second baron after 1318.
@@ -448,7 +489,7 @@ BATTLES = (
 )
 
 
-# What the title sequences play: skill, map and commands, and of several players the one who has recorded it.
+# What the title sequences play: skill, map and commands, and of several players the one who has recorded it, and the rules.
 DEMOS = {
     "shareware": {"DEMO1": (3, "E1M1", wander(21, 150)), "DEMO2": (4, "E1M7", fight(22, 200)), "DEMO3": (2, "E1M2", wander(23, 120))},
     "ultimate": {f"DEMO{number}": (number, f"E{5 - number}M{number}", wander(number, 30)) for number in range(1, 5)},
@@ -458,6 +499,12 @@ DEMOS = {
         "DEMO1": (4, "E1M2", side_by_side(*(fight(41 + player, 150) for player in range(3))), 2),
         "DEMO2": (3, "E1M9", side_by_side(*(wander(51 + player, 60) for player in range(4))), 1),
         "DEMO3": (2, "E1M1", fight(61, 80)),
+    },
+    # Demons stay fast in the original after a demo in which they are, so that is the last one.
+    "duels": {
+        "DEMO1": (3, "E1M5", side_by_side(*(fight(71 + player, 200) for player in range(3))), 2, (1, 4)),
+        "DEMO2": (2, "E1M3", side_by_side(*(fight(81 + player, 150) for player in range(4))), 1, (2, 1)),
+        "DEMO3": (3, "E1M5", fight(91, 200), 0, (0, 2)),
     },
 }
 
@@ -593,6 +640,47 @@ def network_games() -> dict[str, Scenario | Program]:
     found["together-title"] = Program("together", [0] * 1100)
     # During the first of them a new game can begin, for one player.
     found["together-alone"] = Program("together", [0] * 220 + press(ESCAPE) + press(FIRE) * 3 + [0] * 60 + hammer(8, 300))
+    return found | duels()
+
+
+def duels() -> dict[str, Scenario | Program]:
+    """Deathmatches of both kinds, and options that have nothing to do with them."""
+    found = {}
+    for name, scene, skill, seed, tics, players, seat, rules in (
+        ("one", "hall", 3, 71, 1500, 4, 0, (1, 0, 0)), ("two", "hall", 4, 81, 2600, 3, 2, (2, 0, 0)), ("empty", "infantry", 3, 91, 400, 4, 3, (2, 4, 0)),
+        ("fast", "infantry", 3, 92, 700, 2, 0, (0, 2, 0)), ("undead", "infantry", 2, 93, 1600, 2, 1, (0, 1, 0)),
+        ("loot", "infantry", 3, 103, 1600, 4, 1, (2, 0, 0)),  # somebody takes what a monster has had
+    ):
+        weapons = (BIG, 0.5) if scene == "hall" else ()
+        found[f"duels-{name}"] = Scenario(
+            "duels", scene, side_by_side(*(fight(seed + player, tics, *weapons) for player in range(players))), skill, seat=seat, rules=rules,
+        )
+    # Everybody runs from one end of his row to the other, and then around, until all is there again.
+    found["duels-field"] = Scenario(
+        "duels", "field", side_by_side(*([(50, 0, 0, 0)] * 130 + fight(101 + player, 1300) for player in range(4))), 3, seat=1, rules=(2, 0, 0),
+    )
+    # They shoot at whoever is in front of them, and then around.
+    for name, seat, against in (("pillars", 2, 1), ("nowhere", 1, 0)):
+        found[f"duels-{name}"] = Scenario(
+            "duels", "pillars", side_by_side(*(
+                [(0, 0, 0, ATTACK if tic % 60 else USE) for tic in range(700)] + fight(111 + player, 300) for player in range(4)
+            )), 3, seat=seat, rules=(against, 0, 0),
+        )
+    # All but one of them shoot only themselves, for a minute.  Then it is counted how often, and they go on.
+    count = [(0, 0, 0, 0)] * 200 + ([(0, 0, 0, USE)] + [(0, 0, 0, 0)] * 20) * 2 + [(0, 0, 0, 0)] * 150
+    found["duels-corners"] = Scenario(
+        "duels", "corners", side_by_side(*(
+            (fight(141, 2100) if player == 3 else [(25, 0, 0, ATTACK if tic % 60 else USE) for tic in range(2100)]) + count + fight(145 + player, 100)
+            for player in range(4)
+        )), 3, seat=1, rules=(1, 0, 1),
+    )
+    # Nobody can look through other eyes.  If there is no pause, this level is over after a minute.  Somebody
+    # does not wait until all is counted, and the next one begins.
+    keys = (press(SPY, SPY) + [word & ~PAUSE for word in hammer(121 + player, 2096)] for player in range(3))
+    found["duels-minute"] = Program(
+        "duels", side_by_side(*(each + [0] * 60 + [FIRE] * 3 + hammer(125 + player, 300) for player, each in enumerate(keys))), "hall", 1, 3, (2, 0, 1),
+    )
+    found["duels-title"] = Program("duels", [0] * 1250)
     return found
 
 
@@ -605,7 +693,7 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     episodes = sorted({place_of(marker)[0] for marker in maps})
     demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
     wad = game_wad(
-        list(SCENES[name].values()), maps, name in ("registered", "together", "together2"), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
+        list(SCENES[name].values()), maps, name in ("registered", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
         screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes)},
     )
     return wad, maps
