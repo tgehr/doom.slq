@@ -9,7 +9,7 @@ module game;
 import slqmain;
 import keys: For;
 import std.array: array;
-import std.algorithm: map;
+import std.algorithm: any, map;
 import std.conv: to;
 import std.format: format;
 import std.range: iota;
@@ -39,6 +39,11 @@ struct Game{
 	/// kind of deathmatch or 0, options, and the minutes after which a level of one ends, or 0.
 	void together(int map,int skill,int players,const int[3] rules){
 		state=slq_playNetStart(map,skill,players,rules[0],rules[1],rules[2]);
+	}
+	/// The text that the original ends with: characters and colours by turns, 80 in a row; null if there is none.
+	static ubyte[] textScreen(){
+		auto cells=slq_playTextScreen().map!(each=>cast(ubyte)each).array;
+		return cells.any?cells:null;
 	}
 	/// How many play, with those who have left.
 	int players(){ return slq_playPlayers(state).to!int; }

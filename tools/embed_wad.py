@@ -310,6 +310,12 @@ def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Sprite]:
     return [compose_patch(wad, name) if name in present else Sprite(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
+def text_screen(wad: Wad) -> bytes:
+    """What the original leaves behind when it ends: a character and its colours for each of 80 columns and 25 rows."""
+    there = [wad.bytes(lump) for lump in wad.lumps if lump.name == "ENDOOM"]
+    return there[-1] if there and len(there[-1]) == 4000 else bytes(4000)
+
+
 def places_of(ordered_names: Sequence[str], label: str) -> dict[str, int]:
     """Where each name is.  Of textures with the same name the first one counts, but of flats the last."""
     places: dict[str, int] = {}
@@ -621,6 +627,7 @@ def emit_assets(wad: Wad, markers: str | Sequence[str], every_song: bool = False
         ("assetFlatAnimationFrames", "uint[16]", flat_animation[4]),
         packed("assetPalettes", *(("uint[8]", [each[place] for each in colors]) for place in range(3))),
         ("assetGamma", "uint[8]", gamma_table()),
+        ("assetTextScreen", "uint[8]", text_screen(wad)),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetSlopeAngle", "int[32]", tangent_angle_table()),

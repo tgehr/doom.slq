@@ -4,13 +4,18 @@
 from __future__ import annotations
 
 import ctypes.util
+import fcntl
 import os
 from pathlib import Path
 import shutil
+import pty
+import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad, together
@@ -32,6 +37,8 @@ SECOND = [0] * 3 + press(ESCAPE, DOWN, DOWN, FIRE) + [DOWN, 0, FIRE] + WALK + pr
 DELAY = 2
 WALKS = [WALK, [0] * 5 + [RIGHT] * 12 + [FIRE] * 6 + [UP] * 10, [TURN_LEFT | UP] * 8 + [UP | RUN] * 14 + [FIRE] * 11]
 SAVING = [[UP] * 5 + press(ESCAPE, DOWN, DOWN, DOWN, FIRE, DOWN, FIRE) + typing("ours", ENTER), [LEFT] * 9, [0] * 7 + [UP] * 9]
+# Every character of the PC in all colours.
+TEXT_SCREEN = bytes(part for place in range(2000) for part in (place % 256, place * 7 % 256))
 THREE = [each + [0] * (30 - len(each)) + walk for each, walk in zip(SAVING, WALKS)]
 
 
@@ -50,7 +57,8 @@ class PlayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         scene = together(courtyard(peopled=True), [(-60, -80, 45, 2), (0, 60, 180, 3)])
-        whole = Wad(game_wad([scene], registered=True, pictures=screen_art(), weapons=weapon_art(), extra={**sounds(), **songs()}), "whole.wad")
+        extra = {**sounds(), **songs(), "ENDOOM": TEXT_SCREEN}
+        whole = Wad(game_wad([scene], registered=True, pictures=screen_art(), weapons=weapon_art(), extra=extra), "whole.wad")
         # The level is in a WAD that adds to the game, which has another one in its place.
         lumps = [(lump.name, whole.bytes(lump)) for lump in whole.lumps]
         game, level = build_wad([*courtyard().map_lumps("E1M1"), *lumps[11:]]), build_wad(lumps[:11])
@@ -278,6 +286,38 @@ class PlayTests(unittest.TestCase):
         self.assertIn("40 steps of ", ran.stderr)
         self.assertEqual((self.path / "again.txt").read_text(), "0*5,4096,0,64,0,64,0,64,0*28\n")
 
+    def test_the_text_at_the_end(self):
+        environment = self.window()
+        (self.path / "keys.txt").write_text(list_of([0] * 5))
+        for columns, options, lines in ((80, [], 25), (132, [], 25), (79, [], 0), (80, ["--no-text-screen"], 0)):
+            terminal, own = pty.openpty()
+            fcntl.ioctl(own, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
+            with self.subTest(columns=columns, options=options):
+                with (self.path / "errors.txt").open("w") as errors:
+                    running = subprocess.Popen(
+                        [self.program, "--replay", "keys.txt", *options], cwd=self.path, stdout=own, stderr=errors, env={**os.environ, **environment},
+                    )
+                os.close(own)
+                data = b""
+                while part := self.rest_of(terminal):
+                    data += part
+                self.assertEqual(running.wait(timeout=60), 0, (self.path / "errors.txt").read_text())
+                rows = data.decode().split("\r\n")[:-1]
+                self.assertEqual(len(rows), lines)
+                text = "".join(re.sub(r"\x1b\[[0-9;]*m", "", row) for row in rows)
+                self.assertEqual(len(text), 80 * lines)
+                for place, character in enumerate(text):
+                    if place % 256 >= 128 and place % 256 != 255 or 32 <= place % 256 < 127:
+                        self.assertEqual(character, bytes((place % 256,)).decode("cp437"), place)
+            os.close(terminal)
+
+    @staticmethod
+    def rest_of(terminal: int) -> bytes:
+        try:
+            return os.read(terminal, 65536)
+        except OSError:  # nobody writes any more
+            return b""
+
     def test_the_windows_of_a_network_game(self):
         ended = self.play_together("windows", [each[:30] for each in THREE[:2]], "--record", "all.txt", **self.window())
         records = {(self.path / "windows" / f"player{seat + 1}" / "all.txt").read_text() for seat in range(2)}
@@ -304,7 +344,7 @@ class PlayTests(unittest.TestCase):
                 self.assertIn(message, ran.stderr)
 
     def test_the_parts_that_have_tests_of_their_own(self):
-        for name in ("keys", "net"):
+        for name in ("keys", "net", "terminal"):
             with self.subTest(name):
                 tests = self.path / f"{name}-tests"
                 built = subprocess.run(

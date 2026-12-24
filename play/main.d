@@ -5,7 +5,7 @@
 // saved games.
 module main;
 
-import game, net, window;
+import game, net, terminal, window;
 import keys: Controls, For;
 import core.thread: msecs, Thread;
 import core.time: Duration, MonoTime, nsecs;
@@ -19,7 +19,7 @@ enum tic=nsecs(1_000_000_000/35);
 enum identity=import("identity"), rules=import("rules");
 
 struct Options{
-	bool fullscreen, silent, noMouse, noVert, digests;
+	bool fullscreen, silent, noMouse, noVert, noTextScreen, digests;
 	double acceleration=Controls.init.acceleration;
 	int threshold=Controls.init.threshold;
 	string saves, record, replay;
@@ -351,6 +351,7 @@ int main(string[] arguments){
 			"delay","with --host: tics from a key to what it does; all have to wait for each other (default: as many as the network needs)",&options.delay,
 			"player","with --join: be this player if possible, from 2 to 4; with a recording of several players: look through the eyes of this one",&options.player,
 			"load","with --host and --join: go on with the network game that all have saved in this place, from 1 to 6",&options.load,
+			"no-text-screen","do not leave the text of the original behind, which otherwise goes to the terminal at the end",&options.noTextScreen,
 			"saves","directory for the saved games of all builds (default: saves, or none with a recording)",&options.saves,
 			"record","write the input words to this file",&options.record,
 			"replay","take the input words from this file instead of keyboard and mouse",&options.replay,
@@ -385,6 +386,7 @@ int main(string[] arguments){
 		if(options.digests) printDigests(game,slots,words);
 		else play(game,slots,options,words);
 		words.leave();
+		if(!options.digests&&!options.noTextScreen&&stdout.holds(80)) stdout.write(Game.textScreen.asText);
 		return 0;
 	}catch(Exception e){
 		stderr.writeln("doom: ",describe(e));

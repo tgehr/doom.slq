@@ -38,6 +38,9 @@ def playPlayers(const state:DoomState)lifted:int[32]{
 	return count;
 }
 def playMusic()lifted:Music{ return newMusic(); }
+// What the original leaves on the screen of the computer when it ends, in 25 rows of 80: each
+// character of the PC, followed by its colours. If the WAD has nothing like that, these are 0.
+def playTextScreen()lifted:uint[8][]{ return assetTextScreen; }
 // With an input word for each seat.
 def playStep(const state:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32])lifted:DoomState×Music×uint[8][]×int[16][]{
 	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,inputs,seatOf(seat));

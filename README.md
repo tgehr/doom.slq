@@ -162,7 +162,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 
 - **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, plus what Doom derives from them when it loads a level, the triangle mesh, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is up to 700 bytes for each entry.
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Textures are composed from their patches as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode, and a side with the first texture of a WAD, which is number 0, counts as one without a texture. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other.
-- **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending. What a WAD does not have is not drawn.
+- **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending, and the text screen that comes last. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
 - **Demos** of version 1.9 on maps that are embedded, with all rules, for no more players than there is room for; others are passed over.
 - **Sounds** that can be heard in the embedded maps and the menus.
@@ -307,6 +307,8 @@ A saved game has a name, which is typed when a place for it has been chosen; wit
 
 In a menu, moving the mouse moves the marker and the sliders, the left button chooses, and the right one goes back. As in the original there is no pointer, which would have nothing to do with that. It is there in the title sequence and while the game is paused, and can leave the window then.
 
+When the program ends, the text that the original leaves behind on the screen of DOS stays in the terminal that it has been started from, if there is one with room for 80 columns; `--no-text-screen` turns that off.
+
 Saved games are states, written to a directory in `saves/` (`--saves DIR`) that is named by a hash of what gives them their meaning: the generated assets, `src/world.slq` and `src/state.slq`, without comments. So builds that differ in something else, such as the size of a frame, go on from each other's saved games, and all others, such as those with another WAD, have their own and leave these alone.
 
 `--record FILE` writes the input words of a run, and `--replay FILE` takes them from there instead of keyboard and mouse. Together with `--digests` it opens no window and does not wait, but prints digests of the level, the state, the frame and the samples of every step. So one can play for a while and then have another build repeat it, for example one whose code has gone through another compiler, and compare:
@@ -331,7 +333,7 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three to four times as long, 12 to 14 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again, which on Freedoom's E4M7, the map with the most things, takes 4 to 7 ms. Room for one player only does not make it faster.
 
-slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, and `sdl.d`, which declares and loads the part of SDL that is used.
+slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `keys.d` with what the keys mean, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
 
 ### Playing together
 
@@ -369,7 +371,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
-- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and opens its window on SDL's dummy drivers if there is SDL 2. The network part has tests of its own, with one that loses, delays and doubles messages.
+- `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, opens its window on SDL's dummy drivers if there is SDL 2, and reads the text at the end from a pretended terminal. The network part has tests of its own, with one that loses, delays and doubles messages.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original
@@ -413,7 +415,6 @@ Known differences:
 - After a demo with fast monsters, demons and some shots stay fast in the original, and the next such demo makes demons faster still. Here they are as they should be.
 - Outside of a level, where a cheat can lead, the view is black.
 - In versions before The Ultimate Doom, `idmus` asks for the songs of Doom II, which ends the game if that is Doom. Here it does what it does in The Ultimate Doom, and says that the selection is impossible where a song is not there.
-- The text screen after quitting is left out.
 - The rules are those of version 1.9, and of The Ultimate Doom if the WAD has a fourth episode. As in that version, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
 
 ## Licence
