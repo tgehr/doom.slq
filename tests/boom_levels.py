@@ -209,6 +209,18 @@ def levels(seed: int, count: int, commercial: bool = False, players: int = 1) ->
     return _with(scenes, commercial, players)
 
 
+def without_boom(there: Levels) -> Levels:
+    """The same levels without what stops the original when it starts them.  It has nothing to do with most of their lines."""
+    for scene in there.scenes:
+        scene.things = [thing for thing in scene.things if thing.kind not in (PUSH, PULL)]
+        scene.has_blockmap = True
+        for side in (side for line in scene.lines for side in (line.right, line.left) if side):
+            for part in ("upper", "lower", "middle"):
+                if getattr(side, part) in (COLOR_MAP, FILTER, "TRANMAP"):
+                    setattr(side, part, "-")
+    return _with(there.scenes, there.markers[0].startswith("MAP"), there.players)
+
+
 def games(seed: int, there: Levels, tics: int, each: int = 2) -> list[tuple[int, Scenario]]:
     """What to do in them: the number of a level, and commands, skill and rules."""
     chance = random.Random(seed)

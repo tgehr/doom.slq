@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The view on screens that the original does not have, and the way from a frame to the screen.
+"""The view on screens that the original does not have, that from anywhere, and the way from a frame to the screen.
 
-What the view should be is what the original draws when other numbers for the size of the
-screen are compiled into it (see ``resized`` in tests/reference).  At its own size,
-tests/test_original.py compares it.
+What the view should be is what the original draws, on a screen of another size when other numbers
+for that are compiled into it (see ``resized`` in tests/reference).  At its own size, tests/test_original.py
+compares what somebody sees who plays.
 """
 
 from __future__ import annotations
 
 import unittest
+import zlib
 
 from tests import reference, scenarios
 from tests.silq_runner import Project
@@ -60,6 +61,24 @@ class RenderTests(unittest.TestCase):
                 here = self.project.evaluate([call(*view, bad, bad)], "src/trace.slq")[0][1][0]
                 there = scenarios.original_view(view, self.wad, self.metadata, bad, bad)
                 self.fail(f"first difference after tic {bad}\n" + "\n".join(reference.picture_differences(there.pictures[bad], bytes(here), view[0][0])))
+
+    def test_views_from_anywhere(self):
+        wad, markers, eyes = scenarios.anywhere()
+        source, metadata = emit_assets(Wad(wad, "anywhere.wad"), markers)
+        project = Project(source)
+        try:
+            lists = (",".join(f"({value})" for eye in each for value in eye) for each in eyes)
+            results = project.evaluate([f"viewsFrom({level}:!int[32],3:!int[32],[{each}]:!int[32][])" for level, each in enumerate(lists)], "src/trace.slq")
+        finally:
+            project.close()
+        golden = scenarios.read_golden()
+        for marker, places, views in zip(markers, eyes, results):
+            with self.subTest(marker):
+                if reference.program() is not None:
+                    there = reference.run(reference.program(), wad, metadata, marker, 3, [], eyes=places).pictures
+                    for number, place in enumerate(places):
+                        self.assertEqual(bytes(views[number]), there[number], f"from {place}")
+                self.assertEqual((len(views), [zlib.crc32(bytes(view)) for view in views]), golden[f"anywhere-{marker}"])
 
     def test_present_frame_applies_the_palette(self):
         for gamma, exponent in GAMMAS:

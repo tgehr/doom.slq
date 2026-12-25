@@ -1231,6 +1231,14 @@ def original(
     )
 
 
+def anywhere() -> tuple[bytes, list[str], list[list[tuple[int, int, int, int]]]]:
+    """Levels made at random, and by their numbers many places in them to look from."""
+    from tests import boom_levels  # which needs this module, too
+
+    there = boom_levels.without_boom(boom_levels.levels(11, 6))
+    return there.game, there.markers, [boom_levels.places(number, scene, 20) for number, scene in enumerate(there.scenes)]
+
+
 def original_view(view: tuple[tuple[int, int], Scenario], wad: bytes, metadata: dict, first: int = 1, last: int = 0) -> reference.Trace:
     """The view alone, from the original as it is when it is compiled for a screen of this size."""
     size, scenario = view

@@ -36,6 +36,10 @@
 // takes in every frame that is shown while the screen melts.  If the environment variable SCREENS
 // names a file, the screens of the tics from FIRST to LAST are written there, one byte per pixel.
 //
+// If the environment variable EYES names a file, nothing is played, and the screens are views at the beginning
+// from places in the level, each of which has a line there: x, y, how far above the usual height, all 16.16,
+// and angle.
+//
 // If VIEW_ONLY is defined, a screen is the view alone, in black.  This is for the original with a screen
 // of another size, which it can only fill with that.
 
@@ -819,6 +823,33 @@ static void leave(int player)
     players[consoleplayer].message = text;
 }
 
+// The view from places in a level at its beginning: from a list of x, y, how far above the usual height,
+// all 16.16, and angle.
+extern int fuzzpos;
+static void draw_from(const char *name, FILE *out)
+{
+    FILE *list = fopen(name, "r");
+    player_t *player = &players[displayplayer];
+    int x, y, up, angle;
+    R_SetViewSize(10, 0);
+    R_ExecuteSetViewSize();
+    P_UpdateSpecials(); // for what is animated
+    while (list && fscanf(list, "%d %d %d %d", &x, &y, &up, &angle) == 4)
+    {
+        mobj_t *body = player->mo;
+        body->x = x;
+        body->y = y;
+        body->angle = angle;
+        body->subsector = R_PointInSubsector(x, y);
+        player->viewz = body->subsector->sector->floorheight + VIEWHEIGHT + up;
+        memset(I_VideoBuffer, 0, SCREENWIDTH * SCREENHEIGHT);
+        fuzzpos = 0; // or the blur would go on from one to the next
+        R_RenderPlayerView(player);
+        fwrite(I_VideoBuffer, SCREENWIDTH, SCREENHEIGHT, out);
+    }
+    fclose(out);
+}
+
 int main(int argc, char **argv)
 {
     static ticcmd_t commands[MAXPLAYERS];
@@ -899,6 +930,7 @@ int main(int argc, char **argv)
         wipegamestate = GS_LEVEL;
     }
 
+    if (getenv("EYES") && screens) return draw_from(getenv("EYES"), screens), 0;
     FILE *script = fopen(argv[6], "r");
     int forward, side, turn, buttons, read;
     long long input = 0, before_input = 0;

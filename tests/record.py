@@ -63,6 +63,11 @@ def record_views() -> None:
     entries = {name: scenarios.original_view(each, wad, metadata) for name, each in scenarios.VIEWS.items()}
     scenarios.write_golden("sizes", entries)
     print("recorded views of other sizes")
+    wad, markers, eyes = scenarios.anywhere()
+    metadata = emit_assets(Wad(wad, "anywhere"), markers)[1]
+    pictures = {f"anywhere-{marker}": reference.run(reference.program(), wad, metadata, marker, 3, [], eyes=places).pictures for marker, places in zip(markers, eyes)}
+    scenarios.write_digests("anywhere", {name: (len(each), list(map(zlib.crc32, each.values()))) for name, each in pictures.items()})
+    print("recorded views from anywhere")
 
 
 def record_boom(program: Path) -> None:
