@@ -39,11 +39,30 @@ unittest{
 	assert(characters[127]=='⌂'&&characters[128]=='Ç'&&characters[179]=='│'&&characters[196]=='─'&&characters[224]=='α'&&characters[254]=='■');
 }
 
-/// Whether this is a terminal that has room for so many characters.
-bool holds(File file,int columns){
+/// Leave such a screen behind, if this is a terminal that has room for it.
+void leave(File file,const ubyte[] cells){
+	enum columns=80;
 	version(Posix){
 		import core.sys.posix.sys.ioctl: ioctl, TIOCGWINSZ, winsize;
 		winsize size;
-		return ioctl(file.fileno,TIOCGWINSZ,&size)==0&&size.ws_col>=columns;
-	}else return false;
+		if(ioctl(file.fileno,TIOCGWINSZ,&size)==0&&size.ws_col>=columns) file.write(asText(cells));
+	}else version(Windows){
+		// A console has the same cells as the PC had, but none that blink.
+		import core.sys.windows.wincon;
+		CONSOLE_SCREEN_BUFFER_INFO info;
+		if(!GetConsoleScreenBufferInfo(file.windowsHandle,&info)||info.dwSize.X<columns) return;
+		auto text=new CHAR_INFO[](cells.length/2);
+		foreach(i,ref cell;text){
+			const code=characters[cells[2*i]];
+			cell.UnicodeChar=cast(wchar)(code?code:' ');
+			cell.Attributes=cells[2*i+1]&127;
+		}
+		const rows=cast(short)(text.length/columns);
+		foreach(row;0..rows) file.writeln; // which makes room
+		file.flush();
+		GetConsoleScreenBufferInfo(file.windowsHandle,&info);
+		const below=info.dwCursorPosition.Y;
+		auto place=SMALL_RECT(0,cast(short)(below-rows),columns-1,cast(short)(below-1));
+		WriteConsoleOutputW(file.windowsHandle,text.ptr,COORD(columns,rows),COORD(0,0),&place);
+	}
 }

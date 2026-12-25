@@ -6,7 +6,6 @@
 module window_test;
 
 import sdl, bindings, keys, window;
-import core.sys.posix.dlfcn: dlopen, dlsym, RTLD_NOW;
 import core.thread: msecs, Thread;
 import std.format: format;
 import std.stdio: writeln;
@@ -19,8 +18,6 @@ extern(C) nothrow @nogc{
 	alias SetAxis=int function(void* joystick,int axis,short value);
 	alias DetachVirtual=int function(int device);
 }
-void* library;
-T of(T)(string name){ return cast(T)dlsym(library,(name~'\0').ptr); }
 
 void expect(ref Controls controls,For what,const ulong[] words...){
 	foreach(i,each;words){
@@ -30,10 +27,9 @@ void expect(ref Controls controls,For what,const ulong[] words...){
 }
 
 void main(){
-	foreach(name;["libSDL2-2.0.so.0","libSDL2.so","libSDL2-2.0.0.dylib"]) if(!library) library=dlopen((name~'\0').ptr,RTLD_NOW);
 	auto window=Window(32,20,false,true);
 	auto k=Controls(weapon: (next)=>next?3:2);
-	auto push=of!PushEvent("SDL_PushEvent");
+	auto push=functionOf!PushEvent("SDL_PushEvent");
 	void key(int place,int sym,bool down,int mod=0){
 		SDL_Event event;
 		event.key.type=down?SDL_KEYDOWN:SDL_KEYUP;
@@ -73,16 +69,16 @@ void main(){
 	assert(window.events(k));
 	k.expect(For.player,3*Bit.weapon,0,2*Bit.weapon,0); // they share a bit, which changes once in a word
 
-	auto attach=of!AttachVirtual("SDL_JoystickAttachVirtual");
+	auto attach=functionOf!AttachVirtual("SDL_JoystickAttachVirtual");
 	if(!attach){ writeln("this SDL has no pretended gamepads"); return; }
 	enum controller=1; // SDL_JOYSTICK_TYPE_GAMECONTROLLER
 	const device=attach(controller,6,15,0);
 	assert(device>=0);
 	assert(window.events(k));
-	auto pad=of!Open("SDL_JoystickOpen")(device);
+	auto pad=functionOf!Open("SDL_JoystickOpen")(device);
 	assert(pad);
-	auto button=of!SetButton("SDL_JoystickSetVirtualButton");
-	auto axis=of!SetAxis("SDL_JoystickSetVirtualAxis");
+	auto button=functionOf!SetButton("SDL_JoystickSetVirtualButton");
+	auto axis=functionOf!SetAxis("SDL_JoystickSetVirtualAxis");
 	void set(int number,bool down){ button(pad,number,down); assert(window.events(k)); }
 	void move(int number,short value){ axis(pad,number,value); assert(window.events(k)); }
 	foreach(trigger;[4,5]) move(trigger,short.min);
@@ -115,7 +111,7 @@ void main(){
 	// When it is gone, nothing is held any more.
 	set(0,true);
 	k.expect(For.player,Bit.use);
-	of!DetachVirtual("SDL_JoystickDetachVirtual")(device);
+	functionOf!DetachVirtual("SDL_JoystickDetachVirtual")(device);
 	assert(window.events(k));
 	k.expect(For.player,0);
 	writeln("all as expected");

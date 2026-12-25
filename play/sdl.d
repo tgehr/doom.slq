@@ -4,7 +4,6 @@
 // that neither building the program nor playing a recording without one takes SDL.
 module sdl;
 
-import core.sys.posix.dlfcn: RTLD_NOW, dlopen, dlsym;
 import std.exception: enforce;
 import std.string: toStringz;
 
@@ -87,12 +86,26 @@ extern(C) __gshared nothrow @nogc{
 	uint function(uint device) SDL_GetQueuedAudioSize;
 }
 
+version(Windows){
+	import core.sys.windows.winbase: GetProcAddress, LoadLibraryA;
+	private enum names=["SDL2.dll"]; // Windows looks where the program is first
+	private void* open(const char* name){ return LoadLibraryA(name); }
+	private void* find(const char* name){ return cast(void*)GetProcAddress(library,name); }
+}else{
+	import core.sys.posix.dlfcn: RTLD_NOW, dlopen, dlsym;
+	private enum names=["libSDL2-2.0.so.0","libSDL2.so","libSDL2-2.0.0.dylib","libSDL2.dylib"];
+	private void* open(const char* name){ return dlopen(name,RTLD_NOW); }
+	private void* find(const char* name){ return dlsym(library,name); }
+}
+private __gshared void* library;
+
 void loadSDL(){
-	void* library;
-	foreach(name;["libSDL2-2.0.so.0","libSDL2.so","libSDL2-2.0.0.dylib","libSDL2.dylib"]) if(!library) library=dlopen(name.toStringz,RTLD_NOW);
-	enforce(library,"cannot find SDL 2 (libSDL2-2.0.so.0)");
+	foreach(name;names) if(!library) library=open(name.toStringz);
+	enforce(library,"cannot find SDL 2 ("~names[0]~")");
 	static foreach(name;__traits(allMembers,sdl)) static if(is(typeof(*mixin(name))==function)){
-		mixin(name)=cast(typeof(mixin(name)))dlsym(library,name);
+		mixin(name)=functionOf!(typeof(mixin(name)))(name);
 		enforce(mixin(name),"there is no "~name~" in this SDL");
 	}
 }
+/// Any function of SDL, once that is there, or null if this SDL has none with that name.
+F functionOf(F)(string name){ return cast(F)find(name.toStringz); }

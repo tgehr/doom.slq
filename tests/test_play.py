@@ -136,6 +136,15 @@ class PlayTests(unittest.TestCase):
         self.assertIn("in the way", refused.stderr)
         self.assertTrue((self.path / "src" / "play.slq").exists())
 
+    def part(self, name: str, source: Path, *options: str) -> Path:
+        """A program of a part of play/, for the tests of that."""
+        program = self.path / name
+        built = subprocess.run(
+            [self.compiler, *options, "-i", f"-I{ROOT / 'play'}", f"-od={program}.objects", f"-of={program}", str(source)], cwd=self.path, text=True, capture_output=True,
+        )
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        return program
+
     def run_program(self, words: list[int], *options: str, **environment: str) -> subprocess.CompletedProcess:
         (self.path / "keys.txt").write_text(list_of(words))
         return subprocess.run(
@@ -302,12 +311,7 @@ class PlayTests(unittest.TestCase):
 
     def test_what_the_window_makes_of_events(self):
         environment = self.window() | {"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"}
-        program = self.path / "window-test"
-        built = subprocess.run(
-            [self.compiler, "-g", "-i", f"-I{ROOT / 'play'}", f"-od={program}.objects", f"-of={program}", str(ROOT / "tests" / "window_test.d")],
-            cwd=self.path, text=True, capture_output=True,
-        )
-        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        program = self.part("window-test", ROOT / "tests" / "window_test.d", "-g")
         ran = subprocess.run([program], text=True, capture_output=True, timeout=60, env={**os.environ, **environment})
         self.assertEqual((ran.returncode, ran.stderr), (0, ""))
         self.assertIn("SDL has no" if "no pretended" in ran.stdout else "all as expected", ran.stdout)
@@ -366,14 +370,18 @@ class PlayTests(unittest.TestCase):
                 while part := self.rest_of(terminal):
                     data += part
                 self.assertEqual(running.wait(timeout=60), 0, (self.path / "errors.txt").read_text())
-                rows = data.decode().split("\r\n")[:-1]
-                self.assertEqual(len(rows), lines)
-                text = "".join(re.sub(r"\x1b\[[0-9;]*m", "", row) for row in rows)
-                self.assertEqual(len(text), 80 * lines)
+                rows = self.rows_of(data.decode())
+                self.assertEqual([len(row) for row in rows], [80] * lines)
+                text = "".join(rows)
                 for place, character in enumerate(text):
                     if place % 256 >= 128 and place % 256 != 255 or 32 <= place % 256 < 127:
                         self.assertEqual(character, bytes((place % 256,)).decode("cp437"), place)
             os.close(terminal)
+
+    @staticmethod
+    def rows_of(data: str) -> list[str]:
+        """What a terminal shows after that, where all sequences are for colours."""
+        return re.sub(r"\x1b\[[0-9;]*m", "", data).split("\r\n")[:-1]
 
     @staticmethod
     def rest_of(terminal: int) -> bytes:
@@ -410,12 +418,7 @@ class PlayTests(unittest.TestCase):
     def test_the_parts_that_have_tests_of_their_own(self):
         for name in ("bindings", "keys", "net", "settings", "terminal"):
             with self.subTest(name):
-                tests = self.path / f"{name}-tests"
-                built = subprocess.run(
-                    [self.compiler, "-unittest", "-main", "-i", f"-I{ROOT / 'play'}", f"-od={tests}.objects", f"-of={tests}", str(ROOT / "play" / f"{name}.d")],
-                    cwd=self.path, text=True, capture_output=True,
-                )
-                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                tests = self.part(f"{name}-tests", ROOT / "play" / f"{name}.d", "-unittest", "-main")
                 ran = subprocess.run([tests], text=True, capture_output=True, timeout=120)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
                 self.assertIn("passed unittests", ran.stdout + ran.stderr)

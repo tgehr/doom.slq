@@ -51,7 +51,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
-- `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it.
+- `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it. In `play/windows/` is what the code from slq2d takes from POSIX, for Windows.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
 
 ## The transition
@@ -219,10 +219,11 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make play` | build the game as a program with a window, and start it with `ARGS` |
+| `make windows` | build it as [a program for Windows](#for-windows) |
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -298,7 +299,7 @@ Levels that need anything else of a newer engine, such as Boom or ZDoom, are not
 make play WAD=/path/to/doom1.wad
 ```
 
-builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux only.
+builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux and, with Wine, on Windows (see [below](#for-windows)).
 
 A build takes about a minute and one to two gigabytes of memory for one episode, a little longer and 2.5 GB for FreeDM, and for all of Freedoom's Phase 1 or Phase 2 a minute and a half and 3.4 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
@@ -379,6 +380,19 @@ In the title sequence, drawing takes about 60 % of this, the music 1 ms, and the
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `pads.d` with gamepads, `keys.d` with what the keys mean, `bindings.d` with those that can be changed, `settings.d` with what is kept, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
 
+### For Windows
+
+Linux can build a program for 64-bit Windows, too. The D compiler for that is the same, but it takes the libraries of the LDC for Windows, which a script of Silq fetches; that needs `wget` and `7z`:
+
+```sh
+(cd slq2d/silq && ./dependencies-xwindows-release.sh)
+make windows WAD=/path/to/doom1.wad
+```
+
+`build/windows/doom.exe` is the whole game with everything that it needs of the WAD, and can be copied to another computer. Next to it has to be `SDL2.dll`, from the file for `win32-x64` of a [release of SDL 2](https://github.com/libsdl-org/SDL/releases). The options for the build and those of the program are the same as above. It is made for processors with SSE 4.2 (x86-64-v2), unless `tools/play.py` gets other options with `--dflags`. `WINDOWS_LDC` names the directory of the LDC for Windows if it is somewhere else.
+
+So far this has been tried with Wine 9 only, not with Windows itself. There the program does the same as that for Linux in every step of the recordings above, about as fast; the window, keys, mouse, saved games, settings, network games and the text at the end work as well. Sound has been tried only with the dummy driver of SDL, since there was no sound card.
+
 ### Playing together
 
 Up to four can play over a network, each with a computer of his own. One of them is the host, who chooses the map and the skill level and says how many there will be, and the others join him:
@@ -416,6 +430,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
 - `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and once more as if each had a computer of its own, with a network stack for each and lines between them that lose, delay and double packets (`network.py`; this takes Linux and the rights of root), and reads the text at the end from a pretended terminal. If there is SDL 2, its window opens on the dummy drivers of SDL, for a recording, for the settings that one run leaves to the next, and for keys, a wheel and a gamepad that are pretended (`window_test.d`). The parts have tests of their own, among them the network with one that loses, delays and doubles messages.
+- `test_windows.py` runs most of these with a program for Windows, in Wine, if `WINDOWS_LDC` names the directory of LDC for that system and `WINDOWS_SDL` that of `SDL2.dll`.
 - `test_optional_real_wad` runs when `DOOM1_WAD` names a shareware WAD.
 
 ### Against the original

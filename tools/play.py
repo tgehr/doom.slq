@@ -4,7 +4,8 @@
 
 slq2d translates src/play.slq to D, and the D compiler that it uses itself builds
 that together with play/.  Builds are kept (see tools/builds.py), and build/play is
-a link to the one that has been asked for last.
+a link to the one that has been asked for last.  A program for Windows can be built
+here as well, but is not started.
 """
 
 from __future__ import annotations
@@ -26,16 +27,34 @@ from tools import builds, doom_screens, embed_wad
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = "doom1_assets.slq"
 FLAGS = "-O3 -mcpu=native"  # options for the D compiler, those of slq2d
+# Windows: options for another computer, which can be an old one, what the system does not have, room
+# for the stack, of which there is as much on Linux, and a file in the build that is there only then.
+WINDOWS_FLAGS, WINDOWS, STACK, CONFIGURATION = "-O3 -mcpu=x86-64-v2", ROOT / "play" / "windows", 8 << 20, "windows.conf"
 
 
-def safe(flags: str) -> str:
-    """The options, after the one that slq2d puts in front of them for what it builds itself.
+def options_of(flags: str | None, windows: bool) -> list[str]:
+    """All options for the D compiler, after the one that slq2d puts in front of them for what it builds itself.
 
-    It keeps LLVM 21 to 23 from making wrong code on x86, where signed numbers that are
+    That one keeps LLVM 21 to 23 from making wrong code on x86, where signed numbers that are
     taken out of the tables could become -1: https://github.com/llvm/llvm-project/issues/241253
     """
-    x86 = platform.machine().lower() in ("x86_64", "amd64")
-    return f"-disable-slp-vectorization {flags}" if x86 else flags
+    x86 = windows or platform.machine().lower() in ("x86_64", "amd64")
+    given = (flags or (WINDOWS_FLAGS if windows else FLAGS)).split()
+    target = [f"-conf={CONFIGURATION}", "-mtriple=x86_64-pc-windows-msvc", f"-I{WINDOWS}", f"-L/STACK:{STACK}"]
+    return [*(["-disable-slp-vectorization"] if x86 else []), *given, *(target if windows else [])]
+
+
+def windows_configuration(ldc: Path) -> str:
+    """Tells the D compiler of this system to take D's library from another one, the LDC for Windows that is in a directory."""
+    if not (ldc / "lib" / "druntime-ldc.lib").exists():
+        raise RuntimeError(f"there is no LDC for Windows in {ldc}")
+    place = ldc.resolve().as_posix()
+    lists = {"switches": "-defaultlib=phobos2-ldc,druntime-ldc", "post-switches": f"-I{place}/import", "lib-dirs": f"{place}/lib"}
+    return '"default":\n{\n' + "".join(f'    {name} = [ "{each}" ];\n' for name, each in lists.items()) + "};\n"
+
+
+def program_of(project: Path) -> Path:
+    return project / ("doom.exe" if (project / CONFIGURATION).exists() else "doom")
 
 
 def compiler_of(slq2d: str) -> str:
@@ -44,13 +63,13 @@ def compiler_of(slq2d: str) -> str:
     return os.environ.get("DC") or (config.read_text().splitlines()[1] if config.exists() else "ldmd2")
 
 
-def identity_of(compiler: str, flags: str) -> str:
+def identity_of(compiler: str, flags: list[str]) -> str:
     """What tells it from one that was there before, and for what is built for this processor what that is."""
     found = Path(shutil.which(compiler) or compiler)
-    parts = [str(found), flags]
+    parts = [str(found), *flags]
     if found.exists():
         parts += [str(found.stat().st_size), str(found.stat().st_mtime_ns)]
-    if "=native" in flags:
+    if any("=native" in flag for flag in flags):
         described = Path("/proc/cpuinfo")
         lines = described.read_text().splitlines() if described.exists() else []
         parts += sorted({line for line in lines if line.startswith(("model name", "flags", "Features", "CPU part"))})
@@ -111,31 +130,36 @@ def shared(file: Path, copy: Path) -> None:
         shutil.copy2(file, copy)
 
 
-def compile_game(project: Path, slq2d: str, flags: str) -> None:
+def compile_game(project: Path, slq2d: str, flags: list[str]) -> None:
     """Of the D code only the declarations are kept, which the rest of the program needs."""
-    run([compiler_of(slq2d), *flags.split(), "-c", "-H", "-Hf=slqmain.di", "-of=slqmain.o", "slqmain.d"], project)
+    run([compiler_of(slq2d), *flags, "-c", "-H", "-Hf=slqmain.di", "-of=slqmain.o", "slqmain.d"], project)
     (project / "slqmain.d").unlink()
 
 
-def link(project: Path, slq2d: str, flags: str) -> None:
+def link(project: Path, slq2d: str, flags: list[str]) -> None:
     """Add the rest of the program, unless it is there and has not changed."""
-    sources = sorted((ROOT / "play").glob("*.d"))
-    version, built = builds.digest(*sources), project / "version"
+    windows = sorted(WINDOWS.rglob("*.d")) if (project / CONFIGURATION).exists() else []
+    sources = [*sorted((ROOT / "play").glob("*.d")), *windows]
+    version, built, program = builds.digest(*sources), project / "version", program_of(project)
     if not built.exists() or built.read_text() != version:
-        run([compiler_of(slq2d), *flags.split(), "-w", "-I.", "-J.", "-od=objects", "-of=doom.new", *sources, "slqmain.o"], project)
+        new = program.with_stem("new")
+        run([compiler_of(slq2d), *flags, "-w", "-I.", "-J.", "-od=objects", f"-of={new.name}", *sources, "slqmain.o"], project)
         shutil.rmtree(project / "objects")
-        (project / "doom.new").replace(project / "doom")
+        new.replace(program)
         built.write_text(version)
 
 
 def update(
-    output: Path, slq2d: str, wads: list[Path], more: dict[str, list[Path]], options: list[str], size: tuple[int, int], rate: int, flags: str,
-    again: bool = False,
+    output: Path, slq2d: str, wads: list[Path], more: dict[str, list[Path]], options: list[str], size: tuple[int, int], rate: int, flags: str | None,
+    again: bool = False, windows: Path | None = None,
 ) -> Path:
     """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built.
 
-    ``more`` has the files for further options of tools/embed_wad.py.
+    ``more`` has the files for further options of tools/embed_wad.py.  With the directory of an LDC for ``windows``,
+    it is a program for that.
     """
+    flags, configuration = options_of(flags, windows is not None), windows_configuration(windows) if windows else ""
+
     def embed(place: Path) -> None:
         files = [f"{option}={file}" for option, files in more.items() for file in files]
         if embed_wad.main([*map(str, wads), *options, *files, "--output", str(place / ASSETS)]):
@@ -147,6 +171,8 @@ def update(
         (place / "generated").mkdir()
         for file in generated.iterdir():
             shared(file, place / "generated" / file.name)
+        if windows:
+            (place / CONFIGURATION).write_text(configuration, encoding="utf-8")
         translate(place, slq2d, *size, rate // 35)
         compile_game(place, slq2d, flags)
         link(place, slq2d, flags)
@@ -158,13 +184,13 @@ def update(
     counts = [len(files) for files in (wads, *more.values())]
     assets = builds.digest(options, counts, *wads, *(file for files in more.values() for file in files), *generator)
     generated = builds.kept(f"assets-{assets}", embed, again)
-    code = [size, rate, identity_of(compiler_of(slq2d), flags), Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
+    code = [size, rate, identity_of(compiler_of(slq2d), flags), configuration, Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
     project = builds.kept(builds.digest(assets, *code), build, again)
     link(project, slq2d, flags)  # another version of play/ does not make another build
     output.parent.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
     output.symlink_to(project)
-    return output / "doom"
+    return program_of(output)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -189,7 +215,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true", help="build it even if it has been built before")
     parser.add_argument("--clear-cache", action="store_true", help=f"remove all builds first, from {builds.directory()}; without a WAD, that is all")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
-    parser.add_argument("--dflags", default=FLAGS, help=f"options for the D compiler (default: {FLAGS})")
+    parser.add_argument("--dflags", help=f"options for the D compiler (default: {FLAGS}, or {WINDOWS_FLAGS} with --windows)")
+    parser.add_argument(
+        "--windows", type=Path, metavar="LDC", help="build doom.exe for Windows, with the libraries of the LDC for Windows that is unpacked in this directory",
+    )
     # Not left to argparse: in Python 3.12.3 and older versions it calls a -- after the
     # options an error, whatever follows.
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -209,12 +238,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
         options += [*(["--things", str(args.things)] if args.things else []), *(["--no-limits"] if args.no_limits else [])]
-        flags = safe(args.dflags)
-        program = update(args.output, str(Path(slq2d).resolve()), args.wads, {"--merge": args.merge, "--deh": args.deh}, options, (width, height), args.rate, flags, args.no_cache)
+        files = {"--merge": args.merge, "--deh": args.deh}
+        program = update(
+            args.output, str(Path(slq2d).resolve()), args.wads, files, options, (width, height), args.rate, args.dflags, args.no_cache, args.windows,
+        )
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1
-    if args.build_only:
+    if args.build_only or args.windows:
         print(program)
         return 0
     sys.stdout.flush()

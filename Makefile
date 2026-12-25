@@ -34,7 +34,7 @@ ARGS ?=
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play clean clean-cache slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play windows clean clean-cache slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -91,9 +91,18 @@ play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
 	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
 
+# The same as a program for Windows, build/windows/doom.exe, which needs SDL2.dll next to it.
+# WINDOWS_LDC is LDC for that system, unpacked.  By default it is the one that
+# slq2d/silq/dependencies-xwindows-release.sh fetches.
+WINDOWS_LDC ?= $(firstword $(wildcard slq2d/silq/ldc2-*-windows-*))
+windows: require-slq2d
+	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
+	@test -d "$(WINDOWS_LDC)" || { printf 'LDC for Windows not found; run: cd slq2d/silq && ./dependencies-xwindows-release.sh\n'; exit 2; }
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" --slq2d "$(SLQ2D)" --windows "$(WINDOWS_LDC)" --output build/windows
+
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq
-	rm -rf tests/__pycache__ tools/__pycache__ test-output build/play
+	rm -rf tests/__pycache__ tools/__pycache__ test-output build/play build/windows
 
 # The builds of `make play` and what slq2d keeps for the tests; tools/builds.py
 # says where that is.

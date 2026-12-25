@@ -423,7 +423,7 @@ int main(string[] arguments){
 			}catch(FileException e) stderr.writeln("The settings are gone when the program ends: ",e.msg);
 		}
 		words.leave();
-		if(!options.digests&&!options.noTextScreen&&settings.textScreen&&stdout.holds(80)) stdout.write(Game.textScreen.asText);
+		if(!options.digests&&!options.noTextScreen&&settings.textScreen) stdout.leave(Game.textScreen);
 		return 0;
 	}catch(Exception e){
 		stderr.writeln("doom: ",describe(e));
