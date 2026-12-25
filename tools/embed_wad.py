@@ -573,7 +573,7 @@ def emit_assets(
 
 def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
-    levels = [Level(wad, marker, players) for marker in markers]
+    levels = [Level(wad, marker, players, limits) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
     if len(palette) < 768:
         raise WadError("PLAYPAL does not contain a complete first palette")
@@ -760,6 +760,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         **drawn_sizes,
         "flats": len(flats),
         "flat_names": [flat.name for flat in flats],
+        "lost": sorted(set().union(*(level.lost for level in levels))),
         "flat_animations": animations(flat_animations),
         "skies": sorted(skies),
         "packing": "8 little-endian palette bytes, or 64 opacity bits, per uint[64]",
@@ -883,6 +884,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"embedded {', '.join(markers)}: {metadata['textures']} textures, {metadata['flats']} flats, "
         f"{metadata['sprites']} sprites, SHA-256 {metadata['sha256']}"
     )
+    if metadata["lost"]:
+        print(f"not in the WAD, so there is nothing or sky instead: {', '.join(metadata['lost'])}")
     if ignored := metadata["ignored"]:
         more = f" and {len(ignored) - 5} more" if len(ignored) > 5 else ""
         print(f"ignored in patches for DeHackEd: {'; '.join(ignored[:5])}{more}")

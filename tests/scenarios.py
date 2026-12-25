@@ -17,7 +17,7 @@ import random
 
 from tests import patches, reference
 from tests.map_fixtures import (
-    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, hatch, haunted, junction, mosaic, moving_pictures, multitude, niches,
+    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, hatch, haunted, junction, leftovers, mosaic, moving_pictures, multitude, niches,
     obstacle_course, oddities, patchwork, pit, springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
@@ -766,11 +766,11 @@ SCENES["turned"] = {
     "MAP01": battlefield([PAIN] * 5 + [SOUL] * 9, HEAVIER), "MAP02": battlefield([IMP, MANCUBUS, IMP, CACODEMON, IMP, ZOMBIE, IMP, MANCUBUS, IMP], HEAVIER),
 }
 # Where more can be seen and crossed at once than the original has room for.
-SCENES["limitless"] = {"mosaic": mosaic(), "bars": grating(40, 240)}
+SCENES["limitless"] = {"mosaic": mosaic(), "bars": grating(40, 240), "leftovers": leftovers()}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8", "E1M6", "E1M7", "E1M9", "E2M1"], "views": _markers(1),
-    "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4], "limitless": _markers(1)[:2],
+    "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4], "limitless": _markers(1)[:3],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
 # For DeHackEd, with seeds for which the original does not crash.
@@ -863,6 +863,8 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"limitless-bars-{seed}"] = Scenario("limitless", "bars", [(25, 0, 0, 0)] * (43 + 4 * seed) + try_everything(200 + seed, 500), 4)
         found[f"limitless-mosaic-{seed}"] = Scenario("limitless", "mosaic", fight(230 + seed, 300), 2 + 2 * seed)
     found["limitless-shots"] = Scenario("limitless", "bars", shots)
+    for seed in range(2):
+        found[f"limitless-leftovers-{seed}"] = Scenario("limitless", "leftovers", fight(240 + seed, 400), 4)
     found["pit"] = Scenario(
         "registered", "pit", [(0, 0, 0, USE)] * 2 + [(0, 0, 0, 0)] * 80 + [(0, 0, 1024, 0)] * 28 + [(50, 0, 0, 0)] * 40 + try_everything(7, 500),
     )

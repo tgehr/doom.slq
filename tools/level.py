@@ -156,9 +156,13 @@ def read_texture_order(wad: Wad) -> list[str]:
 
 
 class Level:
-    """A map, for games of up to so many players."""
+    """A map, for games of up to so many players.
 
-    def __init__(self, wad: Wad, marker: str, players: int = 1):
+    The original ends when a wall or a floor has a name that is not in the WAD.  Without its limits
+    there is no texture there, or sky, as in Crispy Doom, and ``lost`` has these names.
+    """
+
+    def __init__(self, wad: Wad, marker: str, players: int = 1, limits: bool = True):
         self.marker = marker
         self.players = players
         self.episode, self.number = place_of(marker)
@@ -175,16 +179,31 @@ class Level:
         # The secret maps of Doom II have been left out in Germany.
         self.secrets = not self.commercial or wad.place("MAP31") is not None
         self.vertices = read("VERTEXES", 4, "<hh")
+        self.lost: set[str] = set()
+
+        def flat(raw: bytes) -> str:
+            name = name_bytes(raw)
+            if limits or wad.place(name) is not None:
+                return name
+            self.lost.add(name)
+            return doom_info.said("F_SKY1")
+
         self.sectors = [
-            SectorDef(floor, ceiling, name_bytes(low), name_bytes(high), light, special, tag)
+            SectorDef(floor, ceiling, flat(low), flat(high), light, special, tag)
             for floor, ceiling, low, high, light, special, tag in read("SECTORS", 26, "<hh8s8shhh")
         ]
-        nothing = read_texture_order(wad)[:1]
+        textures = read_texture_order(wad)
+        there = set(textures)
 
         def texture(raw: bytes) -> str:
             """A hyphen stands for no texture, whatever follows it, and so does number 0, which the first texture has."""
             name = name_bytes(raw)
-            return "-" if name.startswith("-") or name in nothing else name
+            if name.startswith("-") or name in textures[:1]:
+                return "-"
+            if limits or name in there:
+                return name
+            self.lost.add(name)
+            return "-"
 
         self.sides = [
             SideDef(x, y, texture(upper), texture(lower), texture(middle), sector)
@@ -210,6 +229,8 @@ class Level:
         for line in self.lines:
             if line.v1 >= len(self.vertices) or line.v2 >= len(self.vertices):
                 raise WadError(f"{marker}/LINEDEFS contains an invalid vertex reference")
+            if line.sides == (NONE, NONE) and not line.special:
+                continue  # one that is only in the way, and belongs to no sector
             if line.sides[0] >= len(self.sides) or (line.sides[1] != NONE and line.sides[1] >= len(self.sides)):
                 raise WadError(f"{marker}/LINEDEFS contains an invalid sidedef reference")
             for side in (self.sides[number] for number in line.sides if number != NONE):
@@ -275,7 +296,7 @@ class Level:
 
         That is the head of the next block, which has the lines around all sectors: its size, whose it is and for how long.
         """
-        lines = sum(map(len, self.sector_lines))
+        lines = sum(map(len, self.sector_lines)) + sum(line.sides[0] == NONE for line in self.lines)
         head = struct.pack("<4I", (4 * lines + 3 & ~3) + 24, 0, 50, 0x1D4A11)
         size = (len(self.sectors) ** 2 + 7) // 8
         return data if len(data) >= size else (data + head).ljust(size, b"\0")
@@ -326,7 +347,8 @@ class Level:
         around: list[list[int]] = [[] for _ in self.sectors]
         for index in range(len(self.lines)):
             front, back = self.side_sector(index, 0), self.side_sector(index, 1)
-            around[front].append(index)
+            if front != NONE:
+                around[front].append(index)
             if back not in (NONE, front):
                 around[back].append(index)
         self.sector_lines = around
@@ -610,7 +632,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
         )
         halves = [side for pair in zip(*sides) for side in pair]
         numbers = [number for line in lines for number in line.sides]
-        fronts = {number: line for line, number in reversed(list(enumerate(numbers[::2])))}
+        fronts = {number: line for line, number in reversed(list(enumerate(numbers[::2]))) if number != NONE}
         movers = Counter(line.sides[0] for line in lines if line.special == SCROLLING)
         add(
             side_keeper=[line_base + fronts[number] if number in fronts else -1 for number in numbers],

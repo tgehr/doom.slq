@@ -143,6 +143,9 @@ class Scene:
     has_reject: bool = True  # whether there is anything in it
     # Whether lines whose sides are alike have the same entry of SIDEDEFS, as some tools leave it.
     shares_sides: bool = False
+    # Lines without sides, from one vertex to another, which are only in the way.
+    loose: list[tuple[int, int]] = field(default_factory=list)
+    gap: int = 0  # so many numbers that mean nothing in BLOCKMAP
     lines: list[Line] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -298,6 +301,7 @@ class Scene:
                     numbers.append(len(sides))
                     sides.append(side)
             linedefs.append(struct.pack("<HHHHHHH", line.v1, line.v2, line.flags, line.special, line.tag, *numbers))
+        linedefs += [struct.pack("<HHHHHHH", *ends, BLOCKING, 0, 0, 0xFFFF, 0xFFFF) for ends in self.loose]
         x, y, angle = self.start
         outline = [
             (line.v1, line.v2, line.right.sector, None if line.left is None else line.left.sector)
@@ -330,7 +334,7 @@ class Scene:
                 for sector in self.sectors
             )),
             ("REJECT", build_reject(len(self.sectors), self.blind) if self.has_reject else b""),
-            ("BLOCKMAP", build_blockmap(self.vertices, outline)),
+            ("BLOCKMAP", build_blockmap(self.vertices, [*outline, *((*ends, None, None) for ends in self.loose)], self.gap)),
         ]
 
     def wad(self) -> bytes:
@@ -954,6 +958,27 @@ def mosaic() -> TileScene:
     scene.things = [
         Thing(*scene.place(column + 0.5, row + 0.5), 45 * ((column + row) % 8), kinds[(3 * column + row) % 8]) for column in range(2, 26) for row in range(18)
     ]
+    return scene
+
+
+def leftovers() -> TileScene:
+    """A room with what some levels for other programs have: a line that belongs to no sector, between the player
+    and who is after him, walls, floors and ceilings whose names are not in the WAD, and lists of lines that are too
+    far away for the original."""
+    rows = ["aaaaaaaa", "aaaacdaa", "aaaaccaa", "aaaaaaaa", "aabbaaaa"]
+    sectors = [
+        Sector([], 0, 160, "FLOOR", "CEIL", 192, wall="LOST"), Sector([], 24, 160, "LOST", "CEIL", 160, lower="LOST"),
+        Sector([], -8, 128, "FLOOR", "-", 208), Sector([], 64, 64, "-", "-", 176, upper="GONE", lower="LOST"),
+    ]
+    scene = TileScene(
+        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}, {"FLOOR": Pattern(96), "CEIL": Pattern(112)}, rows=rows, keys="abcd",
+    )
+    scene.start = (*scene.place(0.5, 2.5), 0)
+    scene.things = [Thing(*scene.place(column, row), 180, kind) for column, row, kind in ((7.5, 2.5, 3001), (7.5, 1.5, 3001), (3.5, 3.5, 3004), (6.5, 4.5, 2035))]
+    for ends in (((2.5, 1.5), (2.5, 3.2)), ((2.5, 3.2), (3.4, 4.2))):
+        scene.vertices += [scene.place(*end) for end in ends]
+        scene.loose.append((len(scene.vertices) - 2, len(scene.vertices) - 1))
+    scene.gap = 0x8000
     return scene
 
 

@@ -610,8 +610,10 @@ def shoot[depth:!ℕ](const w:World,const shooter:int[32],const angle:int[32],co
 				fraction:=fractions[k]-fixedDiv(4*UNIT,distance);
 				height:=z+fixedMul(slope,fixedMul(fraction,distance));
 				front:=frontSector(line);
-				if assetFlatIsSky[ceilingFlat(front)]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
-					return n; // into the sky
+				if front≠NONE{ // which some lines have that are only in the way
+					if assetFlatIsSky[ceilingFlat(front)]≠0&&(height>n[2][sectorRecord(front)+SE_CEILING]||skyBehind(line)){
+						return n; // into the sky
+					}
 				}
 				return puff[depth](n,start[0]+fixedMul(dx,fraction),start[1]+fixedMul(dy,fraction),height,distance=MELEERANGE);
 			}

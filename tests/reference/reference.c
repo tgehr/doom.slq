@@ -633,7 +633,7 @@ static void describe_level(void)
     for (int i = 0; i < numlines; i++)
     {
         side_t *side = &sides[lines[i].sidenum[0]];
-        put(lines[i].special);
+        put(lines[i].special < 0 || lines[i].special > 141 ? 78 : lines[i].special); // those of other programs do nothing
         put((side->toptexture != first_upper[i]) + 2 * (side->midtexture != first_middle[i])
             + 4 * (side->bottomtexture != first_lower[i]) + 8 * !!(lines[i].flags & ML_MAPPED));
     }

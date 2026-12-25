@@ -90,10 +90,20 @@ def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
 
 
 # The same for levels that are too much for the original: a hundred times as much can be seen and crossed
-# at once, and without an end to its lists, there is nothing that it writes beyond them.
+# at once, and without an end to its lists, there is nothing that it writes beyond them.  Such levels also
+# have lines that belong to no sector, where it takes the bytes at the beginning of the memory for one, and
+# names that are not in the WAD, with which it ends.  What Crispy Doom does then is no texture, or sky.  And
+# the numbers in their files can need all 16 bits, of which it takes the first one for a sign.
 LIMITLESS = {
     "r_defs.h": [("MAXDRAWSEGS\t\t256", "MAXDRAWSEGS 25600")], "r_things.h": [("MAXVISSPRITES  \t128", "MAXVISSPRITES 12800")],
     "r_plane.c": [("MAXVISPLANES\t128", "MAXVISPLANES 12800"), ("MAXOPENINGS\tSCREENWIDTH*64", "MAXOPENINGS (SCREENWIDTH*6400)")],
+    "p_setup.c": [("li->frontsector->linecount++", "if (li->frontsector) li->frontsector->linecount++")],
+    "p_map.c": [("if (li->frontsector->ceilingpic", "if (li->frontsector && li->frontsector->ceilingpic")],
+    "p_maputl.c": [("offset = *(blockmap+offset)", "offset = (unsigned short) *(blockmap+offset)")],
+    "r_data.c": [
+        ('I_Error ("R_FlatNumForName: %s not found",namet)', "return skyflatnum"),
+        ('I_Error ("R_TextureNumForName: %s not found",\n\t\t name)', "return 0"),
+    ],
     "r_bsp.c": [("MAXSEGS\t\t32", "MAXSEGS 3200")], "p_spec.c": [("MAX_ADJOINING_SECTORS     20", "MAX_ADJOINING_SECTORS 2000")],
     "p_local.h": [
         ("MAXINTERCEPTS_ORIGINAL 128", "MAXINTERCEPTS_ORIGINAL 12800"), ("MAXSPECIALCROSS \t\t20", "MAXSPECIALCROSS 2000"),
@@ -104,6 +114,9 @@ LIMITLESS = {
 # In its headers and what else it needs, the versions differ a little.
 PATCHING = """deh_io deh_main deh_mapping deh_str deh_text doom/deh_ammo doom/deh_bexstr doom/deh_cheat doom/deh_doom doom/deh_frame doom/deh_misc
 doom/deh_ptr doom/deh_sound doom/deh_thing doom/deh_weapon""".split()
+PATCHED = {
+    "doomfeatures.h": [("#undef FEATURE_DEHACKED", "#define FEATURE_DEHACKED")], "deh_io.c": [("lumpinfo[lumpnum]->name", "lumpinfo[lumpnum].name")],
+}
 PATCHING_FLAGS = ["-DPRINTF_ATTR(a,b)=", "-DPRINTF_ARG_ATTR(a)=", "-DM_fopen=fopen", "-DI_Malloc=malloc", "-Darrlen(a)=(sizeof(a)/sizeof(*(a)))"]
 NO_GLOB = """typedef struct glob_s glob_t;
 #define GLOB_FLAG_NOCASE 0
@@ -124,9 +137,7 @@ def build(source: Path, directory: Path, size: tuple[int, int] | None = None, ch
     directory.mkdir(parents=True, exist_ok=True)
     flags, units = FLAGS, UNITS
     if size or chocolate or not limits:
-        changed = resized(size) if size else {
-            "doomfeatures.h": [("#undef FEATURE_DEHACKED", "#define FEATURE_DEHACKED")], "deh_io.c": [("lumpinfo[lumpnum]->name", "lumpinfo[lumpnum].name")],
-        } if chocolate else dict(LIMITLESS)
+        changed = resized(size) if size else {**(PATCHED if chocolate else {}), **({} if limits else LIMITLESS)}
         texts = {path.name: path.read_text(encoding="latin-1") for path in (*code.glob("*.c"), *code.glob("*.h"))}
         if chocolate:
             here = chocolate / "src"
@@ -397,12 +408,13 @@ def music_program() -> Path | None:
 def program(size: tuple[int, int] | None = None, patching: bool = False, limits: bool = True) -> Path | None:
     """The reference, built if DOOMGENERIC names its source and it is not there yet.
 
-    One that takes patches for DeHackEd needs CHOCOLATE_DOOM as well.  Another one has no limits.
+    One that takes patches for DeHackEd needs CHOCOLATE_DOOM as well.  Without the limits, more can be
+    seen and crossed at once.
     """
     source, chocolate = os.environ.get("DOOMGENERIC"), os.environ.get("CHOCOLATE_DOOM") if patching else None
     if not source or not shutil.which("gcc") or patching and not chocolate:
         return None
-    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "-deh" if patching else "" if limits else "-limitless")
+    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "-deh" * patching + "-limitless" * (not limits))
     place = Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / name
     return build(Path(source), place, size, Path(chocolate) if chocolate else None, limits)
 

@@ -142,12 +142,13 @@ def _touches(a: tuple[int, int], b: tuple[int, int], x: int, y: int) -> bool:
     return min(sides) <= 0 <= max(sides)
 
 
-def build_blockmap(vertices: list[tuple[int, int]], lines: list[tuple]) -> bytes:
+def build_blockmap(vertices: list[tuple[int, int]], lines: list[tuple], gap: int = 0) -> bytes:
+    """The lines in each block, with so many numbers that mean nothing before the first of these lists."""
     used = [vertices[vertex] for line in lines for vertex in line[:2]]
     left, bottom = min(x for x, _ in used) - 8, min(y for _, y in used) - 8
     width = (max(x for x, _ in used) - left) // BLOCK + 1
     height = (max(y for _, y in used) - bottom) // BLOCK + 1
-    words = [left & 0xFFFF, bottom & 0xFFFF, width, height] + [0] * (width * height)
+    words = [left & 0xFFFF, bottom & 0xFFFF, width, height] + [0] * (width * height + gap)
     for block in range(width * height):
         x, y = left + BLOCK * (block % width), bottom + BLOCK * (block // width)
         words[4 + block] = len(words)
