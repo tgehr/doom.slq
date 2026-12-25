@@ -420,6 +420,16 @@ class Level:
             if (side := self.side(line, which)) is not None
             for name in (side.upper, side.lower, side.middle)
         } - {"-"}
+        return self._with_switches(used)
+
+    def gratings(self) -> set[str]:
+        """Textures in the middle of lines with two sides, or that say so."""
+        return self._with_switches({
+            side.middle for line, each in enumerate(self.lines) if each.flags & TWOSIDED
+            for side in (self.side(line, 0), self.side(line, 1)) if side is not None
+        } - {"-"})
+
+    def _with_switches(self, used: set[str]) -> set[str]:
         for pair in self.switch_names():
             if used & set(pair):
                 used |= set(pair)

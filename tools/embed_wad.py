@@ -31,6 +31,7 @@ PALETTES = 14
 ANIMATION_SPEED = 8
 DONUT_FLAT = 22  # DONUT_FLOORPIC_DEFAULT
 REACH = 128  # how far beyond the end of a lump the original can read, where there are zeros here
+END = bytes([1] * 4 + [0xFF] * 264)  # what is an end after that for who looks for posts there, wherever he does
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
 # includes every original directory/WAD entry between its endpoints.
 TEXTURE_ANIMATIONS = (
@@ -483,49 +484,57 @@ def packed_images(kind: str, images: Sequence[Picture]) -> tuple[list[Table], di
     }
 
 
-def posts_from(data: bytes | bytearray, place: int) -> list[int]:
-    """Where the pixels of each post of a column start (R_DrawMaskedColumn), if it ends at all."""
+def posts_from(data: bytes, place: int) -> list[tuple[int, int]]:
+    """Where the pixels of each post of a column start, and how many there are (R_DrawMaskedColumn)."""
     found = []
-    while place + 3 <= len(data) and data[place] != 0xFF and len(found) < 255:
-        found.append(place + 3)
+    while data[place] != 0xFF:
+        found.append((place + 3, data[place + 1]))
         place += data[place + 1] + 4
     return found
 
 
-def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]) -> tuple[int, list[Table], dict]:
+def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch], gratings: set[str]) -> tuple[int, list[Table], dict]:
     """What columns of walls and things are drawn from, and how many posts one of them has at most.
 
     That is the patches as they are in the WAD, and the blocks of textures that follow from several
     patches, all in one table of bytes.  The original can read beyond the end of either, but not
-    farther than 128 bytes after the start of a post.
+    farther than 128 bytes after the start of a post.  Only things and the textures of lines with two
+    sides (``gratings``) have posts.  The original also looks for them in a block, which has none, so it
+    takes pixels for their heads, until it finds one that is the end.  That can be anywhere in the
+    memory; here it comes 128 bytes after the block.
     """
     drawn = bytearray()
     most = 0
 
-    def put(data: bytes, columns: Sequence[int]) -> int:
+    def put(data: bytes, columns: Sequence[int], posted: bool = True) -> int:
         """Add a block of bytes, whose columns start at these places.  The result is where it is."""
         nonlocal most
-        place = len(drawn)
-        # A block of several patches has no posts, but the original looks for them if it is on a line with two sides.
-        posts = [posts_from(data, max(column, 0)) for column in columns]
+        drawn.extend(bytes(8))  # something for what looks for the head of a post before the first column
+        whole = bytes(8) + data + bytes(REACH) + END
+        posts = [posts_from(whole, column + 8) for column in columns] if posted else []
         most = max(most, *map(len, posts), 0)
-        ends = [column + 3 for column in columns] + [post for each in posts for post in each]
-        drawn.extend(data + bytes(max([*(end + REACH - len(data) for end in ends), 0])))
+        ends = [column + 11 for column in columns] + [start for each in posts for start, length in each if length]
+        size = max(8 + len(data), *(end + REACH for end in ends))
+        if any(each[-1][0] + each[-1][1] >= 8 + len(data) for each in posts if each):
+            size = len(whole)
+        place = len(drawn)
+        drawn.extend(whole[8:size])
         drawn.extend(bytes(-len(drawn) % 8))
         return place
 
     used: dict[str, set[int]] = {}
+    posted = set()
     for texture in textures:
         for name, start in texture.columns:
             if name:
                 used.setdefault(name, set()).add(start - 3)
-    # Something comes before the first of them, for what looks for the head of a post there.
-    drawn.extend(bytes(8))
-    patches = {name: put(wad.bytes(wad.lump(name)), sorted(columns)) for name, columns in sorted(used.items())}
+                if texture.name in gratings:
+                    posted.add(name)
+    patches = {name: put(wad.bytes(wad.lump(name)), sorted(columns), name in posted) for name, columns in sorted(used.items())}
     columns = []
     for texture in textures:
         own = [start for name, start in texture.columns if not name]
-        block = put(texture.composite, [start - 3 for start in own]) if own else 0
+        block = put(texture.composite, [start - 3 for start in own], texture.name in gratings) if own else 0
         columns.append([(patches[name] if name else block) + start for name, start in texture.columns])
     firsts = [put(sprite.data, struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)) for sprite in sprites]
     return most, [
@@ -619,7 +628,11 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
 
     wanted_frames = frames(levels)
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
-    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites)
+    gratings = set().union(*(level.gratings() for level in levels))
+    for group in texture_animations:
+        if gratings & set(group.names):
+            gratings.update(group.names)
+    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings)
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}

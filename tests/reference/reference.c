@@ -240,12 +240,16 @@ static void play_samples(void)
     noise = noise * 16777619u + value + 1u;
 }
 
-// Fields that the original leaves as it finds them in memory are 0 here, and so is what follows,
-// where it reads beyond the end of a patch.
+// Fields that the original leaves as it finds them in memory are 0 here, and so is what follows, where it
+// reads beyond the end of a patch.  What takes the pixels of a texture for the heads of posts goes farther,
+// until something is an end; so that comes next.
 void *__real_Z_Malloc(int size, int tag, void *user);
 void *__wrap_Z_Malloc(int size, int tag, void *user)
 {
-    return memset(__real_Z_Malloc(size + 256, tag, user), 0, size + 256);
+    byte *block = memset(__real_Z_Malloc(size + 396, tag, user), 0, size + 128);
+    memset(block + size + 128, 1, 4);
+    memset(block + size + 132, 255, 264);
+    return block;
 }
 
 // What refers to a thing that has been removed finds it as it was, until its memory is used for something

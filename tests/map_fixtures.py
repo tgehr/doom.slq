@@ -964,14 +964,16 @@ def mosaic() -> TileScene:
 def leftovers() -> TileScene:
     """A room with what some levels for other programs have: a line that belongs to no sector, between the player
     and who is after him, walls, floors and ceilings whose names are not in the WAD, and lists of lines that are too
-    far away for the original."""
+    far away for the original.  A grating consists of two patches, so it has no posts to be drawn by."""
     rows = ["aaaaaaaa", "aaaacdaa", "aaaaccaa", "aaaaaaaa", "aabbaaaa"]
+    grating = Patchwork(64, 32, ((0, 0, Pattern(120, 64, 32, 5)), (0, 8, Pattern(3, 64, 16, 2, True))))
     sectors = [
         Sector([], 0, 160, "FLOOR", "CEIL", 192, wall="LOST"), Sector([], 24, 160, "LOST", "CEIL", 160, lower="LOST"),
         Sector([], -8, 128, "FLOOR", "-", 208), Sector([], 64, 64, "-", "-", 176, upper="GONE", lower="LOST"),
     ]
     scene = TileScene(
-        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}, {"FLOOR": Pattern(96), "CEIL": Pattern(112)}, rows=rows, keys="abcd",
+        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48), "GRATE": grating}, {"FLOOR": Pattern(96), "CEIL": Pattern(112)},
+        rows=rows, keys="abcd", borders={("a", "c"): {"middle": "GRATE"}},
     )
     scene.start = (*scene.place(0.5, 2.5), 0)
     scene.things = [Thing(*scene.place(column, row), 180, kind) for column, row, kind in ((7.5, 2.5, 3001), (7.5, 1.5, 3001), (3.5, 3.5, 3004), (6.5, 4.5, 2035))]
