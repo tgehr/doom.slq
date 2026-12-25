@@ -70,8 +70,8 @@ def startedAnywhere[first:!𝔹](const w:World,const player:!ℕ)lifted:World{
 	body:=n[0][recordOf(player)+PL_THING];
 	starts:=assetMapStartFirst[n[0][LV_MAP]];
 	for try in 0..20{
-		(position,chance):=random(n[0][LV_RANDOM]);
-		n[0][LV_RANDOM]=position;
+		(position,chance):=random(diceFor(n[0],PR_DMSPAWN));
+		n[0][cellOf(position)]=position[0];
 		start:=starts+4+chance%assetMapArenas[n[0][LV_MAP]];
 		free:=true:𝔹;
 		if first{

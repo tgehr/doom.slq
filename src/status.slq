@@ -16,8 +16,9 @@ import src.chat;
 // M_Random: random numbers for what the game does not depend on.
 def drawnRandom(const g:Game)lifted:Game×int[32]{
 	n:=dup(g);
-	(position,value):=random(n[GA_RANDOM]);
-	n[GA_RANDOM]=position;
+	next:=(n[GA_RANDOM]+1)&255;
+	value:=assetRandom[next];
+	n[GA_RANDOM]=next;
 	return (n,value);
 }
 

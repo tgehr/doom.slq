@@ -143,12 +143,12 @@ def seek(const w:World,const slot:int[32])lifted:int[32]^3{
 def gunShot(const w:World,const me:!ℕ,const accurate:𝔹)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	body:=pl[me+PL_THING];
-	(position,strength):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
+	(position,strength):=random(diceFor(pl,PR_GUNSHOT));
+	pl[cellOf(position)]=position[0];
 	angle:=th[THING*body+MO_ANGLE];
 	if !accurate{
-		(next,difference):=randomDifference(pl[LV_RANDOM]);
-		pl[LV_RANDOM]=next;
+		(next,difference):=randomDifference(diceFor(pl,PR_MISFIRE));
+		pl[cellOf(next)]=next[0];
 		angle+=difference*262144;
 	}
 	return shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,pl[LV_BULLETSLOPE],5*(strength%3+1));
@@ -185,10 +185,10 @@ def fireBothBarrels[depth:!ℕ](const w:World,const me:!ℕ)lifted:World{
 	n[0][LV_BULLETSLOPE]=slope;
 	for pellet in 0..20{
 		(pl,th,se,li,od,bl):=n;
-		(first,strength):=random(pl[LV_RANDOM]);
+		(first,strength):=random(diceFor(pl,PR_SHOTGUN));
 		(second,aside):=randomDifference(first);
 		(third,rise):=randomDifference(second);
-		pl[LV_RANDOM]=third;
+		pl[cellOf(third)]=third[0];
 		angle:=th[THING*body+MO_ANGLE]+aside*524288;
 		n=shoot[DEPTH]((pl,th,se,li,od,bl):World,body,angle,MISSILERANGE,pl[LV_BULLETSLOPE]+rise*32,5*(strength%3+1));
 	}
@@ -201,8 +201,8 @@ def fireMissile[depth:!ℕ](const w:World,const me:!ℕ,const action:int[32])lif
 	ready:=n[0][me+PL_READY];
 	n[0][me+PL_AMMO+assetWeaponAmmo[ready]]-=(if action=A_FIREBFG then BFGCELLSSHOT else 1:int[32]);
 	if action=A_FIREPLASMA{
-		(position,either):=random(n[0][LV_RANDOM]);
-		n[0][LV_RANDOM]=position;
+		(position,either):=random(diceFor(n[0],PR_PLASMA));
+		n[0][cellOf(position)]=position[0];
 		n=setFlash[depth](n,me,assetWeaponFlash[ready]+(either&1));
 	}
 	n=reaching(n,AIMRANGE);
@@ -217,9 +217,10 @@ def fireMissile[depth:!ℕ](const w:World,const me:!ℕ,const action:int[32])lif
 def strikeByHand(const w:World,const me:!ℕ,const saw:𝔹)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	body:=pl[me+PL_THING];
-	(position,strength):=random(pl[LV_RANDOM]);
-	(next,difference):=randomDifference(position);
-	pl[LV_RANDOM]=next;
+	(position,strength):=random(diceFor(pl,if saw then PR_SAW else PR_PUNCH));
+	pl[cellOf(position)]=position[0];
+	(next,difference):=randomDifference(diceFor(pl,if saw then PR_SAW else PR_PUNCHANGLE));
+	pl[cellOf(next)]=next[0];
 	amount:=2*(strength%10+1);
 	if !saw&&pl[me+PL_POWERS+1]≠0{ amount=10*amount; }
 	angle:=th[THING*body+MO_ANGLE]+difference*262144;

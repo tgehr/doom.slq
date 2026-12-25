@@ -565,24 +565,25 @@ def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = Tr
 
 def emit_assets(
     wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None, patch: dehacked.Patch | None = None,
-    room: int = 0, limits: bool = True,
+    room: int = 0, limits: bool = True, boom: bool = False,
 ) -> tuple[str, dict]:
     """The generated module for one or more maps and up to so many players, and its manifest.
 
     It has the songs that belong to the maps, or every song of the WAD.  A ``pack`` of
     doom_screens.PACKS makes it that game, whatever is in the WAD.  Without a ``patch`` it
     is that of the WADs, if they have one.  There is ``room`` for so many things more than usual.
-    Without the ``limits`` of the original, as much can be seen at once as there is.
+    Without the ``limits`` of the original, as much can be seen at once as there is.  With the
+    rules of ``boom`` there are none either.
     """
     patch = patch_of(wad) if patch is None else patch
     with doom_info.changed(patch):
-        source, metadata = _emit(wad, markers, every_song, players, pack, room, limits)
+        source, metadata = _emit(wad, markers, every_song, players, pack, room, limits and not boom, boom)
     return source, {**metadata, "ignored": patch.ignored}
 
 
-def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool) -> tuple[str, dict]:
+def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool, boom: bool) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
-    levels = [Level(wad, marker, players, limits) for marker in markers]
+    levels = [Level(wad, marker, players, limits, boom) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
     if len(palette) < 768:
         raise WadError("PLAYPAL does not contain a complete first palette")

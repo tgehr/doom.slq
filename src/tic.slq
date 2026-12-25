@@ -54,11 +54,11 @@ def runThings(const w:World)lifted:World{
 				}
 			}else if kind>=KIND_FLICKER{
 				place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
-				(light,direction,count,position):=lightMoved(th,slot,se[place],pl[LV_RANDOM]);
+				((light,direction,count),dice):=lightMoved(th,slot,se[place],diceFor(pl,PR_LIGHTS));
 				se[place]=light;
 				th[t+MV_DIRECTION]=direction;
 				th[t+MV_COUNT]=count;
-				pl[LV_RANDOM]=position;
+				pl[cellOf(dice)]=dice[0];
 			}else if kind>KIND_OBJECT{
 				direction:=th[t+MV_DIRECTION];
 				if (if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING)&&th[t+MV_COUNT]>1{

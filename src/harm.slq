@@ -320,8 +320,8 @@ def wounded(const w:World,const target:int[32],const inflictor:int[32],const sou
 		thrust:=quotient(damage*819200,assetTypeMass[kind]);
 		// Sometimes a body falls forward, off a ledge.
 		if damage<40&&damage>th[t+MO_HEALTH]&&th[t+MO_Z]-th[i+MO_Z]>64*65536{
-			(position,forward):=random(pl[LV_RANDOM]);
-			pl[LV_RANDOM]=position;
+			(position,forward):=random(diceFor(pl,PR_DAMAGEMOBJ));
+			pl[cellOf(position)]=position[0];
 			if (forward&1)≠0{
 				angle+=ANG180;
 				thrust=4*thrust;

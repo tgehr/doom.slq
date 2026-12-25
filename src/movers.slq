@@ -57,11 +57,11 @@ def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
 		n:=damage[DEPTH]((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
 		(m,blood):=spawn(n,n[1][t+MO_X],n[1][t+MO_Y],n[1][t+MO_Z]+quotient(n[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
 		(pl,th,se,li,od,bl)=m;
-		(first,a):=random(pl[LV_RANDOM]);
+		(first,a):=random(diceFor(pl,PR_CRUSH));
 		(second,b):=random(first);
 		(third,c):=random(second);
 		(fourth,d):=random(third);
-		pl[LV_RANDOM]=fourth;
+		pl[cellOf(fourth)]=fourth[0];
 		th[THING*blood+MO_MOMX]=(a-b)*4096;
 		th[THING*blood+MO_MOMY]=(c-d)*4096;
 	}
@@ -257,28 +257,28 @@ def runPlatform(const w:World,const slot:int[32])lifted:World{
 
 // T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow: what becomes of a light and of
 // the brightness that it has made.  The result is that brightness, the light's direction
-// and count, and the position in the table of random numbers.
-def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const position:int[32])lifted:int[32]^4{
+// and count, and what the next random number is made from.
+def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const dice:Dice)lifted:int[32]^3×Dice{
 	t:=THING*slot;
 	(kind,dark,bright,direction,count):=(th[t+TH_KIND],th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_DIRECTION],th[t+MV_COUNT]);
 	if kind=KIND_GLOW{
 		next:=light+8*direction;
-		if direction<0&&next<=dark{ return (next+8,1:int[32],count,position); }
-		if direction>=0&&next>=bright{ return (next-8,-(1:int[32]),count,position); }
-		return (next,direction,count,position);
+		if direction<0&&next<=dark{ return ((next+8,1:int[32],count),dice); }
+		if direction>=0&&next>=bright{ return ((next-8,-(1:int[32]),count),dice); }
+		return ((next,direction,count),dice);
 	}
-	if count≠1{ return (light,direction,count-1,position); }
+	if count≠1{ return ((light,direction,count-1),dice); }
 	if kind=KIND_STROBE{
-		if light=dark{ return (bright,direction,5:int[32],position); }
-		return (dark,direction,th[t+MV_WAIT],position);
+		if light=dark{ return ((bright,direction,5:int[32]),dice); }
+		return ((dark,direction,th[t+MV_WAIT]),dice);
 	}
-	(after,number):=random(position);
+	(after,number):=random(dice);
 	if kind=KIND_FLICKER{
 		amount:=(number&3)*16;
-		return (if light-amount<dark then dark else bright-amount,direction,4:int[32],after);
+		return ((if light-amount<dark then dark else bright-amount,direction,4:int[32]),after);
 	}
-	if light=bright{ return (dark,direction,(number&7)+1,after); }
-	return (bright,direction,(number&64)+1,after);
+	if light=bright{ return ((dark,direction,(number&7)+1),after); }
+	return ((bright,direction,(number&64)+1),after);
 }
 
 // Everything else that moves sectors.

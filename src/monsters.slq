@@ -32,26 +32,26 @@ def inReach(const map:int[32],const th:int[32][],const se:int[32][],const slot:i
 	return canSee(map,th,se,slot,target);
 }
 
-// P_CheckMissileRange: whether to shoot now, with the flags and the position
-// in the table of random numbers afterwards.
+// P_CheckMissileRange: whether to shoot now, with the flags afterwards, and what
+// the next random number is made from.
 def wantsToShoot(
-	const map:int[32],const th:int[32][],const se:int[32][],const slot:int[32],const target:int[32],const position:int[32]
-)lifted:𝔹×int[32]×int[32]{
+	const map:int[32],const th:int[32][],const se:int[32][],const slot:int[32],const target:int[32],const dice:Dice
+)lifted:𝔹×int[32]×Dice{
 	a:=THING*slot;
 	b:=THING*target;
 	flags:=th[a+MO_FLAGS];
-	if !canSee(map,th,se,slot,target){ return (false,flags,position); }
-	if (flags&MF_JUSTHIT)≠0{ return (true,flags&~MF_JUSTHIT,position); } // fight back
-	if th[a+MO_REACTION]≠0{ return (false,flags,position); }
+	if !canSee(map,th,se,slot,target){ return (false,flags,dice); }
+	if (flags&MF_JUSTHIT)≠0{ return (true,flags&~MF_JUSTHIT,dice); } // fight back
+	if th[a+MO_REACTION]≠0{ return (false,flags,dice); }
 	kind:=th[a+MO_TYPE];
 	distance:=distanceEstimate(th[a+MO_X]-th[b+MO_X],th[a+MO_Y]-th[b+MO_Y])-64*65536;
 	if assetTypeMeleeState[kind]=S_NULL{ distance-=128*65536; } // no melee attack, so shoot more
 	distance=distance div 65536;
-	if kind=MT_VILE&&distance>14*64{ return (false,flags,position); }
-	if kind=MT_UNDEAD&&distance<196{ return (false,flags,position); } // close enough to use its fists
+	if kind=MT_VILE&&distance>14*64{ return (false,flags,dice); }
+	if kind=MT_UNDEAD&&distance<196{ return (false,flags,dice); } // close enough to use its fists
 	if kind=MT_UNDEAD||kind=MT_CYBORG||kind=MT_SPIDER||kind=MT_SKULL{ distance=distance div 2; }
 	distance=smaller(distance,if kind=MT_CYBORG then 160:int[32] else 200:int[32]);
-	(next,chance):=random(position);
+	(next,chance):=random(dice);
 	return (chance>=distance,flags,next);
 }
 
@@ -134,12 +134,12 @@ def absoluteAngle(const angle:int[32])lifted:int[32]{
 }
 
 // One of several sounds of a kind, chosen at random: three of them, or two (A_Look, A_Scream).
-def variant(const pl:Players,const sound:int[32],const three:int[32],const two:int[32])lifted:Players×int[32]{
+def variant(const pl:Players,const sound:int[32],const three:int[32],const two:int[32],const purpose:int[32])lifted:Players×int[32]{
 	p:=dup(pl);
 	first:=if three<=sound&&sound<three+3 then three else if two<=sound&&sound<two+2 then two else 0:int[32];
 	if first=0{ return (p,sound); }
-	(position,which):=random(p[LV_RANDOM]);
-	p[LV_RANDOM]=position;
+	(position,which):=random(diceFor(p,purpose));
+	p[cellOf(position)]=position[0];
 	return (p,first+which%(if first=three then 3:int[32] else 2:int[32]));
 }
 
@@ -176,7 +176,7 @@ def look(const w:World,const slot:int[32])lifted:World×int[32]{
 	}
 	kind:=th[t+MO_TYPE];
 	if assetTypeSeeSound[kind]≠SFX_NONE{
-		(p,sound):=variant(pl,assetTypeSeeSound[kind],SFX_POSIT1,SFX_BGSIT1);
+		(p,sound):=variant(pl,assetTypeSeeSound[kind],SFX_POSIT1,SFX_BGSIT1,PR_SEE);
 		pl=voiced(p,sound,th,slot);
 	}
 	return ((pl,th,se,li,od,bl):World,assetTypeSeeState[kind]);
@@ -192,26 +192,26 @@ def faceTarget(const w:World,const slot:int[32])lifted:World{
 	th[t+MO_FLAGS]&=~MF_AMBUSH;
 	th[t+MO_ANGLE]=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
 	if (th[o+MO_FLAGS]&MF_SHADOW)≠0{
-		(position,difference):=randomDifference(pl[LV_RANDOM]);
-		pl[LV_RANDOM]=position;
+		(position,difference):=randomDifference(diceFor(pl,PR_FACETARGET));
+		pl[cellOf(position)]=position[0];
 		th[t+MO_ANGLE]=th[t+MO_ANGLE]+difference*2097152;
 	}
 	return (pl,th,se,li,od,bl);
 }
 // P_Random()-P_Random().
-def randomDifference(const position:int[32])lifted:int[32]×int[32]{
-	(next,a):=random(position);
+def randomDifference(const dice:Dice)lifted:Dice×int[32]{
+	(next,a):=random(dice);
 	(last,b):=random(next);
 	return (last,a-b);
 }
 
 // A_SpidRefire and A_CPosRefire: keep shooting while there is something to shoot at, or
 // anyway by some chance out of 256.
-def keepShooting(const w:World,const slot:int[32],const anyway:int[32])lifted:World×int[32]{
+def keepShooting(const w:World,const slot:int[32],const anyway:int[32],const purpose:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=faceTarget(w,slot);
 	t:=THING*slot;
-	(position,chance):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
+	(position,chance):=random(diceFor(pl,purpose));
+	pl[cellOf(position)]=position[0];
 	next:=SAME:int[32];
 	if chance>=anyway{
 		target:=slotOf(th,th[t+MO_TARGET]);
@@ -348,8 +348,8 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 	kind:=w[1][t+MO_TYPE];
 	if action=A_LOOK{ return look(w,slot); }
 	if action=A_FACETARGET{ return (faceTarget(w,slot),SAME); }
-	if action=A_SPIDREFIRE{ return keepShooting(w,slot,10:int[32]); }
-	if action=A_CPOSREFIRE{ return keepShooting(w,slot,40:int[32]); }
+	if action=A_SPIDREFIRE{ return keepShooting(w,slot,10:int[32],PR_SPIDREFIRE); }
+	if action=A_CPOSREFIRE{ return keepShooting(w,slot,40:int[32],PR_CPOSREFIRE); }
 	if action=A_BOSSDEATH{ return (bossDeath(w,slot),SAME); }
 	if action=A_KEENDIE{ return (keenDeath(w,slot),SAME); }
 	(pl,th,se,li,od,bl):=dup(w);
@@ -375,7 +375,7 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 		pl=heardFrom(pl,if assetCommercial=1&&th[t+MO_HEALTH]<-50 then SFX_PDIEHI else SFX_PLDETH,th,slot);
 	}else if action=A_SCREAM{
 		if assetTypeDeathSound[kind]≠SFX_NONE{
-			(p,sound):=variant(pl,assetTypeDeathSound[kind],SFX_PODTH1,SFX_BGDTH1);
+			(p,sound):=variant(pl,assetTypeDeathSound[kind],SFX_PODTH1,SFX_BGDTH1,PR_SCREAM);
 			pl=voiced(p,sound,th,slot);
 		}
 	}

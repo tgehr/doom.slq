@@ -211,8 +211,8 @@ def runObject(const w:World,const slot:int[32])lifted:World{
 	if (pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
 		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]+1;
 		if th[t+MO_MOVECOUNT]>=420&&(pl[LV_TIC]&31)=0{
-			(position,chance):=random(pl[LV_RANDOM]);
-			pl[LV_RANDOM]=position;
+			(position,chance):=random(diceFor(pl,PR_RESPAWN));
+			pl[cellOf(position)]=position[0];
 			if chance<=4{ return respawn((pl,th,se,li,od,bl):World,slot); }
 		}
 	}

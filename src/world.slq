@@ -21,7 +21,7 @@ import src.tables;
 // --- The players, and what there is once.  Both are in one table, which begins with the
 // latter.
 LV_TIC:=0;         // leveltime: tics completed
-LV_RANDOM:=1;      // prndindex: position in the table of random numbers
+LV_RANDOM:=1;      // prndindex: position in the table of random numbers; not used under the rules of Boom (LV_SEEDS)
 LV_MAP:=2;         // number of the map among those embedded
 LV_SKILL:=3;       // 1 to 5
 LV_TOTALKILLS:=4;  // what there is in the level
@@ -72,7 +72,14 @@ LV_LINETARGET:=LV_BOMBSPOT+3;
 // loses its last bit for good, and from bit 10 on, 1 if the missiles are fast and 2 if they are slow
 // again.
 LV_PACE:=LV_BOMBSPOT+4;
-LV_SIZE:=LV_PACE+1;
+// Under the rules of Boom, whose random numbers are made by calculation: the seed for each purpose that
+// they have there, and whether the numbers depend on the time and the purpose, as in demos of Boom
+// (demo_insurance).  See diceFor.
+LV_SEEDS:=LV_PACE+1;
+SEEDS:=62*assetBoom;
+LV_INSURED:=LV_SEEDS+SEEDS;
+LV_SEED:=LV_INSURED+assetBoom; // rngseed: what the seeds of a game follow from
+LV_SIZE:=LV_SEED+assetBoom;
 // Options for a game.  On the highest skill level it has the first two in any case.
 OPTION_RESPAWN:=1:!int[32]; // dead monsters come back
 OPTION_FAST:=2:!int[32];    // demons and the shots of some monsters are faster (LV_PACE) ...
@@ -412,11 +419,88 @@ def blockAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
 	return row*assetMapBlockWidth[map]+column;
 }
 
-// P_Random: the next number, and the position it was read from.
-def random(const position:int[32])lifted:int[32]×int[32]{
-	next:=(position+1)&255;
-	value:=assetRandom[next];
-	return (next,value);
+// --- Random numbers.  The original has one row of them for all that matters (P_Random).  Boom calculates
+// them, for each purpose from a seed of its own if this is a demo, and otherwise all from the same one
+// (m_random.c of that).  These are its numbers for the purposes.
+PR_SKULLFLY:=0:!int[32];
+PR_DAMAGE:=1:!int[32];
+PR_CRUSH:=2:!int[32];
+PR_GENLIFT:=3:!int[32];
+PR_KILLTICS:=4:!int[32];
+PR_DAMAGEMOBJ:=5:!int[32];
+PR_PAINCHANCE:=6:!int[32];
+PR_LIGHTS:=7:!int[32];
+PR_EXPLODE:=8:!int[32];
+PR_RESPAWN:=9:!int[32];
+PR_LASTLOOK:=10:!int[32];
+PR_SPAWNTHING:=11:!int[32];
+PR_SPAWNPUFF:=12:!int[32];
+PR_SPAWNBLOOD:=13:!int[32];
+PR_MISSILE:=14:!int[32];
+PR_SHADOW:=15:!int[32];
+PR_PLATS:=16:!int[32];
+PR_PUNCH:=17:!int[32];
+PR_PUNCHANGLE:=18:!int[32];
+PR_SAW:=19:!int[32];
+PR_PLASMA:=20:!int[32];
+PR_GUNSHOT:=21:!int[32];
+PR_MISFIRE:=22:!int[32];
+PR_SHOTGUN:=23:!int[32];
+PR_BFG:=24:!int[32];
+PR_SLIMEHURT:=25:!int[32];
+PR_DMSPAWN:=26:!int[32];
+PR_MISSRANGE:=27:!int[32];
+PR_TRYWALK:=28:!int[32];
+PR_NEWCHASE:=29:!int[32];
+PR_NEWCHASEDIR:=30:!int[32];
+PR_SEE:=31:!int[32];
+PR_FACETARGET:=32:!int[32];
+PR_POSATTACK:=33:!int[32];
+PR_SPOSATTACK:=34:!int[32];
+PR_CPOSATTACK:=35:!int[32];
+PR_SPIDREFIRE:=36:!int[32];
+PR_TROOPATTACK:=37:!int[32];
+PR_SARGATTACK:=38:!int[32];
+PR_HEADATTACK:=39:!int[32];
+PR_BRUISATTACK:=40:!int[32];
+PR_TRACER:=41:!int[32];
+PR_SKELFIST:=42:!int[32];
+PR_SCREAM:=43:!int[32];
+PR_BRAINSCREAM:=44:!int[32];
+PR_CPOSREFIRE:=45:!int[32];
+PR_BRAINEXP:=46:!int[32];
+PR_SPAWNFLY:=47:!int[32];
+PR_ALL_IN_ONE:=49:!int[32];
+
+// What the next number is made from: the position in the table, or else a seed, its purpose, and what is
+// added for the time.
+Dice:=int[32]^3;
+def diceFor(const pl:Players,const purpose:int[32])lifted:Dice{
+	if assetBoom=0{ return (pl[LV_RANDOM],0:int[32],0:int[32]); }
+	if pl[LV_INSURED]=0{ return (pl[LV_SEEDS+PR_ALL_IN_ONE],PR_ALL_IN_ONE,0:int[32]); }
+	return (pl[LV_SEEDS+purpose],purpose,7*pl[LV_TIC]);
+}
+// Where the first of these is kept.
+def cellOf(const dice:Dice)lifted:int[32]{ return if assetBoom=0 then LV_RANDOM as int[32] else LV_SEEDS+dice[1]; }
+// P_Random: the next number, and what comes after it.
+def random(const dice:Dice)lifted:Dice×int[32]{
+	(state,class,shuffle):=dice;
+	if assetBoom=0{
+		next:=(state+1)&255;
+		value:=assetRandom[next];
+		return ((next,class,shuffle):Dice,value);
+	}
+	return ((state*1664525+221297+2*class,class,shuffle):Dice,(state div 1048576+shuffle)&255);
+}
+// M_ClearRandom: the seeds of a game follow from one number.
+def seeded(const pl:Players,const number:int[32])lifted:Players{
+	p:=dup(pl);
+	seed:=2*number+1;
+	for k in 0..SEEDS{
+		seed=seed*69069;
+		p[LV_SEEDS+k]=seed;
+	}
+	return p;
 }
 
 // A reference to a thing that goes stale once its slot is used again.
@@ -544,8 +628,8 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 		od[OD_COUNT]+=1;
 	}
 	t:=THING*slot;
-	(position,look):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
+	(position,look):=random(diceFor(pl,PR_LASTLOOK));
+	pl[cellOf(position)]=position[0];
 	r:=newObject(pl,se,x,y,z,kind,(th[t+TH_STAMP]+1)&32767,look);
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
@@ -670,8 +754,8 @@ def appears(const pl:Players,const index:int[32],const present:int[32])lifted:�
 def objectOfMap(const players:Players,const se:int[32]^sectorEntries,const index:int[32],const slot:int[32])lifted:int[32]^THING×Players{
 	pl:=dup(players);
 	kind:=spawnType(index);
-	(position,look):=random(pl[LV_RANDOM]);
-	pl[LV_RANDOM]=position;
+	(position,look):=random(diceFor(pl,PR_LASTLOOK));
+	pl[cellOf(position)]=position[0];
 	z:=if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR;
 	r:=newObject(pl,se,spawnX(index),spawnY(index),z,kind,1:int[32],look);
 	r[MO_ANGLE]=spawnAngle(index);
@@ -685,8 +769,8 @@ def objectOfMap(const players:Players,const se:int[32]^sectorEntries,const index
 		}
 	}else{
 		if r[MO_TICS]>0{
-			(after,delay):=random(pl[LV_RANDOM]);
-			pl[LV_RANDOM]=after;
+			(after,delay):=random(diceFor(pl,PR_SPAWNTHING));
+			pl[cellOf(after)]=after[0];
 			r[MO_TICS]=1+delay%r[MO_TICS];
 		}
 		if (assetTypeFlags[kind]&MF_COUNTKILL)≠0{ pl[LV_TOTALKILLS]+=1; }

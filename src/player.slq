@@ -211,8 +211,8 @@ def feelFloor(const w:World,const me:!ℕ)lifted:World{
 		harm=20:int[32];
 		if suit{
 			// Even the suit leaks now and then.
-			(position,leak):=random(pl[LV_RANDOM]);
-			pl[LV_RANDOM]=position;
+			(position,leak):=random(diceFor(pl,PR_SLIMEHURT));
+			pl[cellOf(position)]=position[0];
 			if leak>=5{ harm=0:int[32]; }
 		}
 	}

@@ -162,9 +162,10 @@ class Level:
     there is no texture there, or sky, as in Crispy Doom, and ``lost`` has these names.
     """
 
-    def __init__(self, wad: Wad, marker: str, players: int = 1, limits: bool = True):
+    def __init__(self, wad: Wad, marker: str, players: int = 1, limits: bool = True, boom: bool = False):
         self.marker = marker
         self.players = players
+        self.boom = boom  # whether it is played by the rules of Boom
         self.episode, self.number = place_of(marker)
         self.commercial = self.episode == doom_screens.DOOM_2  # as the original calls it
         lumps = wad.map(marker)
@@ -556,6 +557,7 @@ def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> li
         ("assetMapCount", len(levels)),
         ("assetPlayers", levels[0].players),
         ("assetSeveral", int(levels[0].players > 1)),
+        ("assetBoom", int(levels[0].boom)),
         # Whether anything has other colours than its picture (MF_TRANSLATION).
         ("assetClothes", int(levels[0].players > 1 or any(kind.flags >> 26 & 3 for kind in doom_info.TYPES))),
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
