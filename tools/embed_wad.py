@@ -874,8 +874,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"embedded {', '.join(markers)}: {metadata['textures']} textures, {metadata['flats']} flats, "
         f"{metadata['sprites']} sprites, SHA-256 {metadata['sha256']}"
     )
-    if metadata["ignored"]:
-        print(f"ignored in patches for DeHackEd: {'; '.join(metadata['ignored'][:5])}{f' and {len(metadata["ignored"]) - 5} more' * (len(metadata['ignored']) > 5)}")
+    if ignored := metadata["ignored"]:
+        more = f" and {len(ignored) - 5} more" if len(ignored) > 5 else ""
+        print(f"ignored in patches for DeHackEd: {'; '.join(ignored[:5])}{more}")
     if args.raw_output:
         print(f"embedded {len(data)} raw WAD bytes in chunks of {args.raw_chunk_size}")
     return 0
