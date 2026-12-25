@@ -239,9 +239,11 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 	again:=assetSpecialAgain[special]≠0;
 	if se[s+SE_MOVER]≠0&&again{
 		m:=THING*(se[s+SE_MOVER]-1);
-		// Whatever moves the sector is taken for a door; for a platform the
-		// original changes the waiting time instead of the direction.
-		place:=if th[m+TH_KIND]=KIND_PLATFORM then m+MV_WAIT else m+MV_DIRECTION;
+		// Whatever moves the sector is taken for a door.  Where that has its direction in the memory,
+		// a platform has its waiting time, a ceiling its speed, and a floor what it will become.
+		kind:=absolute(th[m+TH_KIND]);
+		place:=if kind=KIND_PLATFORM then m+MV_WAIT else if kind=KIND_CEILING then m+MV_SPEED
+			else if kind=KIND_FLOOR then m+MV_NEWSPECIAL else m+MV_DIRECTION;
 		if th[place]=-1{
 			th[place]=1:int[32];
 		}else if th[THING*slot+MO_PLAYER]≠0{

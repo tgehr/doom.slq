@@ -184,7 +184,9 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 		se[s+SE_SPECIAL]=se[f+SE_SPECIAL];
 	}
 	if type=FLOOR_LOWERANDCHANGE{
-		// It will look and act like the first neighbour at that height.
+		// It will look and act like the first neighbour at that height.  By a mistake, the original
+		// goes by the number of lines that the last neighbour has which it has looked at, so it can
+		// stop too early, or go on with the lines of the next sectors.
 		th[t+MV_NEWFLAT]=se[s+SE_FLOORFLAT];
 		done:=false:𝔹;
 		(first,count):=linesAround(sector);
@@ -197,6 +199,7 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 						th[t+MV_NEWSPECIAL]=se[sectorRecord(other)+SE_SPECIAL];
 						done=true:𝔹;
 					}
+					count=linesAround(other)[1];
 				}
 			}
 		}

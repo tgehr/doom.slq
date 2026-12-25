@@ -248,6 +248,14 @@ void *__wrap_Z_Malloc(int size, int tag, void *user)
     return memset(__real_Z_Malloc(size + 256, tag, user), 0, size + 256);
 }
 
+// What refers to a thing that has been removed finds it as it was, until its memory is used for something
+// else.  When that is depends on all that is in the memory, so here it does not happen before the level ends.
+void __real_Z_Free(void *block);
+void __wrap_Z_Free(void *block)
+{
+    if (((thinker_t *) block)->function.acv != (actionf_v)(-1)) __real_Z_Free(block);
+}
+
 // EV_BuildStairs is one that leaves fields: Chocolate Doom has found that
 // things on the stairs are then hurt, but do not stop them for good.
 int __real_EV_BuildStairs(line_t *line, stair_e type);
@@ -257,6 +265,37 @@ int __wrap_EV_BuildStairs(line_t *line, stair_e type)
     int built = __real_EV_BuildStairs(line, type);
     for (thinker_t *each = last->next; each != &thinkercap; each = each->next) ((floormove_t *)each)->crush = 10;
     return built;
+}
+
+// Whoever opens a door by hand changes the direction of whatever moves the sector behind it.  On the
+// machines of the time, where a pointer had 32 bits, that was another member of what is no door: the
+// waiting time of a platform, the speed of a ceiling, and the special that a floor will give to its sector.
+void __real_EV_VerticalDoor(line_t *line, mobj_t *thing);
+void __wrap_EV_VerticalDoor(line_t *line, mobj_t *thing)
+{
+    sector_t *sector = line->sidenum[1] == -1 ? NULL : sides[line->sidenum[1]].sector;
+    thinker_t *mover = sector ? sector->specialdata : NULL;
+    int *member = NULL;
+    if (mover)
+    {
+        actionf_p1 function = mover->function.acp1;
+        if (function == (actionf_p1) T_PlatRaise) member = &((plat_t *) mover)->wait;
+        if (function == (actionf_p1) T_MoveCeiling) member = &((ceiling_t *) mover)->speed;
+        if (function == (actionf_p1) T_MoveFloor) member = &((floormove_t *) mover)->newspecial;
+        for (int i = 0; i < MAXPLATS; i++) if ((void *) activeplats[i] == mover) member = &((plat_t *) mover)->wait;
+        for (int i = 0; i < MAXCEILINGS; i++) if ((void *) activeceilings[i] == mover) member = &((ceiling_t *) mover)->speed;
+    }
+    if (member)
+    {
+        vldoor_t door = {0};
+        door.thinker.function.acp1 = (actionf_p1) T_VerticalDoor;
+        door.direction = *member;
+        sector->specialdata = &door;
+        __real_EV_VerticalDoor(line, thing);
+        *member = door.direction;
+        if (sector->specialdata == &door) sector->specialdata = mover;
+    }
+    else __real_EV_VerticalDoor(line, thing);
 }
 
 // Starting a level stops all sounds, also those that have just been started.
@@ -783,7 +822,7 @@ int main(int argc, char **argv)
     if (argc < 7) { fprintf(stderr, "usage: reference WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]\n"); return 2; }
     if (argc > 8) { first = atoi(argv[7]); last = atoi(argv[8]); }
     if (argc > 9) most = atoi(argv[9]);
-    static char *enough[] = {"doom", "-mb", "64"}; // more memory than it has had, for the largest levels
+    static char *enough[] = {"doom", "-mb", "256"}; // more memory than it has had, for the largest levels
     myargc = 3; myargv = enough;
     several = getenv("SEVERAL") && atoi(getenv("SEVERAL")) > 1;
     int against = 0, options = 0, minutes = 0;

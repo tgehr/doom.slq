@@ -32,7 +32,7 @@ w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric""".split()
 # With tables in the order in which they are written, as compilers did it then: where the original reads
 # beyond one of them, it finds the next.
 FLAGS = "-O2 -g -w -fwrapv -fcommon -fno-toplevel-reorder -std=gnu11 -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE".split()
-WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "EV_BuildStairs", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
+WRAPPED = ("HU_Start", "HU_Ticker", "ST_Drawer", "Z_Malloc", "Z_Free", "EV_BuildStairs", "EV_VerticalDoor", "P_SetupLevel", "R_RenderPlayerView", "I_SetPalette",
            "I_FinishUpdate", "I_Quit", "NetUpdate", "I_GetSfxLumpNum", "I_StartSound", "I_StopSound", "I_SoundIsPlaying",
            "I_UpdateSoundParams", "I_RegisterSong", "I_PlaySong", "I_PauseSong", "I_ResumeSong", "cht_CheckCheat")
 

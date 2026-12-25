@@ -95,7 +95,10 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
 	(low,high,wait,count,crush):=(th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_WAIT],th[t+MV_COUNT],th[t+MV_CRUSH]);
 	if kind=KIND_DOOR{ list=[kind,sector,type,high,speed,direction,wait,count]:!int[32][]; }
-	if kind=KIND_FLOOR{ list=[kind,sector,type,crush,direction,high,speed,th[t+MV_NEWSPECIAL],th[t+MV_NEWFLAT]]:!int[32][]; }
+	if kind=KIND_FLOOR{
+		becomes:=if type=FLOOR_DONUT||type=FLOOR_LOWERANDCHANGE then th[t+MV_NEWSPECIAL] else 0:!int[32]; // otherwise it does not matter
+		list=[kind,sector,type,crush,direction,high,speed,becomes,th[t+MV_NEWFLAT]]:!int[32][];
+	}
 	if kind=KIND_CEILING{ list=[kind,sector,type,crush,direction,low,high,speed,th[t+MV_TAG]]:!int[32][]; }
 	if kind=KIND_PLATFORM{ list=[kind,sector,type,crush,direction,low,high,speed,wait,count,th[t+MV_TAG]]:!int[32][]; }
 	if kind<0{ list=[kind,sector,type,th[t+MV_OLD]]:!int[32][]; }

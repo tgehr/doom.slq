@@ -985,6 +985,25 @@ def niches() -> TileScene:
     return scene
 
 
+def hatch() -> TileScene:
+    """A room with a line at its end that opens a door by hand, but behind it is what the tests let other lines move:
+    those that cross the room, by which somebody can come and go.  The lowest floor around that is in the last of the
+    niches behind it, where the original does not look when it wants to know how the floor will look."""
+    rows = ["uvwxy", "zzzzz", "aaaaa", "bbbbb", "ccccc", "ccccc"]
+    sectors = [
+        Sector([], 0, 160, "FLOOR", "CEIL", 192), Sector([], 0, 160, "FLOOR", "CEIL", 176), Sector([], -8, 160, "DECK", "CEIL", 160, special=7),
+        Sector([], 24, 128, "FLOOR", "DECK", 208, tag=1),
+        *(Sector([], floor, 136, "DECK", "CEIL", 224, special=5) for floor in (48, 40, 56, 32, -16)),
+    ]
+    scene = TileScene(
+        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}, {"FLOOR": Pattern(96), "CEIL": Pattern(112), "DECK": Pattern(128)},
+        rows=rows, keys="abczuvwxy", borders={("a", "z"): {"special": 1}, ("a", "b"): {"special": 0, "tag": 1}, ("b", "c"): {"special": 0, "tag": 1}},
+    )
+    scene.start = (*scene.place(2.5, 3.5), 90)
+    scene.things = [Thing(*scene.place(4.4, 0.5), 90, 3001), Thing(*scene.place(1, 4.6), 0, 2035)]
+    return scene
+
+
 def pit() -> Scene:
     """A pillar in a ring up to the walls, which has no floor to rise to, and in a corner more items than one can count."""
     vertices = [(0, 0), (320, 0), (320, 320), (0, 320), (128, 128), (192, 128), (192, 192), (128, 192)]
