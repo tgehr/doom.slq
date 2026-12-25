@@ -15,7 +15,6 @@ import src.world;
 import src.map;
 
 SOUNDBLOCK:=64:!int[32]; // ML_SOUNDBLOCK
-STACK:=64;
 
 // P_DivlineSide: 0 in front, 1 behind, 2 on the line.  It compares x with the
 // height of a horizontal line, like the original.
@@ -80,7 +79,7 @@ def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:
 	dy:=th[b+MO_Y]-y;
 	top:=th[b+MO_Z]+th[b+MO_HEIGHT]-z;
 	bottom:=th[b+MO_Z]-z;
-	stack:=vector(STACK,0:int[32]);
+	stack:=vector(assetNodeDepth+1,0:int[32]);
 	stack[0]=assetMapRoot[map]:int[32];
 	depth:=1:int[32];
 	for step in 0..assetNodeLimit{
