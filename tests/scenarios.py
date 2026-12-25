@@ -17,8 +17,8 @@ import random
 
 from tests import patches, reference
 from tests.map_fixtures import (
-    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, haunted, junction, mosaic, moving_pictures, multitude, obstacle_course, oddities,
-    patchwork, pit, springboard, switchboard, together,
+    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, haunted, junction, mosaic, moving_pictures, multitude, niches, obstacle_course,
+    oddities, patchwork, pit, springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
@@ -645,6 +645,7 @@ SCENES = {
         "barons": arena([BARON] * 2, at_hand=HEAVY),
         "grating": grating(),
         "pit": pit(),
+        "niches": niches(),
     },
     # For what can be seen: everything has a grain, so that a pixel from the wrong place is noticed.
     "views": {
@@ -763,7 +764,7 @@ SCENES["patched2"] = {marker: battlefield(*HALLS[number]) for number, marker in 
 SCENES["limitless"] = {"mosaic": mosaic(), "bars": grating(40, 240)}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
-    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8", "E1M6", "E1M7"], "views": _markers(1),
+    "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8", "E1M6", "E1M7", "E1M9"], "views": _markers(1),
     "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4], "limitless": _markers(1)[:2],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
@@ -856,6 +857,8 @@ def scenarios() -> dict[str, Scenario | Program]:
     found["pit"] = Scenario(
         "registered", "pit", [(0, 0, 0, USE)] * 2 + [(0, 0, 0, 0)] * 80 + [(0, 0, 1024, 0)] * 28 + [(50, 0, 0, 0)] * 40 + try_everything(7, 500),
     )
+    for seed in range(2):
+        found[f"niches-{seed}"] = Scenario("registered", "niches", [(50, 0, 0, 0)] * 20 + [(0, 0, 0, 0)] * 80 + [(-50, 0, 0, 0)] * 30 + try_everything(240 + seed, 300), 4)
     triggers = [line for line, each in enumerate(SCENES["registered"]["panels"].lines) if each.tag == 1]
     for special, seed in ((63, 258), (62, 237), (138, 219), (29, 258)):
         found[f"panels-{special}"] = Scenario("registered", "panels", try_everything(seed, 300), specials={line: special for line in triggers})

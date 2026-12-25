@@ -18,7 +18,7 @@ import zlib
 
 from tests import reference
 from tests.map_fixtures import (
-    NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, cell, courtyard, game_wad, gallery, grating, mosaic, moving_pictures, patchwork,
+    NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, cell, courtyard, game_wad, gallery, grating, mosaic, moving_pictures, niches, patchwork,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
@@ -309,6 +309,14 @@ class ThingTableTests(unittest.TestCase):
         self.assertEqual((vast["PlaneLimit"], vast["MarkBits"], vast["WallLimit"], vast["CrossLimit"]), (4 * 26 * 18, 16, 4096, 24))
         self.assertEqual(vast["SpriteLimit"], vast["ThingLimit"])
         self.assertEqual(lengths(grating(40, 240), limits=False)["CrossLimit"], 40)
+
+    def test_a_reject_table_that_is_not_there(self):
+        """The original takes what comes after it in the memory: the size of the lines around all sectors, and what such a block has."""
+        scene = niches()
+        source, _ = emit_assets(Wad(game_wad([scene]), "test.wad"), "E1M1")
+        bits = sum(number << 64 * place for place, number in enumerate(read_tables(source)["assetReject"]))
+        around = sum(1 + (line.left is not None and line.left.sector != line.right.sector) for line in scene.lines)
+        self.assertEqual([bits >> 32 * place & 0xFFFFFFFF for place in range(24)], [4 * around + 24, 0, 50, 0x1D4A11, *[0] * 20])
 
     def test_monsters_of_doom_2(self):
         # In Doom, the original stops reading at the first of them.

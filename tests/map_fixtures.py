@@ -140,6 +140,7 @@ class Scene:
     sprites: dict[str, SpriteArt] | None = None
     # (looker, target) sectors that REJECT declares blind.
     blind: set[tuple[int, int]] = field(default_factory=set)
+    has_reject: bool = True  # whether there is anything in it
     # Whether lines whose sides are alike have the same entry of SIDEDEFS, as some tools leave it.
     shares_sides: bool = False
     lines: list[Line] = field(init=False)
@@ -328,7 +329,7 @@ class Scene:
                 )
                 for sector in self.sectors
             )),
-            ("REJECT", build_reject(len(self.sectors), self.blind)),
+            ("REJECT", build_reject(len(self.sectors), self.blind) if self.has_reject else b""),
             ("BLOCKMAP", build_blockmap(self.vertices, outline)),
         ]
 
@@ -953,6 +954,34 @@ def mosaic() -> TileScene:
     scene.things = [
         Thing(*scene.place(column + 0.5, row + 0.5), 45 * ((column + row) % 8), kinds[(3 * column + row) % 8]) for column in range(2, 26) for row in range(18)
     ]
+    return scene
+
+
+def niches() -> TileScene:
+    """A corridor between 26 niches, whose floor goes up to the next one of theirs when somebody comes into it.
+
+    All of them are higher, which is more than the original can remember: after the 22nd, only those count that
+    are higher than that one.  So it does not find the last ones, the lowest of all.  And its table of what
+    can see what is empty: what comes after it in the memory keeps two of the monsters from seeing anybody.
+    """
+    north, south = "nopqrstuvwxyz", "abcdefghijklm"
+    # In the order of their lines, first those in the south; then the numbers of the sectors, among which the corridor is the twelfth.
+    heights = [40 + 5 * number % 19 for number in range(21)] + [44, 16, 12, 20, 8]
+    height = dict(zip(south + north, heights))
+    keys = (south + north)[:12] + "#" + (south + north)[12:] + "@"
+    sectors = [
+        Sector([], 0, 160, "FLOOR", "CEIL", 192, tag=key == "#") if key in "#@" else Sector([], height[key], 160, "DECK", "CEIL", 128 + 8 * (number % 9))
+        for number, key in enumerate(keys)
+    ]
+    scene = TileScene(
+        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}, {"FLOOR": Pattern(96), "CEIL": Pattern(112), "DECK": Pattern(128)},
+        rows=["  " + north, "@@" + "#" * 13, "@@" + "#" * 13, "  " + south], keys=keys, borders={("@", "#"): {"special": 128, "tag": 1}},
+    )
+    scene.has_reject = False
+    scene.start = (*scene.place(0.5, 2), 0)
+    scene.things = [Thing(*scene.place(column + 2.5, row), angle, kind) for column, row, angle, kind in (
+        (2, 0.5, 90, 3004), (3, 0.5, 90, 3001), (6, 0.5, 90, 3004), (9, 3.5, 270, 9), (12, 3.5, 270, 3001),
+    )]
     return scene
 
 

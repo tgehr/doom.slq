@@ -36,11 +36,17 @@ def beyond(const line:int[32],const sector:int[32])lifted:int[32]{
 }
 
 // The searches of p_spec.c in one pass over the lines of a sector.
+//
+// For the next floor above its own, the original makes a list of all that are higher.  It has room
+// for 20 of them.  The 21st changes nothing that is still needed, but the 22nd gets into the variable
+// with the height that they are compared to; a 23rd that is higher than that ends the program.
+MOSTHIGHER:=21;
 def around(const se:int[32][],const sector:int[32])lifted:Around{
 	s:=sectorRecord(sector);
 	own:=se[s+SE_FLOOR];
 	(low,high,next,ceiling,top,dark,bright):=(own,-500*UNIT,HIGHEST:int[32],HIGHEST:int[32],0:int[32],se[s+SE_LIGHT],0:int[32]);
 	(first,count):=linesAround(sector);
+	(higher,than):=(0:int[32],own);
 	for i in 0..assetSectorLinesMax{
 		if i<count{
 			other:=beyond(listedLine(first+i),sector);
@@ -49,7 +55,11 @@ def around(const se:int[32][],const sector:int[32])lifted:Around{
 				floor:=se[o+SE_FLOOR];
 				if floor<low{ low=floor; }
 				if floor>high{ high=floor; }
-				if floor>own&&floor<next{ next=floor; }
+				if floor>than{
+					if floor<next{ next=floor; }
+					if assetOverruns≠0&&higher=MOSTHIGHER{ than=floor; }
+					higher+=1;
+				}
 				if se[o+SE_CEILING]<ceiling{ ceiling=se[o+SE_CEILING]; }
 				if se[o+SE_CEILING]>top{ top=se[o+SE_CEILING]; }
 				if se[o+SE_LIGHT]<dark{ dark=se[o+SE_LIGHT]; }

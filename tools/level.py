@@ -202,10 +202,9 @@ class Level:
             raise WadError(f"{marker} has no nodes; run a node builder on it")
         self._check_nodes()
         self._read_blockmap(wad.bytes(lumps["BLOCKMAP"]) if "BLOCKMAP" in lumps else b"")
-        reject = wad.bytes(lumps["REJECT"]) if "REJECT" in lumps else b""
-        self.reject = reject.ljust((len(self.sectors) ** 2 + 7) // 8, b"\0")
         self.spawns = self._choose_things(read("THINGS", 10, "<hhHhH"))
         self._group_lines()
+        self.reject = self._read_reject(wad.bytes(lumps["REJECT"]) if "REJECT" in lumps else b"")
 
     def _check(self, marker: str) -> None:
         for line in self.lines:
@@ -270,6 +269,16 @@ class Level:
             if any(line >= len(self.lines) for line in found):
                 raise WadError(f"{self.marker}/BLOCKMAP references an invalid linedef")
             self.block_lists.append(found)
+
+    def _read_reject(self, data: bytes) -> bytes:
+        """If this table is too short, the original reads what comes after it in the memory (PadRejectArray).
+
+        That is the head of the next block, which has the lines around all sectors: its size, whose it is and for how long.
+        """
+        lines = sum(map(len, self.sector_lines))
+        head = struct.pack("<4I", (4 * lines + 3 & ~3) + 24, 0, 50, 0x1D4A11)
+        size = (len(self.sectors) ** 2 + 7) // 8
+        return data if len(data) >= size else (data + head).ljust(size, b"\0")
 
     def _choose_things(self, things: list[tuple]) -> list[Spawn]:
         """What P_LoadThings puts into games of some skill, in order, and where players start.

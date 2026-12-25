@@ -94,7 +94,7 @@ def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
 LIMITLESS = {
     "r_defs.h": [("MAXDRAWSEGS\t\t256", "MAXDRAWSEGS 25600")], "r_things.h": [("MAXVISSPRITES  \t128", "MAXVISSPRITES 12800")],
     "r_plane.c": [("MAXVISPLANES\t128", "MAXVISPLANES 12800"), ("MAXOPENINGS\tSCREENWIDTH*64", "MAXOPENINGS (SCREENWIDTH*6400)")],
-    "r_bsp.c": [("MAXSEGS\t\t32", "MAXSEGS 3200")],
+    "r_bsp.c": [("MAXSEGS\t\t32", "MAXSEGS 3200")], "p_spec.c": [("MAX_ADJOINING_SECTORS     20", "MAX_ADJOINING_SECTORS 2000")],
     "p_local.h": [
         ("MAXINTERCEPTS_ORIGINAL 128", "MAXINTERCEPTS_ORIGINAL 12800"), ("MAXSPECIALCROSS \t\t20", "MAXSPECIALCROSS 2000"),
         ("MAXSPECIALCROSS_ORIGINAL\t8", "MAXSPECIALCROSS_ORIGINAL 2000"),
