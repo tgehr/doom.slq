@@ -276,12 +276,14 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 	state:=dup(start):!DoomState;
 	trace:=noTrace();
 	samples:=0:!uint[32];
+	there:=vector(320*200,0:!uint[8]):!uint[8]^(320*200);
 	for tic in 0..tics+1{
 		wanted:=first<=tic&&tic<=last;
 		screen:=[]:!uint[8][];
 		digest:=0:!uint[32];
 		if tic>0{
-			(drawn,after):=measure(screenOf[320,200,true](state,seat)):!uint[8][]×!DoomState;
+			(drawn,after):=measure(screenOver[320,200,true](state,seat,there)):!uint[8]^(320*200)×!DoomState;
+			there=drawn;
 			screen=drawn;
 			state=after;
 			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state[0][0],state[1][seat])));
@@ -318,7 +320,8 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 		w:=(pl,th,se,li,od,bl):!World;
 		all=measure(displayed((w,all):!DoomState)):!Games;
 		own:=recordFor(pl,all[0][GA_WATCHED]);
-		(view,lines,fuzz):=measure(renderView[width,height,true](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ])):!uint[8][]×!int[32]^lineEntries×!int[32];
+		(view,lines,fuzz):=measure(renderView[width,height,true](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],vector(width*height,0:uint[8])))
+			:!uint[8][]×!int[32]^lineEntries×!int[32];
 		all[0][GA_FUZZ]=fuzz;
 		state=((pl,th,se,lines,od,bl):!World,all):!DoomState;
 		digests~=[digestMore(0:!uint[32],digestScreen(view,0:!int[32]))];
@@ -339,6 +342,7 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 	}
 	state:=dup(start):!DoomState;
 	saved:=vector(6,start):!DoomState^6;
+	screens:=measure(noScreens[320,200]()):!Screens(320,200);
 	trace:=tracedTic(noTrace(),state,seat,0:!uint[32],0:!uint[32],[]:!uint[8][],first<=0&&0<=last,most);
 	for tic in 1..words.length div players+1{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
@@ -360,12 +364,13 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 		over:=false:!𝔹;
 		for frame in 0..60{
 			if !over{
-				(screen,palette,next,done):=measure(shown[320,200,true,true](state,played,inputs,seat));
-				digest=digestMore(digest,digestScreen(screen,palette));
+				(kept,palette,next,done):=measure(shown[320,200,true,true,true](state,played,inputs,seat,screens));
+				screens=kept;
+				digest=digestMore(digest,digestScreen(screens[0],palette));
 				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],seat,state[1][0][GA_MELT],vector(315,0:!int[32])))));
 				state=next;
 				over=done;
-				picture=screen;
+				picture=screens[0];
 			}
 		}
 		trace=tracedTic(trace,state,seat,samples,digest,picture,first<=tic&&tic<=last,most);

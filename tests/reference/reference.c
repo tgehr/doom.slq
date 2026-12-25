@@ -344,12 +344,14 @@ static byte shown[SCREENWIDTH * SCREENHEIGHT];
 #define shown I_VideoBuffer
 #endif
 
-// Where the original draws nothing, its screen shows what has been there before.  The port keeps no
-// pictures, and so that is black in both.
+// Where the original draws nothing, its screen shows what has been there before.  If it is about the view
+// alone, that is black.
 void __real_R_RenderPlayerView(player_t *player);
 void __wrap_R_RenderPlayerView(player_t *player)
 {
+#ifdef VIEW_ONLY
     for (int y = 0; y < viewheight; y++) memset(I_VideoBuffer + (viewwindowy + y) * SCREENWIDTH + viewwindowx, 0, scaledviewwidth);
+#endif
     __real_R_RenderPlayerView(player);
 #ifdef VIEW_ONLY
     for (int y = 0; y < viewheight; y++)

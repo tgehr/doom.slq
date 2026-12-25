@@ -1207,10 +1207,11 @@ def weaponDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 
 // --- The view.
 
-// R_RenderPlayerView, for the eye of a player: the frame with nothing but the view, the table of lines, in which
-// those are marked that have been seen, and where the next blur goes on in its pattern.
+// R_RenderPlayerView, for the eye of a player: the frame with nothing but the view, over what has been there
+// before, the table of lines, in which those are marked that have been seen, and where the next blur goes on in
+// its pattern.
 def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const w:World,const eye:Eye,const window:Window,const own:Record,const fuzz:int[32]
+	const w:World,const eye:Eye,const window:Window,const own:Record,const fuzz:int[32],const before:uint[8]^(width*height)
 )lifted:uint[8]^(width*height)×int[32]^lineEntries×int[32]{
 	sight:=sightOf[width](eye,window);
 	angles:=anglesOf[width](sight[SI_COLUMNS],sight[SI_FOCAL]);
@@ -1233,7 +1234,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
 	counts0[CO_OPENINGS]=(2*width) as int[32];
 	counts0[CO_SOLIDS]=2:int[32];
 	drawing:=(
-		vector(width*height,0:uint[8]),vector(width*height,0:Mark),clips0,vector(PLANE*(PLANELIMIT+1),0:int[32]),vector(PLANELIMIT*width,0:uint[8]),
+		dup(before),vector(width*height,0:Mark),clips0,vector(PLANE*(PLANELIMIT+1),0:int[32]),vector(PLANELIMIT*width,0:uint[8]),
 		vector(WALL*WALLLIMIT,0:int[32]),openings0,solids0,vector(SPRITE*SPRITELIMIT,0:int[32]),dup(w[3]),vector(assetSectorPlaces,0:uint[8]),counts0
 	):Drawing(width,height);
 	(pixels,marks,clips,planes,filled,walls,openings,solids,sprites,lines,looked,counts):=levelDrawn[width,height,shading](w,sight,angles,drawing);

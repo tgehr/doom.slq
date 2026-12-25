@@ -9,6 +9,7 @@ import src.state;
 import src.menu;
 import src.music;
 import src.game;
+import src.display;
 import src.doom;
 
 // Stable digests of measured values: for comparing replays, not cryptographic,
@@ -100,12 +101,14 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]
 // computers have in common, of the whole state, of the frame and of the samples.
 def netSession[width:!ℕ,height:!ℕ,samples:!ℕ](const start:!DoomState,const words:!Input[],seat:!ℕ){
 	(state,card):=(dup(start),measure(newMusic())):!DoomState×!Music;
+	screens:=measure(noScreens[width,height]()):!Screens(width,height);
 	steps:=[]:!ℕ[][];
 	for index in 0..words.length div assetPlayers{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
-		(next,after,frame,track):=measure(netStep[width,height,samples,true,true](state,card,inputs,seat));
+		(next,after,kept,frame,track):=measure(netStep[width,height,samples,true,true](state,card,screens,inputs,seat));
 		(state,card)=(next,after);
+		screens=kept;
 		heard:=vector(2*samples,0:!int[32]);
 		for i in 0..2*samples{ heard[i]=(track[i] as !ℤ) as !int[32]; }
 		steps~=[[

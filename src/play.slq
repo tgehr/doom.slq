@@ -11,6 +11,7 @@ import src.world;
 import src.state;
 import src.music;
 import src.game;
+import src.display;
 import src.doom;
 
 // tools/play.py puts other sizes here if they are asked for.
@@ -38,18 +39,21 @@ def playPlayers(const state:DoomState)lifted:int[32]{
 	return count;
 }
 def playMusic()lifted:Music{ return newMusic(); }
+def playScreens()lifted:Screens(WIDTH,HEIGHT){ return noScreens[WIDTH,HEIGHT](); }
 // What the original leaves on the screen of the computer when it ends, in 25 rows of 80: each
 // character of the PC, followed by its colours. If the WAD has nothing like that, these are 0.
 def playTextScreen()lifted:uint[8][]{ return assetTextScreen; }
 // With an input word for each seat.
-def playStep(const state:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32])lifted:DoomState×Music×uint[8][]×int[16][]{
-	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,inputs,seatOf(seat));
+def playStep(
+	const state:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
+)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
+	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,screens,inputs,seatOf(seat));
 }
 // The same for a step that loads a saved game, and what a step that saves one has the program keep.
 def playStepFrom(
-	const state:DoomState,const copy:DoomState,const music:Music,const inputs:Inputs,const seat:!int[32]
-)lifted:DoomState×Music×uint[8][]×int[16][]{
-	return netStepFrom[WIDTH,HEIGHT,SAMPLES,true,true](state,copy,music,inputs,seatOf(seat));
+	const state:DoomState,const copy:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
+)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
+	return netStepFrom[WIDTH,HEIGHT,SAMPLES,true,true](state,copy,music,screens,inputs,seatOf(seat));
 }
 def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }
 def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }

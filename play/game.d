@@ -28,15 +28,17 @@ struct Game{
 	int seat; /// The number of the one who plays here, from 0 on.
 	State state;
 	private typeof(slq_playMusic()) music;
+	private typeof(slq_playScreens()) screens; // what shows where a level has a hole
 	private State before; // the last step has begun with these
 	private typeof(slq_playMusic()) heard; // ditto
-	private Parameters!slq_playStep[2] given; // ditto
+	private typeof(slq_playScreens()) seen; // ditto
+	private Parameters!slq_playStep[3] given; // ditto
 	ubyte[] frame; // three bytes for each pixel, row by row
 	short[] sound; // left and right by turns
 
 	static Game start(){
 		auto size=slq_playSize();
-		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playSeats().to!int,0,slq_playStart(),slq_playMusic());
+		return Game(size.f0.to!int,size.f1.to!int,size.f2.to!int,slq_playSeats().to!int,0,slq_playStart(),slq_playMusic(),slq_playScreens());
 	}
 	/// A network game instead: a map, a skill level from 1 to 5, how many play, and as rules the
 	/// kind of deathmatch or 0, options, and the minutes after which a level of one ends, or 0.
@@ -62,18 +64,20 @@ struct Game{
 		const(ulong)[] padded=words~new ulong[seats-words.length];
 		before=state;
 		heard=music;
+		seen=screens;
 		given=withNumbers(given.init,padded);
-		take(slq_playStep(state,music,given,seat));
+		take(slq_playStep(state,music,screens,given,seat));
 	}
 	/// The same step once more, but with the saved game that it loads.
-	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,given,seat)); }
+	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,seen,given,seat)); }
 	/// The saved game that the last step wants to have kept.
 	State savedGame(){ return slq_playSavedGame(before,given); }
-	private void take(typeof(slq_playStep(state,music,given,seat)) next){
+	private void take(typeof(slq_playStep(state,music,screens,given,seat)) next){
 		state=next.f0;
 		music=next.f1;
-		frame=next.f2.map!(each=>cast(ubyte)each).array;
-		sound=next.f3.map!(each=>cast(short)each).array;
+		screens=next.f2;
+		frame=next.f3.map!(each=>cast(ubyte)each).array;
+		sound=next.f4.map!(each=>cast(short)each).array;
 	}
 	int request(){ return slq_playRequest(state,seat).to!int; }
 	For keysFor(){ return slq_playKeysFor(state,seat).to!int.to!For; }
