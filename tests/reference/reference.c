@@ -838,12 +838,16 @@ int main(int argc, char **argv)
     Z_Init();
     V_Init();
     if (!W_AddFile(argv[1])) I_Error("cannot read %s", argv[1]);
+    unsigned int own = numlumps;
+#ifdef FEATURE_DEHACKED
+    if (W_CheckNumForName("FREEDOOM") >= 0) DEH_LoadLumpByName("DEHACKED", false, true);
+#endif
     for (char *each = getenv("ADDED") ? strtok(strdup(getenv("ADDED")), "\n") : NULL; each; each = strtok(NULL, "\n"))
         if (modifiedgame = true, !W_AddFile(each)) I_Error("cannot read %s", each);
     W_GenerateHashTable();
 #ifdef FEATURE_DEHACKED
-    if (W_CheckNumForName("FREEDOOM") >= 0) DEH_LoadLumpByName("DEHACKED", false, true);
     if (getenv("PATCH")) DEH_LoadFile(getenv("PATCH"));
+    for (unsigned int i = own; i < numlumps; i++) if (!strncmp(lumpinfo[i].name, "DEHACKED", 8)) DEH_LoadLump(i, false, false);
 #endif
     gamemission = W_CheckNumForName("MAP01") < 0 ? doom : W_CheckNumForName("FREEDOOM") >= 0 ? doom2
         : W_CheckNumForName("REDTNT2") >= 0 ? pack_tnt : W_CheckNumForName("CAMO1") >= 0 ? pack_plut : doom2;

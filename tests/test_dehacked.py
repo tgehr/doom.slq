@@ -24,7 +24,7 @@ SIGNATURE = "Patch File for DeHackEd v3.0\n\nDoom version = 19\nPatch format = 6
 
 
 def read(*texts: str | bytes) -> dehacked.Patch:
-    patch = dehacked.Patch()
+    patch = dehacked.Patch(names=doom_screens.macros())
     for number, text in enumerate(texts):
         dehacked.read(text if isinstance(text, bytes) else (SIGNATURE + text).encode("latin-1"), patch, f"file {number}")
     return patch
@@ -69,14 +69,22 @@ class ReaderTests(unittest.TestCase):
             "[STRINGS]\nGOTARMOR = Some \\\n   armor.\\nTake it.\n# nothing\nSTSTR_MUS = Another song\n\n"
             "[CODEPTR]\nFRAME 175 = Look\nFrame 176 = NULL\n\n[PARS]\npar 1 5 30\npar 7 61\n",
         )
-        self.assertEqual(patch.named, {"GOTARMOR": "Some armor.\nTake it.", "STSTR_MUS": "Another song"})
+        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "Another song"})
         self.assertEqual(patch.pointers, {175: "Look", 176: "NULL"})
         self.assertEqual(patch.pars, {(1, 5): 30, (0, 7): 61})
         names = read("Thing 3\nBits = SOLID+SHOOTABLE | COUNTKILL\n\nThing 4\nBits = TRANSLATION\n")
         self.assertEqual([each["flags"] for each in names.things.values()], [2 | 4 | 0x400000, 1 << 26])
 
+    def test_the_last_one_counts(self):
+        by_name, by_text = "[STRINGS]\nGOTARMOR = Tin\n\n", "Text 20 5\nPicked up the armor.Brass\n"
+        self.assertEqual([read(by_name, by_text).strings, read(by_text, by_name).strings], [{"Picked up the armor.": each} for each in ("Brass", "Tin")])
+        self.assertEqual(read(by_name + by_text).strings, read(by_text).strings)
+
     def test_what_means_nothing(self):
-        self.assertEqual(read(b"Something else\nThing 1\nMass = 9\n").ignored, ["file 0, line 1: this is not a patch of DeHackEd 2.3 or 3.0"])
+        for text in (b"Something else\nThing 1\nMass = 9\n", b"Things 3\n", b"\n# [STRINGS]\n", b""):
+            self.assertEqual(read(text).ignored, [f"file 0, line {min(1, len(text))}: this is not a patch of DeHackEd 2.3 or 3.0"])
+        self.assertEqual(read(b"\n# Boom does not ask for more.\n[STRINGS]\nGOTARMOR = Tin\n").strings, {"Picked up the armor.": "Tin"})
+        self.assertEqual(dict(read(b"thing 1\nMass = 9\n").things), {0: {"mass": 9}})
         patch = read("Thing 999\nMass = 9\n\nThing 1 (Player)\nColour = 9\nMass = 8\n\nWeapon x\n\nSprite 7\nOffset = 1\n\nMisc 0\nUnknown = 3\n")
         self.assertEqual(dict(patch.things), {0: {"mass": 8}})
         self.assertEqual([note.partition(": ")[2] for note in patch.ignored], [

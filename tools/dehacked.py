@@ -72,7 +72,7 @@ class Patch:
     sounds: dict[int, dict[str, int]] = field(default_factory=lambda: defaultdict(dict))
     misc: dict[str, int] = field(default_factory=dict)
     strings: dict[str, str] = field(default_factory=dict)  # by what the original has
-    named: dict[str, str] = field(default_factory=dict)  # by the names of BEX
+    names: dict[str, str] = field(default_factory=dict)  # what the original has, by the names of BEX
     cheats: dict[str, str] = field(default_factory=dict)
     pars: dict[tuple[int, int], int] = field(default_factory=dict)  # seconds, by episode (0 in Doom II) and map
     ignored: list[str] = field(default_factory=list)  # what means nothing here
@@ -204,7 +204,8 @@ def read(data: bytes, patch: Patch, source: str) -> None:
 
     def named(line: str) -> None:
         name, value = _assignment(line) or ("", "")
-        patch.named[name] = value
+        if name in patch.names:  # those of other programs do not matter
+            patch.strings[patch.names[name]] = value
 
     def action(line: str) -> None:
         found = re.match(r"FRAME\s+(\d+)\s*=\s*(\w+)", line.strip(), re.IGNORECASE)
@@ -225,8 +226,13 @@ def read(data: bytes, patch: Patch, source: str) -> None:
         "misc": lambda line: misc, "cheat": lambda line: cheat, "[strings]": lambda line: named, "[codeptr]": lambda line: action, "[pars]": lambda line: par,
     }
     if text.line() not in SIGNATURES:
-        note("this is not a patch of DeHackEd 2.3 or 3.0")
-        return
+        # Boom does not ask for that line, and some patches for it start with a section.
+        lines = (line.strip() for line in text.text.split("\n"))
+        begins = re.match(r"\[\w+\]|[a-z]+(?=\s+\d)", next((line for line in lines if line and line[0] != "#"), ""), re.IGNORECASE)
+        if not begins or begins[0].lower() not in sections:
+            note("this is not a patch of DeHackEd 2.3 or 3.0")
+            return
+        text = _Text(data)
     inside, name = None, ""
     while (line := text.line(name == "[strings]")) is not None:
         line = line.lstrip()

@@ -546,13 +546,11 @@ def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = Tr
 
     That is the order of Chocolate Doom.  Without ``lumps``, only the files count.
     """
-    patch = dehacked.Patch()
+    patch = dehacked.Patch(names=doom_screens.macros())
     there = [lump for lump in wad.lumps if lumps and lump.name == "DEHACKED" and lump.size]
     own = [(wad.bytes(lump), "DEHACKED") for lump in there if wad.is_own(lump) and "FREEDOOM" in wad.game]
     for data, source in (*own[-1:], *files, *((wad.bytes(lump), "DEHACKED") for lump in there if not wad.is_own(lump))):
         dehacked.read(data, patch, source)
-    known = doom_screens.macros()
-    patch.strings.update({known[name]: text for name, text in patch.named.items() if name in known})
     return patch
 
 
