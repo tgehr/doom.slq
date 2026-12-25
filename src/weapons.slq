@@ -162,7 +162,9 @@ def fireGun[depth:!ℕ](const w:World,const me:!ℕ,const at:!ℕ,const action:i
 	if action=A_FIRECGUN&&n[0][me+PL_AMMO+kind]=0{ return n; }
 	n=posed(n,me,S_PLAY_ATK2);
 	n[0][me+PL_AMMO+kind]-=1;
-	n=setFlash[depth](n,me,if action=A_FIRECGUN then assetWeaponFlash[ready]+n[0][me+at]-S_CHAIN1 else assetWeaponFlash[ready]:int[32]);
+	flash:=if action=A_FIRECGUN then assetWeaponFlash[ready]+n[0][me+at]-S_CHAIN1 else assetWeaponFlash[ready]:int[32];
+	// With a patch, another weapon can fire like this, and that state can be before or after all that there are.
+	n=setFlash[depth](n,me,if flash>=0&&flash<assetStateTics.length then flash else S_NULL:int[32]);
 	slope:=seek(n,n[0][me+PL_THING])[0];
 	n[0][LV_BULLETSLOPE]=slope;
 	if action=A_FIRESHOTGUN{
@@ -282,7 +284,7 @@ def gunAction[depth:!ℕ](const w:World,const me:!ℕ,const at:!ℕ,const action
 			return ((pl,th,se,li,od,bl):World,SAME);
 		}
 		if pl[me+PL_HEALTH]=0{ return ((pl,th,se,li,od,bl):World,S_NULL); }
-		pl[me+PL_READY]=pl[me+PL_PENDING];
+		if pl[me+PL_PENDING]≠-1{ pl[me+PL_READY]=pl[me+PL_PENDING]; } // a patch can lower the weapon when no other one is wanted
 		return bringUp((pl,th,se,li,od,bl):World,me);
 	}
 	if action=A_RAISE{

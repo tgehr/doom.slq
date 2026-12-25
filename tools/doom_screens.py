@@ -230,6 +230,7 @@ _MACROS = (
     "I'll take care of it.", "Yes",
 )
 _PLAYERS = ("Green: ", "Indigo: ", "Brown: ", "Red: ")
+_EMPTY = "empty slot"
 _EPISODE_ENDS = {
     1: """Once you beat the big badasses and
 clean out the moon base you're supposed
@@ -513,9 +514,9 @@ def texts(episodes: Collection[int], pack: str = "doom2") -> list[tuple[str, str
         *((name, filled(text, _NAME)) for name, text in _QUESTIONS.items()),
         # The original has no such text: it has all episodes, or is shareware.
         ("NOTHERE", "this episode is not built in." + _KEY),
-        ("EMPTY", "empty slot"),
+        ("EMPTY", doom_info.said(_EMPTY)),
         ("POSITION", f"ang=0x{_NAME};x,y=(0x{_NAME},0x{_NAME})"),
-        *((f"MACRO{digit}", text) for digit, text in enumerate(_MACROS)),
+        *((f"MACRO{digit}", doom_info.said(text)) for digit, text in enumerate(_MACROS)),
         *((f"PLAYER{number}", doom_info.said(name)) for number, name in enumerate(_PLAYERS)),
         *((f"QUIT{number}", filled(_LEAVE, doom_info.said(text))) for number, text in enumerate(_QUIT_2 if commercial else _QUIT_1)),
         *((f"ENDING{number}", ending.text) for number, ending in enumerate(endings(episodes, pack))),
@@ -561,7 +562,8 @@ def macros() -> dict[str, str]:
         **plain, **{f"AMSTR_{name}": messages[name] for name in automap}, "AMSTR_MARKEDSPOT": "Marked Spot",
         **{f"STSTR_{name}": messages[name] for name in status}, "HUSTR_MSGU": messages["MSGU"],
         **{f"HUSTR_TALKTOSELF{number + 1}": messages[f"TALKTOSELF{number}"] for number in range(5)},
-        **{f"HUSTR_PLR{name.strip(': ').upper()}": name for name in _PLAYERS}, "QUITMSG": _QUIT_1[0],
+        **{f"HUSTR_PLR{name.strip(': ').upper()}": name for name in _PLAYERS}, "QUITMSG": _QUIT_1[0], "EMPTYSTRING": _EMPTY,
+        **{f"HUSTR_CHATMACRO{digit}": text for digit, text in enumerate(_MACROS)},
         **{name: _QUESTIONS[key] for name, key in (
             ("NIGHTMARE", "NIGHTMARE"), ("SWSTRING", "SHAREWARE"), ("ENDGAME", "ENDGAME"), ("SAVEDEAD", "NOGAME"), ("NEWGAME", "NETNEW"),
             ("LOADNET", "NETLOAD"), ("NETEND", "NETEND"), ("QSPROMPT", "QUICKSAVE"), ("QLPROMPT", "QUICKLOAD"), ("QSAVESPOT", "NOQUICKSLOT"),

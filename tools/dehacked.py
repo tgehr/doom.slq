@@ -55,9 +55,9 @@ CHEATS = {
 BITS = {
     name: 1 << bit for bit, name in enumerate(
         """special solid shootable nosector noblockmap ambush justhit justattacked spawnceiling nogravity dropoff pickup noclip slide float teleport
-        missile dropped shadow noblood corpse infloat countkill countitem skullfly notdmatch translation1 translation2 unused1 unused2 unused3 translucent""".split()
+        missile dropped shadow noblood corpse infloat countkill countitem skullfly notdmatch translation1 translation2 unused2 unused3 friend translucent""".split()
     )
-} | {"translation": 1 << 26}
+} | {"translation": 1 << 26, "unused1": 1 << 27, "unused4": 1 << 31}  # which is what Boom makes of these
 
 
 @dataclass
@@ -118,7 +118,7 @@ class _Text:
         found = self.take((len(self.text) if end < 0 else end + 1) - self.place)
         if not extended:
             return found.rstrip("\n").replace("\0", "")
-        while found.endswith("\\\n") and self.place < len(self.text):
+        while found.endswith("\\\n"):
             found = found[:-2] + self.line_start()
         return re.sub(r"\\(.)", lambda found: "\n" if found[1] == "n" else found[1], found.rstrip("\n")).replace("\0", "")
 
@@ -135,7 +135,10 @@ def _assignment(line: str) -> tuple[str, str] | None:
 
 def read(data: bytes, patch: Patch, source: str) -> None:
     """Add what a file changes to ``patch``; ``source`` is where it comes from, for the notes about what is ignored."""
+    from tools import doom_info  # which needs this module, too
+
     text = _Text(data)
+    actions = {name.lower() for name in doom_info.ACTIONS if name} | {"null"}
     long_cheats = False  # a comment can say so; as a rule they cannot be longer than those that they replace
 
     def note(what: str) -> None:
@@ -209,7 +212,7 @@ def read(data: bytes, patch: Patch, source: str) -> None:
 
     def action(line: str) -> None:
         found = re.match(r"FRAME\s+(\d+)\s*=\s*(\w+)", line.strip(), re.IGNORECASE)
-        if found and int(found[1]) <= LAST_FRAME:
+        if found and int(found[1]) <= LAST_FRAME and found[2].lower().removeprefix("a_") in actions:
             patch.pointers[int(found[1])] = found[2]
         else:
             note(f"{line} is not known")

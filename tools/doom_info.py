@@ -1823,5 +1823,5 @@ def depths(actions: set[str], weapons: set[int], commercial: bool) -> list[tuple
     return [
         ("assetDepth", depth), ("assetLoud", depth if calm else 1), ("assetEveryAction", int(everything)),
         ("assetStateChain", ENDLESS if chases or endless else 4 * (run + 1)), ("assetGunChain", ENDLESS if fires or endless else 6 * (run + 1)),
-        ("assetFlashDepth", 0 if all(_actions(flash_states(WEAPONS[number])) <= {"Light0", "Light1", "Light2"} for number in weapons) else 4),
+        ("assetFlashDepth", 0 if all(_actions(flash_states(WEAPONS[number])) <= {"Light0", "Light1", "Light2"} for number in weapons) else NESTED),
     ]

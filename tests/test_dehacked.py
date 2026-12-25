@@ -67,9 +67,11 @@ class ReaderTests(unittest.TestCase):
     def test_sections_of_bex(self):
         patch = read(
             "[STRINGS]\nGOTARMOR = Some \\\n   armor.\\nTake it.\n# nothing\nSTSTR_MUS = Another song\n\n"
-            "[CODEPTR]\nFRAME 175 = Look\nFrame 176 = NULL\n\n[PARS]\npar 1 5 30\npar 7 61\n",
+            "[CODEPTR]\nFRAME 175 = Look\nFrame 176 = NULL\nFrame 177 = Mushroom\n\n[PARS]\npar 1 5 30\npar 7 61\n\n"
+            "[STRINGS]\nEMPTYSTRING = nothing \\\n",
         )
-        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "Another song"})
+        self.assertEqual(patch.ignored, ["file 0, line 15: Frame 177 = Mushroom is not known"])
+        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "Another song", "empty slot": "nothing"})
         self.assertEqual(patch.pointers, {175: "Look", 176: "NULL"})
         self.assertEqual(patch.pars, {(1, 5): 30, (0, 7): 61})
         names = read("Thing 3\nBits = SOLID+SHOOTABLE | COUNTKILL\n\nThing 4\nBits = TRANSLATION\n")
@@ -138,7 +140,7 @@ class TableTests(unittest.TestCase):
             {**usual, "assetDepth": 22, "assetLoud": 22, "assetEveryAction": 1},
         )
         self.assertEqual(
-            constants(f"Pointer 1 (Frame {number['LIGHTDONE']})\nCodep Frame = {number['PISTOL2']}\n"), {**usual, "assetFlashDepth": 4},
+            constants(f"Pointer 1 (Frame {number['LIGHTDONE']})\nCodep Frame = {number['PISTOL2']}\n"), {**usual, "assetFlashDepth": doom_info.NESTED},
         )
         # Three states that take no time, one after the other.
         self.assertEqual(
