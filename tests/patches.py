@@ -37,6 +37,15 @@ def _section(title: str, fields: Iterable[tuple[str, object]]) -> list[str]:
     return [title, *fields, ""] if fields else []
 
 
+def turned(bits: dict[str, str]) -> bytes:
+    """A patch that only turns one bit each of some types of things."""
+    out = [*HEADER]
+    for name, bit in bits.items():
+        number = doom_info.TYPE_NUMBER[name]
+        out += _section(f"Thing {number + 1} ({name.title()})", [("Bits", doom_info.TYPES[number].flags ^ doom_info.FLAGS[bit])])
+    return "\n".join(out).encode("latin-1")
+
+
 def shuffled(seed: int, rate: float = 0.06, names: dict[str, str] | None = None) -> bytes:
     """A patch that changes all kinds of things; ``rate`` is for actions and for what follows a state."""
     r = random.Random(seed)

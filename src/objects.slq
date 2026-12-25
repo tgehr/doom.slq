@@ -65,14 +65,13 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 	hit:=found[FO_HIT]-1;
 	n:=dup(w);
 	if isPlayer{ return slideMove(n,slot); }
-	if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0&&hit>=0{ n=strikeWithSkull[DEPTH](startTrying(n,slot),slot,hit); }
+	line:=found[FO_CEILINGLINE];
+	if hit>=0{
+		// A victim that wakes up and tries to move leaves another line there.
+		n=flyInto[DEPTH](n,slot,hit);
+		line=n[0][LV_LASTLINE];
+	}
 	if (n[1][t+MO_FLAGS]&MF_MISSILE)≠0{
-		line:=found[FO_CEILINGLINE];
-		if hit>=0{
-			// A victim that wakes up and tries to move leaves another line there.
-			n=strike[DEPTH](startTrying(n,slot),slot,hit);
-			line=n[0][LV_LASTLINE];
-		}
 		if line≠0{
 			// Missiles vanish into the sky instead of hitting the wall below it.
 			if skyBehind(line-1){ return removed(n,slot); }
@@ -82,12 +81,6 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 	(pl,th,se,li,od,bl):=n;
 	th[t+MO_MOMX]=0:int[32];
 	th[t+MO_MOMY]=0:int[32];
-	return (pl,th,se,li,od,bl);
-}
-def startTrying(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	pl[LV_LASTTRY]=slot+1;
-	pl[LV_LASTLINE]=0:int[32];
 	return (pl,th,se,li,od,bl);
 }
 // P_ZMovement.

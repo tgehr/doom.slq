@@ -761,6 +761,10 @@ SCENES["patched"] = {
     "switchboard": switchboard(),
 }
 SCENES["patched2"] = {marker: battlefield(*HALLS[number]) for number, marker in zip((2, 3, 4, 7, 16, 30), _markers(DOOM_2))}
+# Lost souls that are missiles as well, shots and monsters with other bits, and weapons and boxes that count as dropped.
+SCENES["turned"] = {
+    "MAP01": battlefield([PAIN] * 5 + [SOUL] * 9, HEAVIER), "MAP02": battlefield([IMP, MANCUBUS, IMP, CACODEMON, IMP, ZOMBIE, IMP, MANCUBUS, IMP], HEAVIER),
+}
 # Where more can be seen and crossed at once than the original has room for.
 SCENES["limitless"] = {"mosaic": mosaic(), "bars": grating(40, 240)}
 # The maps that these are.  Something happens when the barons die on the eighth.
@@ -769,7 +773,11 @@ MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4], "limitless": _markers(1)[:2],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
-PATCHES = {"patched": patches.shuffled(22, 0.12), "patched2": patches.shuffled(32, 0.12)}  # for DeHackEd, with which the original does not crash
+# For DeHackEd, with seeds for which the original does not crash.
+PATCHES = {"patched": patches.shuffled(22, 0.12), "patched2": patches.shuffled(32, 0.12), "turned": patches.turned({
+    "SKULL": "MISSILE", "TROOP": "FLOAT", "TROOPSHOT": "NOGRAVITY", "HEADSHOT": "TELEPORT", "FATSHOT": "SPAWNCEILING", "ROCKET": "NOGRAVITY", "HEAD": "AMBUSH",
+    **dict.fromkeys(("MISC17", "MISC19", "MISC21", "MISC23", "MISC25", "MISC27", "MISC28", "SUPERSHOTGUN"), "DROPPED"),
+})}
 OTHERS = {"tnt": {"REDTNT2": b""}}  # what else is in a WAD: by this name everybody knows this one
 BIG = (4, 5, 6, 6, 5, 4, 7, 0)  # the weapons to choose from with those
 # With these seeds the bosses die: the cyberdemon after 888 tics, the spider
@@ -952,6 +960,9 @@ def scenarios() -> dict[str, Scenario | Program]:
         found[f"patched2-{number}"] = Scenario(
             "patched2", scene, [(25, 0, 0, 0)] * 14 + fight(171 + number, 800, (2, 4, 5, 6, 6), 0.5), 2 + number % 3, closed("patched2", scene),
         )
+    for seed in range(4):
+        scene = ("MAP01", "MAP02")[seed % 2]
+        found[f"turned-{seed}"] = Scenario("turned", scene, [(25, 0, 0, 0)] * 14 + fight(260 + seed, 700, BIG, 0.5), 2 + seed, closed("turned", scene))
     # In Final Doom the texts are others, one demo more is shown, teleports do not change how high somebody is, and lost souls bounce.
     found["tnt-journey"] = Program("tnt", journey(["06", "n", "t", "11", "n", "t", "15", "s", "t", "s", "t", "n", "20", "n", "t", "30", "k", "t"], 2))
     found["tnt-title"] = Program("tnt", [0] * 1700)

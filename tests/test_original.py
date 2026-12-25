@@ -100,6 +100,9 @@ class OriginalTests(unittest.TestCase):
     def test_patches_in_doom_2(self):
         self.play("patched2")
 
+    def test_other_bits(self):
+        self.play("turned")
+
     def test_no_limits(self):
         self.play("limitless")
 

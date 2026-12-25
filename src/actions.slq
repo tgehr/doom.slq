@@ -543,15 +543,23 @@ def flownInto[depth:!ℕ](const w:World,const slot:int[32],const direction:int[3
 	t:=THING*slot;
 	th[t+MO_MOVEDIR]=direction;
 	n:=(pl,th,se,li,od,bl):World;
-	(pl,th,se,li,od,bl)=if (n[1][t+MO_FLAGS]&MF_SKULLFLY)≠0 then strikeWithSkull[depth](n,slot,target) else strike[depth](n,slot,target);
+	(pl,th,se,li,od,bl)=flyInto[depth](n,slot,target);
 	if pl[LV_LASTFLOATS]=0||(th[t+MO_FLAGS]&MF_FLOAT)=0{ return ((pl,th,se,li,od,bl):World,false); }
 	th[t+MO_Z]=if th[t+MO_Z]<pl[LV_LASTFLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
 	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
 	return ((pl,th,se,li,od,bl):World,true);
 }
-// PIT_CheckThing for a lost soul: it hurts what it hits, and stops.  If the
-// victim wakes up and tries to move, the original mistakes it for the lost soul
-// and stops that instead.
+// PIT_CheckThing for whatever hurts what it flies into: a lost soul or a missile.  With a patch,
+// something can be both, and then it is a lost soul as long as it flies.
+def flyInto[depth:!ℕ](const w:World,const slot:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[LV_LASTTRY]=slot+1;
+	pl[LV_LASTLINE]=0:int[32];
+	n:=(pl,th,se,li,od,bl):World;
+	return if (n[1][THING*slot+MO_FLAGS]&MF_SKULLFLY)≠0 then strikeWithSkull[depth](n,slot,target) else strike[depth](n,slot,target);
+}
+// A lost soul hurts what it hits, and stops.  If the victim wakes up and tries to move, the
+// original mistakes it for the lost soul and stops that instead.
 def strikeWithSkull[depth:!ℕ](const w:World,const skull:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	(position,times):=random(pl[LV_RANDOM]);
@@ -753,7 +761,7 @@ def launch[depth:!ℕ](const w:World,const source:int[32],const kind:int[32],con
 	th[t+MO_Z]=th[t+MO_Z]+rise div 2;
 	(m,(went,floats,found)):=tryMove[depth]((pl,th,se,li,od,bl):World,slot,th[t+MO_X],th[t+MO_Y]);
 	if went{ return (m,slot); }
-	if found[FO_HIT]≠0{ return (burst[depth](strike[depth](m,slot,found[FO_HIT]-1),slot),slot); }
+	if found[FO_HIT]≠0{ return (burst[depth](flyInto[depth](m,slot,found[FO_HIT]-1),slot),slot); }
 	return (burst[depth](m,slot),slot);
 }
 
@@ -769,7 +777,7 @@ def thrown[depth:!ℕ](const w:World,const source:int[32],const target:int[32],c
 }
 def throwAt[depth:!ℕ](const w:World,const source:int[32],const target:int[32],const kind:int[32])lifted:World{ return thrown[depth](w,source,target,kind)[0]; }
 
-// What a missile does to the thing that it hits (PIT_CheckThing).
+// What a missile does to the thing that it hits.
 def strike[depth:!ℕ](const w:World,const missile:int[32],const target:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	t:=THING*missile;
@@ -1006,7 +1014,10 @@ def spitSoul[depth:!ℕ](const w:World,const slot:int[32],const angle:int[32])li
 	(x,y):=(w[1][t+MO_X]+fixedMul(away,cosine(angle)),w[1][t+MO_Y]+fixedMul(away,sine(angle)));
 	(n,soul):=spawn(w,x,y,w[1][t+MO_Z]+8*UNIT,MT_SKULL);
 	(m,(went,floats,found)):=tryMove[depth](n,soul,x,y);
-	if !went{ return damage[depth](m,soul,slot,slot,10000:int[32]); }
+	if !went{
+		if found[FO_HIT]≠0{ m=flyInto[depth](m,soul,found[FO_HIT]-1); } // which it does only with a patch
+		return damage[depth](m,soul,slot,slot,10000:int[32]);
+	}
 	(pl,th,se,li,od,bl):=m;
 	th[THING*soul+MO_TARGET]=th[t+MO_TARGET];
 	return flyAt((pl,th,se,li,od,bl):World,soul);

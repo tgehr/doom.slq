@@ -104,7 +104,8 @@ def giveBackpack(const pl:Players,const me:!ℕ)lifted:Players{
 }
 
 // The part of P_TouchSpecialThing that is about the player: what a thing that looks like
-// this does, and whether the player takes it away.  Flags of the body aside.
+// this does, and whether the player takes it away.  Flags of the body aside.  There is less in
+// what somebody has dropped, if that is what monsters drop: a clip or one of three weapons.
 def taken(const pl:Players,const player:!ℕ,const sprite:uint[8],const dropped:𝔹)lifted:Players×𝔹{
 	p:=dup(pl);
 	me:=recordOf(player);
@@ -142,12 +143,12 @@ def taken(const pl:Players,const player:!ℕ,const sprite:uint[8],const dropped:
 		if what=4&&p[me+PL_POWERS+4]≠0{ return (p,false); }
 		p[me+PL_POWERS+what]=amount;
 	}else if class=PICKUP_AMMO{
-		(p,useful)=giveAmmo(p,me,what,if dropped then 0:int[32] else amount);
+		(p,useful)=giveAmmo(p,me,what,if dropped&&what=0&&amount=1 then 0:int[32] else amount);
 	}else if class=PICKUP_BACKPACK{
 		p=giveBackpack(p,me);
 		useful=true:𝔹;
 	}else if class=PICKUP_WEAPON{
-		(p,useful)=giveWeapon(p,player,what,dropped);
+		(p,useful)=giveWeapon(p,player,what,dropped&&(what=SHOTGUN||what=CHAINGUN||what=SUPERSHOTGUN));
 	}else if class=PICKUP_MEGASPHERE&&assetCommercial=1{
 		p[me+PL_HEALTH]=MEGASPHEREHEALTH;
 		p=giveArmor(p,me,2:int[32])[0];
