@@ -798,7 +798,8 @@ DEMOS = {
     # Demons stay fast after a demo in which they are.  A second one would leave their steps no time at all, and the original stuck.
     "duels": {
         "DEMO1": (3, "E1M5", side_by_side(*(fight(71 + player, 200) for player in range(3))), 2, (1, 4)),
-        "DEMO2": (2, "E1M3", side_by_side(*(fight(81 + player, 150) for player in range(4))), 1, (2, 1)),
+        # When it ends, the numbers of the weapons appear in the status bar.  By then its player has found six of them.
+        "DEMO2": (2, "E1M3", side_by_side(*(fight(85 + player, 150) for player in range(4))), 1, (2, 1)),
         "DEMO3": (3, "E1M5", fight(91, 200), 0, (0, 2)),
     },
 }

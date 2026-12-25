@@ -27,7 +27,7 @@ GA_MESSAGEKEPT:=12; // message_nottobefuckedwith: let no other replace it
 // How the status bar has been drawn so far; see barDrawn in src/status.slq.
 GA_BARFRESH:=14;    // the next time, everything is drawn anew; 1 if that is for the first time
 GA_BAROWNED:=15;    // the weapons that it shows
-GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn
+GA_BARPATCHED:=16;  // those whose numbers have changed since everything was drawn, or -1 if there are no numbers
 GA_FACEBACK:=210;   // the player whose colour is behind the face, plus 1; 0 for none
 GA_BARICONS:=13;    // the face and the keys that it shows
 GA_REMAINS:=47;     // what shows through of a screen of help that has gone; see barDrawn

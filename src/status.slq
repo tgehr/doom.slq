@@ -191,8 +191,9 @@ def barDrawn(const g:Game,const pl:Players)lifted:Game{
 	n[GA_BARICONS]=icons;
 	// Behind the face there is the colour of whoever sits here.  Whose demo this is does not matter.
 	if n[GA_BARFRESH]≠0{ n[GA_FACEBACK]=if !isNetgame(pl) then 0:int[32] else if n[GA_DEMO]≠0 then 1:int[32] else n[GA_OWNER]+1; }
-	n[GA_BARPATCHED]=if n[GA_BARFRESH]=1 then 0:int[32] else if n[GA_BARFRESH]≠0 then 511:int[32]
-		else n[GA_BARPATCHED]|(owned&~n[GA_BAROWNED]);
+	// In a deathmatch there are no such numbers.  When the demo of one ends, all of them appear at once.
+	n[GA_BARPATCHED]=if pl[LV_DEATHMATCH]≠0 then -(1:int[32]) else if n[GA_BARFRESH]=1||n[GA_BARPATCHED]<0 then 0:int[32]
+		else if n[GA_BARFRESH]≠0 then 511:int[32] else n[GA_BARPATCHED]|(owned&~n[GA_BAROWNED]);
 	n[GA_BAROWNED]=owned;
 	n[GA_BARFRESH]=0:int[32];
 	return n;
