@@ -212,10 +212,6 @@ class Level:
             self.lost.add(name)
             return "-"
 
-        self.sides = [
-            SideDef(x, y, texture(upper), texture(lower), texture(middle), sector)
-            for x, y, upper, lower, middle, sector in read("SIDEDEFS", 30, "<hh8s8s8sH")
-        ]
         self.lines = [
             Line(v1, v2, flags, special if boom or 0 <= special < len(doom_info.LINE_SPECIALS) else UNKNOWN_SPECIAL, tag, (right, left))
             for v1, v2, flags, special, tag, right, left in read("LINEDEFS", 14, "<HHHHhHH" if boom else "<HHHhhHH")
@@ -226,6 +222,12 @@ class Level:
                 replace(line, sides=(line.sides[0] if line.sides[0] != NONE else 0, line.sides[1]), flags=line.flags & ~(TWOSIDED * (line.sides[1] == NONE)))
                 for line in self.lines
             ]
+        names = boom_levels.Names(wad, self.lines) if boom else None
+        self.sides = []
+        for x, y, *pictures, sector in read("SIDEDEFS", 30, "<hh8s8s8sH"):
+            if names is not None:
+                pictures = names.textures(len(self.sides), sector, *pictures)
+            self.sides.append(SideDef(x, y, *map(texture, pictures), sector))
         self._check(marker)
         self.segs = read("SEGS", 12, "<HHHHHH")
         self.subsectors = read("SSECTORS", 4, "<HH")
@@ -237,7 +239,10 @@ class Level:
         self.spawns = self._choose_things(read("THINGS", 10, "<hhHhH"))
         self._group_lines()
         self.currents = boom_levels.currents(self) if boom else []
-        self.surfaces = boom_levels.surfaces(self) if boom else {}
+        self.surfaces, self.floor_lights, self.ceiling_lights = (boom_levels.taken_from(self, special) if boom else {} for special in (242, 213, 261))
+        self.skies = boom_levels.skies(self) if boom else {}
+        self.color_maps = names.maps if boom else {}
+        self.filters = boom_levels.filters(self, names) if boom else {}
         self.reject = self._read_reject(wad.bytes(lumps["REJECT"]) if "REJECT" in lumps else b"")
 
     def _check(self, marker: str) -> None:
@@ -647,8 +652,10 @@ def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> li
     ]
 
 
-def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str, int]) -> list[Table]:
-    """The tables of the maps; textures and flats are numbered by the caller."""
+def level_tables(
+    levels: list[Level], textures: dict[str, int], flats: dict[str, int], color_maps: Sequence[str] = ("COLORMAP",), filters: Sequence[str] = ("",)
+) -> list[Table]:
+    """The tables of the maps; textures, flats, and what else is given are numbered by the caller."""
     columns: dict[str, list[int]] = {}
 
     def add(**values: Sequence[int]) -> None:
@@ -697,6 +704,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
         add(
             line_x=[a[0] for a, _ in ends], line_y=[a[1] for a, _ in ends],
             line_dx=[wrapped(b[0] - a[0]) for a, b in ends], line_dy=[wrapped(b[1] - a[1]) for a, b in ends],
+            line_filter=[1 + filters.index(level.filters[number]) if number in level.filters else 0 for number in range(len(lines))],
             line_flags=[line.flags for line in lines], line_special=[line.special for line in lines], line_tag=[line.tag for line in lines],
             offset_x0=[0 if side is None else side.x_offset for side in sides[0]],
             offset_y0=[0 if side is None else side.y_offset for side in sides[0]],
@@ -725,7 +733,17 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             sector_light=[sector.light for sector in sectors], sector_special=[sector.special for sector in sectors],
             sector_tag=[sector.tag for sector in sectors],
             **{f"sector_{name}_scroll": [places.get((kind, number), 0) for number in range(len(sectors))] for name, kind in (("floor", boom_levels.FLOOR), ("ceiling", boom_levels.CEILING))},
-            sector_height=[sector_base + level.surfaces[number] if number in level.surfaces else NONE for number in range(len(sectors))],
+            **{
+                f"sector_{name}": [base + others[number] if number in others else NONE for number in range(len(sectors))]
+                for name, base, others in (
+                    ("height", sector_base, level.surfaces), ("floor_light", sector_base, level.floor_lights),
+                    ("ceiling_light", sector_base, level.ceiling_lights), ("sky", line_base, level.skies),
+                )
+            },
+            **{
+                f"sector_map_{part}": [color_maps.index(level.color_maps[number][place]) if number in level.color_maps else 0 for number in range(len(sectors))]
+                for place, part in enumerate(("below", "between", "above"))
+            },
             sector_line_first=listed(around), sector_lines=[len(each) for each in around],
             sector_centre_x=[x for x, _ in level.sound_origins], sector_centre_y=[y for _, y in level.sound_origins],
             **{f"sector_{name}": [box[place] for box in level.block_boxes] for place, name in enumerate(("left", "right", "bottom", "top"))},
@@ -800,7 +818,11 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             (f"asset{name}Scroll", u16, columns[column] if levels[0].boom else [])
             for name, column in (("Side", "side_scroll"), ("Floor", "sector_floor_scroll"), ("Ceiling", "sector_ceiling_scroll"))
         ),
-        ("assetHeightSector", u16, columns["sector_height"] if levels[0].boom else []),
+        *((name, kind, columns[column] if levels[0].boom else []) for name, kind, column in (
+            ("assetHeightSector", u16, "sector_height"), ("assetFloorLight", u16, "sector_floor_light"), ("assetCeilingLight", u16, "sector_ceiling_light"),
+            ("assetSectorSky", u16, "sector_sky"), ("assetMapBelow", "uint[8]", "sector_map_below"), ("assetMapBetween", "uint[8]", "sector_map_between"),
+            ("assetMapAbove", "uint[8]", "sector_map_above"), ("assetLineFilter", "uint[8]", "line_filter"),
+        )),
         *((f"assetCurrent{name.capitalize()}", i32, columns[f"current_{name}"]) for name in ("kind", "dx", "dy", "target", "control", "accelerates")),
         records(
             "assetSectorPlace", (i16, "sector_floor"), (i16, "sector_ceiling"), (u16, "sector_floor_flat"), (u16, "sector_ceiling_flat"),

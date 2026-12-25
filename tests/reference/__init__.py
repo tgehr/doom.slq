@@ -271,16 +271,18 @@ class Trace:
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
         specials: dict[int, int] | None = None, net: tuple[int, ...] | None = None, keys: bool = False,
-        size: tuple[int, int] = (320, 200), patch: bytes = b"", added: Sequence[bytes] = (), demo: str = "") -> Trace:
+        size: tuple[int, int] = (320, 200), patch: bytes = b"", added: Sequence[bytes] = (), eyes: Sequence[tuple[int, int, int, int]] = (),
+        demo: str = "") -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
     ``net`` has the number of players of a network game, the one whose computer this is, and
     its rules (see reference.c).  There the commands of a tic, or with ``keys`` the input
     words, are a list with one for each player.  The pictures are those of the tics from
     first to last, of the size for which the program has been built.  A ``patch`` for DeHackEd
-    needs a program that takes one, and ``added`` are WADs that come after the first one.  A
-    ``demo`` of the WADs, which only boom.c can play, takes the place of the level and of what the
-    commands are.
+    needs a program that takes one, and ``added`` are WADs that come after the first one.  With
+    ``eyes`` nothing is played, and the pictures, by their numbers, are views at the beginning from
+    places in the level: x, y, how far above the usual height, all 16.16, and angle.  A ``demo`` of the
+    WADs, which only boom.c can play, takes the place of the level and of what the commands are.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -297,6 +299,9 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         environment = {"SCREENS": str(directory / "screens"), "SEVERAL": str(metadata["players"])}
         if (program.parent / "prboom-plus.wad").exists():  # that of boom.py
             environment["PREDEFINED"] = str(program.parent / "prboom-plus.wad")
+        if eyes:
+            environment.update(EYES=str(directory / "eyes"), DRAW="1")
+            (directory / "eyes").write_text("".join("%d %d %d %d\n" % eye for eye in eyes))
         if demo:
             environment["DEMO"] = demo
         if net:
@@ -320,6 +325,9 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
         drawn = (directory / "screens").read_bytes()
     trace = Trace([], [], {}, {})
     width, height = size
+    if eyes:
+        trace.pictures = {number: drawn[width * height * number:width * height * (number + 1)] for number in range(len(eyes))}
+        return trace
     for line in ran.stdout.splitlines():
         tic, digest, screen, *values = map(int, line.split())
         trace.digests.append(digest)

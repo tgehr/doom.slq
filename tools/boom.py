@@ -2,8 +2,9 @@
 """What levels for Boom have on top of what the original knows.
 
 This follows P_SpawnScrollers, P_SpawnFriction, P_SpawnPushers, P_SpawnSpecials and
-P_InitPicAnims of p_spec.c, P_InitSwitchList of p_switch.c and P_CreateBlockMap of
-p_setup.c in PrBoom+ 2.6.66 (Copyright (C) 1999 by id Software, Chi Hoang, Lee
+P_InitPicAnims of p_spec.c, P_InitSwitchList of p_switch.c, P_LoadSideDefs2,
+P_LoadLineDefs2 and P_CreateBlockMap of p_setup.c, R_InitTranMap of r_data.c, and
+r_patch.c in PrBoom+ 2.6.66 (Copyright (C) 1999 by id Software, Chi Hoang, Lee
 Killough, Jim Flynn, Rand Phares, Ty Halderman; Copyright (C) 1999-2006 by Colin
 Phipps, Florian Schulze, Andrey Budko and others), at compatibility level 9, which is
 Boom 2.02.
@@ -12,10 +13,11 @@ Boom 2.02.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+import functools
+from typing import TYPE_CHECKING, Sequence
 
 if TYPE_CHECKING:
-    from tools.level import Level
+    from tools.level import Level, Line
 
 from tools.wad import Wad, name_bytes, records
 
@@ -140,14 +142,117 @@ def animations(wad: Wad) -> list[tuple[bool, str, str, int]] | None:
     return found
 
 
-def surfaces(level: Level) -> dict[int, int]:
-    """By their numbers, the sectors with water in them, or something like that, and the sector whose heights are those of its surface."""
+def taken_from(level: Level, special: int) -> dict[int, int]:
+    """By their numbers, the sectors that have something from another one, which is in front of a line of this type: which one that is.
+
+    Of 242 that are the heights of the surface of water, or of something like that, of 213 and 261 the light of the floor and the
+    ceiling.
+    """
     return {
         number: level.side_sector(place, 0)
-        for place, line in enumerate(level.lines) if line.special == 242
+        for place, line in enumerate(level.lines) if line.special == special
         for number, sector in enumerate(level.sectors) if sector.tag == line.tag
     }
 
+
+def skies(level: Level) -> dict[int, int]:
+    """By their numbers, the sectors whose sky is the upper texture in front of a line: which line that is.  This has come with MBF."""
+    return {
+        number: place
+        for place, line in enumerate(level.lines) if line.special in (271, 272)
+        for number, sector in enumerate(level.sectors) if sector.tag == line.tag
+    }
+
+
+WATER, FILTER = 242, 260
+FILTER_SIZE = 256 * 256
+PREDEFINED = ("COLORMAP", "WATERMAP")  # colour maps that there are in any case
+
+
+class Names:
+    """What stands in the place of textures on some sides (P_LoadSideDefs2): colour maps for the view under and above a surface, and filters."""
+
+    def __init__(self, wad: Wad, lines: Sequence[Line]) -> None:
+        self.wad = wad
+        self.kinds = {line.sides[0]: line.special for line in lines if line.special}  # the last one counts
+        self.maps: dict[int, tuple[str, str, str]] = {}  # by sector: for the eye below the floor, between it and the ceiling, and above that
+        self.filters: dict[int, str] = {}  # by side
+
+    def textures(self, side: int, sector: int, upper: bytes, lower: bytes, middle: bytes) -> tuple[bytes, bytes, bytes]:
+        """What is left of the textures of a side."""
+        kind = self.kinds.get(side)
+        if kind == WATER:
+            names = [name_bytes(name) for name in (lower, middle, upper)]
+            known = [name in PREDEFINED or self.wad.place(name, "C") is not None for name in names]
+            self.maps[sector] = tuple(name if there else "COLORMAP" for name, there in zip(names, known))
+            lower, middle, upper = (b"-" if there else name for name, there in zip((lower, middle, upper), known))
+        elif kind == FILTER:
+            name = name_bytes(middle)
+            place = self.wad.place(name)
+            if name == "TRANMAP" or place is not None and self.wad.lumps[place].size == FILTER_SIZE:
+                self.filters[side] = name
+                middle = b"-"
+        return upper, lower, middle
+
+
+def filters(level: Level, names: Names) -> dict[int, str]:
+    """By their numbers, the lines through which one can see: the name of the filter, or an empty one for that of all else (P_LoadLineDefs2)."""
+    found = {}
+    for number, line in enumerate(level.lines):
+        if line.special == FILTER:
+            name = names.filters.get(line.sides[0], "TRANMAP").replace("TRANMAP", "")
+            for other, each in enumerate(level.lines) if line.tag else ((number, line),):
+                if other == number or each.tag == line.tag:
+                    found[other] = name
+    return found
+
+
+def color_map(wad: Wad, name: str, palette: bytes) -> bytes:
+    """The colour maps for light by one name, and the one for invulnerability: 34 in all."""
+    usual = wad.bytes(wad.lump("COLORMAP"))
+    usual = (usual + usual[-256:] * 34)[:34 * 256]
+    if name == "COLORMAP":
+        return usual
+    if name == "WATERMAP" and wad.place(name, "C") is None:
+        # Boom comes with this one.  With the palette and the light of Doom, this is the same: half as much red, and
+        # half as much more green and blue.
+        colors = [tuple(palette[place:place + 3]) for place in range(0, 768, 3)]
+        wet = []
+        for red, green, blue in colors:
+            wanted = red // 2, min(green * 3 // 2, 255), min(blue * 3 // 2, 255)
+            errors = [sum((a - b) ** 2 for a, b in zip(color, wanted)) for color in colors]
+            wet.append(errors.index(min(errors)))
+        return bytes(wet[color] for color in usual)
+    own = wad.bytes(wad.lump(name, "C"))
+    return (own + usual[len(own):])[:34 * 256]
+
+
+def filter_of(wad: Wad, palette: bytes) -> bytes:
+    """R_InitTranMap: which colour one sees, by that behind a filter and then that of the filter itself."""
+    place = wad.place("TRANMAP")
+    if place is not None and wad.lumps[place].size == FILTER_SIZE:
+        return wad.bytes(wad.lumps[place])
+    return _mixed(palette, 66)
+
+
+@functools.lru_cache
+def _mixed(palette: bytes, percent: int) -> bytes:
+    """The colour that comes closest to so much of one before the rest of another one, by the latter and then the former."""
+    colors = [tuple(palette[place:place + 3]) for place in range(0, 768, 3)]
+    first = (percent << 12) // 100
+    second = (1 << 12) - first
+    each = [(sum(part * part for part in color) << 11, *color) for color in reversed(colors)]
+    known: dict[tuple[int, ...], int] = {}
+    result = bytearray()
+    for behind in colors:
+        for before in colors:
+            mixed = tuple(a * first + b * second for a, b in zip(before, behind))
+            if mixed not in known:
+                r, g, b = mixed
+                errors = [half - x * r - y * g - z * b for half, x, y, z in each]
+                known[mixed] = 255 - errors.index(min(errors))
+            result.append(known[mixed])
+    return bytes(result)
 
 
 def blockmap(level: Level) -> tuple[int, int, int, int, list[list[int]]]:
@@ -218,3 +323,46 @@ def blockmap(level: Level) -> tuple[int, int, int, int, list[list[int]]]:
 def _quotient(a: int, b: int) -> int:
     """C's division, which rounds towards zero."""
     return -(-a // b) if a < 0 else a // b
+
+
+def filled(pixels: Sequence[int], height: int) -> bytes:
+    """The columns of a picture, in which -1 is a hole, with what is around the holes in most of them (FillEmptySpace)."""
+    size = len(pixels)
+    pixels = list(pixels)
+    for _ in range(8):
+        holes = [place for place, value in enumerate(pixels) if value < 0]
+        if not holes or len(holes) == size:
+            break
+        after = list(pixels)
+        for place in holes:
+            row = place % height
+            around = (
+                pixels[place - 1] if row else -1, pixels[place + 1] if row < height - 1 else -1,
+                pixels[place - height] if place >= height else -1, pixels[place + height] if place + height < size else -1,
+            )
+            after[place] = next((value for value in around if value >= 0), -1)
+        pixels = after
+    for first in range(0, size, height):
+        last = first + height - 1
+        pixels[first], pixels[last] = (one if one >= 0 else other for one, other in ((pixels[first], pixels[last]), (pixels[last], pixels[first])))
+    return bytes(max(value, 0) for value in pixels)
+
+
+def with_posts(column: Sequence[int]) -> bytes:
+    """A column with holes, as patches have it.  What starts beyond row 254 says how much farther that is than what is before it."""
+    result = bytearray()
+    row, last = 0, -1
+    while row < len(column):
+        if column[row] < 0:
+            row += 1
+            continue
+        while row > 254 and row - last > min(last, 254):
+            last = 254 if last < 254 else last + 254
+            result.extend((254, 0, 0, 0))  # with nothing in it
+        end = row
+        while end < len(column) and column[end] >= 0 and end - row < 254:
+            end += 1
+        result.extend((row if row < 255 else row - last, end - row, column[row], *column[row:end], column[end - 1]))
+        last = row
+        row = end
+    return bytes(result) + b"\xff"

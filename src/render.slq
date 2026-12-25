@@ -19,6 +19,11 @@
 // Copyright (C) 2005-2014 Simon Howard).  A frame of another size than 320 by 200 is what they
 // would draw with other numbers for the size of the screen, except that light and weapons
 // stay as they are.
+//
+// By the rules of Boom there is more to see: surfaces of water and what is under them, light and
+// skies from other sectors, floors and textures that move, and what one can see through.  This follows
+// the same files, and r_patch.c, of PrBoom+ 2.6.66 (see src/general.slq), but where that draws more
+// exactly than Boom, it stays as in the original.
 
 import generated.doom1_assets;
 import src.fixed;
@@ -35,7 +40,7 @@ Window:=int[32]^4×𝔹;
 Eye:=int[32]^7;
 
 // Both, and what follows from them (R_SetupFrame, R_ExecuteSetViewSize).
-SIGHT:=20;         // entries
+SIGHT:=20+4*assetBoom; // entries
 Sight:=int[32]^SIGHT;
 SI_X:=0;
 SI_Y:=1;
@@ -57,6 +62,12 @@ SI_FOCAL:=16;      // focallength of R_InitTextureMapping
 SI_CORNER:=17;     // the place in the frame of the first pixel of the view
 SI_STEPX:=18;      // basexscale and baseyscale: how far a column is to the right of the one before it,
 SI_STEPY:=19;      // at a distance of 1
+// By the rules of Boom, there can be sectors in which something has a surface at the heights of another
+// sector: water at that of its floor, or something above that of its ceiling.
+SI_COLORS:=20*assetBoom;     // where the colour maps of this view start (fullcolormap)
+SI_SURFACE:=21*assetBoom;    // whether the eye is in such a sector, and these two heights
+SI_WATER:=22*assetBoom;
+SI_LID:=23*assetBoom;
 
 // --- What is kept while a view is drawn.  First come the frame, and for each pixel of the view
 // the floor or ceiling that it belongs to, plus 1, or 0.
@@ -79,7 +90,7 @@ CL_TO:=3;
 CL_UNDER:=4;
 // Floors and ceilings (visplane_t).  Another table says in which columns they have something.
 PLANELIMIT:=assetPlaneLimit; // 128, or the original ends; twice as many here
-PLANE:=5;
+PLANE:=5+2*assetBoom;
 Planes:=int[32]^(PLANE*(PLANELIMIT+1));
 def Filled(width:!ℕ) ⇒ uint[8]^(PLANELIMIT*width);
 PA_HEIGHT:=0;
@@ -87,6 +98,8 @@ PA_FLAT:=1;
 PA_LIGHT:=2;
 PA_LEFT:=3;        // minx and maxx
 PA_RIGHT:=4;
+PA_X:=5*assetBoom;           // by the rules of Boom, how far the flat has been moved
+PA_Y:=6*assetBoom;
 // Parts of walls that have been drawn (drawseg_t).
 WALLLIMIT:=assetWallLimit; // 256
 WALL:=12;
@@ -115,7 +128,7 @@ def solidLimit(width:!ℕ):!ℕ ⇒ width+3; // 32, and more overwrite something
 def Solids(width:!ℕ) ⇒ int[32]^(2*(width+3));
 // Things that can be seen (vissprite_t).
 SPRITELIMIT:=assetSpriteLimit; // 128
-SPRITE:=12;
+SPRITE:=12+2*assetBoom;
 Sprites:=int[32]^(SPRITE*SPRITELIMIT);
 SP_LEFT:=0;        // x1 and x2
 SP_RIGHT:=1;
@@ -129,6 +142,8 @@ SP_STEP:=8;        // xiscale
 SP_PATCH:=9;
 SP_LEVEL:=10;      // the colour map, or -1 for a blur
 SP_CLOTHES:=11;    // 0 as they are, or 1 to 3
+SP_FILTER:=12*assetBoom;     // by the rules of Boom, 1 if one can see through it, and the sector it is in (heightsec)
+SP_SECTOR:=13*assetBoom;
 // How many there are of all these, and the floor and the ceiling of the sector whose lines
 // are drawn, or -1.
 COUNTS:=7;
@@ -246,35 +261,115 @@ def boxSeen[width:!ℕ](const sight:Sight,const solids:int[32][],const box:int[3
 // scalelight: the colour map for a wall or a thing, by the light where it is, in steps of 16, and by
 // its scale.
 def scaledLevel[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],const scale:int[32])lifted:int[32]{
-	if sight[SI_MAP]≠0{ return sight[SI_MAP]; }
-	if !shading{ return 0:int[32]; }
+	if sight[SI_MAP]≠0{ return ofView(sight,sight[SI_MAP]); }
+	if !shading{ return ofView(sight,0:int[32]); }
 	bright:=larger(0:int[32],smaller(light+sight[SI_LIGHT],15:int[32]));
 	near:=smaller((if width=320 then scale else narrow(wide(scale)*320 div width)) div 4096,47:int[32]);
-	return larger(0:int[32],smaller(4*(15-bright)-(near*width div sight[SI_SIZE]) div 2,31:int[32]));
+	return ofView(sight,larger(0:int[32],smaller(4*(15-bright)-(near*width div sight[SI_SIZE]) div 2,31:int[32])));
 }
+// Boom can have other colour maps for all that is seen from somewhere.
+def ofView(const sight:Sight,const level:int[32])lifted:int[32]{ return if assetBoom=1 then sight[SI_COLORS]+level else dup(level); }
 // zlight: the one for a floor or a ceiling, by the distance of a row of it.
 def planeLevel[shading:!𝔹](const sight:Sight,const light:int[32],const distance:int[32])lifted:int[32]{
-	if sight[SI_MAP]≠0{ return sight[SI_MAP]; }
-	if !shading{ return 0:int[32]; }
+	if sight[SI_MAP]≠0{ return ofView(sight,sight[SI_MAP]); }
+	if !shading{ return ofView(sight,0:int[32]); }
 	bright:=larger(0:int[32],smaller(light div 16+sight[SI_LIGHT],15:int[32]));
 	step:=if distance<0||distance>=134217728 then 127:int[32] else distance div 1048576;
-	return larger(0:int[32],smaller(4*(15-bright)-int8(assetPlaneLight[step]),31:int[32]));
+	return ofView(sight,larger(0:int[32],smaller(4*(15-bright)-int8(assetPlaneLight[step]),31:int[32])));
 }
 
 // --- Walls.
 
 // What is drawn of a sector: the heights of its floor and ceiling, the flats of both, and its light.
-Place:=int[32]^5;
+PLACE:=5+8*assetBoom;
+Place:=int[32]^PLACE;
 AT_FLOOR:=0;
 AT_CEILING:=1;
+AT_BELOW:=2;
+AT_OVER:=3;
 AT_LIGHT:=4;
+// By the rules of Boom, also how far the flats have been moved, the sectors that the light of the floor and of the
+// ceiling comes from, if it is not this one, and that light.
+AT_BELOWX:=5*assetBoom;
+AT_BELOWY:=6*assetBoom;
+AT_OVERX:=7*assetBoom;
+AT_OVERY:=8*assetBoom;
+AT_BELOWFROM:=9*assetBoom;
+AT_OVERFROM:=10*assetBoom;
+AT_BELOWLIGHT:=11*assetBoom;
+AT_OVERLIGHT:=12*assetBoom;
 // Behind a line that is said to have two sides, but has one, the original takes what DOS has
 // at the beginning of the memory for a sector (GetSectorAtNullAddress).
 NOWHERE:=(-2):!int[32];
-def placeOf(const se:int[32][],const sector:int[32])lifted:Place{
-	if sector=NOWHERE{ return (1675863:int[32],7341812:int[32],FIRSTFLAT,FIRSTFLAT,0:int[32]); }
+def placeOf(const se:int[32][],const li:int[32][],const sight:Sight,const sector:int[32],const behind:𝔹)lifted:Place{
+	if assetBoom=1{ return if heightSector(sector)=NONE then realPlaceOf(se,li,sector) else fakePlaceOf(se,li,sight,sector,behind); }
+	place:=vector(PLACE,0:int[32]);
+	if sector=NOWHERE{
+		(place[0],place[1],place[2],place[3])=(1675863:int[32],7341812:int[32],FIRSTFLAT,FIRSTFLAT);
+		return place;
+	}
 	s:=sectorRecord(sector);
-	return (se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_FLOORFLAT],int16(ceilingFlat(sector)),se[s+SE_LIGHT]);
+	(place[0],place[1],place[2],place[3],place[4])=(se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_FLOORFLAT],int16(ceilingFlatOf(se,sector)),se[s+SE_LIGHT]);
+	return place;
+}
+// The same for a sector of Boom, and ...
+def realPlaceOf(const se:int[32][],const li:int[32][],const sector:int[32])lifted:Place{
+	place:=vector(PLACE,0:int[32]);
+	s:=sectorRecord(sector);
+	(place[0],place[1],place[2],place[3],place[4])=(se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_FLOORFLAT],int16(ceilingFlatOf(se,sector)),se[s+SE_LIGHT]);
+	offsets:=flatOffsets(li,sector);
+	for k in 0..4{ place[AT_BELOWX+k]=offsets[k]; }
+	place[AT_BELOWFROM]=int16(assetFloorLight[sector]);
+	place[AT_OVERFROM]=int16(assetCeilingLight[sector]);
+	for k in 0..2{
+		from:=place[AT_BELOWFROM+k];
+		place[AT_BELOWLIGHT+k]=if from=NONE then place[AT_LIGHT] else se[sectorRecord(from)+SE_LIGHT];
+	}
+	return place;
+}
+// ... as it looks if there is water in it, for example (R_FakeFlat): from above, its floor is the surface of that,
+// and from below, its ceiling is.  If it is on the other side of a line, only the heights are different then.
+def fakePlaceOf(const se:int[32][],const li:int[32][],const sight:Sight,const sector:int[32],const behind:𝔹)lifted:Place{
+	(own,other):=(realPlaceOf(se,li,sector),realPlaceOf(se,li,heightSector(sector)));
+	place:=dup(own);
+	place[AT_FLOOR]=other[AT_FLOOR];
+	place[AT_CEILING]=other[AT_CEILING];
+	dives:=sight[SI_SURFACE]≠0&&sight[SI_Z]<=sight[SI_WATER]; // underwater
+	if dives{
+		place[AT_FLOOR]=own[AT_FLOOR];
+		place[AT_CEILING]=other[AT_FLOOR]-1;
+	}
+	if dives&&!behind{
+		place=withFlat(place,0,other,0);
+		if isSky(other[AT_OVER]){
+			place[AT_FLOOR]=place[AT_CEILING]+1;
+			place=withFlat(place,1,other,0);
+		}else{
+			place=withFlat(place,1,other,1);
+		}
+	}else if sight[SI_SURFACE]≠0&&sight[SI_Z]>=sight[SI_LID]&&own[AT_CEILING]>other[AT_CEILING]{
+		place[AT_CEILING]=other[AT_CEILING];
+		place[AT_FLOOR]=other[AT_CEILING]+1;
+		place=withFlat(place,1,other,1);
+		if isSky(other[AT_BELOW]){
+			place=withFlat(place,0,other,1);
+		}else{
+			place[AT_CEILING]=own[AT_CEILING];
+			place=withFlat(place,0,other,0);
+		}
+	}else{
+		return place;
+	}
+	place[AT_LIGHT]=other[AT_LIGHT];
+	for k in 0..2{ place[AT_BELOWLIGHT+k]=other[AT_BELOWLIGHT+k]; }
+	return place;
+}
+// With the flat below (0) or above (1) from another place, where it can be on the other side.
+def withFlat(const place:Place,const side:!ℕ,const other:Place,const from:!ℕ)lifted:Place{
+	result:=dup(place);
+	result[AT_BELOW+side]=other[AT_BELOW+from];
+	for k in 0..2{ result[AT_BELOWX+2*side+k]=other[AT_BELOWX+2*from+k]; }
+	return result;
 }
 // The one on the other side of a seg's line, for a side of the line (backsector).
 def sectorBehind(const side:int[32])lifted:int[32]{
@@ -283,21 +378,38 @@ def sectorBehind(const side:int[32])lifted:int[32]{
 	return if sector=NONE then NOWHERE else sector;
 }
 
+// In place of a flat, the sky that comes from the side of a line (sector_t's sky, PL_SKYFLAT).
+SKYLINES:=1048576:!int[32];
 def isSky(const flat:int[32])lifted:𝔹{
 	if assetHasSky=0||flat<0{ return false; }
+	if assetBoom=1&&flat>=SKYLINES{ return true; }
 	return assetFlatIsSky[flat]≠0;
+}
+
+// The row of a texture's column, which begins again after so many rows.  That is always 128 in the original, but in
+// Boom it is the height of the texture, or 0 if it does not.
+def rowIn(const frac:int[32],const tall:int[32])lifted:int[32]{
+	row:=frac div 65536;
+	if assetBoom=0{ return row&127; }
+	if tall=0{ return row; }
+	return if (tall&(tall-1))=0 then row&(tall-1) else row%tall;
+}
+def tallnessOf(const texture:uint[16])lifted:int[32]{
+	if assetBoom=0||texture=65535{ return 0:int[32]; }
+	return assetTextureHeight[texture];
 }
 
 // R_DrawColumn: so many pixels, from a place in the frame down, out of the column of a texture or the post
 // that starts at source.
 def columnDrawn[width:!ℕ,height:!ℕ](
-	const frame:uint[8]^(width*height),const place:int[32],const count:int[32],const source:int[32],const first:int[32],const step:int[32],const level:int[32],const low:int[32]
+	const frame:uint[8]^(width*height),const place:int[32],const count:int[32],const source:int[32],const first:int[32],const step:int[32],const level:int[32],const low:int[32],
+	const tall:int[32]
 )lifted:uint[8]^(width*height){
 	pixels:=dup(frame);
 	(at,frac):=(dup(place),dup(first));
 	for k in 0..height{
 		if k>=count{ return pixels; }
-		color:=assetColormap[256*level+int8(drawnByte(source+((frac div 65536)&127)))];
+		color:=assetColormap[256*level+int8(drawnByte(source+rowIn(frac,tall)))];
 		pixels[at]=color;
 		if low≠0{ pixels[at+1]=color; }
 		at+=width;
@@ -327,20 +439,39 @@ def clothesDrawn[width:!ℕ,height:!ℕ](
 	}
 	return pixels;
 }
+// R_DrawTLColumn of Boom: one can see through it what has been there before.
+def filteredDrawn[width:!ℕ,height:!ℕ](
+	const frame:uint[8]^(width*height),const place:int[32],const count:int[32],const source:int[32],const first:int[32],const step:int[32],const level:int[32],const low:int[32],
+	const filter:int[32]
+)lifted:uint[8]^(width*height){
+	pixels:=dup(frame);
+	(at,frac):=(dup(place),dup(first));
+	for k in 0..height{
+		if k>=count{ return pixels; }
+		color:=65536*filter+int8(assetColormap[256*level+int8(drawnByte(source+frac div 65536))]);
+		pixels[at]=assetFilters[color+256*int8(pixels[at])];
+		if low≠0{ pixels[at+1]=assetFilters[color+256*int8(pixels[at+1])]; }
+		at+=width;
+		frac+=step;
+	}
+	return pixels;
+}
 // R_DrawFuzzColumn: every pixel becomes a darker one from the row below or above, by turns that go on
 // from one column to the next, and from one frame to the next.  Two columns at low detail do the same.
 def fuzzBelow(const position:int[32])lifted:𝔹{
 	// One bit per entry of the original's table of 50, set for "one row down".
 	return (807151847202229:uint[64])[position];
 }
-def blurDrawn[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const place:int[32],const count:int[32],const low:int[32],const fuzz:int[32])lifted:uint[8]^(width*height)×int[32]{
+def blurDrawn[width:!ℕ,height:!ℕ](
+	const frame:uint[8]^(width*height),const place:int[32],const count:int[32],const low:int[32],const fuzz:int[32],const level:int[32]
+)lifted:uint[8]^(width*height)×int[32]{
 	pixels:=dup(frame);
 	(at,position):=(dup(place),dup(fuzz));
 	for k in 0..height{
 		if k>=count{ return (pixels,position); }
 		from:=if fuzzBelow(position) then at+width else at-width;
-		pixels[at]=assetColormap[1536+int8(pixels[from])];
-		if low≠0{ pixels[at+1]=assetColormap[1536+int8(pixels[from+1])]; }
+		pixels[at]=assetColormap[256*level+int8(pixels[from])];
+		if low≠0{ pixels[at+1]=assetColormap[256*level+int8(pixels[from+1])]; }
 		position=if position=49 then 0:int[32] else position+1;
 		at+=width;
 	}
@@ -400,6 +531,7 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	x:=part[PT_LEFT];
 	(scale,top,bottom,high,low):=(part[PT_SCALE],part[PT_TOP],part[PT_BOTTOM],part[PT_HIGH],part[PT_LOW]);
 	(middleTexture,upper,lower):=(narrow16(part[PT_MIDDLE]),narrow16(part[PT_UPPER]),narrow16(part[PT_LOWER]));
+	(middleTall,upperTall,lowerTall):=(tallnessOf(middleTexture),tallnessOf(upper),tallnessOf(lower));
 	(rows,centre,twice):=(sight[SI_ROWS],sight[SI_CENTREY],sight[SI_LOW]);
 	for k in 0..width{
 		if x>part[PT_RIGHT]{ return (pixels,marks,clips,filled,openings); }
@@ -411,8 +543,8 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 		// What is open above it down to a row, and below it from one on.
 		(ceilingTo,floorFrom):=(smaller(first,below)-1,larger(last,above)+1);
 		floorShows:=part[PT_FLOOR]>=0&&floorFrom<below;
-		// If sky is above and below, both are one, which has room for one of them in a column.
-		ceilingShows:=part[PT_CEILING]>=0&&ceilingTo>above&&!(floorShows&&part[PT_FLOOR]=part[PT_CEILING]);
+		// If sky is above and below, both are one, which has room for one of them in a column, unless it is Boom's.
+		ceilingShows:=part[PT_CEILING]>=0&&ceilingTo>above&&(assetBoom=1||!(floorShows&&part[PT_FLOOR]=part[PT_CEILING]));
 		if ceilingShows{
 			marks=rowsMarked[width,height](marks,(above+1)*width+x,ceilingTo-above,markOf(part[PT_CEILING]+1));
 			filled[part[PT_CEILING]*width+x]=1:uint[8];
@@ -434,7 +566,7 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 			step=narrow(4294967295 div wideUnsigned(scale));
 		}
 		if middleTexture≠65535{
-			pixels=columnDrawn[width,height](pixels,at+first*width,last-first+1,textureColumn(middleTexture,column),part[PT_MIDDLEPLACE]+(first-centre)*step,step,level,twice);
+			pixels=columnDrawn[width,height](pixels,at+first*width,last-first+1,textureColumn(middleTexture,column),part[PT_MIDDLEPLACE]+(first-centre)*step,step,level,twice,middleTall);
 			above=dup(rows);
 			below=-(1:int[32]);
 		}else{
@@ -442,7 +574,7 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 				to:=smaller(high div 4096,below-1);
 				high+=part[PT_HIGHSTEP];
 				if to>=first{
-					pixels=columnDrawn[width,height](pixels,at+first*width,to-first+1,textureColumn(upper,column),part[PT_UPPERPLACE]+(first-centre)*step,step,level,twice);
+					pixels=columnDrawn[width,height](pixels,at+first*width,to-first+1,textureColumn(upper,column),part[PT_UPPERPLACE]+(first-centre)*step,step,level,twice,upperTall);
 					above=dup(to);
 				}else{ above=first-1; }
 			}else if part[PT_CEILING]>=0{ above=first-1; }
@@ -450,7 +582,7 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 				from:=larger((low+4095) div 4096,above+1);
 				low+=part[PT_LOWSTEP];
 				if from<=last{
-					pixels=columnDrawn[width,height](pixels,at+from*width,last-from+1,textureColumn(lower,column),part[PT_LOWERPLACE]+(from-centre)*step,step,level,twice);
+					pixels=columnDrawn[width,height](pixels,at+from*width,last-from+1,textureColumn(lower,column),part[PT_LOWERPLACE]+(from-centre)*step,step,level,twice,lowerTall);
 					below=dup(from);
 				}else{ below=last+1; }
 			}else if part[PT_FLOOR]>=0{ below=last+1; }
@@ -502,7 +634,7 @@ def planeFor[width:!ℕ](const planes:Planes,const filled:uint[8][],const count:
 	}
 	if count=PLANELIMIT{ return (more,count,-(1:int[32])); }
 	n:=PLANE*count;
-	for k in 0..PA_LEFT{ more[n+k]=more[p+k]; }
+	for k in 0..PLANE{ more[n+k]=more[p+k]; }
 	more[n+PA_LEFT]=left;
 	more[n+PA_RIGHT]=right;
 	return (more,count+1,count);
@@ -518,10 +650,18 @@ def limitsKept[width:!ℕ](const openings:Openings(width),const first:int[32],co
 	return more;
 }
 
-// R_StoreWallRange: some columns of a seg, in which nothing solid is before it.
+// How far the textures of a side have been moved, 16.16.
+def wallShift(const li:int[32][],const side:int[32])lifted:int[32]×int[32]{
+	if assetBoom=1{ return wallOffsets(li,side); }
+	(x,y):=sideOffsets(side);
+	return (65536*x,65536*y);
+}
+
+// R_StoreWallRange: some columns of a seg, in which nothing solid is before it.  It can also be a door that is
+// shut, which only Boom asks for.
 def wallDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	const se:int[32][],const sight:Sight,const angles:int[32][],const seg:int[32],const front:int[32],const back:int[32],
-	const toEnd:int[32],const left:int[32],const right:int[32],const drawing:Drawing(width,height)
+	const shut:𝔹,const toEnd:int[32],const left:int[32],const right:int[32],const drawing:Drawing(width,height)
 )lifted:Drawing(width,height){
 	(pixels,marks,clips,planes,filled,walls,openings,solids,sprites,lines,looked,counts):=dup(drawing);
 	columns:=right-left+1;
@@ -533,7 +673,7 @@ def wallDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	lines[lineRecord(line)+LI_SWITCHED]=lines[lineRecord(line)+LI_SWITCHED]|8;
 	flags:=lineFlags(line);
 	(x1,y1,x2,y2):=segEnds(seg);
-	(shiftX,shiftY):=sideOffsets(side);
+	(shiftX,shiftY):=wallShift(lines,side);
 	z:=sight[SI_Z];
 
 	// How far away the line is that the wall is on, and its scale at both ends.
@@ -563,7 +703,8 @@ def wallDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	walls[w+WA_MASKED]=NOTHING;
 
 	// Which textures there are, and where they start, and whether what is above and below shows.
-	(floor,ceiling,flat,above,light):=placeOf(se,front);
+	here:=placeOf(se,lines,sight,front,false);
+	(floor,ceiling,flat,above,light):=(here[0],here[1],here[2],here[3],here[4]);
 	(top,bottom):=(ceiling-z,floor-z);
 	(high,low):=(0:int[32],0:int[32]);
 	(middle,upper,lower):=(65535:uint[16],65535:uint[16],65535:uint[16]);
@@ -571,33 +712,43 @@ def wallDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	if back=NONE{
 		plain:=shownTexture(lines,side,2:!int[32]);
 		middle=animatedTexture(plain,sight[SI_TIC]);
-		part[PT_MIDDLEPLACE]=shiftY*65536+(if (flags&16)≠0&&plain≠65535 then bottom+assetTextureHeight[plain]*65536 else top);
+		part[PT_MIDDLEPLACE]=shiftY+(if (flags&16)≠0&&plain≠65535 then bottom+assetTextureHeight[plain]*65536 else top);
 		walls[w+WA_HIDES]=3:int[32];
 		walls[w+WA_TOPS]=0:int[32];
 		walls[w+WA_BOTTOMS]=width as int[32];
 		walls[w+WA_HIDEBOTTOM]=HIGHEST;
 		walls[w+WA_HIDETOP]=LOWEST;
 	}else{
-		(floorB,ceilingB,flatB,aboveB,lightB):=placeOf(se,back);
+		there:=placeOf(se,lines,sight,back,true);
+		(floorB,ceilingB,flatB,aboveB,lightB):=(there[0],there[1],there[2],there[3],there[4]);
 		(tops,bottoms,hides,hideTop,hideBottom):=(NOTHING:int[32],NOTHING:int[32],0:int[32],0:int[32],0:int[32]);
 		if floor>floorB{ hides=1:int[32]; hideBottom=dup(floor); }else if floorB>z{ hides=1:int[32]; hideBottom=HIGHEST; }
 		if ceiling<ceilingB{ hides+=2; hideTop=dup(ceiling); }else if ceilingB<z{ hides+=2; hideTop=LOWEST; }
-		if ceilingB<=floor{ bottoms=width as int[32]; hideBottom=HIGHEST; hides=hides|1; }
-		if floorB>=ceiling{ tops=0:int[32]; hideTop=LOWEST; hides=hides|2; }
+		if ceilingB<=floor||assetBoom=1&&shut{ bottoms=width as int[32]; hideBottom=HIGHEST; hides=hides|1; }
+		if floorB>=ceiling||assetBoom=1&&shut{ tops=0:int[32]; hideTop=LOWEST; hides=hides|2; }
 		(high,low)=(ceilingB-z,floorB-z);
 		// Two skies of different heights meet without a wall.
 		if isSky(above)&&isSky(aboveB){ top=dup(high); }
 		closed:=ceilingB<=floor||floorB>=ceiling||light≠lightB;
 		marksFloor=closed||low≠bottom||flat≠flatB;
 		marksCeiling=closed||high≠top||above≠aboveB;
+		if assetBoom=1{
+			// Whether the flats are in another place, or in another light.
+			for k in 0..2{
+				marksFloor=marksFloor||here[AT_BELOWX+k]≠there[AT_BELOWX+k];
+				marksCeiling=marksCeiling||here[AT_OVERX+k]≠there[AT_OVERX+k];
+			}
+			marksFloor=marksFloor||here[AT_BELOWFROM]≠there[AT_BELOWFROM]||heightSector(front)≠NONE;
+			marksCeiling=marksCeiling||here[AT_OVERFROM]≠there[AT_OVERFROM]||heightSector(front)≠NONE&&!isSky(above);
+		}
 		if high<top{
 			plain:=shownTexture(lines,side,1:!int[32]);
 			upper=animatedTexture(plain,sight[SI_TIC]);
-			part[PT_UPPERPLACE]=shiftY*65536+(if (flags&8)≠0||plain=65535 then top else high+assetTextureHeight[plain]*65536);
+			part[PT_UPPERPLACE]=shiftY+(if (flags&8)≠0||plain=65535 then top else high+assetTextureHeight[plain]*65536);
 		}
 		if low>bottom{
 			lower=animatedTexture(shownTexture(lines,side,4:!int[32]),sight[SI_TIC]);
-			part[PT_LOWERPLACE]=shiftY*65536+(if (flags&16)≠0 then top else low);
+			part[PT_LOWERPLACE]=shiftY+(if (flags&16)≠0 then top else low);
 		}
 		if middleTexture(side)≠65535{
 			part[PT_MASKED]=counts[CO_OPENINGS]-left;
@@ -620,16 +771,18 @@ def wallDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 		aside:=if between<0 then -between else dup(between); // as an angle without a sign
 		if aside<0||aside>ANG90{ aside=ANG90; }
 		along:=fixedMul(far,sine(aside));
-		part[PT_OFFSET]=(if between>=0 then -along else along)+shiftX*65536+segOffset(seg);
+		part[PT_OFFSET]=(if between>=0 then -along else along)+shiftX+segOffset(seg);
 		// Some scroll by a column per tic.
-		part[PT_OFFSET]+=scrollersOf(side)*(sight[SI_TIC]+1)*65536;
+		if assetBoom=0{ part[PT_OFFSET]+=scrollersOf(side)*(sight[SI_TIC]+1)*65536; }
 		part[PT_CENTRE]=ANG90+sight[SI_ANGLE]-facing;
 		// Walls from east to west are darker, and those from north to south brighter.
 		part[PT_LIGHT]=light div 16+(if y1=y2 then -(1:int[32]) else if x1=x2 then 1:int[32] else 0:int[32]);
 	}
 	// What is on the other side of the eye's height is not seen.
-	if floor>=z{ marksFloor=false; }
-	if ceiling<=z&&!isSky(above){ marksCeiling=false; }
+	if assetBoom=0||heightSector(front)=NONE{
+		if floor>=z{ marksFloor=false; }
+		if ceiling<=z&&!isSky(above){ marksCeiling=false; }
+	}
 
 	(top,bottom,high,low)=(top div 16,bottom div 16,high div 16,low div 16);
 	middleRow:=sight[SI_CENTREY]*4096;
@@ -712,6 +865,19 @@ def solidAdded[width:!ℕ](const solids:Solids(width),const count:int[32],const 
 	return (more,n);
 }
 
+// R_DoorClosed of Boom: whether nothing is open in the sector behind a line, and that does not show through a part of the wall
+// that has been forgotten, or in the sky.
+def isShut(const here:Place,const behind:Place,const side:int[32])lifted:𝔹{
+	if behind[AT_CEILING]>behind[AT_FLOOR]{ return false; }
+	return (behind[AT_CEILING]>=here[AT_CEILING]||upperTexture(side)≠65535)&&(behind[AT_FLOOR]<=here[AT_FLOOR]||lowerTexture(side)≠65535)
+		&&!(isSky(behind[AT_OVER])&&isSky(here[AT_OVER]));
+}
+// Whether two sectors look the same.
+def looksLike(const here:Place,const behind:Place)lifted:𝔹{
+	for k in 0..AT_BELOWLIGHT{ if here[k]≠behind[k]{ return false; } }
+	return true;
+}
+
 // R_AddLine, with what R_ClipSolidWallSegment and R_ClipPassWallSegment draw: a seg, where nothing solid is before it.
 def segDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	const se:int[32][],const sight:Sight,const angles:int[32][],const seg:int[32],const front:int[32],const drawing:Drawing(width,height)
@@ -726,17 +892,22 @@ def segDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	side:=segSide(seg);
 	back:=sectorBehind(side);
 	solid:=back=NONE;
+	shut:=false:𝔹;
 	if !solid{
-		(here,behind):=(placeOf(se,front),placeOf(se,back));
+		(here,behind):=(placeOf(se,d[9],sight,front,false),placeOf(se,d[9],sight,back,true));
 		solid=behind[AT_CEILING]<=here[AT_FLOOR]||behind[AT_FLOOR]>=here[AT_CEILING];
+		if assetBoom=1&&!solid{
+			shut=isShut(here,behind,side);
+			solid=dup(shut);
+		}
 		// Nothing changes at the line, such as one that only starts something.
-		if !solid&&here=behind&&middleTexture(side)=65535{ return d; }
+		if !solid&&middleTexture(side)=65535{ if (if assetBoom=1 then looksLike(here,behind) else here=behind){ return d; } }
 	}
 	(from,last):=(dup(first),next-1);
 	for k in 0..solidLimit(width){
 		(covered,to):=(d[7][2*k],d[7][2*k+1]);
 		if to>=first-1&&from<=last{
-			if from<covered{ d=wallDrawn[width,height,shading](se,sight,angles,seg,front,back,start,from,smaller(last,covered-1),d); }
+			if from<covered{ d=wallDrawn[width,height,shading](se,sight,angles,seg,front,back,shut,start,from,smaller(last,covered-1),d); }
 			from=if to>=last then last+1 else to+1;
 		}
 	}
@@ -750,7 +921,9 @@ def segDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 }
 
 // R_FindPlane: the first floor or ceiling of a kind, which can be a new one.  Skies are all the same.
-def planeOf[width:!ℕ](const planes:Planes,const count:int[32],const height:int[32],const flat:int[32],const light:int[32])lifted:Planes×int[32]×int[32]{
+def planeOf[width:!ℕ](
+	const planes:Planes,const count:int[32],const height:int[32],const flat:int[32],const light:int[32],const x:int[32],const y:int[32]
+)lifted:Planes×int[32]×int[32]{
 	more:=dup(planes);
 	(wantedHeight,wantedLight):=if isSky(flat) then (0:int[32],0:int[32]) else (height,light);
 	for k in 0..PLANELIMIT+1{
@@ -762,16 +935,32 @@ def planeOf[width:!ℕ](const planes:Planes,const count:int[32],const height:int
 			more[p+PA_LIGHT]=wantedLight;
 			more[p+PA_LEFT]=width as int[32];
 			more[p+PA_RIGHT]=-(1:int[32]);
+			if assetBoom=1{
+				more[p+PA_X]=x;
+				more[p+PA_Y]=y;
+			}
 			return (more,count+1,k as int[32]);
 		}
-		if more[p+PA_HEIGHT]=wantedHeight&&more[p+PA_FLAT]=flat&&more[p+PA_LIGHT]=wantedLight{ return (more,count,k as int[32]); }
+		if more[p+PA_HEIGHT]=wantedHeight&&more[p+PA_FLAT]=flat&&more[p+PA_LIGHT]=wantedLight{
+			if assetBoom=0{ return (more,count,k as int[32]); }
+			if more[p+PA_X]=x&&more[p+PA_Y]=y{ return (more,count,k as int[32]); }
+		}
 	}
 	return (more,count,-(1:int[32]));
 }
 
+// Whether something is on the other side of the surface in its sector, as seen from the eye.
+def isCovered(const se:int[32][],const sight:Sight,const sector:int[32],const bottom:int[32],const top:int[32])lifted:𝔹{
+	surface:=heightSector(sector);
+	if surface=NONE{ return false; }
+	(water,lid):=(se[sectorRecord(surface)+SE_FLOOR],se[sectorRecord(surface)+SE_CEILING]);
+	(z,within):=(sight[SI_Z],sight[SI_SURFACE]≠0);
+	if (if within&&z<sight[SI_WATER] then bottom>=water else top<water){ return true; }
+	return if within&&z>sight[SI_LID] then top<lid&&z>=lid else bottom>=lid;
+}
 // R_ProjectSprite: a thing as it is seen, unless it is too close, behind the eye or beside the view.
 def thingSeen[width:!ℕ,shading:!𝔹](
-	const th:int[32][],const sight:Sight,const slot:int[32],const light:int[32],const sprites:Sprites,const count:int[32]
+	const th:int[32][],const se:int[32][],const sight:Sight,const slot:int[32],const light:int[32],const sprites:Sprites,const count:int[32]
 )lifted:Sprites×int[32]{
 	more:=dup(sprites);
 	t:=THING*slot;
@@ -788,10 +977,13 @@ def thingSeen[width:!ℕ,shading:!𝔹](
 	if assetFrameRotates[frame]≠0{ turn=((((angleOf(dx,dy)-th[t+MO_ANGLE]+ANG45 div 2*9) as 𝔹^32)[29..32])~vector(29,0:𝔹)) as int[32]; }
 	patch:=assetFrameSprite[8*frame+turn];
 	size:=assetSpriteWidth[patch]*65536;
-	start:=across-assetSpriteLeftOffset[patch]*65536;
+	flipped:=assetFrameFlip[8*frame+turn]≠0;
+	// How far the picture goes to the left of the middle.  The original does not turn that around as well, but PrBoom+ does.
+	start:=across-(if assetBoom=1&&flipped then assetSpriteWidth[patch]-assetSpriteLeftOffset[patch] else dup(assetSpriteLeftOffset[patch]))*65536;
 	left:=sight[SI_CENTREX]+fixedMul(start,scale) div 65536;
 	right:=sight[SI_CENTREX]+fixedMul(start+size,scale) div 65536-1;
 	if left>sight[SI_COLUMNS]||right<0{ return (more,count); }
+	if assetBoom=1{ if isCovered(se,sight,th[t+MO_SECTOR],th[t+MO_Z],th[t+MO_Z]+assetSpriteTopOffset[patch]*65536){ return (more,count); } }
 	s:=SPRITE*count;
 	more[s+SP_LEFT]=larger(left,0:int[32]);
 	more[s+SP_RIGHT]=smaller(right,sight[SI_COLUMNS]-1);
@@ -800,26 +992,29 @@ def thingSeen[width:!ℕ,shading:!𝔹](
 	more[s+SP_Y]=th[t+MO_Y];
 	more[s+SP_BOTTOM]=th[t+MO_Z];
 	more[s+SP_TOP]=th[t+MO_Z]+assetSpriteTopOffset[patch]*65536;
-	flipped:=assetFrameFlip[8*frame+turn]≠0;
 	step:=if flipped then -fixedDiv(65536:int[32],scale) else fixedDiv(65536:int[32],scale);
 	more[s+SP_STEP]=step;
 	more[s+SP_START]=(if flipped then size-1 else 0:int[32])+(if left<0 then -left*step else 0:int[32]);
 	more[s+SP_PATCH]=int16(patch);
-	more[s+SP_LEVEL]=if (flags&MF_SHADOW)≠0 then -(1:int[32]) else if sight[SI_MAP]=0&&assetStateBright[state]≠0 then 0:int[32]
+	more[s+SP_LEVEL]=if (flags&MF_SHADOW)≠0 then -(1:int[32]) else if sight[SI_MAP]=0&&assetStateBright[state]≠0 then ofView(sight,0:int[32])
 		else scaledLevel[width,shading](sight,light,more[s+SP_SCALE]);
 	more[s+SP_CLOTHES]=(flags div 67108864)&3;
+	if assetBoom=1{
+		more[s+SP_FILTER]=(flags<0) as int[32]; // MF_TRANSLUCENT is the highest bit
+		more[s+SP_SECTOR]=heightSector(th[t+MO_SECTOR]);
+	}
 	return (more,count+1);
 }
 
 // R_AddSprites: all things of a sector.
 def thingsSeen[width:!ℕ,shading:!𝔹](
-	const th:int[32][],const sight:Sight,const first:int[32],const light:int[32],const sprites:Sprites,const count:int[32]
+	const th:int[32][],const se:int[32][],const sight:Sight,const first:int[32],const light:int[32],const sprites:Sprites,const count:int[32]
 )lifted:Sprites×int[32]{
 	more:=dup(sprites);
 	(n,next):=(dup(count),dup(first));
 	for k in 0..assetThingLimit{
 		if next=0{ return (more,n); }
-		(found,after):=thingSeen[width,shading](th,sight,next-1,light,more,n);
+		(found,after):=thingSeen[width,shading](th,se,sight,next-1,light,more,n);
 		more=found;
 		n=after;
 		next=th[THING*(next-1)+MO_SNEXT];
@@ -834,17 +1029,34 @@ def subsectorDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	(pixels,marks,clips,planes,filled,walls,openings,solids,sprites,lines,looked,counts):=dup(drawing);
 	sector:=subsectorSector(subsector);
 	s:=sectorRecord(sector);
-	(light,flat):=(se[s+SE_LIGHT],int16(ceilingFlat(sector)));
+	light:=se[s+SE_LIGHT];
+	here:=placeOf(se,lines,sight,sector,false);
+	(below,over):=(here[AT_BELOW],here[AT_OVER]);
+	(belowLight,overLight):=if assetBoom=1 then (here[AT_BELOWLIGHT],here[AT_OVERLIGHT]) else (light,light);
+	(belowX,belowY,overX,overY):=(0:int[32],0:int[32],0:int[32],0:int[32]);
+	// Where a surface is sky, Boom takes the other side for sky, too.
+	(belowShows,overShows):=(here[AT_FLOOR]<sight[SI_Z],here[AT_CEILING]>sight[SI_Z]||isSky(over));
+	if assetBoom=1{
+		(belowX,belowY,overX,overY)=(here[AT_BELOWX],here[AT_BELOWY],here[AT_OVERX],here[AT_OVERY]);
+		surface:=heightSector(sector);
+		if surface≠NONE{
+			belowShows=belowShows||isSky(int16(ceilingFlatOf(se,surface)));
+			overShows=overShows||isSky(se[sectorRecord(surface)+SE_FLOORFLAT]);
+		}
+		from:=int16(assetSectorSky[sector]);
+		if from≠NONE&&isSky(below){ below=SKYLINES+from; }
+		if from≠NONE&&isSky(over){ over=SKYLINES+from; }
+	}
 	counts[CO_FLOOR]=-(1:int[32]);
 	counts[CO_CEILING]=-(1:int[32]);
-	if se[s+SE_FLOOR]<sight[SI_Z]{
-		(more,count,number):=planeOf[width](planes,counts[CO_PLANES],se[s+SE_FLOOR],se[s+SE_FLOORFLAT],light);
+	if belowShows{
+		(more,count,number):=planeOf[width](planes,counts[CO_PLANES],here[AT_FLOOR],below,belowLight,belowX,belowY);
 		planes=more;
 		counts[CO_PLANES]=count;
 		counts[CO_FLOOR]=number;
 	}
-	if se[s+SE_CEILING]>sight[SI_Z]||isSky(flat){
-		(more,count,number):=planeOf[width](planes,counts[CO_PLANES],se[s+SE_CEILING],flat,light);
+	if overShows{
+		(more,count,number):=planeOf[width](planes,counts[CO_PLANES],here[AT_CEILING],over,overLight,overX,overY);
 		planes=more;
 		counts[CO_PLANES]=count;
 		counts[CO_CEILING]=number;
@@ -852,7 +1064,7 @@ def subsectorDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	// A sector can have several subsectors.
 	if looked[s div SECTOR]=0{
 		looked[s div SECTOR]=1:uint[8];
-		(more,count):=thingsSeen[width,shading](th,sight,se[s+SE_THINGS],light div 16,sprites,counts[CO_SPRITES]);
+		(more,count):=thingsSeen[width,shading](th,se,sight,se[s+SE_THINGS],light div 16,sprites,counts[CO_SPRITES]);
 		sprites=more;
 		counts[CO_SPRITES]=count;
 	}
@@ -903,13 +1115,13 @@ def packedPlace(const x:int[32],const y:int[32])lifted:uint[32]{ return ((y as �
 // R_MapPlane: where a row of a floor or ceiling starts on its flat, the step from one column to the next,
 // and the colour map.
 def rowOf[shading:!𝔹](
-	const sight:Sight,const angles:int[32][],const height:int[32],const light:int[32],const slope:int[32],const x:int[32]
+	const sight:Sight,const angles:int[32][],const height:int[32],const light:int[32],const slope:int[32],const x:int[32],const aside:int[32],const down:int[32]
 )lifted:uint[32]×uint[32]×int[32]{
 	distance:=fixedMul(absolute(height-sight[SI_Z]),slope);
 	length:=fixedMul(distance,fixedDiv(65536:int[32],absolute(cosine(angles[x]))));
 	angle:=sight[SI_ANGLE]+angles[x];
 	return (
-		packedPlace(sight[SI_X]+fixedMul(cosine(angle),length),-sight[SI_Y]-fixedMul(sine(angle),length)),
+		packedPlace(sight[SI_X]+fixedMul(cosine(angle),length)+aside,-sight[SI_Y]-fixedMul(sine(angle),length)+down),
 		packedPlace(fixedMul(distance,sight[SI_STEPX]),fixedMul(distance,sight[SI_STEPY])),
 		planeLevel[shading](sight,light,distance)
 	);
@@ -926,10 +1138,24 @@ def firstColumn[width:!ℕ](const marks:Mark[],const clips:int[32][],const plane
 	return from;
 }
 
+// A pixel of a sky that is the upper texture in front of a line, which is how MBF has more of them: by an angle, relative to that of
+// the eye, and by where it would be in the usual one, 16.16.  How far that is to the left turns it slowly.  Of the two
+// types of lines, 271 shows it like in a mirror, as skies used to be.
+def skyOfLine(const li:int[32][],const line:int[32],const sight:Sight,const angle:int[32],const place:int[32])lifted:uint[8]{
+	side:=2*line;
+	texture:=animatedTexture(shownTexture(li,side,1:!int[32]),sight[SI_TIC]);
+	if texture=65535{ return 0:uint[8]; }
+	(aside,down):=wallOffsets(li,side);
+	turned:=sight[SI_ANGLE]+aside+angle;
+	column:=fineStep(if lineSpecial(line)=272 then turned else -1-turned) div 8;
+	return drawnByte(textureColumn(texture,column)+rowIn(place+down-128*65536,tallnessOf(texture)));
+}
+
 // R_DrawPlanes, for all of them at once: each pixel that belongs to one gets its colour.  What the original
 // computes for a row of neighbouring pixels goes on from the first of them.
 def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const sight:Sight,const angles:int[32][],const planes:int[32][],const marks:Mark[],const clips:int[32][],const sky:uint[16],const frame:uint[8]^(width*height)
+	const sight:Sight,const angles:int[32][],const planes:int[32][],const marks:Mark[],const clips:int[32][],const sky:uint[16],const lines:int[32][],
+	const frame:uint[8]^(width*height)
 )lifted:uint[8]^(width*height){
 	pixels:=dup(frame);
 	(columns,rows,twice):=(sight[SI_COLUMNS],sight[SI_ROWS],sight[SI_LOW]);
@@ -939,14 +1165,17 @@ def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 		for x in 0..width{ if x<columns{ skies[x]=textureColumn(sky,fineStep(sight[SI_ANGLE]+angles[x]) div 8); } }
 	}
 	skyStep:=(20971520 div columns) div (1+twice); // pspriteiscale
+	skyTall:=if assetHasSky=0 then 0:int[32] else tallnessOf(sky);
 	for y in 0..height{
 		if y<rows{
 			slope:=fixedDiv((columns*(1+twice) div 2)*65536,absolute((y-sight[SI_CENTREY])*65536+32768)); // yslope
-			skyRow:=((100*65536+(y-sight[SI_CENTREY])*skyStep) div 65536)&127;
+			skyPlace:=100*65536+(y-sight[SI_CENTREY])*skyStep;
+			skyRow:=rowIn(skyPlace,skyTall);
 			before:=0:int[32]; // the plane in the last column, plus 1
 			(position,step):=(0:uint[32],0:uint[32]);
 			(source,level):=(0:int[32],0:int[32]);
 			isAir:=false:𝔹;
+			from:=-(1:int[32]); // the line that a sky comes from
 			for x in 0..width{
 				if x<columns{
 					here:=marked(marks[y*width+x]);
@@ -955,16 +1184,21 @@ def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 							p:=PLANE*(here-1);
 							flat:=planes[p+PA_FLAT];
 							isAir=isSky(flat);
+							if assetBoom=1{ from=if flat>=SKYLINES then flat-SKYLINES else -(1:int[32]); }
 							if !isAir{
 								source=512*int16(animatedFlat(narrow16(flat),sight[SI_TIC]));
-								from:=firstColumn[width](marks,clips,here,x as int[32],y as int[32]);
-								(position,step,level)=rowOf[shading](sight,angles,planes[p+PA_HEIGHT],planes[p+PA_LIGHT],slope,from);
-								position+=unsigned(x-from)*step;
+								(aside,down):=(0:int[32],0:int[32]);
+								if assetBoom=1{ (aside,down)=(planes[p+PA_X],planes[p+PA_Y]); }
+								first:=firstColumn[width](marks,clips,here,x as int[32],y as int[32]);
+								(position,step,level)=rowOf[shading](sight,angles,planes[p+PA_HEIGHT],planes[p+PA_LIGHT],slope,first,aside,down);
+								position+=unsigned(x-first)*step;
 							}
 						}
 						color:=0:uint[8];
-						if isAir{
-							color=assetColormap[int8(drawnByte(skies[x]+skyRow))];
+						if isAir&&assetBoom=1&&from>=0{
+							color=assetColormap[256*ofView(sight,0:int[32])+int8(skyOfLine(lines,from,sight,angles[x],skyPlace))];
+						}else if isAir{
+							color=assetColormap[256*ofView(sight,0:int[32])+int8(drawnByte(skies[x]+skyRow))];
 						}else{
 							bits:=position as 𝔹^32;
 							word:=source+((bits[29..32]~bits[10..16]~vector(23,0:𝔹)) as int[32]);
@@ -989,10 +1223,11 @@ def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 // for a blur, which goes on from fuzz.
 def postsDrawn[width:!ℕ,height:!ℕ](
 	const sight:Sight,const frame:uint[8]^(width*height),const fuzz:int[32],const x:int[32],const first:int[32],const height0:int[32],const scale:int[32],const step:int[32],
-	const above:int[32],const below:int[32],const level:int[32],const clothes:int[32]
+	const above:int[32],const below:int[32],const level:int[32],const clothes:int[32],const filter:int[32]
 )lifted:uint[8]^(width*height)×int[32]{
 	pixels:=dup(frame);
 	position:=dup(fuzz);
+	last:=-(1:int[32]); // where the last post started
 	post:=dup(first);
 	(centre,twice):=(sight[SI_CENTREY],sight[SI_LOW]);
 	start:=centre*65536-fixedMul(height0,scale); // sprtopscreen
@@ -1000,6 +1235,11 @@ def postsDrawn[width:!ℕ,height:!ℕ](
 	for k in 0..assetPostLimit{
 		(top,length):=(postTop(post),postLength(post));
 		if top=255{ return (pixels,position); }
+		// Boom can have longer columns, in which that is counted from the last one.
+		if assetBoom=1{
+			if top<=last{ top+=last; }
+			last=dup(top);
+		}
 		edge:=start+scale*top;
 		from:=larger((edge+65535) div 65536,above+1);
 		to:=smaller((edge+scale*length-1) div 65536,below-1);
@@ -1007,7 +1247,7 @@ def postsDrawn[width:!ℕ,height:!ℕ](
 			if from=0{ from=1:int[32]; }
 			if to=sight[SI_ROWS]-1{ to-=1; }
 			if from<=to{
-				(blurred,after):=blurDrawn[width,height](pixels,at+from*width,to-from+1,twice,position);
+				(blurred,after):=blurDrawn[width,height](pixels,at+from*width,to-from+1,twice,position,ofView(sight,6:int[32]));
 				pixels=blurred;
 				position=after;
 			}
@@ -1015,8 +1255,10 @@ def postsDrawn[width:!ℕ,height:!ℕ](
 			frac:=height0-top*65536+(from-centre)*step;
 			if assetClothes=1&&clothes≠0{
 				pixels=clothesDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice,clothes);
+			}else if assetBoom=1&&filter≠0{
+				pixels=filteredDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice,filter-1);
 			}else{
-				pixels=columnDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice);
+				pixels=columnDrawn[width,height](pixels,at+from*width,to-from+1,post,frac,step,level,twice,0:int[32]);
 			}
 		}
 		post+=length+4;
@@ -1033,14 +1275,20 @@ def gratingDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	(openings,pixels):=(dup(opened),dup(frame));
 	seg:=walls[w+WA_SEG];
 	side:=segSide(seg);
-	(here,behind):=(placeOf(se,sideSector(side)),placeOf(se,sectorBehind(side)));
+	(front,back):=(sideSector(side),sectorBehind(side));
+	(here,behind):=if assetBoom=1 then (realPlaceOf(se,lines,front),realPlaceOf(se,lines,back)) else (placeOf(se,lines,sight,front,false),placeOf(se,lines,sight,back,true));
+	(filter,bright):=(0:int[32],here[AT_LIGHT]);
+	if assetBoom=1{
+		filter=int8(assetLineFilter[side div 2]);
+		bright=placeOf(se,lines,sight,front,false)[AT_LIGHT];
+	}
 	texture:=animatedTexture(shownTexture(lines,side,2:!int[32]),sight[SI_TIC]);
 	(x1,y1,x2,y2):=segEnds(seg);
-	light:=here[AT_LIGHT] div 16+(if y1=y2 then -(1:int[32]) else if x1=x2 then 1:int[32] else 0:int[32]);
+	light:=bright div 16+(if y1=y2 then -(1:int[32]) else if x1=x2 then 1:int[32] else 0:int[32]);
 	// It hangs from the lower ceiling, or stands on the higher floor.
 	place:=(if (lineFlags(side div 2)&16)≠0
 		then larger(here[AT_FLOOR],behind[AT_FLOOR])+assetTextureHeight[texture]*65536
-		else smaller(here[AT_CEILING],behind[AT_CEILING]))-sight[SI_Z]+sideOffsets(side)[1]*65536;
+		else smaller(here[AT_CEILING],behind[AT_CEILING]))-sight[SI_Z]+wallShift(lines,side)[1];
 	scale:=walls[w+WA_SCALE1]+(left-walls[w+WA_LEFT])*walls[w+WA_STEP];
 	x:=dup(left);
 	for k in 0..width{
@@ -1048,8 +1296,8 @@ def gratingDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 		column:=openings[walls[w+WA_MASKED]+x];
 		if column≠DRAWN{
 			(more,same):=postsDrawn[width,height](
-				sight,pixels,0:int[32],x,textureColumn(texture,column),place,scale,narrow(4294967295 div wideUnsigned(scale)),
-				openings[walls[w+WA_TOPS]+x],openings[walls[w+WA_BOTTOMS]+x],scaledLevel[width,shading](sight,light,scale),0:int[32]
+				sight,pixels,0:int[32],x,gratingColumn(texture,column),place,scale,narrow(4294967295 div wideUnsigned(scale)),
+				openings[walls[w+WA_TOPS]+x],openings[walls[w+WA_BOTTOMS]+x],scaledLevel[width,shading](sight,light,scale),0:int[32],filter
 			);
 			pixels=more;
 			openings[walls[w+WA_MASKED]+x]=DRAWN;
@@ -1085,10 +1333,54 @@ def limited[width:!ℕ](
 	return more;
 }
 
+// The same for something that is partly below water, or above another surface like that.
+def surfaceLimits[width:!ℕ](
+	const se:int[32][],const sight:Sight,const sprites:int[32][],const s:int[32],const limits:int[32]^(2*width)
+)lifted:int[32]^(2*width){
+	more:=dup(limits);
+	surface:=sprites[s+SP_SECTOR];
+	if surface=NONE{ return more; }
+	(water,lid):=(se[sectorRecord(surface)+SE_FLOOR],se[sectorRecord(surface)+SE_CEILING]);
+	(z,within,rows):=(sight[SI_Z],sight[SI_SURFACE]≠0,sight[SI_ROWS]);
+	(left,right):=(sprites[s+SP_LEFT],sprites[s+SP_RIGHT]);
+	row:=(sight[SI_CENTREY]*65536-fixedMul(water-z,sprites[s+SP_SCALE])) div 65536;
+	if water>sprites[s+SP_BOTTOM]&&row>=0&&row<rows{
+		if water<=z||within&&z>sight[SI_WATER]{
+			more=lowered[width](more,left,right,row);
+		}else if within&&z<=sight[SI_WATER]{
+			more=raised[width](more,left,right,row);
+		}
+	}
+	over:=(sight[SI_CENTREY]*65536-fixedMul(lid-z,sprites[s+SP_SCALE])) div 65536;
+	if lid<sprites[s+SP_TOP]&&over>=0&&over<rows{
+		more=if within&&z>=sight[SI_LID] then lowered[width](more,left,right,over) else raised[width](more,left,right,over);
+	}
+	return more;
+}
+// Nothing shows from a row on, or up to one.
+def lowered[width:!ℕ](const limits:int[32]^(2*width),const left:int[32],const right:int[32],const row:int[32])lifted:int[32]^(2*width){
+	more:=dup(limits);
+	for k in 0..width{
+		x:=left+k;
+		if x>right{ return more; }
+		if more[2*x+1]=-2||row<more[2*x+1]{ more[2*x+1]=row; }
+	}
+	return more;
+}
+def raised[width:!ℕ](const limits:int[32]^(2*width),const left:int[32],const right:int[32],const row:int[32])lifted:int[32]^(2*width){
+	more:=dup(limits);
+	for k in 0..width{
+		x:=left+k;
+		if x>right{ return more; }
+		if more[2*x]=-2||row>more[2*x]{ more[2*x]=row; }
+	}
+	return more;
+}
+
 // R_DrawVisSprite: a patch, one column after the other, between limits for each of them.
 def patchDrawn[width:!ℕ,height:!ℕ](
 	const sight:Sight,const patch:uint[16],const left:int[32],const right:int[32],const place:int[32],const start:int[32],const step:int[32],const scale:int[32],
-	const level:int[32],const clothes:int[32],const limits:int[32][],const frame:uint[8]^(width*height),const fuzz:int[32]
+	const level:int[32],const clothes:int[32],const filter:int[32],const limits:int[32][],const frame:uint[8]^(width*height),const fuzz:int[32]
 )lifted:uint[8]^(width*height)×int[32]{
 	(pixels,position):=(dup(frame),dup(fuzz));
 	(x,frac):=(dup(left),dup(start));
@@ -1099,7 +1391,7 @@ def patchDrawn[width:!ℕ,height:!ℕ](
 		if column>=0&&column<assetSpriteWidth[patch]{
 			above:=if limits[2*x]=-2 then -(1:int[32]) else limits[2*x];
 			below:=if limits[2*x+1]=-2 then sight[SI_ROWS] else limits[2*x+1];
-			(more,after):=postsDrawn[width,height](sight,pixels,position,x,spriteColumn(patch,column),place,scale,down,above,below,level,clothes);
+			(more,after):=postsDrawn[width,height](sight,pixels,position,x,spriteColumn(patch,column),place,scale,down,above,below,level,clothes,filter);
 			pixels=more;
 			position=after;
 		}
@@ -1147,9 +1439,14 @@ def thingDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 )lifted:Openings(width)×uint[8]^(width*height)×int[32]{
 	(left,right,scale):=(sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE]);
 	(openings,pixels,limits):=wallsAround[width,height,shading](se,lines,sight,sprites,s,walls,count,opened,frame);
+	filter:=0:int[32];
+	if assetBoom=1{
+		filter=sprites[s+SP_FILTER];
+		limits=surfaceLimits[width](se,sight,sprites,s,limits);
+	}
 	(more,position):=patchDrawn[width,height](
 		sight,narrow16(sprites[s+SP_PATCH]),left,right,sprites[s+SP_TOP]-sight[SI_Z],sprites[s+SP_START],sprites[s+SP_STEP],scale,
-		sprites[s+SP_LEVEL],sprites[s+SP_CLOTHES],limits,pixels,fuzz
+		sprites[s+SP_LEVEL],sprites[s+SP_CLOTHES],filter,limits,pixels,fuzz
 	);
 	return (openings,more,position);
 }
@@ -1196,12 +1493,12 @@ def weaponDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	(from,to):=(larger(left,0:int[32]),smaller(right,columns-1));
 	forth:=if flipped then -step else dup(step);
 	hidden:=own[PL_POWERS+2]>128||(own[PL_POWERS+2]&8)≠0;
-	level:=if hidden then -(1:int[32]) else if sight[SI_MAP]=0&&assetStateBright[state]≠0 then 0:int[32]
+	level:=if hidden then -(1:int[32]) else if sight[SI_MAP]=0&&assetStateBright[state]≠0 then ofView(sight,0:int[32])
 		else scaledLevel[width,shading](sight,light,4194304:int[32]);
 	return patchDrawn[width,height](
 		sight,patch,from,to,100*65536+32768-(own[part+3]-assetSpriteTopOffset[patch]*65536),
 		(if flipped then size-1 else 0:int[32])+(from-left)*forth,forth,scale*(1+sight[SI_LOW]),
-		level,0:int[32],notLimited[width](from,to),frame,fuzz
+		level,0:int[32],0:int[32],notLimited[width](from,to),frame,fuzz
 	);
 }
 
@@ -1216,6 +1513,16 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
 	sight:=sightOf[width](eye,window);
 	angles:=anglesOf[width](sight[SI_COLUMNS],sight[SI_FOCAL]);
 	sight[SI_CLIP]=angles[0];
+	if assetBoom=1{
+		surface:=heightSector(w[1][THING*own[PL_THING]+MO_SECTOR]);
+		if surface≠NONE{
+			(water,lid,z):=(w[2][sectorRecord(surface)+SE_FLOOR],w[2][sectorRecord(surface)+SE_CEILING],sight[SI_Z]);
+			sight[SI_SURFACE]=1:int[32];
+			sight[SI_WATER]=water;
+			sight[SI_LID]=lid;
+			sight[SI_COLORS]=34*int8(if z<water then assetMapBelow[surface] else if z>lid then assetMapAbove[surface] else assetMapBetween[surface]);
+		}
+	}
 	(columns,rows):=(sight[SI_COLUMNS],sight[SI_ROWS]);
 	clips0:=vector(CLIP*width,0:int[32]);
 	openings0:=vector(OPENINGS*width,0:int[32]);
@@ -1239,7 +1546,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
 	):Drawing(width,height);
 	(pixels,marks,clips,planes,filled,walls,openings,solids,sprites,lines,looked,counts):=levelDrawn[width,height,shading](w,sight,angles,drawing);
 	se:=w[2];
-	pixels=planesDrawn[width,height,shading](sight,angles,planes,marks,clips,narrow16(w[0][LV_SKY]),pixels);
+	pixels=planesDrawn[width,height,shading](sight,angles,planes,marks,clips,narrow16(w[0][LV_SKY]),lines,pixels);
 	// R_DrawMasked.
 	position:=dup(fuzz);
 	order:=smallestFirst(sprites,counts[CO_SPRITES]);

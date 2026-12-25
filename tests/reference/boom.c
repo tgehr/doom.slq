@@ -14,8 +14,8 @@
 // Usage: boom WAD NUMBERING EPISODE MAP SKILL COMMANDS [FIRST LAST [MOST]]
 //
 // This is as for reference.c, and so are the environment variables ADDED, NET,
-// PATCH, SEVERAL and SCREENS; but EPISODE cannot be 0.  PREDEFINED names
-// prboom-plus.wad.  Nothing is drawn, so the screens are black.
+// PATCH, SEVERAL, SCREENS and EYES; but EPISODE cannot be 0.  PREDEFINED names
+// prboom-plus.wad.  Only with DRAW, there is something on the screens: the view.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -61,7 +61,7 @@
 
 extern int numflats, numtextures;
 extern int basetic;
-extern dboolean netdemo;
+extern dboolean netdemo, setsizeneeded;
 
 static char **arguments;
 static int argument_count;
@@ -502,6 +502,33 @@ static void set_up_net_game(int now)
     clnomonsters = nomonsters = options >> 2 & 1;
 }
 
+// The view from places in a level at its beginning: from a list of x, y, how far above the usual height,
+// all 16.16, and angle.
+static void draw_from(const char *name, FILE *out)
+{
+    FILE *list = fopen(name, "r");
+    player_t *player = &players[displayplayer];
+    int x, y, up, angle;
+    if (setsizeneeded) R_ExecuteSetViewSize();
+    P_UpdateSpecials(); // for what is animated
+    while (list && fscanf(list, "%d %d %d %d", &x, &y, &up, &angle) == 4)
+    {
+        mobj_t *body = player->mo;
+        body->x = body->PrevX = x;
+        body->y = body->PrevY = y;
+        body->angle = angle;
+        body->subsector = R_PointInSubsector(x, y);
+        player->viewz = player->prev_viewz = body->subsector->sector->floorheight + VIEWHEIGHT + up;
+        memset(screens[0].data, 0, SCREENWIDTH * SCREENHEIGHT);
+        gametic++; // it remembers for a tic which lines are closed
+        R_InterpolateView(player, FRACUNIT);
+        R_RenderPlayerView(player);
+        fwrite(screens[0].data, SCREENWIDTH, SCREENHEIGHT, out);
+    }
+    fclose(out);
+    _exit(0);
+}
+
 void TryRunTics(void)
 {
     static FILE *out, *screens_file, *script;
@@ -513,7 +540,7 @@ void TryRunTics(void)
     screens_file = getenv("SCREENS") ? fopen(getenv("SCREENS"), "wb") : NULL;
     read_numbering(arguments[2]);
     hudadd_secretarea = 0; // there was no message about that
-    R_SetViewSize(9);
+    R_SetViewSize(getenv("DRAW") ? 10 : 9);
     script = fopen(arguments[6], "r");
     if (!script) I_Error("cannot read %s", arguments[6]);
     if (getenv("DEMO"))
@@ -529,6 +556,7 @@ void TryRunTics(void)
         set_up_net_game(1);
         G_InitNew(atoi(arguments[5]) - 1, atoi(arguments[3]), atoi(arguments[4]));
     }
+    if (getenv("EYES")) draw_from(getenv("EYES"), screens_file);
     int forward, side, turn, buttons;
     while (fscanf(script, " special %d %d", &forward, &side) == 2) lines[forward].special = side;
     for (;;)
@@ -556,6 +584,13 @@ void TryRunTics(void)
         gametic++;
         maketic++;
         tic++;
+        // PrBoom+ draws from where it is more exactly than Boom, so what is on the map, too, is not compared.
+        if (getenv("DRAW") && gamestate == GS_LEVEL)
+        {
+            if (setsizeneeded) R_ExecuteSetViewSize();
+            R_InterpolateView(&players[displayplayer], FRACUNIT);
+            R_RenderPlayerView(&players[displayplayer]);
+        }
     }
     fclose(out);
     if (screens_file) fclose(screens_file);

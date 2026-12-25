@@ -409,6 +409,28 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 	return (digests,pictures);
 }
 
+// The view from places in a level at its beginning: from a list of x, y, how far above the usual height, and
+// angle, all 16.16 but for the angle.
+def viewsFrom(map:!int[32],skill:!int[32],const eyes:!int[32][]):!uint[8][][]{
+	pictures:=[]:!uint[8][][];
+	((pl,th,se,li,od,bl),all):=measure(startGame(map,skill)):!DoomState;
+	for k in 0..eyes.length div 4{
+		own:=recordFor(pl,0:!int[32]):!Record;
+		t:=THING*own[PL_THING];
+		sector:=measure(sectorAt(map,eyes[4*k],eyes[4*k+1])):!int[32];
+		th[t+MO_X]=eyes[4*k];
+		th[t+MO_Y]=eyes[4*k+1];
+		th[t+MO_ANGLE]=eyes[4*k+3];
+		th[t+MO_SECTOR]=sector;
+		own[PL_VIEWZ]=se[sectorRecord(sector)+SE_FLOOR]+VIEWHEIGHT+eyes[4*k+2];
+		w:=(dup(pl),dup(th),dup(se),dup(li),dup(od),dup(bl)):!World;
+		(view,lines,fuzz):=measure(renderView[320,200,true](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],vector(320*200,0:uint[8])))
+			:!uint[8][]×!int[32]^lineEntries×!int[32];
+		pictures~=[view];
+	}
+	return pictures;
+}
+
 // Run the program from its title with a list of times and input words, by turns.
 // While the screen melts, a tic has several.  A network game has a word for each player.
 // Key number 128 of the first one loads what has been saved in the first slot, for all.

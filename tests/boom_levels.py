@@ -68,6 +68,11 @@ class Levels:
             specials=game.specials, net=net_of(game), added=[self.added], patch=self.patch, demo=game.scene,
         )
 
+    def seen(self, program: Path, metadata: dict, level: int, eyes: Sequence[tuple[int, int, int, int]]) -> dict[int, bytes]:
+        """What PrBoom+ shows from some places in a level."""
+        return reference.run(program, self.game, metadata, self.markers[level], 3, [], added=[self.added], eyes=eyes).pictures
+
+
 def _line(chance: random.Random) -> int:
     kind = chance.random()
     if kind < 0.5:
@@ -269,3 +274,18 @@ def group(name: str) -> tuple[Levels, dict[str, tuple[int, Scenario]]]:
     seed, count, commercial, players = {"boom": (1, 8, False, 1), "boom2": (3, 8, True, 1), "boom-together": (5, 6, True, 4)}[name]
     there = levels(seed, count, commercial, players)
     return there, {f"{name}-{there.markers[level]}-{number % 2 + 1}": (level, game) for number, (level, game) in enumerate(games(seed, there, 500))}
+
+
+def places(seed: int, scene: TileScene, count: int) -> list[tuple[int, int, int, int]]:
+    """Where to look from: x, y, how far above the usual height, all 16.16, and angle, not too close to a wall."""
+    chance, found = random.Random(seed), []
+    rooms = {key: sector for key, sector in zip(scene.keys, scene.sectors) if sector.ceiling - sector.floor >= 56}
+    squares = [
+        (column, len(scene.rows) - 1 - row, rooms[key]) for row, line in enumerate(scene.rows) for column, key in enumerate(line) if key in rooms
+    ]
+    while squares and len(found) < count:
+        column, row, room = chance.choice(squares)
+        x, y = scene.place(column + chance.uniform(0.3, 0.7), row + chance.uniform(0.3, 0.7))
+        up = min(chance.choice((0, 0, 0, -20, -34, 30, 60)), room.ceiling - room.floor - 45)
+        found.append((x << 16, y << 16, up << 16, chance.randrange(-1 << 31, 1 << 31)))
+    return found

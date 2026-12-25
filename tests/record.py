@@ -5,7 +5,8 @@ DOOMGENERIC has to name a checkout of doomgeneric for that, and CHOCOLATE_DOOM o
 of Chocolate Doom for the music; without one of them, that part stays as it is.
 With DOOM1_WAD, the demos and songs of the shareware WAD are recorded too.  What
 follows from the rules of Boom needs PRBOOM_PLUS, which names the directory prboom2
-of the source of PrBoom+.
+of the source of PrBoom+, and slq2d: views are the port's own, as they are when they
+look like those of PrBoom+ (see tests/test_boom.py).
 """
 
 from __future__ import annotations
@@ -13,9 +14,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import zlib
 
 from tests import boom_levels, reference, scenarios, tunes
 from tests.reference import boom
+from tests.test_boom import views_of
 from tests.test_original import DEMOS, read_demo
 from tools.embed_wad import Wad, emit_assets
 
@@ -71,7 +74,11 @@ def record_boom(program: Path) -> None:
             digests = there.played(program, metadata, level, game).digests
             found[name] = len(digests), scenarios.sampled_states(digests)
         print(f"recorded the games of the {group} levels")
+    for group in ("boom", "boom2"):
+        for name, (*_, views) in views_of(group).items():
+            found[name] = len(views), list(map(zlib.crc32, views))
     scenarios.write_digests("boom", found)
+    print("recorded views by the rules of Boom")
 
 
 def main() -> int:

@@ -47,7 +47,14 @@ def drawnByte(const place:int[32])lifted:uint[8]{ return packedByte(assetDrawn[p
 
 // R_GetColumn: where the pixels of a column of a texture start.  Its columns repeat.
 def textureColumn(const texture:uint[16],const column:int[32])lifted:int[32]{
-	place:=assetTextureFirst[texture]+(column&(assetTextureWidth[texture]-1));
+	return listedColumn(assetTextureFirst[texture]+(column&(assetTextureWidth[texture]-1)));
+}
+// The same for a texture with holes.  Boom makes posts of what it has put together, which come second.
+def gratingColumn(const texture:uint[16],const column:int[32])lifted:int[32]{
+	if assetBoom=0{ return textureColumn(texture,column); }
+	return listedColumn(assetTextureFirst[texture]+assetTextureWidth[texture]+(column&(assetTextureWidth[texture]-1)));
+}
+def listedColumn(const place:int[32])lifted:int[32]{
 	pair:=assetTextureColumns[place div 2] as 𝔹^64;
 	return (if (place&1)=0 then pair[0..32] else pair[32..64]) as int[32];
 }

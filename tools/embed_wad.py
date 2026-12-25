@@ -7,7 +7,8 @@ chunks. No third-party Python packages are required.
 
 How pictures are put together follows r_data.c of the Doom source as distributed
 with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014
-Simon Howard), and by the rules of Boom r_things.c of PrBoom+ 2.6.66 (see tools/boom.py).
+Simon Howard), and by the rules of Boom r_patch.c and r_things.c of PrBoom+ 2.6.66
+(see tools/boom.py).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import json
 import math
 import struct
 import sys
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
@@ -77,6 +79,7 @@ class Texture:
     height: int
     columns: tuple[tuple[str, int], ...]
     composite: bytes
+    posts: tuple[bytes, ...] = ()  # by the rules of Boom, its columns with their holes
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,36 @@ def read_textures(wad: Wad, required_names: set[str]) -> dict[str, tuple[int, in
     if missing:
         raise WadError(f"TEXTURE1/2 is missing: {', '.join(sorted(missing))}")
     return definitions
+
+
+def compile_boom_textures(wad: Wad, required_names: set[str], gratings: set[str]) -> list[Texture]:
+    """The same as PrBoom+ has it (createTextureCompositePatch), which repairs what looks wrong in the original.
+
+    There is something for every row of a texture, whatever its height, and where patches leave holes,
+    that is what is around them.  Only textures of lines with two sides (``gratings``) show these.  It
+    is still like that that where there is only one patch, it starts at the upper edge.
+    """
+    textures = []
+    for name, (width, height, patches) in sorted(read_textures(wad, required_names).items()):
+        decoded = [(x, y, decode_patch(wad.bytes(wad.lump(patch, "", "S")), patch)[2]) for x, y, patch in patches]
+        covered = Counter(x for origin, _, posts in decoded for x in range(origin, origin + len(posts)))
+        pixels = [-1] * (width * height)
+        for origin_x, origin_y, posts in decoded:
+            for x, column in enumerate(posts, origin_x):
+                if not 0 <= x < width:
+                    continue
+                last = -1
+                for top, values in column:
+                    last = top + last if top <= last else top
+                    row = last + (origin_y if covered[x] > 1 else 0)
+                    values = values[max(-row, 0):max(height - row, 0)]
+                    first = x * height + max(row, 0)
+                    pixels[first:first + len(values)] = values
+        shown = 1 << width.bit_length() - 1
+        starts_at = range(0, shown * height, height)
+        posts = tuple(boom_levels.with_posts(pixels[first:first + height]) for first in starts_at) if name in gratings else ()
+        textures.append(Texture(name, shown, height, tuple(("", first) for first in starts_at), boom_levels.filled(pixels, height), posts))
+    return textures
 
 
 def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
@@ -530,7 +563,7 @@ def posts_from(data: bytes, place: int) -> list[tuple[int, int]]:
     return found
 
 
-def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch], gratings: set[str]) -> tuple[int, list[Table], dict]:
+def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch], gratings: set[str], boom: bool = False) -> tuple[int, list[Table], dict]:
     """What columns of walls and things are drawn from, and how many posts one of them has at most.
 
     That is the patches as they are in the WAD, and the blocks of textures that follow from several
@@ -538,7 +571,8 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     farther than 128 bytes after the start of a post.  Only things and the textures of lines with two
     sides (``gratings``) have posts.  The original also looks for them in a block, which has none, so it
     takes pixels for their heads, until it finds one that is the end.  That can be anywhere in the
-    memory; here it comes 128 bytes after the block.
+    memory; here it comes 128 bytes after the block.  In Boom, all columns of textures are put together
+    first, and those with posts come after the others.
     """
     drawn = bytearray()
     most = 0
@@ -559,20 +593,42 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         drawn.extend(bytes(-len(drawn) % 8))
         return place
 
-    used: dict[str, set[int]] = {}
-    posted = set()
-    for texture in textures:
-        for name, start in texture.columns:
-            if name:
-                used.setdefault(name, set()).add(start - 3)
-                if texture.name in gratings:
-                    posted.add(name)
-    patches = {name: put(wad.bytes(wad.lump(name, "", "S")), sorted(columns), name in posted) for name, columns in sorted(used.items())}
-    columns = []
-    for texture in textures:
-        own = [start for name, start in texture.columns if not name]
-        block = put(texture.composite, [start - 3 for start in own], texture.name in gratings) if own else 0
-        columns.append([(patches[name] if name else block) + start for name, start in texture.columns])
+    def original_columns() -> list[list[int]]:
+        used: dict[str, set[int]] = {}
+        posted = set()
+        for texture in textures:
+            for name, start in texture.columns:
+                if name:
+                    used.setdefault(name, set()).add(start - 3)
+                    if texture.name in gratings:
+                        posted.add(name)
+        patches = {name: put(wad.bytes(wad.lump(name, "", "S")), sorted(columns), name in posted) for name, columns in sorted(used.items())}
+        columns = []
+        for texture in textures:
+            own = [start for name, start in texture.columns if not name]
+            block = put(texture.composite, [start - 3 for start in own], texture.name in gratings) if own else 0
+            columns.append([(patches[name] if name else block) + start for name, start in texture.columns])
+        return columns
+
+    def boom_columns() -> list[list[int]]:
+        nonlocal most
+        places: dict[bytes, int] = {}  # those that are the same are there only once
+
+        def place_of(column: bytes) -> int:
+            if column not in places:
+                places[column] = len(drawn)
+                drawn.extend(column)
+            return places[column]
+
+        columns = []
+        for texture in textures:
+            walls = [place_of(texture.composite[start:start + texture.height]) for _, start in texture.columns]
+            columns.append(walls + [place_of(column) + 3 for column in texture.posts])
+            most = max(most, *(len(posts_from(column, 0)) for column in texture.posts), 0)
+        drawn.extend(bytes(-len(drawn) % 8))
+        return columns
+
+    columns = boom_columns() if boom else original_columns()
     firsts = [put(sprite.data, struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)) for sprite in sprites]
     return most, [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
@@ -632,6 +688,12 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     colormap = wad.bytes(wad.lump("COLORMAP"))
     if len(colormap) < 32 * 256 or len(colormap) % 256:
         raise WadError("COLORMAP has fewer than 32 maps or a partial one")
+    # In Boom, others can take its place under water, for example, and one can see through some things.
+    color_maps = ["COLORMAP", *sorted({name for level in levels for names in level.color_maps.values() for name in names} - {"COLORMAP"})]
+    if boom:
+        colormap = b"".join(boom_levels.color_map(wad, name, palette) for name in color_maps)
+    filters = ["", *sorted({name for level in levels for name in level.filters.values()} - {""})]
+    filter_bytes = b"".join(wad.bytes(wad.lump(name)) if name else boom_levels.filter_of(wad, palette) for name in filters) if boom else b""
 
     all_sectors = [sector for level in levels for sector in level.sectors]
     required_flats = {name for sector in all_sectors for name in (sector.floor_flat, sector.ceiling_flat)}
@@ -652,7 +714,11 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     texture_animations = select_animation_groups(required_textures, texture_order, texture_motions, "texture")
     for group in texture_animations:
         required_textures.update(group.names)
-    textures = compile_textures(wad, required_textures)
+    gratings = set().union(*(level.gratings() for level in levels))
+    for group in texture_animations:
+        if gratings & set(group.names):
+            gratings.update(group.names)
+    textures = compile_boom_textures(wad, required_textures, gratings) if boom else compile_textures(wad, required_textures)
     texture_indices = {texture.name: index for index, texture in enumerate(textures)}
 
     flat_order = wad.between("F_START", "F_END")
@@ -670,11 +736,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
 
     wanted_frames = frames(levels)
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
-    gratings = set().union(*(level.gratings() for level in levels))
-    for group in texture_animations:
-        if gratings & set(group.names):
-            gratings.update(group.names)
-    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings)
+    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings, boom)
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
@@ -732,7 +794,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         f"FIRSTFLAT:=({flat_indices.get(flat_order[0], -1)}):!int[32];",
     ]
     tables = [
-        *level_tables(levels, texture_indices, flat_indices),
+        *level_tables(levels, texture_indices, flat_indices, color_maps, filters),
         *info_tables(embedded_frames, boom),
         *sprite_frames,
         *drawn,
@@ -764,6 +826,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         ("assetGamma", "uint[8]", gamma_table()),
         ("assetTextScreen", "uint[8]", text_screen(wad, boom)),
         ("assetColormap", "uint[8]", list(colormap)),
+        ("assetFilters", "uint[8]", list(filter_bytes)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetFineTangent", "int[32]", fine_tangent()),
         ("assetSlopeAngle", "int[32]", tangent_angle_table()),

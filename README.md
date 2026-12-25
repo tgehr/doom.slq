@@ -308,7 +308,8 @@ make play WAD=/path/to/doom2.wad PWAD=levels.wad DEH=levels.bex RULES=boom
 
 - 130 more types of lines, and the 20,608 whose numbers say bit by bit what they do: floors, ceilings and lifts of all kinds, some of which go up and down together, stairs, crushers, doors for any key or all of them, teleporters that nobody hears, and switches for nearly everything that otherwise takes a step across a line. Sectors can hurt, be secret and blink at the same time.
 - Ice and mud; walls, floors and ceilings that move, some of which carry things along, all the time or while a sector goes up or down; wind, currents, and places that push or pull.
-- What a WAD brings along for all this: which pictures are switches or change (`SWITCHES` and `ANIMATED`), and another text for the end (`ENDBOOM`). A map can come without a `BLOCKMAP`, or with any names of textures and floors, as with `LIMITS=none`, and there are no limits either.
+- Surfaces, like that of water, with other heights and other colours for whoever is under them; light that comes from other sectors; walls and things that one can see through.
+- What a WAD brings along for all this: which pictures are switches or change (`SWITCHES` and `ANIMATED`), colour maps (between `C_START` and `C_END`), mixed colours (`TRANMAP`), and another text for the end (`ENDBOOM`). A map can come without a `BLOCKMAP`, or with any names of textures and floors, as with `LIMITS=none`, and there are no limits either.
 - Sprites and flats of all WADs belong together, so `MERGE` is the same as `PWAD`.
 - Patches for DeHackEd are read as PrBoom+ reads them. There, numbers can have the base 16, sprites, sounds and songs can have other names, `DEH` counts more than what is in a WAD, and spaces and comments matter more.
 
@@ -316,9 +317,9 @@ Everything else follows Boom, too, and even in a level for the original that is 
 
 The model is PrBoom+ 2.6.66 at its compatibility level 9, which stands for Boom 2.02. After every tic the state is the same (see [Against PrBoom+](#against-prboom)), but not everything is there:
 
-- What is new to see does not show yet: surfaces, like that of water, light and skies from other sectors, textures and floors that move, and walls and things that one can see through. Everything is drawn as the original would.
 - What is around the levels is that of the original: the menus, the status bar without another one over the view, the automap without colours for locked doors, the cheats, the title sequence, and the tally, which has no total time. The options are those that Boom has at first: monsters remember, there is ice, mud and wind, and guns do not kick.
-- Levels for MBF or ZDoom, or with `UMAPINFO`, can need more than Boom, and nodes have to be in the format of the original.
+- Of what came after Boom, only skies from other sectors are there, which MBF brought (types 271 and 272). Levels for MBF or ZDoom, or with `UMAPINFO`, can need more, and nodes have to be in the format of the original.
+- The colours under water that Boom has for levels without some of their own (`WATERMAP`) follow from the palette by a formula. With that of Doom, these are the same.
 - Where a program with a clock would take the time for that, the random numbers of a game follow from the tic at which it begins.
 
 ### Starting the game
@@ -403,6 +404,7 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 | the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 4 ms | 6 to 7 ms | 8 to 34 ms |
 | the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 3 to 4 ms | 5 to 6 ms | 6 to 11 ms |
 | the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 3 to 4 ms | 5 to 7 ms | 7 to 10 ms |
+| the first map of The Community Chest by the rules of Boom, 3,177 steps | 3 ms | 5 to 6 ms | 6 to 9 ms |
 
 In the title sequence, drawing takes about 60 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three times as long, 9 to 10 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, that takes 3 ms. Room for one player only does not make it faster.
 
@@ -456,7 +458,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
-- `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
+- `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
 - `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and once more as if each had a computer of its own, with a network stack for each and lines between them that lose, delay and double packets (`network.py`; this takes Linux and the rights of root), and reads the text at the end from a pretended terminal. If there is SDL 2, its window opens on the dummy drivers of SDL, for a recording, for the settings that one run leaves to the next, and for keys, a wheel and a gamepad that are pretended (`window_test.d`). The parts have tests of their own, among them the network with one that loses, delays and doubles messages.
 - `test_windows.py` runs most of these with a program for Windows, in Wine, if `WINDOWS_LDC` names the directory of LDC for that system and `WINDOWS_SDL` that of `SDL2.dll`.
@@ -507,13 +509,15 @@ Known differences:
 
 `tests/reference/boom.c` links [PrBoom+](https://github.com/coelckers/prboom-plus) 2.6.66 at its compatibility level 9 in the same way. Its lists have in addition what only Boom has: friction, whom a monster has been after before, everything that scrolls or pushes, how far textures have moved, sectors that go up and down at once, and the seeds of the random numbers. `tests/boom_levels.py` makes levels at random, in which any type of line can be between any two rooms, with anything that can be placed in them. Of 90,100 tics in all, 22,000 are in 22 of these levels, six of them with two to four players; 57,300 in a level with one of everything that a line can work on, which is played once with each of 382 types of lines; 2,400 are four demos in the format of Boom, in which random numbers depend on what they are for; and 8,400 are fights with a patch for DeHackEd that changes everything at random.
 
+PrBoom+ draws more exactly than Boom did, so there are no pixels to be the same. What can be seen from 192 places in these levels only has to look like it: less than a tenth of a view can have colours that the other one does not have within two pixels. Digests of the port's own views are recorded as well.
+
 ```sh
 git clone --branch v2.6.66 https://github.com/coelckers/prboom-plus
 PRBOOM_PLUS=prboom-plus/prboom2 make test
 PRBOOM_PLUS=prboom-plus/prboom2 make golden
 ```
 
-Once, and not as part of the tests, the same was done with levels that others have made, by the rules of Boom, each set of them together with Freedoom: 1,000 tics of random commands lead to the same states as in PrBoom+ on all 68 maps of Freedoom itself, on the 32 of 10 Sectors, the 32 of The Community Chest, with its patch, and four that belong to The Return (`ambush`, `artifact`, `inductn` and `rivrdead`), all of them for Boom, and on the 72 of Deathless and No End In Sight. So do network games of two to four players on eleven of these maps.
+Once, and not as part of the tests, the same was done with levels that others have made, by the rules of Boom, each set of them together with Freedoom: 1,000 tics of random commands lead to the same states as in PrBoom+ on all 68 maps of Freedoom itself, on the 32 of 10 Sectors, the 32 of The Community Chest, with its patch, and four that belong to The Return (`ambush`, `artifact`, `inductn` and `rivrdead`), all of them for Boom, and on the 72 of Deathless and No End In Sight. So do network games of two to four players on eleven of these maps. The views from 60 places on each of nine maps, of The Community Chest and of Freedoom, have colours that PrBoom+ does not have within two pixels in 0.2 to 1.3 % of their pixels on average. The worst are those from right before a wall: 41 % of one, and 15 % of another.
 
 Known differences:
 

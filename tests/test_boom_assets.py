@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """What the generator makes of WADs by the rules of Boom.
 
-What that does to the game is in tests/test_boom.py.
+What that does to the game and to the view is in tests/test_boom.py.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import random
 import struct
@@ -17,11 +19,11 @@ import unittest
 
 from tests.map_fixtures import Pattern, Scene, Thing, courtyard, game_wad, switchboard
 from tests.screen_fixtures import demo
-from tests.test_embed_wad import replaced
-from tests.wad_fixtures import build_wad, read_tables
+from tests.test_embed_wad import patch, replaced
+from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import boom, doom_info, screens
 from tools.dehacked import Patch
-from tools.embed_wad import Wad, WadError, emit_assets, frame_from_all, main
+from tools.embed_wad import Wad, WadError, compile_boom_textures, emit_assets, frame_from_all, main, posts_from
 from tools.level import NONE, TWOSIDED, Level
 
 UNIT = 65536
@@ -121,11 +123,42 @@ class LevelTests(unittest.TestCase):
         for special, kind in ((224, boom.WIND), (225, boom.CURRENT), (226, boom.PUSH)):
             self.assertEqual(moved(special), [(kind, dx >> 11, dy >> 11, each, -1, False) for each in tagged])
 
-    def test_the_height_of_a_surface(self):
+    def test_what_comes_from_another_sector(self):
         front = switchboard().lines[MIDDLE].right.sector
         tagged = [number for number, sector in enumerate(switchboard().sectors) if sector.tag == 1]
-        found = tables(Wad(with_line(242).wad(), "scene.wad"))
-        self.assertEqual(found["assetHeightSector"], [front if number in tagged else NONE for number in range(len(switchboard().sectors))])
+        for special, table in ((242, "assetHeightSector"), (213, "assetFloorLight"), (261, "assetCeilingLight")):
+            found = tables(Wad(with_line(special).wad(), "scene.wad"))
+            self.assertEqual(found[table], [front if number in tagged else NONE for number in range(len(switchboard().sectors))])
+        found = tables(Wad(with_line(271, upper="UPPER").wad(), "scene.wad"))
+        self.assertEqual(found["assetSectorSky"], [MIDDLE if number in tagged else NONE for number in range(len(switchboard().sectors))])
+
+    def test_names_in_place_of_textures(self):
+        usual = bytes(max(0, index - shade) for shade in range(34) for index in range(256))
+        extra = {"C_START": b"", "MUD": bytes(each // 2 for each in usual), "C_END": b"", "PINK": bytes(256 * 256), "SHORT": bytes(9)}
+
+        def read(special: int, tag: int = 1, **side) -> tuple[dict, dict]:
+            wad = Wad(game_wad([with_line(special, tag, **side)], extra=extra), "game.wad")
+            source, metadata = emit_assets(wad, "E1M1", boom=True)
+            return read_tables(source), metadata
+
+        # Of a surface, the maps of colours for whoever is below it, in between and above.  What is no map stays a texture.
+        front = switchboard().lines[MIDDLE].right.sector
+        found, metadata = read(242, upper="MUD", middle="UPPER", lower="WATERMAP")
+        self.assertEqual([found[f"assetMap{part}"][front] for part in ("Below", "Between", "Above")], [2, 0, 1])
+        self.assertEqual([sum(found[f"assetMap{part}"]) for part in ("Below", "Between", "Above")], [2, 0, 1])
+        self.assertEqual(metadata["colormaps"], 3 * 34)
+        self.assertEqual(found["assetColormap"][34 * 256:68 * 256], list(extra["MUD"]))
+        textures = metadata["texture_names"]
+        self.assertEqual([found[f"side{part}"][2 * MIDDLE] for part in ("Upper", "Middle", "Lower")], [NONE, textures.index("UPPER"), NONE])
+        # One sees through the lines with the tag, or through this one only, and with a filter of its own, if there is one.
+        tagged = [number for number, line in enumerate(switchboard().lines) if line.tag == 1]
+        for middle, tag, lines, filters, left in (("PINK", 1, tagged, 2, False), ("TRANMAP", 0, [MIDDLE], 1, False), ("SHORT", 0, [MIDDLE], 1, True), ("UPPER", 1, tagged, 1, True)):
+            with self.subTest(name=middle, tag=tag):
+                found, metadata = read(260, tag, middle=middle)
+                self.assertEqual([number for number, each in enumerate(found["assetLineFilter"]) if each], lines)
+                self.assertEqual({found["assetLineFilter"][number] for number in lines}, {filters})
+                self.assertEqual(len(found["assetFilters"]), filters * 256 * 256)
+                self.assertEqual(found["sideMiddle"][2 * MIDDLE] != NONE, left and middle in metadata["texture_names"])
 
     def test_a_table_of_blocks(self):
         # Every block that a line goes through has it, and no line is far away from its blocks.
@@ -164,6 +197,96 @@ class LevelTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_colour_maps(self):
+        usual = bytes(random.Random(1).randrange(256) for _ in range(34 * 256))
+        palette = make_palette(3)
+        wad = Wad(build_wad([("COLORMAP", usual), ("C_START", b""), ("MUD", bytes(5 * 256)), ("C_END", b""), ("MUD", b"x")]), "maps.wad").for_boom()
+        self.assertEqual(boom.color_map(wad, "COLORMAP", palette), usual)
+        self.assertEqual(boom.color_map(wad, "MUD", palette), bytes(5 * 256) + usual[5 * 256:])  # what is too short
+        wet = boom.color_map(wad, "WATERMAP", palette)
+        colors = [palette[place:place + 3] for place in range(0, 768, 3)]
+        for place in range(0, len(usual), 97):
+            red, green, blue = colors[usual[place]]
+            wanted = red // 2, min(255, green * 3 // 2), min(255, blue * 3 // 2)
+            best = min(sum((a - b) ** 2 for a, b in zip(color, wanted)) for color in colors)
+            self.assertEqual(sum((a - b) ** 2 for a, b in zip(colors[wet[place]], wanted)), best)
+        short = Wad(build_wad([("COLORMAP", usual[:32 * 256])]), "maps.wad").for_boom()
+        self.assertEqual(boom.color_map(short, "COLORMAP", palette), usual[:32 * 256] + 2 * usual[31 * 256:32 * 256])
+
+    def test_the_colours_of_water(self):
+        path = os.environ.get("DOOM1_WAD")
+        if not path:
+            self.skipTest("set DOOM1_WAD to compare the colours of water with those that come with Boom")
+        wad = Wad(Path(path).read_bytes(), path).for_boom()
+        wet = boom.color_map(wad, "WATERMAP", wad.bytes(wad.lump("PLAYPAL"))[:768])
+        self.assertEqual(hashlib.sha256(wet).hexdigest(), "d80895ec8ad287c088c4bff59eac62da2e38c94c8e0bb6970068cf13c1c4b555")
+
+    def test_a_filter(self):
+        palette = make_palette(1)
+        colors = [palette[place:place + 3] for place in range(0, 768, 3)]
+        found = boom.filter_of(Wad(build_wad([("TRANMAP", b"too short")]), "none.wad").for_boom(), palette)
+        self.assertEqual(len(found), 256 * 256)
+        chance = random.Random(2)
+        for _ in range(300):
+            before, behind = chance.randrange(256), chance.randrange(256)
+            wanted = [(2703 * a + 1393 * b) / 4096 for a, b in zip(colors[before], colors[behind])]
+            errors = [sum((a - b) ** 2 for a, b in zip(color, wanted)) for color in colors]
+            self.assertAlmostEqual(errors[found[256 * behind + before]], min(errors), delta=1)
+        own = bytes(chance.randrange(256) for _ in range(256)) * 256
+        self.assertEqual(boom.filter_of(Wad(build_wad([("TRANMAP", own)]), "own.wad").for_boom(), palette), own)
+
+    def test_holes_in_walls(self):
+        # In columns of four rows: what is above a hole fills it, then what is below, before and after it.
+        self.assertEqual(boom.filled([7, -1, -1, 9], 4), bytes((7, 7, 9, 9)))
+        self.assertEqual(boom.filled([-1, -1, -1, -1, 1, 2, 3, 4], 4), bytes((1, 2, 3, 4) * 2))
+        self.assertEqual(boom.filled([-1] * 8, 4), bytes(8))
+        whole = bytes(range(1, 13))
+        self.assertEqual(boom.filled(whole, 4)[1:3], whole[1:3])
+
+    def test_posts(self):
+        def shown(column: bytes, height: int) -> list[int]:
+            """What draws one: a post that does not start below the one before it says how far that is."""
+            found, place, last = [-1] * height, 0, -1
+            while column[place] != 0xFF:
+                last = column[place] + last if column[place] <= last else column[place]
+                length = column[place + 1]
+                found[last:last + length] = column[place + 3:place + 3 + length]
+                place += length + 4
+            return found
+
+        chance = random.Random(4)
+        for height in (5, 128, 200, 255, 256, 300, 508, 700, 1000):
+            for _ in range(40):
+                column, solid = [], chance.random() < 0.5
+                while len(column) < height:
+                    column += [chance.randrange(256) if solid else -1] * chance.choice((1, 3, 40, 130, 260, 600))
+                    solid = not solid
+                self.assertEqual(shown(boom.with_posts(column[:height]), height), column[:height])
+
+    def test_textures(self):
+        # In the original, what sticks out above a texture that is made of several patches moves the rest of a column.
+        # Here it is cut off, and what is below row 254 is there, too.
+        tall = [[(0, bytes(range(1, 101))), (100, bytes([200] * 100)), (100, bytes([50] * 60))]] * 8
+        extra = [
+            ("P0", patch([[(0, bytes(range(40)))]] * 8, 40)), ("P1", patch(tall, 260)),
+            ("PNAMES", struct.pack("<i", 2) + name("P0") + name("P1")),
+        ]
+
+        def definition(label: str, height: int, *parts: tuple[int, int, int]) -> bytes:
+            return struct.pack("<8sihhih", name(label), 0, 8, height, 0, len(parts)) + b"".join(struct.pack("<hhhhh", *part, 1, 0) for part in parts)
+
+        definitions = [definition("ONE", 40, (0, -10, 0)), definition("TWO", 40, (0, -10, 0), (4, 20, 0)), definition("TALL", 260, (0, 0, 1))]
+        starts = [16, 16 + len(definitions[0]), 16 + sum(map(len, definitions[:2]))]
+        wad = Wad(build_wad([*extra, ("TEXTURE1", struct.pack("<4i", 3, *starts) + b"".join(definitions))]), "walls.wad").for_boom()
+        one, high, two = compile_boom_textures(wad, {"ONE", "TWO", "TALL"}, {"TWO", "TALL"})
+        self.assertEqual([each.name for each in (one, high, two)], ["ONE", "TALL", "TWO"])
+        self.assertEqual(one.composite[:40], bytes(range(40)))  # with one patch it starts at the upper edge all the same
+        self.assertEqual(two.composite[:40], bytes(range(40)))
+        self.assertEqual(two.composite[5 * 40:6 * 40], bytes((*range(10, 30), *range(20))))
+        self.assertEqual(high.composite[:260], bytes((*range(1, 101), *[200] * 100, *[50] * 60)))
+        self.assertEqual((len(one.posts), len(two.posts), len(high.posts)), (0, 8, 8))
+        self.assertEqual([length for _, length in posts_from(high.posts[0], 0)], [254, 6])
+
     def test_sprites_of_several_files(self):
         def frame(*order: str):
             found = frame_from_all(order, "TROO", "A")
