@@ -236,7 +236,7 @@ What is needed is an IWAD, the WAD file of a whole game. One for Doom has maps t
 - `tnt.wad` or `plutonia.wad` of Final Doom, which are Doom II with other levels, other names for them and other texts. They are known by textures that Doom II has not (Freedoom has them as well, but says that it is Freedoom). Their rules are those of the program that came with them first, in which lost souls bounce off the floor, and who goes through a teleport stays as high as he was and falls. They have not been tried here either, only a made-up WAD that is taken for the first of them.
 - `freedoom1.wad` and `freedoom2.wad` of [Freedoom](https://freedoom.github.io/download.html), two free games: Phase 1 is for Doom and has four episodes, and Phase 2 is for Doom II. They are in the download "Freedoom: Phase 1+2" and in the package `freedoom` of Debian and Ubuntu.
 - `freedm.wad` of FreeDM, the third game of that project, which is for several players: it has 32 levels for Doom II that are made for deathmatches, without any monsters. It is the download "FreeDM" on the same page and the package `freedm`.
-- `lt1.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), a free game made from Freedoom, from its "Main build"; the "Demo build" is smaller and has a single episode. Neither has been tried here yet.
+- `lt1.wad` and `lt2.wad` of [Lotan's Tomb](https://lotanstomb.nfshost.com/), two free games made from Freedoom, one for Doom with four episodes and one for Doom II, from its "Main build"; the "Demo build" is smaller and has a single episode.
 
 The packages put these files into `/usr/share/games/doom`. A WAD can have any name:
 
@@ -272,7 +272,7 @@ What works with version 1.9 of Doom or Doom II should work here, too. For this, 
 - [Cooperative](https://www.doomworld.com/idgames/levels/doom2/a-c/co), six levels for nothing else;
 - [DWANGO 20th Anniversary Edition](https://www.doomworld.com/idgames/levels/doom2/deathmatch/megawads/dwango20), 32 levels for deathmatches, nearly all of them from the years 1994 to 1998.
 
-None of these has been tried here yet; what has been is a PWAD with the levels of FreeDM, together with Freedoom's Phase 2.
+On all of their levels, the port does the same as the original when it is given random commands (see [Tests](#tests)); nobody has played them through here.
 
 Some of them come with a patch for [DeHackEd](https://doomwiki.org/wiki/DeHackEd), a program that changed what the original has in itself: what things and weapons are, which states they go through and what they do in them, numbers, texts and cheats. `DEH` names such files, as the option `-deh` of Chocolate Doom does:
 
@@ -433,7 +433,9 @@ DOOMGENERIC=doomgeneric CHOCOLATE_DOOM=chocolate-doom make golden
 DOOM1_WAD=/path/to/doom1.wad make test
 ```
 
-Once, and not as part of the tests, the same was done with Freedoom 0.13.0, whose levels and artwork are not made up for a test: after every tic, the states and all pixels of the screens were compared. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same ones as in the original, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps, of the nine of the shareware WAD and of the 32 of FreeDM 0.13.0, with 1,500 random commands or more for every player, and the three demos of FreeDM, deathmatches of three or four players with 11,722 tics, each seen by two of them. With the levels and textures of FreeDM in a PWAD, which both programs add to Freedoom's Phase 2, such games are the same on all of its maps, too. With other commands, one map (MAP11) showed the first of the differences below, and on another one (MAP03) the original crashed while it was drawing.
+Once, and not as part of the tests, the same was done with Freedoom 0.13.0, whose levels and artwork are not made up for a test: after every tic, the states and all pixels of the screens were compared. On each of its 36 maps for Doom and 32 for Doom II, 1,500 tics of random commands lead to the same ones as in the original, with its patch for DeHackEd and without it, and so do its eight demos: three of a single player, which are 12,524 tics, and five of two or three players, 26,373 tics, each seen by two of them. So do network games of two to four players, by rules of all kinds, on each of these maps, of the nine of the shareware WAD and of the 32 of FreeDM 0.13.0, with 1,500 random commands or more for every player, and the three demos of FreeDM, deathmatches of three or four players with 11,722 tics, each seen by two of them. With the levels and textures of FreeDM in a PWAD, which both programs add to Freedoom's Phase 2, such games are the same on all of its maps, too. With other commands, the original crashed on one map (MAP03) while it was drawing.
+
+So it was with what others have made: the three PWADs for several players that are named [above](#adding-to-a-game), each together with Freedoom's Phase 2, and the three WADs of Lotan's Tomb. On each of their 147 maps, 1,500 tics of a single player are the same, and so are network games of 1,000 tics or more. So are the first 16,000 tics of the title sequences of Freedoom, FreeDM, Memento Mori and Lotan's Tomb, in which their demos play. The original does not get through everything: on one map (MAP12 of the DWANGO edition) it ends after 524 tics, because it sees too many floors, and on seven others it does not start with several players, because they have no places for a deathmatch, or none for some of those who play together.
 
 Known differences:
 
