@@ -17,7 +17,9 @@ import unittest
 import zlib
 
 from tests import reference
-from tests.map_fixtures import NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, courtyard, game_wad, gallery, moving_pictures, patchwork
+from tests.map_fixtures import (
+    NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, cell, courtyard, game_wad, gallery, grating, mosaic, moving_pictures, patchwork,
+)
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
@@ -287,6 +289,26 @@ class ThingTableTests(unittest.TestCase):
         self.assertEqual(limits(*[2035] * 64), (things + 64, sounds))
         self.assertEqual(limits(*[3001] * 64), (things + 3 * 64, sounds + 16))
         self.assertEqual(limits(*[3004] * 64), (things + 4 * 64, sounds + 16))
+
+    def test_lists_without_limits(self):
+        def lengths(scene: Scene, **options: bool) -> dict[str, int]:
+            tables = read_tables(emit_assets(Wad(game_wad([scene], registered=True), "test.wad"), "E1M1", **options)[0])
+            names = ("Overruns", "WallLimit", "PlaneLimit", "MarkBits", "SpriteLimit", "Openings", "CrossLimit", "PathLimit", "ThingLimit")
+            return {name: tables[f"asset{name}"] for name in names}
+
+        # Those of the original, whatever is in the level.
+        usual = {
+            "Overruns": 1, "WallLimit": 256, "PlaneLimit": 254, "MarkBits": 8, "SpriteLimit": 128, "Openings": 130, "CrossLimit": 24, "PathLimit": 189,
+        }
+        for scene in (courtyard(), mosaic()):
+            self.assertEqual({name: each for name, each in lengths(scene).items() if name != "ThingLimit"}, usual)
+        # A small level needs few of them to be longer.  The other two have more floors, things and lines in one place.
+        small = lengths(cell(), limits=False)
+        self.assertEqual(small, {**usual, "Overruns": 0, "Openings": 514, "PathLimit": 1024, "SpriteLimit": small["ThingLimit"], "ThingLimit": small["ThingLimit"]})
+        vast = lengths(mosaic(), limits=False)
+        self.assertEqual((vast["PlaneLimit"], vast["MarkBits"], vast["WallLimit"], vast["CrossLimit"]), (4 * 26 * 18, 16, 4096, 24))
+        self.assertEqual(vast["SpriteLimit"], vast["ThingLimit"])
+        self.assertEqual(lengths(grating(40, 240), limits=False)["CrossLimit"], 40)
 
     def test_monsters_of_doom_2(self):
         # In Doom, the original stops reading at the first of them.

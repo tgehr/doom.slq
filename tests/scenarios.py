@@ -17,8 +17,8 @@ import random
 
 from tests import patches, reference
 from tests.map_fixtures import (
-    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, haunted, junction, moving_pictures, multitude, obstacle_course, oddities, patchwork,
-    pit, springboard, switchboard, together,
+    arena, battlefield, cell, chorus, courtyard, gallery, game_wad, grating, haunted, junction, mosaic, moving_pictures, multitude, obstacle_course, oddities,
+    patchwork, pit, springboard, switchboard, together,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats, weapon_art
 from tests.sound_fixtures import songs, sounds
@@ -759,10 +759,12 @@ SCENES["patched"] = {
     "switchboard": switchboard(),
 }
 SCENES["patched2"] = {marker: battlefield(*HALLS[number]) for number, marker in zip((2, 3, 4, 7, 16, 30), _markers(DOOM_2))}
+# Where more can be seen and crossed at once than the original has room for.
+SCENES["limitless"] = {"mosaic": mosaic(), "bars": grating(40, 240)}
 # The maps that these are.  Something happens when the barons die on the eighth.
 MAPS = {name: list(scenes) for name, scenes in SCENES.items()} | {
     "shareware": _markers(1), "registered": ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M8", "E1M6", "E1M7"], "views": _markers(1),
-    "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4],
+    "together": _markers(1), "duels": _markers(1)[:5], "patched": _markers(1)[:4], "limitless": _markers(1)[:2],
 }
 PLAYERS = {"together": 4, "together2": 3, "duels": 4}  # how many can play together, if that is more than one
 PATCHES = {"patched": patches.shuffled(22, 0.12), "patched2": patches.shuffled(32, 0.12)}  # for DeHackEd, with which the original does not crash
@@ -846,6 +848,11 @@ def scenarios() -> dict[str, Scenario | Program]:
     for turn in (0, 0, 64, -64, 0, 64, 0, -64):
         shots += [(0, 0, turn, ATTACK)] * 3 + [(0, 0, 0, 0)] * 40
     found["grating-shots"] = Scenario("registered", "grating", shots)
+    # The same with twice as many of them, but without limits; and a view with more in it than there is room for otherwise.
+    for seed in range(2):
+        found[f"limitless-bars-{seed}"] = Scenario("limitless", "bars", [(25, 0, 0, 0)] * (43 + 4 * seed) + try_everything(200 + seed, 500), 4)
+        found[f"limitless-mosaic-{seed}"] = Scenario("limitless", "mosaic", fight(230 + seed, 300), 2 + 2 * seed)
+    found["limitless-shots"] = Scenario("limitless", "bars", shots)
     found["pit"] = Scenario(
         "registered", "pit", [(0, 0, 0, USE)] * 2 + [(0, 0, 0, 0)] * 80 + [(0, 0, 1024, 0)] * 28 + [(50, 0, 0, 0)] * 40 + try_everything(7, 500),
     )
@@ -1128,10 +1135,15 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
     demos = {lump: demo(*each) for lump, each in DEMOS.get(name, {}).items()}
     with doom_info.changed(patch_of(name)):
         wad = game_wad(
-            list(SCENES[name].values()), maps, name in ("registered", "views", "patched", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
+            list(SCENES[name].values()), maps, name in ("registered", "views", "patched", "limitless", *PLAYERS), screen_art(*episodes), weapon_art(DOOM_2 in episodes),
             screen_flats(*episodes), {**demos, **sounds(), **songs(*episodes), **OTHERS.get(name, {})}, name == "views",
         )
     return wad, maps
+
+
+def options_of(name: str) -> dict:
+    """Those for the module that is made of one of the WADs."""
+    return {"players": PLAYERS.get(name, 1), "patch": patch_of(name), "limits": name != "limitless"}
 
 
 def map_of(scenario: Scenario | Program) -> int:
@@ -1172,7 +1184,7 @@ def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
 
 def program(name: str) -> Path | None:
     """The original for one of the WADs, if it can be built here."""
-    return reference.program(patching=name in PATCHES)
+    return reference.program(patching=name in PATCHES, limits=name != "limitless")
 
 
 def original(

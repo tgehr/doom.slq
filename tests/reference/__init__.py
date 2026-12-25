@@ -89,6 +89,17 @@ def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
     }
 
 
+# The same for levels that are too much for the original: a hundred times as much can be seen and crossed
+# at once, and without an end to its lists, there is nothing that it writes beyond them.
+LIMITLESS = {
+    "r_defs.h": [("MAXDRAWSEGS\t\t256", "MAXDRAWSEGS 25600")], "r_things.h": [("MAXVISSPRITES  \t128", "MAXVISSPRITES 12800")],
+    "r_plane.c": [("MAXVISPLANES\t128", "MAXVISPLANES 12800"), ("MAXOPENINGS\tSCREENWIDTH*64", "MAXOPENINGS (SCREENWIDTH*6400)")],
+    "r_bsp.c": [("MAXSEGS\t\t32", "MAXSEGS 3200")],
+    "p_local.h": [
+        ("MAXINTERCEPTS_ORIGINAL 128", "MAXINTERCEPTS_ORIGINAL 12800"), ("MAXSPECIALCROSS \t\t20", "MAXSPECIALCROSS 2000"),
+        ("MAXSPECIALCROSS_ORIGINAL\t8", "MAXSPECIALCROSS_ORIGINAL 2000"),
+    ],
+}
 # What reads patches for DeHackEd is not part of doomgeneric, which has places for it in the rest.
 # In its headers and what else it needs, the versions differ a little.
 PATCHING = """deh_io deh_main deh_mapping deh_str deh_text doom/deh_ammo doom/deh_bexstr doom/deh_cheat doom/deh_doom doom/deh_frame doom/deh_misc
@@ -103,7 +114,7 @@ NO_GLOB = """typedef struct glob_s glob_t;
 """
 
 
-def build(source: Path, directory: Path, size: tuple[int, int] | None = None, chocolate: Path | None = None) -> Path:
+def build(source: Path, directory: Path, size: tuple[int, int] | None = None, chocolate: Path | None = None, limits: bool = True) -> Path:
     """Compile the harness with the game logic of a doomgeneric checkout.
 
     With a size of the screen, it is about the view alone, as the original would draw it there.
@@ -112,10 +123,10 @@ def build(source: Path, directory: Path, size: tuple[int, int] | None = None, ch
     code = source / "doomgeneric" if (source / "doomgeneric").is_dir() else source
     directory.mkdir(parents=True, exist_ok=True)
     flags, units = FLAGS, UNITS
-    if size or chocolate:
+    if size or chocolate or not limits:
         changed = resized(size) if size else {
             "doomfeatures.h": [("#undef FEATURE_DEHACKED", "#define FEATURE_DEHACKED")], "deh_io.c": [("lumpinfo[lumpnum]->name", "lumpinfo[lumpnum].name")],
-        }
+        } if chocolate else dict(LIMITLESS)
         texts = {path.name: path.read_text(encoding="latin-1") for path in (*code.glob("*.c"), *code.glob("*.h"))}
         if chocolate:
             here = chocolate / "src"
@@ -383,17 +394,17 @@ def music_program() -> Path | None:
     return build_music(Path(source), Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / "silq-doom-music")
 
 
-def program(size: tuple[int, int] | None = None, patching: bool = False) -> Path | None:
+def program(size: tuple[int, int] | None = None, patching: bool = False, limits: bool = True) -> Path | None:
     """The reference, built if DOOMGENERIC names its source and it is not there yet.
 
-    One that takes patches for DeHackEd needs CHOCOLATE_DOOM as well.
+    One that takes patches for DeHackEd needs CHOCOLATE_DOOM as well.  Another one has no limits.
     """
     source, chocolate = os.environ.get("DOOMGENERIC"), os.environ.get("CHOCOLATE_DOOM") if patching else None
     if not source or not shutil.which("gcc") or patching and not chocolate:
         return None
-    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "-deh" if patching else "")
+    name = "silq-doom-reference" + (f"-{size[0]}x{size[1]}" if size else "-deh" if patching else "" if limits else "-limitless")
     place = Path(os.environ.get("DOOM_REFERENCE_BUILD") or tempfile.gettempdir()) / name
-    return build(Path(source), place, size, Path(chocolate) if chocolate else None)
+    return build(Path(source), place, size, Path(chocolate) if chocolate else None, limits)
 
 
 def picture_differences(wanted: bytes, got: bytes, width: int = 320) -> list[str]:

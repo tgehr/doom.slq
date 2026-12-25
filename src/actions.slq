@@ -203,15 +203,15 @@ def touchAll(const w:World,const slot:int[32],const x:int[32],const y:int[32],co
 	n:=dup(w);
 	found:=dup(before);
 	left:=0:int[32];
-	for part in 0..assetThingLimit div LISTLIMIT+1{
-		for k in 0..LISTLIMIT{
+	for part in 0..assetThingLimit div TOUCHLIMIT+1{
+		for k in 0..TOUCHLIMIT{
 			if k<found[FO_TOUCHED]{
 				item:=found[FO_TOUCHLIST+k];
 				n=touch(n,item,slot);
 				if n[1][THING*item+TH_KIND]≠0{ left+=1; }
 			}
 		}
-		if found[FO_TOUCHED]<=LISTLIMIT{ return n; }
+		if found[FO_TOUCHED]<=TOUCHLIMIT{ return n; }
 		found=vector(FOUND,0:int[32]);
 		found[FO_SKIP]=left;
 		found=checkThings(n[0][LV_MAP],n[1],n[5],slot,x,y,found)[1];
@@ -224,7 +224,7 @@ def touchAll(const w:World,const slot:int[32],const x:int[32],const y:int[32],co
 def crossAll[depth:!ℕ](const w:World,const slot:int[32],const oldX:int[32],const oldY:int[32],const found:int[32]^FOUND)lifted:World{
 	n:=dup(w);
 	t:=THING*slot;
-	for k in 0..LISTLIMIT{
+	for k in 0..CROSSLIMIT{
 		i:=found[FO_CROSSED]-1-k;
 		if i<0{ return n; }
 		line:=found[FO_CROSSLIST+i];
@@ -524,7 +524,7 @@ def stepOn[depth:!ℕ](const w:World,const slot:int[32],const direction:int[32],
 	th[t+MO_MOVEDIR]=NODIR;
 	m:=(pl,th,se,li,od,bl):World;
 	good:=false:𝔹;
-	for k in 0..LISTLIMIT{
+	for k in 0..CROSSLIMIT{
 		i:=found[FO_CROSSED]-1-k;
 		if i>=0{
 			(l,used):=useLine(m,found[FO_CROSSLIST+i],0:int[32],slot);

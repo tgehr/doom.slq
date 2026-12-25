@@ -61,6 +61,11 @@ SI_STEPY:=19;      // at a distance of 1
 // --- What is kept while a view is drawn.  First come the frame, and for each pixel of the view
 // the floor or ceiling that it belongs to, plus 1, or 0.
 //
+// How much there is room for says the generated module: as much as in the original, or if a level
+// is not made for that, as much as can be expected of it.
+Mark:=uint[assetMarkBits];
+def markOf(const plane:int[32])lifted:Mark{ return ((plane as 𝔹^32)[0..assetMarkBits]) as Mark; }
+def marked(const mark:Mark)lifted:int[32]{ return ((mark as 𝔹^assetMarkBits)~vector(32 sub assetMarkBits,0:𝔹)) as int[32]; }
 // For each column, how far down what is above has come, and how far up what is below
 // (ceilingclip, floorclip).  Then the upper and lower end of the one place in a column where a floor
 // and a ceiling can overlap, which takes a sector that is less than nothing high, and the one
@@ -73,7 +78,7 @@ CL_FROM:=2;
 CL_TO:=3;
 CL_UNDER:=4;
 // Floors and ceilings (visplane_t).  Another table says in which columns they have something.
-PLANELIMIT:=254;   // 128, or the original ends
+PLANELIMIT:=assetPlaneLimit; // 128, or the original ends; twice as many here
 PLANE:=5;
 Planes:=int[32]^(PLANE*(PLANELIMIT+1));
 def Filled(width:!ℕ) ⇒ uint[8]^(PLANELIMIT*width);
@@ -83,7 +88,7 @@ PA_LIGHT:=2;
 PA_LEFT:=3;        // minx and maxx
 PA_RIGHT:=4;
 // Parts of walls that have been drawn (drawseg_t).
-WALLLIMIT:=256;
+WALLLIMIT:=assetWallLimit; // 256
 WALL:=12;
 Walls:=int[32]^(WALL*WALLLIMIT);
 WA_LEFT:=0;        // x1 and x2
@@ -102,14 +107,14 @@ NOTHING:=(-2147483648):!int[32];
 DRAWN:=32767:!int[32]; // in place of a column of a texture: it has been drawn, or it hides behind something
 // What belongs to them, for a number of columns each (openings).  The first two are for all
 // of the view: that everything is above a thing, and that everything is below.
-OPENINGS:=130;     // 64 times the width, or the original ends
+OPENINGS:=assetOpenings; // 64 times the width, or the original ends; twice as many here, and the first two
 def Openings(width:!ℕ) ⇒ int[32]^(OPENINGS*width);
 // Columns in which nothing more can be seen, from left to right, as first and last of a range
 // (solidsegs).
 def solidLimit(width:!ℕ):!ℕ ⇒ width+3; // 32, and more overwrite something else
 def Solids(width:!ℕ) ⇒ int[32]^(2*(width+3));
 // Things that can be seen (vissprite_t).
-SPRITELIMIT:=128;
+SPRITELIMIT:=assetSpriteLimit; // 128
 SPRITE:=12;
 Sprites:=int[32]^(SPRITE*SPRITELIMIT);
 SP_LEFT:=0;        // x1 and x2
@@ -138,7 +143,7 @@ CO_CEILING:=6;
 // The frame, the planes of its pixels, the columns, planes, where these have something, walls,
 // openings, ranges of columns, things, the table of lines, in which those are marked that have
 // been seen, whether the things of a sector have been looked at, and the counts.
-def Drawing(width:!ℕ,height:!ℕ) ⇒ uint[8]^(width*height)×uint[8]^(width*height)×Clips(width)×Planes×Filled(width)×Walls×Openings(width)×Solids(width)×
+def Drawing(width:!ℕ,height:!ℕ) ⇒ uint[8]^(width*height)×Mark^(width*height)×Clips(width)×Planes×Filled(width)×Walls×Openings(width)×Solids(width)×
 	Sprites×int[32]^lineEntries×uint[8]^assetSectorPlaces×int[32]^COUNTS;
 
 // --- From angles to columns.
@@ -343,7 +348,7 @@ def blurDrawn[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const p
 }
 
 // Give so many pixels in a column of the view to a floor or ceiling.  Of two the one that is drawn later has them.
-def rowsMarked[width:!ℕ,height:!ℕ](const marks:uint[8]^(width*height),const place:int[32],const count:int[32],const plane:uint[8])lifted:uint[8]^(width*height){
+def rowsMarked[width:!ℕ,height:!ℕ](const marks:Mark^(width*height),const place:int[32],const count:int[32],const plane:Mark)lifted:Mark^(width*height){
 	more:=dup(marks);
 	at:=dup(place);
 	for k in 0..height{
@@ -389,9 +394,9 @@ def wallTangent(const step:int[32])lifted:int[32]{ return if step<4096 then asse
 // R_RenderSegLoop: the columns of a part of a wall.
 def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 	const sight:Sight,const angles:int[32][],const part:int[32]^PART,
-	const frame:uint[8]^(width*height),const marked:uint[8]^(width*height),const before:Clips(width),const there:Filled(width),const opened:Openings(width)
-)lifted:uint[8]^(width*height)×uint[8]^(width*height)×Clips(width)×Filled(width)×Openings(width){
-	(pixels,marks,clips,filled,openings):=(dup(frame),dup(marked),dup(before),dup(there),dup(opened));
+	const frame:uint[8]^(width*height),const old:Mark^(width*height),const before:Clips(width),const there:Filled(width),const opened:Openings(width)
+)lifted:uint[8]^(width*height)×Mark^(width*height)×Clips(width)×Filled(width)×Openings(width){
+	(pixels,marks,clips,filled,openings):=(dup(frame),dup(old),dup(before),dup(there),dup(opened));
 	x:=part[PT_LEFT];
 	(scale,top,bottom,high,low):=(part[PT_SCALE],part[PT_TOP],part[PT_BOTTOM],part[PT_HIGH],part[PT_LOW]);
 	(middleTexture,upper,lower):=(narrow16(part[PT_MIDDLE]),narrow16(part[PT_UPPER]),narrow16(part[PT_LOWER]));
@@ -409,11 +414,11 @@ def partDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 		// If sky is above and below, both are one, which has room for one of them in a column.
 		ceilingShows:=part[PT_CEILING]>=0&&ceilingTo>above&&!(floorShows&&part[PT_FLOOR]=part[PT_CEILING]);
 		if ceilingShows{
-			marks=rowsMarked[width,height](marks,(above+1)*width+x,ceilingTo-above,narrow8(part[PT_CEILING]+1));
+			marks=rowsMarked[width,height](marks,(above+1)*width+x,ceilingTo-above,markOf(part[PT_CEILING]+1));
 			filled[part[PT_CEILING]*width+x]=1:uint[8];
 		}
 		if floorShows{
-			marks=rowsMarked[width,height](marks,floorFrom*width+x,below-floorFrom,narrow8(part[PT_FLOOR]+1));
+			marks=rowsMarked[width,height](marks,floorFrom*width+x,below-floorFrom,markOf(part[PT_FLOOR]+1));
 			filled[part[PT_FLOOR]*width+x]=1:uint[8];
 		}
 		if floorShows&&ceilingShows&&floorFrom<=ceilingTo{
@@ -910,12 +915,12 @@ def rowOf[shading:!𝔹](
 	);
 }
 // Its first column in a row, if it can be seen from one on: it can have gone on beneath another plane.
-def firstColumn[width:!ℕ](const marks:uint[8][],const clips:int[32][],const plane:int[32],const x:int[32],const y:int[32])lifted:int[32]{
+def firstColumn[width:!ℕ](const marks:Mark[],const clips:int[32][],const plane:int[32],const x:int[32],const y:int[32])lifted:int[32]{
 	from:=dup(x);
 	for k in 0..width{
 		if from=0{ return from; }
 		c:=CLIP*(from-1);
-		if int8(marks[y*width+from-1])≠plane&&!(clips[c+CL_UNDER]=plane&&clips[c+CL_FROM]<=y&&y<=clips[c+CL_TO]){ return from; }
+		if marked(marks[y*width+from-1])≠plane&&!(clips[c+CL_UNDER]=plane&&clips[c+CL_FROM]<=y&&y<=clips[c+CL_TO]){ return from; }
 		from-=1;
 	}
 	return from;
@@ -924,7 +929,7 @@ def firstColumn[width:!ℕ](const marks:uint[8][],const clips:int[32][],const pl
 // R_DrawPlanes, for all of them at once: each pixel that belongs to one gets its colour.  What the original
 // computes for a row of neighbouring pixels goes on from the first of them.
 def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const sight:Sight,const angles:int[32][],const planes:int[32][],const marks:uint[8][],const clips:int[32][],const sky:uint[16],const frame:uint[8]^(width*height)
+	const sight:Sight,const angles:int[32][],const planes:int[32][],const marks:Mark[],const clips:int[32][],const sky:uint[16],const frame:uint[8]^(width*height)
 )lifted:uint[8]^(width*height){
 	pixels:=dup(frame);
 	(columns,rows,twice):=(sight[SI_COLUMNS],sight[SI_ROWS],sight[SI_LOW]);
@@ -944,7 +949,7 @@ def planesDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
 			isAir:=false:𝔹;
 			for x in 0..width{
 				if x<columns{
-					here:=int8(marks[y*width+x]);
+					here:=marked(marks[y*width+x]);
 					if here≠0{
 						if here≠before{
 							p:=PLANE*(here-1);
@@ -1104,36 +1109,44 @@ def patchDrawn[width:!ℕ,height:!ℕ](
 	return (pixels,position);
 }
 
-// R_DrawSprite: a thing, after the textures with holes that are behind it.
-def thingDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
+// R_DrawSprite: a thing, after the textures with holes that are behind it.  First come these, and what is
+// left of the thing by the walls that are before it.
+def wallsAround[width:!ℕ,height:!ℕ,shading:!𝔹](
 	const se:int[32][],const lines:int[32][],const sight:Sight,const sprites:int[32][],const s:int[32],const walls:int[32][],const count:int[32],
-	const opened:Openings(width),const frame:uint[8]^(width*height),const fuzz:int[32]
-)lifted:Openings(width)×uint[8]^(width*height)×int[32]{
+	const opened:Openings(width),const frame:uint[8]^(width*height)
+)lifted:Openings(width)×uint[8]^(width*height)×int[32]^(2*width){
 	(openings,pixels):=(dup(opened),dup(frame));
 	(left,right,scale):=(sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE]);
 	limits:=notLimited[width](left,right);
 	for k in 0..WALLLIMIT{
 		w:=WALL*(count-1-k);
-		if w>=0{
-			if walls[w+WA_LEFT]<=right&&walls[w+WA_RIGHT]>=left&&(walls[w+WA_HIDES]≠0||walls[w+WA_MASKED]≠NOTHING){
-				(from,to):=(larger(walls[w+WA_LEFT],left),smaller(walls[w+WA_RIGHT],right));
-				(near,far):=(larger(walls[w+WA_SCALE1],walls[w+WA_SCALE2]),smaller(walls[w+WA_SCALE1],walls[w+WA_SCALE2]));
-				(x1,y1,x2,y2):=segEnds(walls[w+WA_SEG]);
-				if near<scale||(far<scale&&sideOf(sprites[s+SP_X],sprites[s+SP_Y],(x1,y1,x2-x1,y2-y1))=0){
-					// The wall is behind the thing.
-					if walls[w+WA_MASKED]≠NOTHING{
-						(more,after):=gratingDrawn[width,height,shading](se,lines,sight,walls,w,from,to,openings,pixels);
-						openings=more;
-						pixels=after;
-					}
-				}else{
-					hides:=(if sprites[s+SP_BOTTOM]>=walls[w+WA_HIDEBOTTOM] then 0:int[32] else walls[w+WA_HIDES]&1)
-						+(if sprites[s+SP_TOP]<=walls[w+WA_HIDETOP] then 0:int[32] else walls[w+WA_HIDES]&2);
-					if hides≠0{ limits=limited[width](limits,openings,walls[w+WA_TOPS],walls[w+WA_BOTTOMS],hides,from,to); }
+		if w<0{ return (openings,pixels,limits); }
+		if walls[w+WA_LEFT]<=right&&walls[w+WA_RIGHT]>=left&&(walls[w+WA_HIDES]≠0||walls[w+WA_MASKED]≠NOTHING){
+			(from,to):=(larger(walls[w+WA_LEFT],left),smaller(walls[w+WA_RIGHT],right));
+			(near,far):=(larger(walls[w+WA_SCALE1],walls[w+WA_SCALE2]),smaller(walls[w+WA_SCALE1],walls[w+WA_SCALE2]));
+			(x1,y1,x2,y2):=segEnds(walls[w+WA_SEG]);
+			if near<scale||(far<scale&&sideOf(sprites[s+SP_X],sprites[s+SP_Y],(x1,y1,x2-x1,y2-y1))=0){
+				// The wall is behind the thing.
+				if walls[w+WA_MASKED]≠NOTHING{
+					(more,after):=gratingDrawn[width,height,shading](se,lines,sight,walls,w,from,to,openings,pixels);
+					openings=more;
+					pixels=after;
 				}
+			}else{
+				hides:=(if sprites[s+SP_BOTTOM]>=walls[w+WA_HIDEBOTTOM] then 0:int[32] else walls[w+WA_HIDES]&1)
+					+(if sprites[s+SP_TOP]<=walls[w+WA_HIDETOP] then 0:int[32] else walls[w+WA_HIDES]&2);
+				if hides≠0{ limits=limited[width](limits,openings,walls[w+WA_TOPS],walls[w+WA_BOTTOMS],hides,from,to); }
 			}
 		}
 	}
+	return (openings,pixels,limits);
+}
+def thingDrawn[width:!ℕ,height:!ℕ,shading:!𝔹](
+	const se:int[32][],const lines:int[32][],const sight:Sight,const sprites:int[32][],const s:int[32],const walls:int[32][],const count:int[32],
+	const opened:Openings(width),const frame:uint[8]^(width*height),const fuzz:int[32]
+)lifted:Openings(width)×uint[8]^(width*height)×int[32]{
+	(left,right,scale):=(sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE]);
+	(openings,pixels,limits):=wallsAround[width,height,shading](se,lines,sight,sprites,s,walls,count,opened,frame);
 	(more,position):=patchDrawn[width,height](
 		sight,narrow16(sprites[s+SP_PATCH]),left,right,sprites[s+SP_TOP]-sight[SI_Z],sprites[s+SP_START],sprites[s+SP_STEP],scale,
 		sprites[s+SP_LEVEL],sprites[s+SP_CLOTHES],limits,pixels,fuzz
@@ -1146,16 +1159,21 @@ def smallestFirst(const sprites:int[32][],const count:int[32])lifted:int[32]^SPR
 	order:=vector(SPRITELIMIT,0:int[32]);
 	for n in 0..SPRITELIMIT{
 		if n>=count{ return order; }
-		// Move all that are larger up by one.
-		scale:=sprites[SPRITE*n+SP_SCALE];
-		free:=n as int[32];
-		for k in 0..n{
-			if free=n-k&&sprites[order[n-1-k]+SP_SCALE]>scale{
-				order[free]=order[free-1];
-				free-=1;
-			}
+		order=withNext(sprites,order,n as int[32]);
+	}
+	return order;
+}
+def withNext(const sprites:int[32][],const before:int[32]^SPRITELIMIT,const n:int[32])lifted:int[32]^SPRITELIMIT{
+	order:=dup(before);
+	scale:=sprites[SPRITE*n+SP_SCALE];
+	// Move all that are larger up by one.
+	for k in 0..SPRITELIMIT{
+		free:=n-k;
+		if free=0||sprites[order[larger(free-1,0:int[32])]+SP_SCALE]<=scale{
+			order[free]=SPRITE*n;
+			return order;
 		}
-		order[free]=(SPRITE*n) as int[32];
+		order[free]=order[free-1];
 	}
 	return order;
 }
@@ -1215,7 +1233,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
 	counts0[CO_OPENINGS]=(2*width) as int[32];
 	counts0[CO_SOLIDS]=2:int[32];
 	drawing:=(
-		vector(width*height,0:uint[8]),vector(width*height,0:uint[8]),clips0,vector(PLANE*(PLANELIMIT+1),0:int[32]),vector(PLANELIMIT*width,0:uint[8]),
+		vector(width*height,0:uint[8]),vector(width*height,0:Mark),clips0,vector(PLANE*(PLANELIMIT+1),0:int[32]),vector(PLANELIMIT*width,0:uint[8]),
 		vector(WALL*WALLLIMIT,0:int[32]),openings0,solids0,vector(SPRITE*SPRITELIMIT,0:int[32]),dup(w[3]),vector(assetSectorPlaces,0:uint[8]),counts0
 	):Drawing(width,height);
 	(pixels,marks,clips,planes,filled,walls,openings,solids,sprites,lines,looked,counts):=levelDrawn[width,height,shading](w,sight,angles,drawing);

@@ -472,13 +472,44 @@ def frames(levels: list[Level]) -> list[tuple[str, str]]:
     return sorted({(state.sprite, state.frame) for state in entries})
 
 
+def bounds_of_lists(levels: list[Level], limits: bool) -> list[tuple[str, int]]:
+    """How much can be seen and crossed at once: as much as in the original, or as much as is in the levels.
+
+    That has room for 256 parts of walls, 128 things, 128 floors and ceilings and 189 lines and things
+    that a shot can cross.  Of floors and ceilings there can be twice as many here.  Without
+    these limits, parts of walls are more than there are segs, since what is before them can cut them, and
+    floors are more than there are sectors, since R_CheckPlane makes others like them.
+    """
+    walls, planes, things, openings, crossed, on_path = 256, 254, 128, 130, 24, 189
+    if not limits:
+        def close(level: Level) -> int:
+            """Most lines with a special in three by three blocks, more than the largest thing can touch."""
+            wide, high = level.block_width, level.block_height
+            special = [{line for line in lines if level.lines[line].special} for lines in level.block_lists]
+            return max((
+                len(set().union(*(special[y * wide + x] for y in range(top, min(top + 3, high)) for x in range(left, min(left + 3, wide)))))
+                for top in range(high) for left in range(wide)
+            ), default=0)
+
+        segs, sectors = max(len(level.segs) for level in levels), max(len(level.sectors) for level in levels)
+        walls, planes = min(max(walls, 4 * segs), 4096), min(max(planes, 4 * sectors), 2046)
+        things = min(max(things, *(level.thing_limit() for level in levels)), 4096)
+        openings = 514
+        crossed = max(crossed, *map(close, levels))
+        on_path = 1024
+    return [
+        ("assetOverruns", int(limits)), ("assetWallLimit", walls), ("assetPlaneLimit", planes), ("assetMarkBits", 8 if planes < 255 else 16),
+        ("assetSpriteLimit", things), ("assetOpenings", openings), ("assetCrossLimit", crossed), ("assetPathLimit", on_path),
+    ]
+
+
 def _power_of_two(least: int, count: int) -> int:
     while least < count:
         least *= 2
     return least
 
 
-def level_scalars(levels: list[Level], room: int = 0) -> list[tuple[str, int]]:
+def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> list[tuple[str, int]]:
     lines, sectors = max(len(level.lines) for level in levels), max(len(level.sectors) for level in levels)
     return [
         ("assetMapCount", len(levels)),
@@ -501,6 +532,7 @@ def level_scalars(levels: list[Level], room: int = 0) -> list[tuple[str, int]]:
         ("assetSpawnLimit", max(len(level.spawns) for level in levels)),
         ("assetThingLimit", max(level.thing_limit() for level in levels) + room),
         ("assetEventLimit", max(level.sound_limit() for level in levels)),
+        *bounds_of_lists(levels, limits),
         # Loop bounds.
         ("assetNodeDepth", max(level.node_depth() for level in levels)),
         ("assetNodeLimit", max(len(level.nodes) + len(level.subsectors) for level in levels)),

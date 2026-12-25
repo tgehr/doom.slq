@@ -903,7 +903,7 @@ def switchboard(tagged: str = "dpxkosl", shares_sides: bool = False) -> TileScen
     return scene
 
 
-def grating() -> Scene:
+def grating(bars: int = 20, more: int = 120) -> Scene:
     """A corridor across which there are more lines than the original has room for.
 
     In the middle of it, twenty with a special are so close together that who is there touches up to
@@ -911,9 +911,9 @@ def grating() -> Scene:
     over his box then lie in the corridor, too: they are about 448.  Behind that, 120 more lines are in
     the way of a shot at the baron at the end: with those who are there, 143 to 147 in all.
     """
-    edges = [160, 400, *range(440, 480, 2), *range(560, 560 + 8 * 120, 8), 1700]
+    edges = [160, 400, *range(440, 480, 40 // bars), *range(560, 560 + 960, 960 // more), 1700]
     vertices = [(x, y) for x in edges for y in (384, 512)]
-    door, lift, ribs = 1, 21, 22
+    door, lift, ribs = 1, bars + 1, bars + 2
     specials = {
         # Lights, lifts and doors of these tags come and go again and again.
         (2 * line, 2 * line + 1): {"special": (88, 90, 79, 81)[line % 4], "tag": (5, 6, 5, 6)[line % 4]} for line in range(door + 1, lift + 1)
@@ -926,12 +926,32 @@ def grating() -> Scene:
             [[a, b, b + 1, a + 1]], 88 if end else 24 if number >= lift else 0, 200 if end else 128, "FLOOR", "CEIL",
             200 if number in (door, lift) or end else 160, tag={door: 6, lift: 5}.get(number, 0),
         ))
-    assert len(edges) - 1 - ribs == 120
+    assert len(edges) - 1 - ribs == more
     textures = {"WALL": Pattern(24), "UPPER": Pattern(40), "LOWER": Pattern(56)}
     scene = Scene(vertices, sectors, textures, {"FLOOR": Pattern(96), "CEIL": Pattern(112)}, start=(200, 448, 0), overrides=specials)
     scene.things = [
         Thing(200, 448, 0, 2001), *[Thing(200, 448, 0, 2049)] * 3, Thing(455, 410, 180, 3004, 15),
         Thing(460, 484, 180, 3004, 12), Thing(1600, 448, 180, 3003),  # only one of the zombies in all games
+    ]
+    return scene
+
+
+def mosaic() -> TileScene:
+    """A hall of 26 by 18 tiles, no two of which are alike, with something on nearly every one: more floors,
+    parts of walls and things can be seen from the ledge at its western end than the original has room for."""
+    keys = "".join(chr(0x4E00 + number) for number in range(26 * 18))
+    sectors = [
+        Sector([], 0 if number % 26 < 2 else -200 - 7 * number % 23, 144 + 5 * number % 31, "FLOOR", "CEIL", 96 + 8 * (number * 11 % 20))
+        for number in range(len(keys))
+    ]
+    scene = TileScene(
+        [], sectors, {"WALL": Pattern(16), "UPPER": Pattern(32), "LOWER": Pattern(48)}, {"FLOOR": Pattern(96), "CEIL": Pattern(112)},
+        rows=[keys[26 * row:26 * row + 26] for row in range(18)], keys=keys, cell=48,
+    )
+    scene.start = (*scene.place(0.5, 9.5), 0)
+    kinds = (2028, 2035, 2014, 2015, 3004, 46, 2011, 48)
+    scene.things = [
+        Thing(*scene.place(column + 0.5, row + 0.5), 45 * ((column + row) % 8), kinds[(3 * column + row) % 8]) for column in range(2, 26) for row in range(18)
     ]
     return scene
 

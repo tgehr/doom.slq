@@ -75,7 +75,7 @@ def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:in
 }
 
 // --- What P_CheckPosition finds out about a position.
-FOUND:=64;
+FOUND:=40+assetCrossLimit;
 FO_FLOOR:=0;        // tmfloorz: highest floor touched
 FO_CEILING:=1;      // tmceilingz: lowest ceiling touched
 FO_DROPOFF:=2;      // tmdropoffz: lowest floor touched
@@ -85,9 +85,10 @@ FO_TOUCHED:=5;      // number of pickups touched, or one more than there is room
 FO_CROSSED:=6;      // number of special lines touched
 FO_FLOATS:=7;       // floatok, which step in src/monsters.slq keeps here
 FO_TOUCHLIST:=8;    // their slots
-FO_CROSSLIST:=32;   // the lines
-LISTLIMIT:=24;
-FO_SKIP:=56;        // so many pickups are left out at first
+TOUCHLIMIT:=24;
+FO_SKIP:=32;        // so many pickups are left out at first
+FO_CROSSLIST:=40;   // the lines
+CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 
 // PIT_CheckThing for everything near (x, y): whether nothing is in the way.
 // The original damages what a missile or a skull hits, and collects pickups,
@@ -142,9 +143,9 @@ def checkThings(
 					if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0{
 						if found[FO_SKIP]>0{
 							found[FO_SKIP]-=1;
-						}else if found[FO_TOUCHED]<=LISTLIMIT{
+						}else if found[FO_TOUCHED]<=TOUCHLIMIT{
 							place:=FO_TOUCHLIST+found[FO_TOUCHED];
-							if found[FO_TOUCHED]<LISTLIMIT{ found[place]=other; }
+							if found[FO_TOUCHED]<TOUCHLIMIT{ found[place]=other; }
 							found[FO_TOUCHED]+=1;
 						}
 					}
@@ -186,7 +187,8 @@ def listedBefore(
 
 // PIT_CheckLine for every line that the box around (x, y) touches.
 //
-// The original has room for 8 special lines there, and writes the next ones over other variables.
+// The original has room for 8 special lines there, and writes the next ones over other variables,
+// unless a level is not made for that (assetOverruns).
 // Those are known (SpechitOverrun), and so is what gets there: where the line was in the memory of
 // doom2.exe.  The first four are the sides of the box, which decides about all lines that are left.
 // After that it is hardly more than a point, so it takes a line through this very point for a 13th.
@@ -213,7 +215,7 @@ def checkLines(
 		}else{
 			line:=listedLine(place);
 			// A line that is in several blocks counts once.  This only matters when the box has changed.
-			again:=found[FO_CROSSED]>8&&listedBefore(map,line,from,first,last,bx,by,place);
+			again:=assetOverruns≠0&&found[FO_CROSSED]>8&&listedBefore(map,line,from,first,last,bx,by,place);
 			place+=1;
 			left-=1;
 			if !again&&boxOnLine(west,east,south,north,line){
@@ -229,15 +231,15 @@ def checkLines(
 				}
 				if bottom>found[FO_FLOOR]{ found[FO_FLOOR]=bottom; }
 				if low<found[FO_DROPOFF]{ found[FO_DROPOFF]=low; }
-				if li[lineRecord(line)+LI_SPECIAL]≠0&&found[FO_CROSSED]<LISTLIMIT{
+				if li[lineRecord(line)+LI_SPECIAL]≠0&&found[FO_CROSSED]<CROSSLIMIT{
 					known:=false:𝔹;
-					for k in 0..LISTLIMIT{ if k<found[FO_CROSSED]&&found[FO_CROSSLIST+k]=line{ known=true:𝔹; } }
+					for k in 0..CROSSLIMIT{ if k<found[FO_CROSSED]&&found[FO_CROSSLIST+k]=line{ known=true:𝔹; } }
 					if !known{
 						number:=found[FO_CROSSED]+1;
 						end:=FO_CROSSLIST+number-1;
 						found[end]=line;
 						found[FO_CROSSED]=number;
-						if number>8{
+						if assetOverruns≠0&&number>8{
 							address:=SPECIALADDRESS+62*line;
 							if number=9{ north=address; }
 							if number=10{ south=address; }
@@ -296,8 +298,8 @@ def attempt(
 // itself to lose with what comes after them, until the 143rd: then all other shots of the same
 // shotgun go straight ahead (InterceptsOverrun).  From the 144th on it is the places where the
 // players start, and from the 148th on it loses its way on the map; here there is only no room
-// for more than 189.
-PATHLIMIT:=189;
+// for more than 189, or for as many as a level can have if it is not made for the original.
+PATHLIMIT:=assetPathLimit;
 OVERSLOPE:=142;
 // Line numbers are kept as they are and slots as -(slot+1).
 Path:=int[32]×int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1); // number, fractions, what
@@ -431,7 +433,7 @@ def pathThrough[things:!𝔹](
 			if things{ next=blockFirst(map,bl,bx,by); }
 		}
 		if fraction>=0&&all<PATHLIMIT{
-			if all=OVERSLOPE{ over=if found<0 then 1:int[32] else 2:int[32]; }
+			if assetOverruns≠0&&all=OVERSLOPE{ over=if found<0 then 1:int[32] else 2:int[32]; }
 			all+=1;
 			if fraction<=65536{
 				(fractions,what)=inserted(count,fractions,what,fraction,found);

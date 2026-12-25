@@ -100,6 +100,9 @@ class OriginalTests(unittest.TestCase):
     def test_patches_in_doom_2(self):
         self.play("patched2")
 
+    def test_no_limits(self):
+        self.play("limitless")
+
     def test_several_players(self):
         self.play("together")
 
@@ -112,9 +115,7 @@ class OriginalTests(unittest.TestCase):
     def play(self, wad_name: str) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
-        source, metadata = emit_assets(
-            Wad(wad, f"{wad_name}.wad"), markers, players=scenarios.PLAYERS.get(wad_name, 1), patch=scenarios.patch_of(wad_name),
-        )
+        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, **scenarios.options_of(wad_name))
         program, project = scenarios.program(wad_name), Project(source)
         try:
             results = project.evaluate(
