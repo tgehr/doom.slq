@@ -29,6 +29,7 @@ def endingStarted(const g:Game,const last:int[32])lifted:Game{
 	n[FI_STAGE]=FI_WRITING:int[32];
 	n[FI_TICS]=0:int[32];
 	n[FI_TEXT]=assetLevelEnding[last];
+	n[FI_HURRY]=0:int[32];
 	return n;
 }
 
@@ -118,14 +119,31 @@ def castTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Gam
 
 // --- Both.
 
-// F_Ticker at a seat, with whether anybody holds a button, and the shots of
+// F_Ticker of Boom, with whether anybody has pressed fire or use: at first, that shows the rest of the text at once.
+def writingTicked(const g:Game,const hurry:𝔹)lifted:Game×𝔹{
+	n:=dup(g);
+	again:=n[FI_HURRY]≠0&&hurry;
+	if hurry{ n[FI_HURRY]=1:int[32]; }
+	length:=endingLength(TEXT_ENDING0+n[FI_TEXT]);
+	over:=if n[FI_HURRY]≠0 then n[FI_TICS]>length div 100+1000 else assetCommercial=0&&n[FI_TICS]>3*length+250;
+	return (n,again||over);
+}
+
+// F_Ticker at a seat, with whether anybody holds a button, or in Boom has pressed one, and the shots of
 // F_BunnyScroll.
 def endingTicked(const pl:Players,const seat:!ℕ,const g:Game,const pressed:𝔹)lifted:Players×Game{
 	p:=dup(pl);
 	n:=dup(g);
 	if assetCommercial=1{
 		// Any button goes on to the next level, or to the cast, and starts that again.
-		if n[FI_TICS]>50&&pressed{
+		goes:=n[FI_TICS]>50&&pressed;
+		if assetBoom=1{
+			goes=false;
+			n[FI_TICS]+=1;
+			if n[FI_STAGE]=FI_WRITING{ (n,goes)=writingTicked(n,pressed); }
+			n[FI_TICS]-=1;
+		}
+		if goes{
 			if assetMapNumber[p[LV_MAP]]=30{ n=castStarted(n,p[LV_PACE]); }else{ n[GA_ACTION]=ACT_WORLDDONE:int[32]; }
 		}
 		n[FI_TICS]+=1;
@@ -135,7 +153,9 @@ def endingTicked(const pl:Players,const seat:!ℕ,const g:Game,const pressed:�
 	bunny:=assetMapEpisode[p[LV_MAP]]=3;
 	n[FI_TICS]+=1;
 	if n[FI_STAGE]=FI_WRITING{
-		if n[FI_TICS]>endingLength(TEXT_ENDING0+n[FI_TEXT])*3+250{
+		over:=n[FI_TICS]>endingLength(TEXT_ENDING0+n[FI_TEXT])*3+250;
+		if assetBoom=1{ (n,over)=writingTicked(n,pressed); }
+		if over{
 			n[FI_STAGE]=FI_SHOWING:int[32];
 			n[FI_TICS]=0:int[32];
 			n[GA_SHOWN]=-(1:int[32]);
@@ -158,7 +178,7 @@ def endingTicked(const pl:Players,const seat:!ℕ,const g:Game,const pressed:�
 def endingText(const g:Game)lifted:Pictures{
 	list:=noPictures();
 	text:=TEXT_ENDING0+g[FI_TEXT];
-	left:=larger(quotient(g[FI_TICS]-10,3:int[32]),0:int[32]);
+	left:=larger(if g[FI_HURRY]≠0 then 100*(g[FI_TICS]-10) else quotient(g[FI_TICS]-10,3:int[32]),0:int[32]);
 	for row in 0..ENDINGLINES{
 		if row<assetTextLines[text]&&left>0{
 			line:=assetTextLine[text]+row;

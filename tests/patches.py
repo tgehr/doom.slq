@@ -113,7 +113,9 @@ def shuffled(seed: int, rate: float = 0.06, names: dict[str, str] | None = None)
         ("BFG Cells/Shot", r.randint(1, 60)), ("Monsters Infight", r.choice((202, 221))),
     ])
     out += _section("Cheat 0", CHEATS.items())
-    texts = sorted({text for _, text in doom_info.MESSAGES if len(text) > 4 and not text.startswith(("Marked", "Player"))} | {*doom_screens.macros().values()})
+    boom = {text for name, text in doom_info.MESSAGES if name in doom_info.ONLY_IN_BOOM}
+    messages = {text for _, text in doom_info.MESSAGES if len(text) > 4 and not text.startswith(("Marked", "Player"))}
+    texts = sorted((messages | {*doom_screens.macros().values()}) - boom)
     changed = {**RENAMED, **(names or {})}
     for text in texts:
         if len(text) > 4 and "%" not in text and "_" not in text and not text.isupper() and r.random() < 0.5:

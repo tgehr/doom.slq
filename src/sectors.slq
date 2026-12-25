@@ -7,8 +7,10 @@
 // triggers them is in src/specials.slq, and what they do in src/movers.slq.
 //
 // These follow p_doors.c, p_floor.c, p_ceilng.c, p_plats.c, p_lights.c and the
-// searches of p_spec.c of the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).
+// searches of p_spec.c of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// What is different by the rules of Boom follows the same files of PrBoom+ 2.6.66
+// (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -19,7 +21,7 @@ import src.map;
 import src.harm;
 
 // --- The neighbours of a sector.
-Around:=int[32]^7;
+Around:=int[32]^10;
 AR_LOWFLOOR:=0;    // lowest floor, the sector's own included
 AR_HIGHFLOOR:=1;   // highest floor of the others, at least -500
 AR_NEXTFLOOR:=2;   // next floor above its own, or its own
@@ -27,11 +29,16 @@ AR_LOWCEILING:=3;  // lowest ceiling of the others
 AR_HIGHCEILING:=4; // highest ceiling of the others, at least 0
 AR_DARKEST:=5;     // least light, its own included
 AR_BRIGHTEST:=6;   // most light of the others
+// Only by the rules of Boom, by which there also is always a highest floor, however low.
+AR_LOWERFLOOR:=7;    // next floor below its own, or its own
+AR_HIGHERCEILING:=8; // next ceiling above its own, or its own
+AR_LOWERCEILING:=9;  // next ceiling below its own, or its own
 
 // getNextSector: the sector beyond a line, or NONE.
+// Boom does not go by the flag of the line, and nothing is beyond a line in the middle of a sector.
 def beyond(const line:int[32],const sector:int[32])lifted:int[32]{
-	if (lineFlags(line)&TWOSIDED)=0{ return NONE; }
-	if frontSector(line)=sector{ return backSector(line); }
+	if assetBoom=0&&(lineFlags(line)&TWOSIDED)=0{ return NONE; }
+	if frontSector(line)=sector{ return if assetBoom=1&&backSector(line)=sector then NONE else backSector(line); }
 	return frontSector(line);
 }
 
@@ -43,8 +50,10 @@ def beyond(const line:int[32],const sector:int[32])lifted:int[32]{
 MOSTHIGHER:=21;
 def around(const se:int[32][],const sector:int[32])lifted:Around{
 	s:=sectorRecord(sector);
-	own:=se[s+SE_FLOOR];
+	(own,above):=(se[s+SE_FLOOR],se[s+SE_CEILING]);
 	(low,high,next,ceiling,top,dark,bright):=(own,-500*UNIT,HIGHEST:int[32],HIGHEST:int[32],0:int[32],se[s+SE_LIGHT],0:int[32]);
+	if assetBoom=1{ (high,ceiling,top)=(-32000*UNIT,32000*UNIT,-32000*UNIT); }
+	(lower,higherCeiling,lowerCeiling):=(LOWEST:int[32],HIGHEST:int[32],LOWEST:int[32]);
 	(first,count):=linesAround(sector);
 	(higher,than):=(0:int[32],own);
 	for i in 0..assetSectorLinesMax{
@@ -64,11 +73,17 @@ def around(const se:int[32][],const sector:int[32])lifted:Around{
 				if se[o+SE_CEILING]>top{ top=se[o+SE_CEILING]; }
 				if se[o+SE_LIGHT]<dark{ dark=se[o+SE_LIGHT]; }
 				if se[o+SE_LIGHT]>bright{ bright=se[o+SE_LIGHT]; }
+				if floor<own&&floor>lower{ lower=floor; }
+				if se[o+SE_CEILING]>above&&se[o+SE_CEILING]<higherCeiling{ higherCeiling=se[o+SE_CEILING]; }
+				if se[o+SE_CEILING]<above&&se[o+SE_CEILING]>lowerCeiling{ lowerCeiling=se[o+SE_CEILING]; }
 			}
 		}
 	}
 	if next=HIGHEST{ next=own; }
-	return (low,high,next,ceiling,top,dark,bright);
+	if lower=LOWEST{ lower=own; }
+	if higherCeiling=HIGHEST{ higherCeiling=above; }
+	if lowerCeiling=LOWEST{ lowerCeiling=above; }
+	return (low,high,next,ceiling,top,dark,bright,lower,higherCeiling,lowerCeiling);
 }
 
 // --- Starting something that runs.
@@ -101,9 +116,17 @@ def startMover(
 	th[t+MV_WAIT]=wait;
 	th[t+MV_COUNT]=count;
 	// Lights do not keep other things from moving their sector.
-	if kind<=KIND_PLATFORM{ se[sectorRecord(sector)+SE_MOVER]=slot+1; }
+	s:=sectorRecord(sector);
+	if movesFloor(kind){ se[s+SE_MOVER]=slot+1; }
+	if movesCeiling(kind){ se[s+SE_CEILINGMOVER]=slot+1; }
 	return ((pl,th,se,li,od,bl):World,slot);
 }
+// To the original, whatever moves a sector is a mover of the floor.
+def movesFloor(const kind:int[32])lifted:𝔹{
+	if assetBoom=0{ return kind<=KIND_PLATFORM; }
+	return kind=KIND_FLOOR||kind=KIND_PLATFORM||kind=KIND_ELEVATOR;
+}
+def movesCeiling(const kind:int[32])lifted:𝔹{ return assetBoom=1&&(kind=KIND_DOOR||kind=KIND_CEILING||kind=KIND_ELEVATOR); }
 
 // EV_DoDoor for one sector.
 def startDoor(const w:World,const sector:int[32],const type:int[32])lifted:World{
@@ -145,13 +168,54 @@ def shortestTexture(const li:int[32][],const sector:int[32])lifted:int[32]{
 	return least;
 }
 
+// --- Only by the rules of Boom.
+
+// P_FindModelFloorSector and P_FindModelCeilingSector: the first neighbour whose floor or ceiling is at a
+// height, or NONE.  A sector with a line in its middle is its own neighbour.
+def modelSector(const se:int[32][],const sector:int[32],const height:int[32],const place:!ℕ)lifted:int[32]{
+	(first,count):=linesAround(sector);
+	for i in 0..assetSectorLinesMax{
+		if i<count{
+			line:=listedLine(first+i);
+			if backSector(line)≠NONE{
+				other:=if frontSector(line)=sector then backSector(line) else frontSector(line);
+				if se[sectorRecord(other)+place]=height{ return other; }
+			}
+		}
+	}
+	return NONE;
+}
+
+// P_FindShortestTextureAround and P_FindShortestUpperAround, in whole units: the lowest of the lower
+// (4) or upper (1) textures around a sector, or 32000.
+def shortestPart(const li:int[32][],const sector:int[32],const part:!int[32])lifted:int[32]{
+	least:=32000:int[32];
+	(first,count):=linesAround(sector);
+	for i in 0..assetSectorLinesMax{
+		if i<count{
+			line:=listedLine(first+i);
+			if backSector(line)≠NONE{
+				for which in 0..2{
+					texture:=shownTexture(li,2*line+which,part);
+					if texture≠65535{ least=smaller(least,assetTextureHeight[texture]); }
+				}
+			}
+		}
+	}
+	return least;
+}
+// That far up or down from a height, which has an end at 32000 units.
+def byTexture(const height:int[32],const direction:int[32],const size:int[32])lifted:int[32]{
+	return 65536*larger(smaller(height div 65536+direction*size,32000:int[32]),-(32000:int[32]));
+}
+
 // EV_DoFloor for one sector.
 def startFloor(const w:World,const sector:int[32],const type:int[32],const line:int[32])lifted:World{
 	se0:=w[2];
 	s:=sectorRecord(sector);
 	near:=around(se0,sector);
 	floor:=se0[s+SE_FLOOR];
-	up:=type≠FLOOR_LOWER&&type≠FLOOR_LOWERTOLOWEST&&type≠FLOOR_TURBOLOWER&&type≠FLOOR_LOWERANDCHANGE;
+	up:=type≠FLOOR_LOWER&&type≠FLOOR_LOWERTOLOWEST&&type≠FLOOR_TURBOLOWER&&type≠FLOOR_LOWERANDCHANGE&&type≠FLOOR_LOWERTONEAREST;
 	fast:=type=FLOOR_TURBOLOWER||type=FLOOR_RAISETURBO;
 	goal:=near[AR_LOWFLOOR];
 	if type=FLOOR_LOWER{
@@ -169,7 +233,9 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 	}else if type=FLOOR_RAISE512{
 		goal=floor+512*65536;
 	}else if type=FLOOR_RAISETOTEXTURE{
-		goal=floor+shortestTexture(w[3],sector);
+		goal=if assetBoom=0 then floor+shortestTexture(w[3],sector) else byTexture(floor,1:int[32],shortestPart(w[3],sector,4:!int[32]));
+	}else if type=FLOOR_LOWERTONEAREST{
+		goal=near[AR_LOWERFLOOR];
 	}
 	(n,slot):=startMover(
 		w,KIND_FLOOR,sector,type,if up then 1:int[32] else -(1:int[32]),if fast then 4*UNIT else 65536:int[32],
@@ -183,7 +249,12 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 		se[s+SE_FLOORFLAT]=se[f+SE_FLOORFLAT];
 		se[s+SE_SPECIAL]=se[f+SE_SPECIAL];
 	}
-	if type=FLOOR_LOWERANDCHANGE{
+	if type=FLOOR_LOWERANDCHANGE&&assetBoom=1{
+		model:=modelSector(se,sector,goal,SE_FLOOR);
+		like:=sectorRecord(if model=NONE then sector else model);
+		th[t+MV_NEWFLAT]=se[like+SE_FLOORFLAT];
+		th[t+MV_NEWSPECIAL]=se[like+SE_SPECIAL];
+	}else if type=FLOOR_LOWERANDCHANGE{
 		// It will look and act like the first neighbour at that height.  By a mistake, the original
 		// goes by the number of lines that the last neighbour has which it has looked at, so it can
 		// stop too early, or go on with the lines of the next sectors.
@@ -207,12 +278,26 @@ def startFloor(const w:World,const sector:int[32],const type:int[32],const line:
 	return (pl,th,se,li,od,bl);
 }
 
+// EV_DoElevator for one sector: floor and ceiling go together, to the next floor above or below, or to that in
+// front of the line.
+def startElevator(const w:World,const sector:int[32],const type:int[32],const line:int[32])lifted:World{
+	s:=sectorRecord(sector);
+	near:=around(w[2],sector);
+	floor:=w[2][s+SE_FLOOR];
+	goal:=if type=ELEVATOR_UP then near[AR_NEXTFLOOR] else if type=ELEVATOR_DOWN then near[AR_LOWERFLOOR] else w[2][sectorRecord(frontSector(line))+SE_FLOOR];
+	up:=if type=ELEVATOR_CURRENT then goal>floor else type=ELEVATOR_UP;
+	return startMover(
+		w,KIND_ELEVATOR,sector,type,if up then 1:int[32] else -(1:int[32]),4*UNIT,goal+w[2][s+SE_CEILING]-floor,goal,0:int[32],0:int[32]
+	)[0];
+}
+
 // EV_DoCeiling for one sector.
 def startCeiling(const w:World,const sector:int[32],const type:int[32])lifted:World{
 	s:=sectorRecord(sector);
 	se0:=w[2];
 	up:=type=CEILING_RAISETOHIGHEST;
-	low:=if up then 0:int[32] else if type=CEILING_LOWERTOFLOOR then se0[s+SE_FLOOR] else se0[s+SE_FLOOR]+8*65536;
+	low:=if up then 0:int[32] else if type=CEILING_LOWERTOFLOOR then se0[s+SE_FLOOR] else if type=CEILING_LOWERTOLOWEST then around(se0,sector)[AR_LOWCEILING]
+		else if type=CEILING_LOWERTOMAXFLOOR then around(se0,sector)[AR_HIGHFLOOR] else se0[s+SE_FLOOR]+8*65536;
 	cycles:=type=CEILING_CRUSHANDRAISE||type=CEILING_FASTCRUSH||type=CEILING_SILENTCRUSH;
 	high:=if up then around(se0,sector)[AR_HIGHCEILING] else if cycles then se0[s+SE_CEILING] else 0:int[32];
 	(n,slot):=startMover(
@@ -231,9 +316,16 @@ def startPlatform(const w:World,const sector:int[32],const type:int[32],const am
 	s:=sectorRecord(sector);
 	near:=around(se,sector);
 	floor:=se[s+SE_FLOOR];
+	if type=PLATFORM_TOGGLE{
+		// It goes up to the ceiling, or back, whenever it is told to, and does not mind what is in its way.
+		(n,slot):=startMover((pl,th,se,li,od,bl):World,KIND_PLATFORM,sector,type,PLAT_DOWN,UNIT,se[s+SE_CEILING],floor,PLATWAIT,0:int[32]);
+		n[1][THING*slot+MV_TAG]=lineTag(line);
+		n[1][THING*slot+MV_CRUSH]=1:int[32];
+		return n;
+	}
 	changes:=type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST;
 	status:=if changes then PLAT_UP else PLAT_DOWN;
-	low:=if changes then 0:int[32] else near[AR_LOWFLOOR];
+	low:=if !changes then near[AR_LOWFLOOR] else if assetBoom=1 then floor else 0:int[32];
 	high:=dup(floor);
 	if changes{
 		se[s+SE_FLOORFLAT]=se[sectorRecord(frontSector(line))+SE_FLOORFLAT];
@@ -259,32 +351,35 @@ def startPlatform(const w:World,const sector:int[32],const type:int[32],const am
 
 // EV_BuildStairs from one sector on: every step is a rising floor behind the
 // one before, as long as the floor looks the same.  Returns the last step.
+// By the rules of Boom, these crush what is in the way if they are fast, and nothing else does.
 def startStairs(const w:World,const start:int[32],const type:int[32])lifted:World×int[32]{
 	size:=if type=STAIRS_BUILD8 then 8*UNIT else 16*UNIT;
 	speed:=if type=STAIRS_BUILD8 then 16384:int[32] else 4*UNIT;
 	flat:=w[2][sectorRecord(start)+SE_FLOORFLAT];
 	height:=w[2][sectorRecord(start)+SE_FLOOR]+size;
-	n:=stairStep8(w,start,speed,height);
+	crush:=if assetBoom=0 then 10:int[32] else if type=STAIRS_BUILD8 then 0:int[32] else 1:int[32];
+	n:=stairStep8(w,start,speed,height,crush);
 	sector:=dup(start);
 	for step in 0..assetSectorLimit{
 		(next,top):=nextStair(n[2],sector,flat,height,size);
 		if next=NONE{ return (n,sector); }
 		height=top;
 		sector=next;
-		n=stairStep8(n,sector,speed,height);
+		n=stairStep8(n,sector,speed,height,crush);
 	}
 	return (n,sector);
 }
 // One step.  The original leaves the crush field of these floors as it finds
 // it in memory, which as a rule means that they hurt what gets stuck but do
 // not go on through it; Chocolate Doom settles on 10 for that.
-def stairStep8(const w:World,const sector:int[32],const speed:int[32],const height:int[32])lifted:World{
-	((pl,th,se,li,od,bl),slot):=startMover(w,KIND_FLOOR,sector,FLOOR_LOWER,1:int[32],speed,0:int[32],height,0:int[32],0:int[32]);
-	th[THING*slot+MV_CRUSH]=10:int[32];
+def stairStep8(const w:World,const sector:int[32],const speed:int[32],const height:int[32],const crush:int[32])lifted:World{
+	type:=if assetBoom=1 then FLOOR_STAIRS else FLOOR_LOWER;
+	((pl,th,se,li,od,bl),slot):=startMover(w,KIND_FLOOR,sector,type,1:int[32],speed,0:int[32],height,0:int[32],0:int[32]);
+	th[THING*slot+MV_CRUSH]=crush;
 	return (pl,th,se,li,od,bl);
 }
 // The next step and its height.  Steps that are moving already are passed
-// over, but count for the height.
+// over, but count for the height, except by the rules of Boom.
 def nextStair(const se:int[32][],const sector:int[32],const flat:int[32],const before:int[32],const size:int[32])lifted:int[32]×int[32]{
 	height:=dup(before);
 	(first,count):=linesAround(sector);
@@ -293,7 +388,11 @@ def nextStair(const se:int[32][],const sector:int[32],const flat:int[32],const b
 		line:=listedLine(first+i);
 		if (lineFlags(line)&TWOSIDED)≠0&&frontSector(line)=sector{
 			back:=backSector(line);
-			if se[sectorRecord(back)+SE_FLOORFLAT]=flat{
+			if assetBoom=1{
+				if back≠NONE{
+					if se[sectorRecord(back)+SE_FLOORFLAT]=flat&&se[sectorRecord(back)+SE_MOVER]=0{ return (back,height+size); }
+				}
+			}else if se[sectorRecord(back)+SE_FLOORFLAT]=flat{
 				height+=size;
 				if se[sectorRecord(back)+SE_MOVER]=0{ return (back,height); }
 			}
@@ -305,14 +404,16 @@ def nextStair(const se:int[32][],const sector:int[32],const flat:int[32],const b
 // EV_DoDonut for one sector, the pillar: it goes down, and the ring around it
 // up, to the floor outside.  Where there is none because of a wall, the original
 // reads what is at the beginning of the memory (DonutOverrun): 0, and flat number 22.
+// By the rules of Boom there has to be a floor outside, and the ring must not move already.
 def startDonut(const w:World,const pillar:int[32])lifted:World{
 	ring:=beyond(listedLine(linesAround(pillar)[0]),pillar);
 	if ring=NONE{ return dup(w); }
+	if assetBoom=1&&w[2][sectorRecord(ring)+SE_MOVER]≠0{ return dup(w); }
 	(first,count):=linesAround(ring);
 	for i in 0..assetSectorLinesMax{
 		if i<count{
 			outside:=backSector(listedLine(first+i));
-			if outside≠pillar{
+			if outside≠pillar&&(assetBoom=0||outside≠NONE){
 				(goal,flat):=if outside=NONE then (0:int[32],DONUTFLAT:int[32]) else (w[2][sectorRecord(outside)+SE_FLOOR],w[2][sectorRecord(outside)+SE_FLOORFLAT]);
 				((pl,th,se,li,od,bl),slot):=startMover(w,KIND_FLOOR,ring,FLOOR_DONUT,1:int[32],32768:int[32],0:int[32],goal,0:int[32],0:int[32]);
 				th[THING*slot+MV_NEWFLAT]=flat;
@@ -325,11 +426,17 @@ def startDonut(const w:World,const pillar:int[32])lifted:World{
 
 // --- Lights.
 
+// The part of a special that is about light or doors.  For the original that is all of it.  In Boom others
+// follow: how it hurts (32, 64 or both), whether it is a secret (128), and whether the ground (256) and the
+// air (512) do something to whoever is there.
+LIGHTBITS:=(65535-65504*assetBoom) as !int[32];
+SECRETBIT:=128:!int[32];
+
 // P_SpawnLightFlash, P_SpawnFireFlicker and P_SpawnGlowingLight.
 def startLight(const w:World,const sector:int[32],const kind:int[32])lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	s:=sectorRecord(sector);
-	se[s+SE_SPECIAL]=0:int[32];
+	se[s+SE_SPECIAL]=se[s+SE_SPECIAL]&~LIGHTBITS;
 	dark:=around(se,sector)[AR_DARKEST];
 	bright:=se[s+SE_LIGHT];
 	count:=0:int[32];
@@ -350,7 +457,7 @@ def startLight(const w:World,const sector:int[32],const kind:int[32])lifted:Worl
 def startStrobe(const w:World,const sector:int[32],const darkTime:int[32],const inStep:𝔹)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
 	s:=sectorRecord(sector);
-	se[s+SE_SPECIAL]=0:int[32];
+	se[s+SE_SPECIAL]=se[s+SE_SPECIAL]&~LIGHTBITS;
 	dark:=around(se,sector)[AR_DARKEST];
 	bright:=se[s+SE_LIGHT];
 	if dark=bright{ dark=0:int[32]; }
@@ -366,11 +473,20 @@ def startStrobe(const w:World,const sector:int[32],const darkTime:int[32],const 
 // P_SpawnSpecials for one sector of a level that starts.
 def startSector(const w:World,const sector:int[32])lifted:World{
 	s:=sectorRecord(sector);
-	special:=w[2][s+SE_SPECIAL];
+	if assetBoom=1&&w[2][s+SE_SPECIAL]>=32{
+		// The rest of it stays, and counts as well.
+		n:=dup(w);
+		if (n[2][s+SE_SPECIAL]&SECRETBIT)≠0{ n[0][LV_TOTALSECRETS]+=1; }
+		return startSectorAs(n,sector,n[2][s+SE_SPECIAL]&LIGHTBITS);
+	}
+	return startSectorAs(w,sector,w[2][s+SE_SPECIAL]);
+}
+def startSectorAs(const w:World,const sector:int[32],const special:int[32])lifted:World{
+	s:=sectorRecord(sector);
 	if special=1{ return startLight(w,sector,KIND_FLASH); }
 	if special=2||special=4{
 		(pl,th,se,li,od,bl):=startStrobe(w,sector,15:int[32],false);
-		if special=4{ se[s+SE_SPECIAL]=4:int[32]; } // it also hurts
+		if special=4{ se[s+SE_SPECIAL]=if assetBoom=1 then se[s+SE_SPECIAL]|96 else 4:int[32]; } // it also hurts
 		return (pl,th,se,li,od,bl);
 	}
 	if special=3{ return startStrobe(w,sector,35:int[32],false); }
@@ -379,7 +495,7 @@ def startSector(const w:World,const sector:int[32])lifted:World{
 	if special=13{ return startStrobe(w,sector,15:int[32],true); }
 	if special=17{ return startLight(w,sector,KIND_FLICKER); }
 	(pl,th,se,li,od,bl):=dup(w);
-	if special=9{ pl[LV_TOTALSECRETS]+=1; }
+	if special=9&&se[s+SE_SPECIAL]=9{ pl[LV_TOTALSECRETS]+=1; }
 	if special=10||special=14{
 		// Doors that close after 30 seconds, or open after 5 minutes.
 		se[s+SE_SPECIAL]=0:int[32];

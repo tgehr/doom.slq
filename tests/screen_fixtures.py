@@ -85,8 +85,10 @@ def screen_flats(*episodes: int) -> dict[str, Pattern]:
     }
 
 
-def demo(skill: int, marker: str, commands: list, console: int = 0, rules: tuple[int, ...] = (0, 0)) -> bytes:
-    """A demo of version 1.9 on a map; turns are rounded to what fits into it.
+def demo(
+    skill: int, marker: str, commands: list, console: int = 0, rules: tuple[int, ...] = (0, 0), seed: int | None = None, insured: bool = True,
+) -> bytes:
+    """A demo of version 1.9 on a map, or with a ``seed`` one of Boom 2.02; turns are rounded to what fits into it.
 
     With several players there is a list of their commands for each tic, and ``console`` is the one
     whose computer has recorded it.  The rules are the kind of deathmatch, and options as src/game.slq
@@ -96,9 +98,12 @@ def demo(skill: int, marker: str, commands: list, console: int = 0, rules: tuple
     tics = [each if isinstance(each, list) else [each] for each in commands]
     here = [int(player < len(tics[0])) for player in range(4)]
     against, options = rules[:2]
-    header = bytes((
-        109, skill - 1, 1 if episode == doom_screens.DOOM_2 else episode, number, against, *(options >> bit & 1 for bit in range(3)), console, *here,
-    ))
+    bits, place = [options >> bit & 1 for bit in range(3)], (1 if episode == doom_screens.DOOM_2 else episode, number)
+    header = bytes((109, skill - 1, *place, against, *bits, console, *here))
+    if seed is not None:
+        # It remembers whom it was after, on ice and mud one moves in another way, guns do not kick, and there is wind.
+        header = b"\xca\x1dBoom\xe6\0" + bytes((skill - 1, *place, against, console, 1, 1, 0, 1, 0, 1, *bits, insured)) + seed.to_bytes(4, "big")
+        header = header.ljust(77, b"\0") + bytes(here).ljust(32, b"\0")
     return header + b"".join(
         bytes((forward & 255, side & 255, turn >> 8 & 255, buttons & 127)) for tic in tics for forward, side, turn, buttons in tic
     ) + b"\x80"

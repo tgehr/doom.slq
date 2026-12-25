@@ -5,7 +5,8 @@
 // This follows P_SetupLevel, P_LoadThings (p_setup.c), P_SpawnSpecials (p_spec.c),
 // G_CheckSpot and G_DoReborn (g_game.c) of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard).
+// Howard).  What is different by the rules of Boom follows the same files of PrBoom+
+// 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -14,6 +15,7 @@ import src.world;
 import src.sounds;
 import src.map;
 import src.sectors;
+import src.currents;
 import src.monsters;
 import src.weapons;
 
@@ -45,7 +47,11 @@ fogAsideY:=([25,46358,65535,46323,-170910304,-65485,25,65586]:!int[32][]);
 def hasRoom(const w:World,const body:int[32],const start:int[32])lifted:World×𝔹{
 	(pl,th,se,li,od,bl):=dup(w);
 	(x,y):=(spawnX(start),spawnY(start));
+	// By the rules of Boom, only what is solid can bump into something.
+	flags:=th[THING*body+MO_FLAGS];
+	if assetBoom=1{ th[THING*body+MO_FLAGS]=flags|MF_SOLID; }
 	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,body,x,y);
+	if assetBoom=1{ th[THING*body+MO_FLAGS]=flags&~MF_SOLID; }
 	found[FO_FLOATS]=pl[LV_LASTFLOATS];
 	pl=noted(pl,body,found);
 	if !free{ return ((pl,th,se,li,od,bl):World,false); }
@@ -117,6 +123,12 @@ def enterLevel(const players:Players)lifted:World{
 			sector:=assetMapSectorFirst[map]+i;
 			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
 		}
+	}
+	if assetBoom=1{
+		w=startCurrents(w);
+		// P_SpawnBrainTargets.
+		w[0][LV_BRAINTARGET]=0:int[32];
+		w[0][LV_BRAINEASY]=0:int[32];
 	}
 	if !against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } } }
 	return w;

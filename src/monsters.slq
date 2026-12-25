@@ -4,7 +4,8 @@
 // anybody.  The others are in src/actions.slq.
 //
 // These follow p_enemy.c of the Doom source as distributed with doomgeneric (Copyright (C)
-// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different
+// by the rules of Boom follows the same file of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -68,7 +69,7 @@ def ahead(const pace:int[32],const th:int[32][],const slot:int[32],const directi
 def step(const w:World,const slot:int[32],const direction:int[32])lifted:int[32]×int[32]^FOUND{
 	if direction=NODIR{ return (0:int[32],vector(FOUND,0:int[32])); }
 	(x,y):=ahead(w[0][LV_PACE],w[1],slot,direction);
-	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y);
+	(goes,floats,found):=attempt(w[0][LV_MAP],w[1],w[2],w[3],w[5],slot,x,y,false);
 	found[FO_FLOATS]=floats as int[32];
 	if goes{ return (1:int[32],found); }
 	if floats&&(w[1][THING*slot+MO_FLAGS]&MF_FLOAT)≠0{ return (2:int[32],found); }
@@ -104,7 +105,8 @@ def notices(const pl:Players,const th:int[32][],const se:int[32][],const slot:in
 
 // P_LookForPlayers: the first player whom a monster notices, by slot, or NOBODY, and where
 // it will begin to look next time.  It goes round the places of four players, and tries
-// two of them.  With one player, that only shows in who fails to notice anyone at first.
+// two of them, or by the rules of Boom four.  With one player, that only shows in who fails to
+// notice anyone at first.
 def lookAround(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const allAround:𝔹)lifted:int[32]×int[32]{
 	place:=th[THING*slot+MO_LASTLOOK];
 	if assetPlayers=1{
@@ -114,11 +116,11 @@ def lookAround(const pl:Players,const th:int[32][],const se:int[32][],const slot
 	}
 	last:=(place-1)&3;
 	tried:=0:int[32];
-	for turn in 0..12{
+	for turn in 0..12+8*assetBoom{
 		for player in 0..assetPlayers{
 			if place=player&&plays(pl,player){
 				me:=recordOf(player);
-				if tried=2||place=last{ return (NOBODY,place); }
+				if tried=2+2*assetBoom||place=last{ return (NOBODY,place); }
 				tried+=1;
 				if pl[me+PL_HEALTH]>0&&notices(pl,th,se,slot,pl[me+PL_THING],allAround){ return (pl[me+PL_THING],place); }
 			}
@@ -126,6 +128,16 @@ def lookAround(const pl:Players,const th:int[32][],const se:int[32][],const slot
 		place=(place+1)&3;
 	}
 	return (NOBODY,place);
+}
+// The same with P_LookForMonsters of Boom: who notices nobody goes back to whom it was after before, as long as
+// that one lives.  This has a third result, whom it remembers then (lastenemy).
+def targetAround(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const allAround:𝔹)lifted:int[32]^3{
+	(player,place):=lookAround(pl,th,se,slot,allAround);
+	if assetBoom=0{ return (player,place,0:int[32]); }
+	enemy:=th[THING*slot+MO_LASTENEMY];
+	before:=slotOf(th,enemy);
+	if player<0&&before>=0{ if th[THING*before+MO_HEALTH]>0{ return (before,place,0:int[32]); } }
+	return (player,place,enemy);
 }
 // How far an angle is from 0, with 180 degrees as the highest number.
 def absoluteAngle(const angle:int[32])lifted:int[32]{
@@ -150,7 +162,7 @@ def looksInVain(const pl:Players,const th:int[32][],const se:int[32][],const slo
 	if maker>=0{
 		if (th[THING*maker+MO_FLAGS]&MF_SHOOTABLE)≠0{ return (false,0:int[32]); }
 	}
-	(found,next):=lookAround(pl,th,se,slot,false);
+	(found,next,enemy):=targetAround(pl,th,se,slot,false);
 	return (found<0,next);
 }
 
@@ -169,8 +181,9 @@ def look(const w:World,const slot:int[32])lifted:World×int[32]{
 		}
 	}
 	if !found{
-		(player,next):=lookAround(pl,th,se,slot,false);
+		(player,next,enemy):=targetAround(pl,th,se,slot,false);
 		th[t+MO_LASTLOOK]=next;
+		if assetBoom=1{ th[t+MO_LASTENEMY]=enemy; }
 		if player<0{ return ((pl,th,se,li,od,bl):World,SAME); }
 		th[t+MO_TARGET]=referenceTo(th,player);
 	}
@@ -241,7 +254,7 @@ def bossDeath(const w:World,const slot:int[32])lifted:World{
 	kind:=th[THING*slot+MO_TYPE];
 	(episode,map):=(assetMapEpisode[pl[LV_MAP]],assetMapNumber[pl[LV_MAP]]);
 	matters:=map=8&&(kind≠MT_BRUISER||episode=1);
-	if assetRetail≠0{
+	if assetRetail≠0||assetBoom=1{
 		matters=if episode=1 then map=8&&kind=MT_BRUISER else if episode=2 then map=8&&kind=MT_CYBORG
 			else if episode=3 then map=8&&kind=MT_SPIDER else (map=6&&kind=MT_CYBORG)||(map=8&&kind=MT_SPIDER);
 	}
@@ -305,8 +318,20 @@ def bodyAhead(const w:World,const slot:int[32])lifted:World×int[32]{
 				absolute(th[o+MO_X]-x)<=reach&&absolute(th[o+MO_Y]-y)<=reach{
 				th[o+MO_MOMX]=0:int[32];
 				th[o+MO_MOMY]=0:int[32];
-				// How high it would be then does not matter to this check.
+				// How high it would be then does not matter to this check.  In Boom it has the size of the living, and
+				// is solid again.
+				(radius,high,flags):=(th[o+MO_RADIUS],th[o+MO_HEIGHT],th[o+MO_FLAGS]);
+				if assetBoom=1{
+					th[o+MO_RADIUS]=assetTypeRadius[kind];
+					th[o+MO_HEIGHT]=assetTypeHeight[kind];
+					th[o+MO_FLAGS]=flags|MF_SOLID;
+				}
 				(free,found):=checkPosition(map,th,se,li,bl,other,th[o+MO_X],th[o+MO_Y]);
+				if assetBoom=1{
+					th[o+MO_RADIUS]=radius;
+					th[o+MO_HEIGHT]=high;
+					th[o+MO_FLAGS]=flags&~MF_SOLID;
+				}
 				found[FO_FLOATS]=pl[LV_LASTFLOATS];
 				pl=noted(pl,other,found);
 				if free{ return ((pl,th,se,li,od,bl):World,other); }
@@ -372,7 +397,7 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 	}else if action=A_XSCREAM{
 		pl=heardFrom(pl,SFX_SLOP,th,slot);
 	}else if action=A_PLAYERSCREAM{
-		pl=heardFrom(pl,if assetCommercial=1&&th[t+MO_HEALTH]<-50 then SFX_PDIEHI else SFX_PLDETH,th,slot);
+		pl=heardFrom(pl,if (assetCommercial=1||assetBoom=1&&assetShareware=0)&&th[t+MO_HEALTH]<-50 then SFX_PDIEHI else SFX_PLDETH,th,slot);
 	}else if action=A_SCREAM{
 		if assetTypeDeathSound[kind]≠SFX_NONE{
 			(p,sound):=variant(pl,assetTypeDeathSound[kind],SFX_PODTH1,SFX_BGDTH1,PR_SCREAM);

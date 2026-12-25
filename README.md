@@ -2,9 +2,9 @@
 
 A port of Doom to [Silq](https://github.com/silq-lang/silq), written as one pure function from the previous game state and an input word to the next state, a frame and the sound of a tic. It exists to benchmark a Silq-to-OpenQASM compiler, so everything stays within what that has to handle: fixed-width integers, product types, lifted functions, bounded loops and arrays.
 
-It plays all of Doom or of Doom II, from the title and its demos through the menus, the levels and what is between them to the texts at the end, alone, or with or against up to three others over a network. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is the screen, in every pixel, and so are the sounds: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
+It plays all of Doom or of Doom II, from the title and its demos through the menus, the levels and what is between them to the texts at the end, alone, or with or against up to three others over a network. The rules are those of the original, down to the last random number: in the tests, the state after every tic is the same as the original's. So is the screen, in every pixel, and so are the sounds: which of them play, how loud, and from which side. The three demos of the shareware WAD play through. Levels for Boom, a later program that can do more, are played by [its rules](#levels-for-boom). The music is synthesized as on an AdLib card; given the same timing, every sample is the same as with Chocolate Doom's driver and its emulator of the chip.
 
-No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), and for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
+No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), and for the rules of Boom [PrBoom+](https://github.com/coelckers/prboom-plus); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
 To play it in a window, see [Playing](#playing), and with others, [Playing together](#playing-together).
 
@@ -24,6 +24,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
 - `src/weapons.slq` — the weapon in hand: raising, firing, running out of ammunition.
 - `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
+- `src/currents.slq` — in levels for Boom, what moves textures or things all the time: scrolling, ice and mud, wind.
 - `src/objects.slq` — what every object does each tic: momentum, gravity, states.
 - `src/actions.slq` — states and their actions, and everything that these lead to: steps, shots, missiles, explosions, damage, death, teleports. How many of them can happen in the middle of each other is `assetDepth`: 1 in Doom, 22 in Doom II, and 128 with a patch that lets monsters attack at any time.
 - `src/monsters.slq` — what monsters notice and decide.
@@ -31,6 +32,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/sight.slq` — lines of sight, and how far noise carries.
 - `src/things.slq` — moving a thing with its momentum: sliding along walls, friction.
 - `src/specials.slq` — lines that do something when crossed, used or shot; switches.
+- `src/general.slq` — in levels for Boom, lines whose numbers say bit by bit what they do.
 - `src/sectors.slq` — starting doors, floors, ceilings, platforms, stairs and lights.
 - `src/harm.slq` — what damage, death and pickups change about somebody.
 - `src/level.slq` — entering a level, and coming back to one in which others have gone on.
@@ -49,10 +51,10 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
 - `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
-- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
+- `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
 - `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it. In `play/windows/` is what the code from slq2d takes from POSIX, for Windows.
-- `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game and its music.
+- `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game, its music, and PrBoom+.
 
 ## The transition
 
@@ -170,7 +172,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 - **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Walls and things are drawn from the patches as they are in the WAD, all in one table of bytes, eight in an entry, and a texture has a table that says where each of its columns is. Those that several patches cover are composed first, as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode, and a side with the first texture of a WAD, which is number 0, counts as one without a texture.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending, and the text screen that comes last. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
-- **Demos** of version 1.9 on maps that are embedded, with all rules, for no more players than there is room for; others are passed over.
+- **Demos** of version 1.9 on maps that are embedded, with all rules, for no more players than there is room for; others are passed over. By [the rules of Boom](#levels-for-boom), those of Boom 2.02 instead.
 - **Sounds** that can be heard in the embedded maps and the menus.
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
@@ -215,7 +217,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make check`, `make check-raw` | generate, then type-check and translate without running |
 | `make smoke` | also run the small default replay |
 | `make test`, `make verify` | the test suite |
-| `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, and for the music and the patches for DeHackEd `CHOCOLATE_DOOM` |
+| `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, for the music and the patches for DeHackEd `CHOCOLATE_DOOM`, and for the rules of Boom `PRBOOM_PLUS` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make play` | build the game as a program with a window, and start it with `ARGS` |
@@ -223,7 +225,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -291,7 +293,33 @@ make play WAD=/path/to/doom2.wad PWAD=vast.wad LIMITS=none
 
 Then a level can also have names of textures and floors that are not in the WAD, with which the original ends. As in Crispy Doom, there is nothing on such a wall and sky in the place of such a floor or ceiling, and the build says which names these are. Lines without sides, which are only in the way, can be in any level, and so can a `BLOCKMAP` of up to 65,536 numbers, twice as many as the original can count.
 
-Levels that need anything else of a newer engine, such as Boom or ZDoom, are not supported. As in the original, nothing can be added to the shareware version.
+As in the original, nothing can be added to the shareware version.
+
+### Levels for Boom
+
+[Boom](https://doomwiki.org/wiki/Boom) gave those who make levels more to build with in 1998, and many levels need it, or one of the later programs that can do the same. `RULES=boom` makes the rules those of Boom 2.02:
+
+```sh
+make play WAD=/path/to/doom2.wad PWAD=levels.wad RULES=boom
+make play WAD=/path/to/doom2.wad PWAD=levels.wad DEH=levels.bex RULES=boom
+```
+
+[10 Sectors](https://www.doomworld.com/idgames/levels/doom2/Ports/megawads/10sector) and [The Return](https://www.doomworld.com/idgames/themes/TeamTNT/return/) are for Boom, for example, and [The Community Chest](https://www.doomworld.com/idgames/levels/doom2/Ports/megawads/cchest), with a patch, for Boom or ZDoom. Each has been tried with Freedoom's Phase 2, too. With these rules, there is what such levels can have:
+
+- 130 more types of lines, and the 20,608 whose numbers say bit by bit what they do: floors, ceilings and lifts of all kinds, some of which go up and down together, stairs, crushers, doors for any key or all of them, teleporters that nobody hears, and switches for nearly everything that otherwise takes a step across a line. Sectors can hurt, be secret and blink at the same time.
+- Ice and mud; walls, floors and ceilings that move, some of which carry things along, all the time or while a sector goes up or down; wind, currents, and places that push or pull.
+- What a WAD brings along for all this: which pictures are switches or change (`SWITCHES` and `ANIMATED`), and another text for the end (`ENDBOOM`). A map can come without a `BLOCKMAP`, or with any names of textures and floors, as with `LIMITS=none`, and there are no limits either.
+- Sprites and flats of all WADs belong together, so `MERGE` is the same as `PWAD`.
+- Patches for DeHackEd are read as PrBoom+ reads them. There, numbers can have the base 16, sprites, sounds and songs can have other names, `DEH` counts more than what is in a WAD, and spaces and comments matter more.
+
+Everything else follows Boom, too, and even in a level for the original that is not the same game: random numbers come from somewhere else, whatever is pushed can fall from a ledge, monsters go back to whom they were after before, pain elementals spit as many lost souls as they like, but not through walls, what an arch-vile wakes is no ghost, and so on. So `RULES` is for levels that need it. Demos of the original would soon show something else and are passed over; those that Boom 2.02 has recorded with its usual options are played.
+
+The model is PrBoom+ 2.6.66 at its compatibility level 9, which stands for Boom 2.02. After every tic the state is the same (see [Against PrBoom+](#against-prboom)), but not everything is there:
+
+- What is new to see does not show yet: surfaces, like that of water, light and skies from other sectors, textures and floors that move, and walls and things that one can see through. Everything is drawn as the original would.
+- What is around the levels is that of the original: the menus, the status bar without another one over the view, the automap without colours for locked doors, the cheats, the title sequence, and the tally, which has no total time. The options are those that Boom has at first: monsters remember, there is ice, mud and wind, and guns do not kick.
+- Levels for MBF or ZDoom, or with `UMAPINFO`, can need more than Boom, and nodes have to be in the format of the original.
+- Where a program with a clock would take the time for that, the random numbers of a game follow from the tic at which it begins.
 
 ### Starting the game
 
@@ -428,6 +456,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
+- `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
 - `test_builds.py` checks which builds are kept, and what happens when one fails.
 - `test_play.py` builds the program of `play/`, compares what it makes of recordings with `session`, saves games in one run and loads them in the next, lets three programs play together on one computer and leave one after the other, and once more as if each had a computer of its own, with a network stack for each and lines between them that lose, delay and double packets (`network.py`; this takes Linux and the rights of root), and reads the text at the end from a pretended terminal. If there is SDL 2, its window opens on the dummy drivers of SDL, for a recording, for the settings that one run leaves to the next, and for keys, a wheel and a gamepad that are pretended (`window_test.d`). The parts have tests of their own, among them the network with one that loses, delays and doubles messages.
 - `test_windows.py` runs most of these with a program for Windows, in Wine, if `WINDOWS_LDC` names the directory of LDC for that system and `WINDOWS_SDL` that of `SDL2.dll`.
@@ -473,6 +502,23 @@ Known differences:
 - Demons and some shots stay fast after a demo with fast monsters. After two of them in a row the steps of a demon take no time in the original, which then never gets to the end of them; here a step takes a tic then.
 - In versions before The Ultimate Doom, `idmus` asks for the songs of Doom II, which ends the game if that is Doom, but for `idmus00`, the song of the title, which is numbered before them. Here all other numbers do what they do in The Ultimate Doom, and the selection is impossible where a song is not there.
 - The rules are those of version 1.9, of The Ultimate Doom if the WAD has a fourth episode, and of the first version of Final Doom for that. The latter ends when it looks for a fourth demo, which its WADs do not have; here the title sequence goes on. As in version 1.9, the sky of Doom II stays that of the level with which a game has started, or gone on after loading it.
+
+### Against PrBoom+
+
+`tests/reference/boom.c` links [PrBoom+](https://github.com/coelckers/prboom-plus) 2.6.66 at its compatibility level 9 in the same way. Its lists have in addition what only Boom has: friction, whom a monster has been after before, everything that scrolls or pushes, how far textures have moved, sectors that go up and down at once, and the seeds of the random numbers. `tests/boom_levels.py` makes levels at random, in which any type of line can be between any two rooms, with anything that can be placed in them. Of 90,100 tics in all, 22,000 are in 22 of these levels, six of them with two to four players; 57,300 in a level with one of everything that a line can work on, which is played once with each of 382 types of lines; 2,400 are four demos in the format of Boom, in which random numbers depend on what they are for; and 8,400 are fights with a patch for DeHackEd that changes everything at random.
+
+```sh
+git clone --branch v2.6.66 https://github.com/coelckers/prboom-plus
+PRBOOM_PLUS=prboom-plus/prboom2 make test
+PRBOOM_PLUS=prboom-plus/prboom2 make golden
+```
+
+Once, and not as part of the tests, the same was done with levels that others have made, by the rules of Boom, each set of them together with Freedoom: 1,000 tics of random commands lead to the same states as in PrBoom+ on all 68 maps of Freedoom itself, on the 32 of 10 Sectors, the 32 of The Community Chest, with its patch, and four that belong to The Return (`ambush`, `artifact`, `inductn` and `rivrdead`), all of them for Boom, and on the 72 of Deathless and No End In Sight. So do network games of two to four players on eleven of these maps.
+
+Known differences:
+
+- With a patch in which something disappears in the middle of its own action, Boom goes on with states of what is gone. Here it does not.
+- PrBoom+ ends when a patch makes actions begin in the middle of others without end, and when a level leads to one that has nothing in it. Here actions stop at a depth of 128, and a level that is not there is passed over.
 
 ## Licence
 

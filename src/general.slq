@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Lines of Boom whose numbers say bit by bit what they do.
+//
+// There are more than 20,000 of them.  The lowest three bits are what triggers the line, and the rest
+// depends on the kind of mover that it starts: a floor, a ceiling, a door, one that needs a key, a lift,
+// stairs or a crusher.
+//
+// These follow p_genlin.c, and the searches of p_spec.c, of PrBoom+ 2.6.66 (Copyright (C) 1999 by id
+// Software, Chi Hoang, Lee Killough, Jim Flynn, Rand Phares, Ty Halderman; Copyright (C) 1999-2006 by
+// Colin Phipps, Florian Schulze, Andrey Budko and others), at compatibility level 9.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.world;
+import src.sounds;
+import src.map;
+import src.harm;
+import src.sectors;
+
+// Where the numbers of each kind begin.
+GENERAL_CRUSHER:=12160:!int[32];
+GENERAL_STAIRS:=12288:!int[32];
+GENERAL_LIFT:=13312:!int[32];
+GENERAL_LOCKED:=14336:!int[32];
+GENERAL_DOOR:=15360:!int[32];
+GENERAL_CEILING:=16384:!int[32];
+GENERAL_FLOOR:=24576:!int[32];
+GENERAL_END:=32768:!int[32];
+
+def isGeneral(const special:int[32])lifted:𝔹{ return assetBoom=1&&special>=GENERAL_CRUSHER&&special<GENERAL_END; }
+// What the tables have an entry for: the number of another line, or that of one that does nothing.
+def regular(const special:int[32])lifted:int[32]{ return if special<assetSpecialCount then dup(special) else 0:int[32]; }
+// The first number of its kind.
+def generalKind(const special:int[32])lifted:int[32]{
+	return if special>=GENERAL_FLOOR then GENERAL_FLOOR else if special>=GENERAL_CEILING then GENERAL_CEILING
+		else if special>=GENERAL_DOOR then GENERAL_DOOR else if special>=GENERAL_LOCKED then GENERAL_LOCKED
+		else if special>=GENERAL_LIFT then GENERAL_LIFT else if special>=GENERAL_STAIRS then GENERAL_STAIRS else GENERAL_CRUSHER;
+}
+// Whether somebody who is not a player can do that.
+def generalForMonsters(const special:int[32],const flags:int[32])lifted:𝔹{
+	kind:=generalKind(special);
+	// Floors and ceilings only if they do not change their looks; then this bit has no other meaning.
+	if kind=GENERAL_FLOOR||kind=GENERAL_CEILING{ return (special&3072)=0&&(special&32)≠0; }
+	if kind=GENERAL_DOOR{ return (special&128)≠0&&(flags&SECRETLINE)=0; }
+	return kind≠GENERAL_LOCKED&&(special&32)≠0;
+}
+
+// What a floor or a ceiling becomes when it arrives: how much of that changes (1 only the looks, and
+// nothing special any more, 2 only the looks, 3 both), as in front of the line, or as a neighbour is at
+// that height.  The result is what kind of change is left (0 if there is no such neighbour), the special
+// and the flat.
+def changeOf(
+	const se:int[32][],const line:int[32],const sector:int[32],const special:int[32],const ceiling:𝔹,const onFloor:𝔹,const height:int[32]
+)lifted:int[32]^3{
+	change:=(special div 1024)&3;
+	s:=sectorRecord(sector);
+	place:=if ceiling then SE_CEILINGFLAT as int[32] else SE_FLOORFLAT as int[32];
+	if change=0{ return (0:int[32],se[s+SE_SPECIAL],se[s+place]); }
+	model:=frontSector(line);
+	if (special&32)≠0{ model=if onFloor then modelSector(se,sector,height,SE_FLOOR) else modelSector(se,sector,height,SE_CEILING); }
+	if model=NONE{ return (0:int[32],se[s+SE_SPECIAL],se[s+place]); }
+	m:=sectorRecord(model);
+	return (change,if change=1 then 0:int[32] else if change=3 then se[m+SE_SPECIAL] else se[s+SE_SPECIAL],se[m+place]);
+}
+
+// EV_DoGenFloor for one sector.
+def generalFloor(const w:World,const line:int[32],const special:int[32],const sector:int[32])lifted:World{
+	s:=sectorRecord(sector);
+	near:=around(w[2],sector);
+	floor:=w[2][s+SE_FLOOR];
+	up:=(special&64)≠0;
+	direction:=if up then 1:int[32] else -(1:int[32]);
+	target:=(special div 128)&7;
+	goal:=if target=0 then near[AR_HIGHFLOOR] else if target=1 then near[AR_LOWFLOOR]
+		else if target=2 then (if up then near[AR_NEXTFLOOR] else near[AR_LOWERFLOOR])
+		else if target=3 then near[AR_LOWCEILING] else if target=4 then w[2][s+SE_CEILING]
+		else if target=5 then byTexture(floor,direction,shortestPart(w[3],sector,4:!int[32]))
+		else floor+direction*(if target=6 then 24*UNIT else 32*UNIT);
+	(change,becomes,flat):=changeOf(w[2],line,sector,special,false,target≠3&&target≠4,goal);
+	type:=if change=0 then FLOOR_GEN else if change=1 then FLOOR_GENCHANGE0 else if change=2 then FLOOR_GENCHANGE else FLOOR_GENCHANGET;
+	((pl,th,se,li,od,bl),slot):=startMover(w,KIND_FLOOR,sector,type,direction,UNIT*speedStep(special),0:int[32],goal,0:int[32],0:int[32]);
+	th[THING*slot+MV_CRUSH]=(special div 4096)&1;
+	th[THING*slot+MV_NEWSPECIAL]=becomes;
+	th[THING*slot+MV_NEWFLAT]=flat;
+	return (pl,th,se,li,od,bl);
+}
+// How fast: one, two, four or eight times as fast as the slowest.
+def speedStep(const special:int[32])lifted:int[32]{
+	step:=(special div 8)&3;
+	return if step=0 then 1:int[32] else if step=1 then 2:int[32] else if step=2 then 4:int[32] else 8:int[32];
+}
+
+// EV_DoGenCeiling for one sector.
+def generalCeiling(const w:World,const line:int[32],const special:int[32],const sector:int[32])lifted:World{
+	s:=sectorRecord(sector);
+	near:=around(w[2],sector);
+	ceiling:=w[2][s+SE_CEILING];
+	up:=(special&64)≠0;
+	direction:=if up then 1:int[32] else -(1:int[32]);
+	target:=(special div 128)&7;
+	goal:=if target=0 then near[AR_HIGHCEILING] else if target=1 then near[AR_LOWCEILING]
+		else if target=2 then (if up then near[AR_HIGHERCEILING] else near[AR_LOWERCEILING])
+		else if target=3 then near[AR_HIGHFLOOR] else if target=4 then w[2][s+SE_FLOOR]
+		else if target=5 then byTexture(ceiling,direction,shortestPart(w[3],sector,1:!int[32]))
+		else ceiling+direction*(if target=6 then 24*UNIT else 32*UNIT);
+	(change,becomes,flat):=changeOf(w[2],line,sector,special,true,target=3||target=4,goal);
+	type:=if change=0 then CEILING_GEN else if change=1 then CEILING_GENCHANGE0 else if change=2 then CEILING_GENCHANGE else CEILING_GENCHANGET;
+	((pl,th,se,li,od,bl),slot):=startMover(
+		w,KIND_CEILING,sector,type,direction,UNIT*speedStep(special),if up then 0:int[32] else goal,if up then goal else 0:int[32],0:int[32],0:int[32]
+	);
+	t:=THING*slot;
+	th[t+MV_CRUSH]=(special div 4096)&1;
+	th[t+MV_TAG]=sectorTag(sector);
+	th[t+MV_NEWSPECIAL]=becomes;
+	th[t+MV_NEWFLAT]=flat;
+	return (pl,th,se,li,od,bl);
+}
+
+// EV_DoGenCrusher for one sector.
+def generalCrusher(const w:World,const special:int[32],const sector:int[32])lifted:World{
+	s:=sectorRecord(sector);
+	speed:=UNIT*speedStep(special);
+	((pl,th,se,li,od,bl),slot):=startMover(
+		w,KIND_CEILING,sector,if (special&64)≠0 then CEILING_GENSILENTCRUSHER else CEILING_GENCRUSHER,-(1:int[32]),speed,
+		w[2][s+SE_FLOOR]+8*UNIT,w[2][s+SE_CEILING],0:int[32],0:int[32]
+	);
+	t:=THING*slot;
+	th[t+MV_CRUSH]=1:int[32];
+	th[t+MV_TAG]=sectorTag(sector);
+	th[t+MV_OLDSPEED]=speed;
+	return (pl,th,se,li,od,bl);
+}
+
+// EV_DoGenLift for one sector.
+def generalLift(const w:World,const line:int[32],const special:int[32],const sector:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	s:=sectorRecord(sector);
+	near:=around(se,sector);
+	floor:=se[s+SE_FLOOR];
+	target:=(special div 256)&3;
+	low:=if target=1 then near[AR_LOWERFLOOR] else if target=2 then smaller(near[AR_LOWCEILING],floor) else near[AR_LOWFLOOR];
+	high:=dup(floor);
+	status:=PLAT_DOWN:int[32];
+	if target=3{
+		high=larger(near[AR_HIGHFLOOR],floor);
+		(next,either):=random(diceFor(pl,PR_GENLIFT));
+		pl[cellOf(next)]=next[0];
+		status=either&1;
+	}
+	delay:=(special div 64)&3;
+	wait:=if delay=0 then 35:int[32] else if delay=1 then 105:int[32] else if delay=2 then 175:int[32] else 350:int[32];
+	pl=heardIn(pl,SFX_PSTART,th,sector);
+	(n,slot):=startMover(
+		(pl,th,se,li,od,bl):World,KIND_PLATFORM,sector,if target=3 then PLATFORM_GENPERPETUAL else PLATFORM_GENLIFT,status,
+		2*UNIT*speedStep(special),low,high,wait,0:int[32]
+	);
+	n[1][THING*slot+MV_TAG]=lineTag(line);
+	return n;
+}
+
+// EV_DoGenStairs from one sector on.  Each step is locked until all of them have arrived.
+def generalStairs(const w:World,const special:int[32],const start:int[32])lifted:World{
+	(ignores,direction):=((special&512)≠0,if (special&256)≠0 then 1:int[32] else -(1:int[32]));
+	step:=(special div 64)&3;
+	size:=direction*UNIT*(if step=0 then 4:int[32] else if step=1 then 8:int[32] else if step=2 then 16:int[32] else 24:int[32]);
+	quick:=(special div 8)&3;
+	speed:=if quick=0 then 16384:int[32] else if quick=1 then 32768:int[32] else if quick=2 then 2*UNIT else 4*UNIT;
+	flat:=w[2][sectorRecord(start)+SE_FLOORFLAT];
+	height:=w[2][sectorRecord(start)+SE_FLOOR]+size;
+	n:=dup(w);
+	sector:=dup(start);
+	before:=0:int[32];
+	for number in 0..assetSectorLimit{
+		(m,slot):=startMover(n,KIND_FLOOR,sector,FLOOR_GENSTAIRS,direction,speed,0:int[32],height,0:int[32],0:int[32]);
+		n=m;
+		s:=sectorRecord(sector);
+		n[2][s+SE_STAIRLOCK]=-(2:int[32]);
+		n[2][s+SE_NEXTSTAIR]=0:int[32];
+		n[2][s+SE_PREVSTAIR]=before;
+		// The first line that has the sector in front of it, and behind it one that looks the same and is free.
+		next:=NONE:int[32];
+		(first,count):=linesAround(sector);
+		for i in 0..assetSectorLinesMax{
+			if i<count&&next=NONE{
+				line:=listedLine(first+i);
+				back:=backSector(line);
+				if back≠NONE&&frontSector(line)=sector{
+					b:=sectorRecord(back);
+					if (ignores||n[2][b+SE_FLOORFLAT]=flat)&&n[2][b+SE_MOVER]=0&&n[2][b+SE_STAIRLOCK]=0{ next=back; }
+				}
+			}
+		}
+		if next=NONE{ return n; }
+		height+=size;
+		n[2][s+SE_NEXTSTAIR]=next+1;
+		before=sector+1;
+		sector=next;
+	}
+	return n;
+}
+// The end of T_MoveFloor: when the last step of stairs has arrived, others can begin there.
+def stairsUnlocked(const se:int[32]^sectorEntries,const sector:int[32])lifted:int[32]^sectorEntries{
+	m:=dup(se);
+	s:=sectorRecord(sector);
+	if m[s+SE_STAIRLOCK]≠-2{ return m; }
+	m[s+SE_STAIRLOCK]=-(1:int[32]);
+	// Back to the first step, or to the next one that has not arrived, and then the same on to the last one.
+	each:=dup(sector);
+	for k in 0..assetSectorLimit{
+		other:=m[sectorRecord(each)+SE_PREVSTAIR];
+		if other≠0{ if m[sectorRecord(other-1)+SE_STAIRLOCK]≠-2{ each=other-1; } }
+	}
+	if m[sectorRecord(each)+SE_PREVSTAIR]≠0{ return m; }
+	each=dup(sector);
+	for k in 0..assetSectorLimit{
+		other:=m[sectorRecord(each)+SE_NEXTSTAIR];
+		if other≠0{ if m[sectorRecord(other-1)+SE_STAIRLOCK]≠-2{ each=other-1; } }
+	}
+	if m[sectorRecord(each)+SE_NEXTSTAIR]≠0{ return m; }
+	done:=false:𝔹;
+	for k in 0..assetSectorLimit{
+		if !done{
+			m[sectorRecord(each)+SE_STAIRLOCK]=0:int[32];
+			other:=m[sectorRecord(each)+SE_PREVSTAIR];
+			if other=0{ done=true; }else{ each=other-1; }
+		}
+	}
+	return m;
+}
+
+// EV_DoGenDoor and EV_DoGenLockedDoor for one sector.
+def generalDoor(const w:World,const line:int[32],const special:int[32],const sector:int[32])lifted:World{
+	s:=sectorRecord(sector);
+	locked:=special<GENERAL_DOOR;
+	quick:=(special div 8)&3;
+	fast:=quick>=2;
+	// Open for a while, open, closed for a while, closed; of those with a key only the first two.
+	kind:=if locked then (special div 32)&1 else (special div 32)&3;
+	delay:=if locked then 1:int[32] else (special div 256)&3;
+	wait:=if delay=0 then 35:int[32] else if delay=1 then DOORWAIT else if delay=2 then 2*DOORWAIT else 7*DOORWAIT;
+	ceiling:=w[2][s+SE_CEILING];
+	top:=if kind=2 then ceiling else around(w[2],sector)[AR_LOWCEILING]-4*UNIT;
+	type:=if kind=0 then (if fast then DOOR_GENBLAZERAISE else DOOR_GENRAISE) else if kind=1 then (if fast then DOOR_GENBLAZEOPEN else DOOR_GENOPEN)
+		else if kind=2 then (if fast then DOOR_GENBLAZECDO else DOOR_GENCDO) else (if fast then DOOR_GENBLAZECLOSE else DOOR_GENCLOSE);
+	((pl,th,se,li,od,bl),slot):=startMover(
+		w,KIND_DOOR,sector,type,if kind<2 then 1:int[32] else -(1:int[32]),DOORSPEED*speedStep(special),0:int[32],top,wait,0:int[32]
+	);
+	// One that is pushed brings light to the sectors with its tag.
+	if (special&6)=6&&lineTag(line)≠0{ th[THING*slot+MV_LINE]=line+1; }
+	if kind>=2{
+		pl=heardIn(pl,if fast then SFX_BDCLS else SFX_DORCLS,th,sector);
+	}else if locked||top≠ceiling{
+		pl=heardIn(pl,if fast then SFX_BDOPN else SFX_DOROPN,th,sector);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_CanUnlockGenDoor: whether the player has what a line needs, 0 or else the message that says what that is.
+def generalLock(const pl:Players,const me:!ℕ,const special:int[32])lifted:int[32]{
+	(blue,yellow,red):=(pl[me+PL_CARDS]≠0,pl[me+PL_CARDS+1]≠0,pl[me+PL_CARDS+2]≠0);
+	(blueSkull,yellowSkull,redSkull):=(pl[me+PL_CARDS+3]≠0,pl[me+PL_CARDS+4]≠0,pl[me+PL_CARDS+5]≠0);
+	either:=(special&512)≠0; // a skull is as good as a card
+	key:=(special div 64)&7;
+	if key=0{ return if blue||yellow||red||blueSkull||yellowSkull||redSkull then 0:int[32] else MSG_PD_ANY; }
+	if key=1{ return if red||either&&redSkull then 0:int[32] else if either then MSG_PD_REDK else MSG_PD_REDC; }
+	if key=2{ return if blue||either&&blueSkull then 0:int[32] else if either then MSG_PD_BLUEK else MSG_PD_BLUEC; }
+	if key=3{ return if yellow||either&&yellowSkull then 0:int[32] else if either then MSG_PD_YELLOWK else MSG_PD_YELLOWC; }
+	if key=4{ return if redSkull||either&&red then 0:int[32] else if either then MSG_PD_REDK else MSG_PD_REDS; }
+	if key=5{ return if blueSkull||either&&blue then 0:int[32] else if either then MSG_PD_BLUEK else MSG_PD_BLUES; }
+	if key=6{ return if yellowSkull||either&&yellow then 0:int[32] else if either then MSG_PD_YELLOWK else MSG_PD_YELLOWS; }
+	if either{ return if (blue||blueSkull)&&(yellow||yellowSkull)&&(red||redSkull) then 0:int[32] else MSG_PD_ALL3; }
+	return if blue&&yellow&&red&&blueSkull&&yellowSkull&&redSkull then 0:int[32] else MSG_PD_ALL6;
+}

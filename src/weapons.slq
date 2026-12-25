@@ -8,7 +8,8 @@
 //
 // These follow p_pspr.c, and P_SpawnPlayerMissile of p_mobj.c, of the Doom
 // source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software,
-// Inc.; Copyright (C) 2005-2014 Simon Howard).
+// Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the rules
+// of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -21,6 +22,7 @@ import src.shots;
 import src.actions;
 
 BT_ATTACK:=1:!int[32];
+BT_CHANGE:=4:!int[32];
 SLIGHTLY:=67108864:!int[32]; // 1<<26: how far to the sides a shot looks for a target
 
 // The pose of the player's body.
@@ -61,12 +63,14 @@ def setFlash[depth:!ℕ](const w:World,const me:!ℕ,const state:int[32])lifted:
 }
 
 // P_CheckAmmo: whether the weapon can fire.  If not, the player will change to
-// the best one that can.
+// the best one that can.  By the rules of Boom that is a matter of the command
+// (see bestWeapon), and the weapon stays where it is until one comes.
 def loaded(const pl:Players,const me:!ℕ)lifted:Players×𝔹{
 	p:=dup(pl);
 	kind:=assetWeaponAmmo[p[me+PL_READY]];
 	if kind>=4{ return (p,true); }
 	if p[me+PL_AMMO+kind]>=(if p[me+PL_READY]=BFG then BFGCELLSSHOT else if p[me+PL_READY]=SUPERSHOTGUN then 2:int[32] else 1:int[32]){ return (p,true); }
+	if assetBoom=1{ return (p,false); }
 	paid:=assetShareware=0;
 	best:=FIST:int[32];
 	if p[me+PL_OWNED+5]≠0&&p[me+PL_AMMO+2]≠0&&paid{ best=PLASMA:int[32]; }
@@ -81,6 +85,37 @@ def loaded(const pl:Players,const me:!ℕ)lifted:Players×𝔹{
 	return (p,false);
 }
 
+// P_SwitchWeapon of Boom: the best weapon that can fire, but not the one in hand if there is another one.
+def bestWeapon(const pl:Players,const me:!ℕ)lifted:int[32]{
+	paid:=assetShareware=0;
+	ready:=pl[me+PL_READY];
+	(bullets,shells,cells,rockets):=(pl[me+PL_AMMO],pl[me+PL_AMMO+1],pl[me+PL_AMMO+2],pl[me+PL_AMMO+3]);
+	if pl[me+PL_OWNED+5]≠0&&cells≠0&&paid&&ready≠PLASMA{ return PLASMA; }
+	if pl[me+PL_OWNED+8]≠0&&shells>=2&&assetCommercial=1&&ready≠SUPERSHOTGUN{ return SUPERSHOTGUN; }
+	if pl[me+PL_OWNED+3]≠0&&bullets≠0&&ready≠CHAINGUN{ return CHAINGUN; }
+	if pl[me+PL_OWNED+2]≠0&&shells≠0&&ready≠SHOTGUN{ return SHOTGUN; }
+	if bullets≠0&&ready≠PISTOL{ return PISTOL; }
+	if pl[me+PL_OWNED+7]≠0&&ready≠CHAINSAW{ return CHAINSAW; }
+	if pl[me+PL_OWNED+4]≠0&&rockets≠0&&ready≠MISSILE{ return MISSILE; }
+	if pl[me+PL_OWNED+6]≠0&&cells>=40&&paid&&ready≠BFG{ return BFG; }
+	return FIST;
+}
+// The part of G_BuildTiccmd of Boom about weapons: the buttons of a command with a change to another weapon if
+// that in hand has nothing left to fire, or else by the key that is held.
+def buttonsByBoom(const pl:Players,const me:!ℕ,const buttons:int[32])lifted:int[32]{
+	wanted:=if (buttons&BT_CHANGE)=0 then -(1:int[32]) else (buttons div 8)&7;
+	ready:=pl[me+PL_READY];
+	if pl[me+PL_ATTACKDOWN]≠0&&!loaded(pl,me)[1]{
+		wanted=bestWeapon(pl,me);
+	}else if wanted=FIST&&pl[me+PL_OWNED+7]≠0&&ready≠CHAINSAW{
+		wanted=CHAINSAW;
+	}else if wanted=SHOTGUN&&assetCommercial=1&&pl[me+PL_OWNED+8]≠0&&(pl[me+PL_OWNED+2]=0||ready≠SUPERSHOTGUN){
+		wanted=SUPERSHOTGUN;
+	}
+	rest:=buttons&~(BT_CHANGE|120);
+	return if wanted<0 then rest else rest|BT_CHANGE|(8*wanted);
+}
+
 // P_FireWeapon: the state in which the weapon fires, or goes down for lack of
 // ammunition.  The noise that wakes monsters comes after that.
 NOISY:=1024:!int[32]; // comes on top of a state for that
@@ -89,7 +124,7 @@ def fire(const w:World,const me:!ℕ)lifted:World×int[32]{
 	ready:=pl[me+PL_READY];
 	(p,able):=loaded(pl,me);
 	n:=(p,th,se,li,od,bl):World;
-	if !able{ return (n,assetWeaponDown[ready]); }
+	if !able{ return (n,if assetBoom=1 then SAME else assetWeaponDown[ready]); }
 	return (posed(n,me,S_PLAY_ATK1),assetWeaponAttack[ready]+NOISY);
 }
 
@@ -156,10 +191,12 @@ def gunShot(const w:World,const me:!ℕ,const accurate:𝔹)lifted:World{
 
 // A_FirePistol, A_FireShotgun and A_FireCGun.
 def fireGun[depth:!ℕ](const w:World,const me:!ℕ,const at:!ℕ,const action:int[32])lifted:World{
-	n:=heardFromPlayer(w,me,if action=A_FIRESHOTGUN then SFX_SHOTGN else SFX_PISTOL);
-	ready:=n[0][me+PL_READY];
+	ready:=w[0][me+PL_READY];
 	kind:=assetWeaponAmmo[ready];
-	if action=A_FIRECGUN&&n[0][me+PL_AMMO+kind]=0{ return n; }
+	empty:=action=A_FIRECGUN&&w[0][me+PL_AMMO+kind]=0;
+	if empty&&assetBoom=1{ return dup(w); }
+	n:=heardFromPlayer(w,me,if action=A_FIRESHOTGUN then SFX_SHOTGN else SFX_PISTOL);
+	if empty{ return n; }
 	n=posed(n,me,S_PLAY_ATK2);
 	n[0][me+PL_AMMO+kind]-=1;
 	flash:=if action=A_FIRECGUN then assetWeaponFlash[ready]+n[0][me+at]-S_CHAIN1 else assetWeaponFlash[ready]:int[32];
@@ -275,7 +312,7 @@ def gunAction[depth:!ℕ](const w:World,const me:!ℕ,const at:!ℕ,const action
 	if again||action=A_CHECKRELOAD{
 		if again{ pl[me+PL_REFIRE]=0:int[32]; }
 		(p,able):=loaded(pl,me);
-		return ((p,th,se,li,od,bl):World,if able then SAME else assetWeaponDown[ready]);
+		return ((p,th,se,li,od,bl):World,if able||assetBoom=1 then SAME else assetWeaponDown[ready]);
 	}
 	if action=A_LOWER{
 		pl[me+at+3]+=6*65536;

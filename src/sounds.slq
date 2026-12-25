@@ -29,8 +29,8 @@ def heardAt(const pl:Players,const seat:!ℕ,const th:int[32][],const x:int[32],
 	t:=THING*earsOf(pl,seat);
 	(earX,earY,facing):=(th[t+MO_X],th[t+MO_Y],th[t+MO_ANGLE]);
 	distance:=distanceEstimate(earX-x,earY-y);
-	// On the eighth map, everything can be heard everywhere.
-	last:=assetMapNumber[pl[LV_MAP]]=8;
+	// On the eighth map, everything can be heard everywhere, but not in Boom.
+	last:=assetBoom=0&&assetMapNumber[pl[LV_MAP]]=8;
 	if !last&&distance>78643200{ return (0:int[32],128:int[32]); } // 1200 units
 	angle:=angleOf(x-earX,y-earY);
 	turn:=if unsigned(angle)>unsigned(facing) then angle-facing else angle-facing-1;
@@ -46,7 +46,7 @@ def heardAt(const pl:Players,const seat:!ℕ,const th:int[32][],const x:int[32],
 // free, or else that of a sound which does not matter more.
 def started(const pl:Players,const seat:!ℕ,const sound:int[32],const origin:int[32],const volume:int[32],const side:int[32])lifted:Players{
 	me:=recordOf(seat);
-	p:=silencedAt(pl,seat,origin); // nothing makes two sounds at once
+	p:=silencedAt(pl,seat,origin,false); // nothing makes two sounds at once
 	(free,weak):=(-(1:int[32]),-(1:int[32]));
 	for k in 0..CHANNELS{
 		c:=(me+PL_CHANNELS+CHANNEL*k) as int[32];
@@ -106,7 +106,7 @@ def heard(const pl:Players,const sound:int[32],const th:int[32][],const origin:i
 	for seat in 0..assetPlayers{
 		if seated(p,seat){
 			ears:=earsOf(p,seat);
-			if origin=ears+1{
+			if origin=ears+1||assetBoom=1&&origin=ears+1+PICKING{
 				p=started(p,seat,sound,origin,p[recordOf(seat)+PL_VOLUME],128:int[32]);
 			}else{
 				(volume,side):=heardAt(p,seat,th,x,y);
@@ -118,7 +118,11 @@ def heard(const pl:Players,const sound:int[32],const th:int[32][],const origin:i
 }
 // From a thing, and from the middle of a sector's bounding box.
 def heardFrom(const pl:Players,const sound:int[32],const th:int[32][],const slot:int[32])lifted:Players{
-	return heard(pl,sound,th,slot+1,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
+	return heard(pl,sound,th,if assetBoom=1&&sound=SFX_OOF then slot+1+PICKING else slot+1,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
+}
+// From somebody who has picked something up, which in Boom others can hear, too.
+def pickupHeard(const pl:Players,const sound:int[32],const th:int[32][],const slot:int[32])lifted:Players{
+	return heard(pl,sound,th,slot+1+PICKING,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
 }
 def heardIn(const pl:Players,const sound:int[32],const th:int[32][],const sector:int[32])lifted:Players{
 	(x,y):=sectorCentre(sector);
@@ -136,11 +140,12 @@ def soundsMoved(const pl:Players,const th:int[32][])lifted:Players{
 		if sound≠0{
 			if p[c+CH_PLACE]>=assetSoundLength[sound]{
 				p[c+CH_SOUND]=0:int[32];
-			}else if origin≠0&&origin≠earsOf(p,seat)+1{
+			}else if origin≠0&&origin≠earsOf(p,seat)+1&&(assetBoom=0||origin≠earsOf(p,seat)+1+PICKING){
 				(x,y):=(0:int[32],0:int[32]);
 				if origin>0{
-					x=th[THING*(origin-1)+MO_X];
-					y=th[THING*(origin-1)+MO_Y];
+					maker:=THING*((origin-1)&65535);
+					x=th[maker+MO_X];
+					y=th[maker+MO_Y];
 				}else if origin>NOWHERE{
 					(x,y)=sectorCentre(-origin-1);
 				}

@@ -7,7 +7,8 @@
 // p_switch.c, p_telept.c, the starting half of p_doors.c and its neighbours,
 // and P_TeleportMove of p_map.c of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
-// 2005-2014 Simon Howard).
+// 2005-2014 Simon Howard).  What is different by the rules of Boom follows the same
+// files of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -17,6 +18,7 @@ import src.sounds;
 import src.map;
 import src.harm;
 import src.sectors;
+import src.general;
 
 // --- Things that are done to all sectors with the tag of a line.
 
@@ -52,6 +54,8 @@ def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32
 			if sectorTag(sector)=tag{
 				if off{
 					se[sectorRecord(sector)+SE_LIGHT]=around(se,sector)[AR_DARKEST];
+				}else if assetBoom=1{
+					se[sectorRecord(sector)+SE_LIGHT]=if amount=0 then around(se,sector)[AR_BRIGHTEST] else amount;
 				}else{
 					// The first sector's neighbours decide for all of them.
 					if bright=0{ bright=around(se,sector)[AR_BRIGHTEST]; }
@@ -65,6 +69,8 @@ def setLights(const w:World,const tag:int[32],const off:𝔹,const amount:int[32
 
 // The effect of a line, and whether there was one.
 def affect(const w:World,const line:int[32],const special:int[32])lifted:World×𝔹{
+	if isGeneral(special){ return affectGenerally(w,line,special); }
+	if assetBoom=1{ return affectByBoom(w,line,assetSpecialEffect[special],assetSpecialKind[special],assetSpecialAmount[special]); }
 	return affectTag(w,lineTag(line),assetSpecialEffect[special],assetSpecialKind[special],assetSpecialAmount[special],line);
 }
 // The same for a tag; some effects also copy something from in front of a line.
@@ -115,6 +121,189 @@ def affectTag(const w:World,const tag:int[32],const effect:int[32],const kind:in
 	}
 	// EV_DoFloor finds the sectors busy that EV_DoCeiling has just taken.
 	return (n,any);
+}
+
+// --- The same by the rules of Boom.
+
+// P_ActivateInStasis, P_ActivateInStasisCeiling, EV_StopPlat and EV_CeilingCrushStop, and whether there was
+// anything to be started or stopped.  A platform that goes to the other end each time turns round.
+def restingByBoom(const w:World,const kind:int[32],const tag:int[32],const rest:𝔹)lifted:World×𝔹{
+	(pl,th,se,li,od,bl):=dup(w);
+	any:=false:𝔹;
+	for i in 0..assetThingLimit{
+		if i<od[OD_COUNT]{
+			t:=THING*od[OD_LIST+i];
+			if absolute(th[t+TH_KIND])=kind&&th[t+MV_TAG]=tag{
+				stands:=th[t+TH_KIND]<0||kind=KIND_PLATFORM&&th[t+MV_DIRECTION]=PLAT_RESTING;
+				if rest&&!stands{
+					th[t+TH_KIND]=-kind;
+					th[t+MV_OLD]=th[t+MV_DIRECTION];
+					any=true:𝔹;
+				}else if !rest&&stands{
+					th[t+TH_KIND]=kind;
+					th[t+MV_DIRECTION]=if kind≠KIND_PLATFORM||th[t+MV_TYPE]≠PLATFORM_TOGGLE then th[t+MV_OLD]
+						else if th[t+MV_OLD]=PLAT_UP then PLAT_DOWN else PLAT_UP;
+					any=true:𝔹;
+				}
+			}
+		}
+	}
+	return ((pl,th,se,li,od,bl):World,any);
+}
+
+// Whether something in a sector is in the way of an effect (P_SectorActive).
+def busyFor(const se:int[32][],const sector:int[32],const effect:int[32])lifted:𝔹{
+	s:=sectorRecord(sector);
+	if effect=EFFECT_DOOR||effect=EFFECT_CEILING{ return se[s+SE_CEILINGMOVER]≠0; }
+	if effect=EFFECT_FLOOR||effect=EFFECT_PLATFORM||effect=EFFECT_STAIRS||effect=EFFECT_DONUT{ return se[s+SE_MOVER]≠0; }
+	return effect=EFFECT_ELEVATOR&&(se[s+SE_MOVER]≠0||se[s+SE_CEILINGMOVER]≠0);
+}
+
+// A regular one.
+def affectByBoom(const w:World,const line:int[32],const effect:int[32],const kind:int[32],const amount:int[32])lifted:World×𝔹{
+	tag:=lineTag(line);
+	n:=dup(w);
+	any:=false:𝔹;
+	if effect=EFFECT_LIGHT||effect=EFFECT_LIGHTSOFF{ return (setLights(n,tag,effect=EFFECT_LIGHTSOFF,amount),true); }
+	if effect=EFFECT_STOPPLATFORM{ return (restingByBoom(n,KIND_PLATFORM,tag,true)[0],true); }
+	if effect=EFFECT_STOPCRUSHING{ return restingByBoom(n,KIND_CEILING,tag,true); }
+	if effect=EFFECT_EXIT||effect=EFFECT_SECRETEXIT{
+		n[0][LV_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
+		return (n,true);
+	}
+	if effect=EFFECT_RAISEORLOWER||effect=EFFECT_RAISEWITHLOWER{
+		(n,any)=toEachTagged(n,line,EFFECT_CEILING,CEILING_RAISETOHIGHEST,0:int[32]);
+		if any&&effect=EFFECT_RAISEORLOWER{ return (n,true); }
+		return toEachTagged(n,line,EFFECT_FLOOR,FLOOR_LOWERTOLOWEST,0:int[32]);
+	}
+	if effect=EFFECT_PLATFORM&&(kind=PLATFORM_PERPETUAL||kind=PLATFORM_TOGGLE){
+		n=restingByBoom(n,KIND_PLATFORM,tag,false)[0];
+		any=kind=PLATFORM_TOGGLE;
+	}
+	if effect=EFFECT_CEILING&&(kind=CEILING_CRUSHANDRAISE||kind=CEILING_FASTCRUSH||kind=CEILING_SILENTCRUSH){
+		(n,any)=restingByBoom(n,KIND_CEILING,tag,false);
+	}
+	(m,more):=toEachTagged(n,line,effect,kind,amount);
+	return (m,any||more);
+}
+def toEachTagged(const w:World,const line:int[32],const effect:int[32],const kind:int[32],const amount:int[32])lifted:World×𝔹{
+	n:=dup(w);
+	map:=w[0][LV_MAP];
+	any:=false:𝔹;
+	for i in 0..assetSectorLimit{
+		sector:=assetMapSectorFirst[map]+i;
+		if i<assetMapSectors[map]{
+			if sectorTag(sector)=lineTag(line)&&!busyFor(n[2],sector,effect){
+				count:=n[4][OD_COUNT];
+				if effect=EFFECT_DOOR{
+					n=startDoor(n,sector,kind);
+				}else if effect=EFFECT_FLOOR{
+					n=startFloor(n,sector,kind,line);
+				}else if effect=EFFECT_CEILING{
+					n=startCeiling(n,sector,kind);
+				}else if effect=EFFECT_PLATFORM{
+					n=startPlatform(n,sector,kind,amount,line);
+				}else if effect=EFFECT_STAIRS{
+					n=startStairs(n,sector,kind)[0];
+				}else if effect=EFFECT_STROBE{
+					n=startStrobe(n,sector,35:int[32],false);
+				}else if effect=EFFECT_DONUT{
+					n=startDonut(n,sector);
+				}else if effect=EFFECT_CHANGE{
+					// EV_DoChange: looks and special of what is in front of the line, or of a neighbour that is as high.
+					s:=sectorRecord(sector);
+					model:=if kind=CHANGE_TRIGGER then frontSector(line) else modelSector(n[2],sector,n[2][s+SE_FLOOR],SE_FLOOR);
+					if model≠NONE{
+						m:=sectorRecord(model);
+						n[2][s+SE_FLOORFLAT]=n[2][m+SE_FLOORFLAT];
+						n[2][s+SE_SPECIAL]=n[2][m+SE_SPECIAL];
+					}
+				}else if effect=EFFECT_ELEVATOR{
+					n=startElevator(n,sector,kind,line);
+				}
+				any=any||effect≠EFFECT_DONUT||n[4][OD_COUNT]≠count; // not every ring can rise
+			}
+		}
+	}
+	return (n,any);
+}
+
+// One whose number says what it does.  If it is pushed, that happens to the sector behind it, and
+// otherwise to all with its tag.
+def affectGenerally(const w:World,const line:int[32],const special:int[32])lifted:World×𝔹{
+	tag:=lineTag(line);
+	kind:=generalKind(special);
+	n:=dup(w);
+	any:=false:𝔹;
+	if kind=GENERAL_CRUSHER{ (n,any)=restingByBoom(n,KIND_CEILING,tag,false); }
+	if kind=GENERAL_LIFT&&(special&768)=768{ n=restingByBoom(n,KIND_PLATFORM,tag,false)[0]; }
+	like:=if kind=GENERAL_CRUSHER||kind=GENERAL_CEILING||kind=GENERAL_DOOR||kind=GENERAL_LOCKED then EFFECT_CEILING:int[32] else EFFECT_FLOOR:int[32];
+	if (special&6)=6{
+		sector:=backSector(line);
+		if sector=NONE{ return (n,any); }
+		if busyFor(n[2],sector,like)||kind=GENERAL_STAIRS&&n[2][sectorRecord(sector)+SE_STAIRLOCK]≠0{ return (n,any); }
+		return (generally(n,line,special,kind,sector),true);
+	}
+	map:=w[0][LV_MAP];
+	for i in 0..assetSectorLimit{
+		sector:=assetMapSectorFirst[map]+i;
+		if i<assetMapSectors[map]{
+			if sectorTag(sector)=tag&&!busyFor(n[2],sector,like){
+				if kind≠GENERAL_STAIRS||n[2][sectorRecord(sector)+SE_STAIRLOCK]=0{
+					n=generally(n,line,special,kind,sector);
+					any=true:𝔹;
+				}
+			}
+		}
+	}
+	// Stairs go the other way next time.
+	if any&&kind=GENERAL_STAIRS{ n[3][lineRecord(line)+LI_SPECIAL]=if (special&256)=0 then special|256 else special&~256; }
+	return (n,any);
+}
+def generally(const w:World,const line:int[32],const special:int[32],const kind:int[32],const sector:int[32])lifted:World{
+	if kind=GENERAL_FLOOR{ return generalFloor(w,line,special,sector); }
+	if kind=GENERAL_CEILING{ return generalCeiling(w,line,special,sector); }
+	if kind=GENERAL_CRUSHER{ return generalCrusher(w,special,sector); }
+	if kind=GENERAL_LIFT{ return generalLift(w,line,special,sector); }
+	if kind=GENERAL_STAIRS{ return generalStairs(w,special,sector); }
+	return generalDoor(w,line,special,sector);
+}
+
+// Whether somebody has the keys for a line whose number says which; if a player has not, he is told and grunts.
+def unlocked(const w:World,const special:int[32],const slot:int[32])lifted:World×𝔹{
+	n:=dup(w);
+	for player in 0..assetPlayers{
+		if isBody(w[1],slot,player){
+			message:=generalLock(w[0],recordOf(player),special);
+			if message=0{ return (n,true); }
+			n[0][recordOf(player)+PL_MESSAGE]=message;
+			n[0]=heardFrom(n[0],SFX_OOF,n[1],slot);
+		}
+	}
+	return (n,false);
+}
+
+// Whether something happens by the rules of Boom when a line is crossed or shot at, but for its keys.  Without a tag
+// little does.  Nobody can start a crusher by walking, which has been forgotten there.
+def worksCrossed(const line:int[32],const special:int[32],const monster:𝔹)lifted:𝔹{
+	if isGeneral(special){
+		kind:=generalKind(special);
+		if (special&6)≠0||kind=GENERAL_CRUSHER||monster&&!generalForMonsters(special,lineFlags(line)){ return false; }
+		return lineTag(line)≠0||kind=GENERAL_LOCKED;
+	}
+	return regularWorks(line,special,TRIGGER_CROSS)&&(if monster then assetSpecialMonsters[regular(special)]≠0 else assetSpecialMonsters[regular(special)]≠2);
+}
+def worksShot(const line:int[32],const special:int[32],const monster:𝔹)lifted:𝔹{
+	if isGeneral(special){
+		if (special&6)≠4||monster&&!generalForMonsters(special,lineFlags(line)){ return false; }
+		// Without a tag, one for which keys are needed only says so.
+		return lineTag(line)≠0||generalKind(special)=GENERAL_LIFT||generalKind(special)=GENERAL_LOCKED;
+	}
+	return regularWorks(line,special,TRIGGER_SHOOT)&&(!monster||assetSpecialMonsters[regular(special)]≠0);
+}
+def regularWorks(const line:int[32],const special:int[32],const trigger:int[32])lifted:𝔹{
+	if special>=assetSpecialCount{ return false; }
+	return assetSpecialTrigger[regular(special)]=trigger&&(lineTag(line)≠0||assetSpecialUntagged[regular(special)]≠0);
 }
 
 // --- Switches.
@@ -221,7 +410,7 @@ def hasKey(const pl:Players,const th:int[32][],const slot:int[32],const key:int[
 			p[me+PL_MESSAGE]=if key=1 then (if forDoor then MSG_PD_BLUEK else MSG_PD_BLUEO)
 				else if key=2 then (if forDoor then MSG_PD_YELLOWK else MSG_PD_YELLOWO)
 				else (if forDoor then MSG_PD_REDK else MSG_PD_REDO);
-			return (sounded(p,SFX_OOF),false);
+			return (if assetBoom=1 then heardFrom(p,SFX_OOF,th,slot) else sounded(p,SFX_OOF),false);
 		}
 	}
 	return (p,false);
@@ -234,10 +423,25 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 	(pl,opens)=hasKey(pl,th,slot,assetSpecialKey[special],true);
 	if !opens{ return (pl,th,se,li,od,bl); }
 	sector:=backSector(line);
-	if sector=NONE{ return (pl,th,se,li,od,bl); }
+	if sector=NONE{
+		// Boom lets a player know that he is on the wrong side.
+		if assetBoom=1&&th[THING*slot+MO_PLAYER]≠0{ pl=heardFrom(pl,SFX_OOF,th,slot); }
+		return (pl,th,se,li,od,bl);
+	}
 	s:=sectorRecord(sector);
 	again:=assetSpecialAgain[special]≠0;
-	if se[s+SE_MOVER]≠0&&again{
+	if assetBoom=1&&se[s+SE_CEILINGMOVER]≠0&&again{
+		m:=THING*(se[s+SE_CEILINGMOVER]-1);
+		if th[m+TH_KIND]=KIND_DOOR{
+			if th[m+MV_DIRECTION]=-1{
+				th[m+MV_DIRECTION]=1:int[32];
+			}else if th[THING*slot+MO_PLAYER]≠0{
+				th[m+MV_DIRECTION]=-(1:int[32]);
+			}
+		}
+		return (pl,th,se,li,od,bl);
+	}
+	if assetBoom=0&&se[s+SE_MOVER]≠0&&again{
 		m:=THING*(se[s+SE_MOVER]-1);
 		// Whatever moves the sector is taken for a door.  Where that has its direction in the memory,
 		// a platform has its waiting time, a ceiling its speed, and a floor what it will become.
@@ -255,15 +459,19 @@ def pushDoor(const w:World,const line:int[32],const special:int[32],const slot:i
 	pl=heardIn(pl,if blaze then SFX_BDOPN else SFX_DOROPN,th,sector);
 	type:=if again then (if blaze then DOOR_BLAZERAISE else DOOR_NORMAL) else (if blaze then DOOR_BLAZEOPEN else DOOR_OPEN);
 	if !again{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
-	return startMover(
+	(n,door):=startMover(
 		(pl,th,se,li,od,bl):World,KIND_DOOR,sector,type,1:int[32],if blaze then DOORSPEED*4 else DOORSPEED,
 		0:int[32],around(se,sector)[AR_LOWCEILING]-4*65536,DOORWAIT,0:int[32]
-	)[0];
+	);
+	// It brings light to the sectors with its tag.
+	if assetBoom=1&&lineTag(line)≠0{ n[1][THING*door+MV_LINE]=line+1; }
+	return n;
 }
 
 // P_UseSpecialLine, and whether the line was one that could be used.
 def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[32])lifted:World×𝔹{
 	special:=w[3][lineRecord(line)+LI_SPECIAL];
+	if assetBoom=1{ return useByBoom(w,line,side,slot,special); }
 	if side≠0{ return (w,special=124); }
 	if w[1][THING*slot+MO_PLAYER]=0{
 		// Monsters open plain doors, and try those that need a key in vain.
@@ -285,9 +493,66 @@ def useLine(const w:World,const line:int[32],const side:int[32],const slot:int[3
 	return (m,true);
 }
 
+// The same by the rules of Boom, except for switches that teleport (useLineWithin in src/actions.slq).
+def useByBoom(const w:World,const line:int[32],const side:int[32],const slot:int[32],const special:int[32])lifted:World×𝔹{
+	monster:=w[1][THING*slot+MO_PLAYER]=0;
+	if side≠0{ return (w,false); }
+	n:=dup(w);
+	if isGeneral(special){
+		if monster&&!generalForMonsters(special,lineFlags(line)){ return (w,false); }
+		opens:=true:𝔹;
+		if generalKind(special)=GENERAL_LOCKED{ (n,opens)=unlocked(w,special,slot); }
+		way:=special&6;
+		if !opens||(lineTag(line)=0||way≠2)&&way≠6{ return (n,false); }
+		(m,any):=affect(n,line,special);
+		again:=(special&1)≠0;
+		if any&&way=2{ m=switched(m,line,again); }
+		if any&&way=6&&!again{ m[3][lineRecord(line)+LI_SPECIAL]=0:int[32]; }
+		return (m,true);
+	}
+	if monster&&!usedByMonsters(line,special)||!canBeUsed(line,special){ return (w,false); }
+	if special>=assetSpecialCount{ return (w,true); }
+	trigger:=assetSpecialTrigger[special];
+	if trigger=TRIGGER_PUSH{ return (pushDoor(w,line,special,slot),true); }
+	if trigger≠TRIGGER_SWITCH{ return (w,true); }
+	again:=assetSpecialAgain[special]≠0;
+	effect:=assetSpecialEffect[special];
+	opens:=true:𝔹;
+	(n[0],opens)=hasKey(n[0],n[1],slot,assetSpecialKey[special],false);
+	if !opens{ return (n,true); }
+	if effect=EFFECT_EXIT||effect=EFFECT_SECRETEXIT{ return (affect(switched(n,line,again),line,special)[0],true); }
+	(m,any):=affect(n,line,special);
+	if any||special=181{ return (switched(m,line,again),true); } // this one always moves
+	return (m,true);
+}
+// Monsters open doors, and use teleporters.
+def usedByMonsters(const line:int[32],const special:int[32])lifted:𝔹{
+	if (lineFlags(line)&SECRETLINE)≠0{ return false; }
+	return special=1||special>=32&&special<=34||special=174||special=195||special=209||special=210;
+}
+def canBeUsed(const line:int[32],const special:int[32])lifted:𝔹{
+	if lineTag(line)≠0{ return true; }
+	if special>=assetSpecialCount{ return false; }
+	return assetSpecialUntagged[regular(special)]≠0;
+}
+
 // P_ShootSpecialLine.
 def shootLine(const w:World,const line:int[32],const slot:int[32])lifted:World{
 	special:=w[3][lineRecord(line)+LI_SPECIAL];
+	if assetBoom=1{
+		if !worksShot(line,special,w[1][THING*slot+MO_PLAYER]=0){ return dup(w); }
+		general:=isGeneral(special);
+		again:=if general then (special&1)≠0 else assetSpecialAgain[regular(special)]≠0;
+		if !general&&(assetSpecialEffect[regular(special)]=EFFECT_EXIT||assetSpecialEffect[regular(special)]=EFFECT_SECRETEXIT){ return affect(switched(w,line,again),line,special)[0]; }
+		n:=dup(w);
+		if general&&generalKind(special)=GENERAL_LOCKED{
+			(m,opens):=unlocked(w,special,slot);
+			if !opens||lineTag(line)=0{ return m; }
+			n=m;
+		}
+		(k,any):=affect(n,line,special);
+		return if any||special=46 then switched(k,line,again) else k;
+	}
 	if assetSpecialTrigger[special]≠TRIGGER_SHOOT{ return dup(w); }
 	if w[1][THING*slot+MO_PLAYER]=0&&assetSpecialMonsters[special]=0{ return dup(w); }
 	return switched(affect(w,line,special)[0],line,assetSpecialAgain[special]≠0);

@@ -5,7 +5,9 @@ This is data from the Doom source, not from a WAD: states[] and mobjinfo[] of
 info.c, weaponinfo[] of d_items.c, the order of sfxenum_t in sounds.h and
 rndtable[] of m_random.c, as distributed with doomgeneric (Copyright (C)
 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  The
-positions in the lists are the numbers that the original uses.
+positions in the lists are the numbers that the original uses.  What Boom has
+on top of that is from info.c, p_spec.c, p_switch.c and d_englsh.h of PrBoom+
+2.6.66 (see tools/boom.py).
 
 Some of the tables, and texts and names wherever they are, are different while something
 is done with a patch (``changed``), so they have to be taken from this module each time,
@@ -1267,19 +1269,71 @@ _LINE_SPECIALS = """
 138 switch again light 255; 139 switch again light 35
 24 shoot once floor raise; 46 shoot again door open monsters; 47 shoot once platform raisetonearest
 """
-# The kinds of each effect in the order of the original's enumerations.
+# What the regular ones of Boom do on top of that.  Those that move or push something all the time are in
+# tools/boom.py, and those that are numbers with a meaning for each bit in src/general.slq.
+_BOOM_LINE_SPECIALS = """
+40 cross once ceiling raisetohighest
+142 cross once floor raise512; 143 cross once platform raiseandchange 24; 144 cross once platform raiseandchange 32
+145 cross once ceiling lowertofloor; 146 cross once donut; 199 cross once ceiling lowertolowest
+200 cross once ceiling lowertomaxfloor; 153 cross once change trigger; 239 cross once change numeric
+219 cross once floor lowertonearest; 227 cross once elevator up; 231 cross once elevator down; 235 cross once elevator current
+207 cross once silentteleport monsters; 268 cross once silentteleport only monsters
+243 cross once silentline straight monsters; 262 cross once silentline reversed monsters
+266 cross once silentline straight only monsters; 264 cross once silentline reversed only monsters
+147 cross again floor raise512; 148 cross again platform raiseandchange 24; 149 cross again platform raiseandchange 32
+150 cross again ceiling silentcrush; 151 cross again raisewithlower; 152 cross again ceiling lowertofloor
+256 cross again stairs build8; 257 cross again stairs turbo16; 155 cross again donut; 156 cross again strobe
+157 cross again lightsoff; 201 cross again ceiling lowertolowest; 202 cross again ceiling lowertomaxfloor
+212 cross again platform toggle; 154 cross again change trigger; 240 cross again change numeric
+220 cross again floor lowertonearest; 228 cross again elevator up; 232 cross again elevator down; 236 cross again elevator current
+208 cross again silentteleport monsters; 269 cross again silentteleport only monsters
+244 cross again silentline straight monsters; 263 cross again silentline reversed monsters
+267 cross again silentline straight only monsters; 265 cross again silentline reversed only monsters
+158 switch once floor raisetotexture; 159 switch once floor lowerandchange; 160 switch once floor raise24andchange
+161 switch once floor raise24; 162 switch once platform perpetual; 163 switch once stopplatform
+164 switch once ceiling fastcrush; 165 switch once ceiling silentcrush; 166 switch once raiseorlower
+167 switch once ceiling lowerandcrush; 168 switch once stopcrushing; 169 switch once light 0; 170 switch once light 35
+171 switch once light 255; 172 switch once strobe; 173 switch once lightsoff; 174 switch once teleport monsters
+175 switch once door close30; 189 switch once change trigger; 203 switch once ceiling lowertolowest
+204 switch once ceiling lowertomaxfloor; 209 switch once silentteleport monsters; 241 switch once change numeric
+221 switch once floor lowertonearest; 229 switch once elevator up; 233 switch once elevator down; 237 switch once elevator current
+78 switch again change numeric; 176 switch again floor raisetotexture; 177 switch again floor lowerandchange
+178 switch again floor raise512; 179 switch again floor raise24andchange; 180 switch again floor raise24
+181 switch again platform perpetual; 182 switch again stopplatform; 183 switch again ceiling fastcrush
+184 switch again ceiling crushandraise; 185 switch again ceiling silentcrush; 186 switch again raiseorlower
+187 switch again ceiling lowerandcrush; 188 switch again stopcrushing; 190 switch again change trigger; 191 switch again donut
+192 switch again light 0; 193 switch again strobe; 194 switch again lightsoff; 195 switch again teleport monsters
+196 switch again door close30; 205 switch again ceiling lowertolowest; 206 switch again ceiling lowertomaxfloor
+210 switch again silentteleport monsters; 211 switch again platform toggle; 222 switch again floor lowertonearest
+230 switch again elevator up; 234 switch again elevator down; 238 switch again elevator current
+258 switch again stairs build8; 259 switch again stairs turbo16
+197 shoot once exit; 198 shoot once secretexit
+"""
+# Boom lets nothing happen without a tag but for these (P_CheckTag).
+UNTAGGED = {
+    1, 26, 27, 28, 31, 32, 33, 34, 117, 118, 139, 170, 79, 35, 138, 171, 81, 13, 192, 169, 80, 12, 194, 173, 157, 104, 193, 172, 156, 17,
+    195, 174, 97, 39, 126, 125, 210, 209, 208, 207, 11, 52, 197, 51, 124, 198, 48, 85,
+}
+# The kinds of each effect in the order of the original's enumerations, and after them those of Boom.
 EFFECT_KINDS = {
-    "door": "normal close30 close open raisein5 blazeraise blazeopen blazeclose".split(),
+    "door": """normal close30 close open raisein5 blazeraise blazeopen blazeclose
+genraise genblazeraise genopen genblazeopen genclose genblazeclose gencdo genblazecdo""".split(),
     "floor": """lower lowertolowest turbolower raise raisetonearest raisetotexture lowerandchange raise24
-raise24andchange raisecrush raiseturbo donut raise512""".split(),
-    "ceiling": "lowertofloor raisetohighest lowerandcrush crushandraise fastcrush silentcrush".split(),
-    "platform": "perpetual downwaitup raiseandchange raisetonearest blaze".split(),
+raise24andchange raisecrush raiseturbo donut raise512
+lowertonearest gen genchange genchange0 genchanget stairs genstairs""".split(),
+    "ceiling": """lowertofloor raisetohighest lowerandcrush crushandraise fastcrush silentcrush
+lowertolowest lowertomaxfloor gen genchange genchange0 genchanget gencrusher gensilentcrusher""".split(),
+    "platform": "perpetual downwaitup raiseandchange raisetonearest blaze genlift genperpetual toggle".split(),
     "stairs": "build8 turbo16".split(),
+    "elevator": "up down current".split(),
+    "change": "trigger numeric".split(),
+    "silentline": "straight reversed".split(),
 }
 TRIGGERS = ("", "cross", "switch", "shoot", "push")
 EFFECTS = (
     "", "door", "floor", "ceiling", "platform", "stairs", "light", "strobe", "lightsoff", "teleport", "exit",
     "secretexit", "stopplatform", "stopcrushing", "donut", "raiseandlower", "manualdoor",
+    "change", "elevator", "silentteleport", "silentline", "raiseorlower", "raisewithlower",
 )
 KEYS = {"blue": 1, "yellow": 2, "red": 3}  # which cards (and skulls) open it, plus 1
 
@@ -1374,6 +1428,17 @@ GAMMALVL1 Gamma correction level 1
 GAMMALVL2 Gamma correction level 2
 GAMMALVL3 Gamma correction level 3
 GAMMALVL4 Gamma correction level 4
+PD_BLUEC You need a blue card to open this door
+PD_REDC You need a red card to open this door
+PD_YELLOWC You need a yellow card to open this door
+PD_BLUES You need a blue skull to open this door
+PD_REDS You need a red skull to open this door
+PD_YELLOWS You need a yellow skull to open this door
+PD_ANY Any key will open this door
+PD_ALL3 You need all three keys to open this door
+PD_ALL6 You need all six keys to open this door
+GOTMEDINEED Picked up a medikit that you REALLY need!
+STATE_CYCLE Warning: State Cycle Detected
 """
 
 # What picking something up does, by its sprite (P_TouchSpecialThing): the
@@ -1500,9 +1565,9 @@ def _entries(text: str) -> list[list[str]]:
     return [entry.split() for line in text.strip().splitlines() for entry in line.split(";") if entry.strip()]
 
 
-def _read_line_specials() -> tuple[LineSpecial, ...]:
+def _read_line_specials(*texts: str) -> tuple[LineSpecial, ...]:
     found = {}
-    for number, trigger, again, effect, *rest in _entries(_LINE_SPECIALS):
+    for number, trigger, again, effect, *rest in (entry for text in texts for entry in _entries(text)):
         kind = amount = key = monsters = 0
         for position, word in enumerate(rest):
             if word == "only":
@@ -1542,24 +1607,42 @@ SOUNDS = tuple(_SOUNDS.split())
 ACTIONS = ("", *sorted({state.action for state in STATES} - {""}))
 
 MESSAGES = (("", ""), *(tuple(line.split(" ", 1)) for line in _MESSAGES.strip().splitlines()))
+ONLY_IN_BOOM = frozenset("PD_BLUEC PD_REDC PD_YELLOWC PD_BLUES PD_REDS PD_YELLOWS PD_ANY PD_ALL3 PD_ALL6 GOTMEDINEED STATE_CYCLE".split())  # messages
 MESSAGE_NUMBER = {name: number for number, (name, _) in enumerate(MESSAGES)}
-LINE_SPECIALS = _read_line_specials()
-STATE_NUMBER = {state.name: number for number, state in enumerate(STATES)}
-TYPE_NUMBER = {kind.name: number for number, kind in enumerate(TYPES)}
+LINE_SPECIALS = _read_line_specials(_LINE_SPECIALS)
+BOOM_LINE_SPECIALS = _read_line_specials(_LINE_SPECIALS, _BOOM_LINE_SPECIALS)
+# What Boom has on top of that: two types of things, which push or pull players from where they are (see
+# src/currents.slq), and a state in which nothing can be seen.
+_BOOM_STATES = (State("TNT1", "TNT1", "A", False, -1, "", "TNT1", (0, 0)),)
+_BOOM_TYPES = tuple(
+    replace(
+        TYPES[0], name=name, ednum=ednum, health=1000, reaction=8, pain_chance=0, speed=0, radius=8, height=8, mass=10, damage=0, flags=FLAGS["NOBLOCKMAP"],
+        spawn="TNT1", **dict.fromkeys(("see", "pain", "melee", "missile", "death", "gib", "raised"), "NULL"),
+        **dict.fromkeys(("see_sound", "attack_sound", "pain_sound", "death_sound", "active_sound"), "None"),
+    )
+    for name, ednum in (("PUSH", 5001), ("PULL", 5002))
+)
+# And one can see through some of the others (MF_TRANSLUCENT), unless a patch changes their bits.
+TRANSLUCENT = -(1 << 31)
+_SEEN_THROUGH = frozenset("""FIRE SMOKE FATSHOT BRUISERSHOT SPAWNFIRE TROOPSHOT HEADSHOT PLASMA BFG ARACHPLAZ PUFF TFOG IFOG MISC12 INV INS
+MEGA""".split())
+STATE_NUMBER = {state.name: number for number, state in enumerate(STATES + _BOOM_STATES)}
+TYPE_NUMBER = {kind.name: number for number, kind in enumerate(TYPES + _BOOM_TYPES)}
 SOUND_NUMBER = {name: number for number, name in enumerate(SOUNDS)}
 PICKUPS = _read_pickups()
 ACTION_NUMBER = {name: number for number, name in enumerate(ACTIONS)}
-SPRITE_NUMBER = {name: number for number, name in enumerate(SPRITES)}
+SPRITE_NUMBER = {name: number for number, name in enumerate((*SPRITES, "TNT1"))}
 
 
-def _placed() -> dict[int, int]:
-    """By the number of a thing in a map: the first type that has it."""
-    return {kind.ednum: number for number, kind in reversed(list(enumerate(TYPES))) if kind.ednum > 0}
+def _placed(last: bool = False) -> dict[int, int]:
+    """By the number of a thing in a map: the first type that has it, or in Boom the last one."""
+    types = list(enumerate(TYPES))
+    return {kind.ednum: number for number, kind in (types if last else reversed(types)) if kind.ednum > 0}
 
 
 TYPE_OF_THING = _placed()
 # Other numbers of the original (deh_misc.h), by the names that DeHackEd has for them.
-MISC = dict(dehacked.MISC)
+MISC = {**dehacked.MISC, "body health": 100}
 _TEXTS: dict[str, str] = {}  # what a patch has instead of others
 CHEATS: dict[str, str] = {}  # by the names in tools/dehacked.py; a star before one says that it can be longer than what it replaces
 PARS: dict[tuple[int, int], int] = {}  # the times to beat that are others, by episode and map
@@ -1639,22 +1722,28 @@ _ORIGINAL = STATES, TYPES
 
 
 @contextlib.contextmanager
-def changed(patch: dehacked.Patch) -> Iterator[None]:
-    """As long as this lasts, the tables here are what the patch leaves of them, and so are the texts."""
-    global STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
-    before = STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
+def changed(patch: dehacked.Patch, boom: bool = False) -> Iterator[None]:
+    """As long as this lasts, the tables here are what the patch leaves of them, or of those of Boom, and so are the texts."""
+    global STATES, TYPES, WEAPONS, AMMO, SPRITES, PICKUPS, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
+    before = STATES, TYPES, WEAPONS, AMMO, SPRITES, PICKUPS, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS
     try:
+        if boom:
+            STATES, SPRITES, PICKUPS = STATES + _BOOM_STATES, (*SPRITES, "TNT1"), (*PICKUPS, Pickup())
+            TYPES = tuple(replace(kind, flags=kind.flags | TRANSLUCENT) if kind.name in _SEEN_THROUGH else kind for kind in TYPES + _BOOM_TYPES)
         TYPES, WEAPONS = _patched_types(patch), _patched_weapons(patch)
         STATES = _patched_states(patch)
         AMMO = tuple(
             tuple(patch.ammo.get(kind, {}).get(name, old) for name, old in zip(("clip", "most"), each)) for kind, each in enumerate(AMMO)
         )
         SOUND_PRIORITIES = tuple(patch.sounds.get(number, {}).get("priority", old) for number, old in enumerate(SOUND_PRIORITIES))
-        TYPE_OF_THING = _placed()
+        TYPE_OF_THING = _placed(boom)
         MISC, _TEXTS, CHEATS, PARS = MISC | patch.misc, _TEXTS | patch.strings, CHEATS | patch.cheats, PARS | patch.pars
+        if boom and "max health" in patch.misc:
+            # That is what a medikit can give there, and other things give up to twice as much.
+            MISC |= {"body health": patch.misc["max health"], "max health": 2 * patch.misc["max health"]}
         yield
     finally:
-        STATES, TYPES, WEAPONS, AMMO, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS = before
+        STATES, TYPES, WEAPONS, AMMO, SPRITES, PICKUPS, SOUND_PRIORITIES, TYPE_OF_THING, MISC, _TEXTS, CHEATS, PARS = before
 
 # What an object can bring into the level while it is there: what its actions
 # fire or spawn, and what P_KillMobj makes it drop.
@@ -1763,7 +1852,8 @@ def acts_as_ever() -> bool:
     def uses(types: Sequence[ObjectType]) -> list[tuple]:
         return [(kind.spawn, kind.see, kind.pain, kind.melee, kind.missile, kind.death, kind.gib, kind.raised) for kind in types]
 
-    return sequence(STATES) == sequence(_ORIGINAL[0]) and uses(TYPES) == uses(_ORIGINAL[1])
+    states, types = _ORIGINAL
+    return sequence(STATES[:len(states)]) == sequence(states) and uses(TYPES[:len(types)]) == uses(types)
 
 
 _DEMON = range(STATE_NUMBER["SARG_RUN1"], STATE_NUMBER["SARG_PAIN2"] + 1)
@@ -1813,7 +1903,19 @@ def _longest_run() -> int:
     return most
 
 
-def depths(actions: set[str], weapons: set[int], commercial: bool) -> list[tuple[str, int]]:
+def orbits() -> list[int]:
+    """For every state, how many there are from it on until one of them comes again."""
+    found = []
+    for state in STATES:
+        seen: set[str] = set()
+        while state.name not in seen:
+            seen.add(state.name)
+            state = STATES[STATE_NUMBER[state.next]]
+        found.append(len(seen))
+    return found
+
+
+def depths(actions: set[str], weapons: set[int], commercial: bool, boom: bool = False) -> list[tuple[str, int]]:
     """Constants that say how far the functions of the game have to go in a build with these actions and weapons."""
     everything = commercial or bool(actions & _OF_DOOM_2)
     calm, run, (chases, fires) = _is_calm(), _longest_run(), _come_again(weapons)
@@ -1822,6 +1924,8 @@ def depths(actions: set[str], weapons: set[int], commercial: bool) -> list[tuple
     depth = NESTED if not calm else SOULS + 1 if everything else 1
     return [
         ("assetDepth", depth), ("assetLoud", depth if calm else 1), ("assetEveryAction", int(everything)),
+        # Whether Boom has to notice that states go round (see orbits).
+        ("assetStateRound", int(boom and endless)),
         ("assetStateChain", ENDLESS if chases or endless else 4 * (run + 1)), ("assetGunChain", ENDLESS if fires or endless else 6 * (run + 1)),
         ("assetFlashDepth", 0 if all(_actions(flash_states(WEAPONS[number])) <= {"Light0", "Light1", "Light2"} for number in weapons) else NESTED),
     ]

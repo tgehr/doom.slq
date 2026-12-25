@@ -2,11 +2,14 @@
 """Reading the WAD container: its directory, a map's lumps, fixed-size records.  And WADs that add to another one.
 
 How one is merged into another one follows w_merge.c of Chocolate Doom (Copyright (C) 2005-2014
-Simon Howard).
+Simon Howard), and what Boom does instead w_wad.c of PrBoom+ 2.6.66 (Copyright (C) 1999 by id
+Software, Chi Hoang, Lee Killough, Jim Flynn, Rand Phares, Ty Halderman; Copyright (C) 2001-2006
+by Jess Haas, Nicolas Kalkhof, Colin Phipps, Florian Schulze).
 """
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import hashlib
 import struct
@@ -129,6 +132,35 @@ class Wad:
             lumps = merged(lumps, each) if 0 < number <= len(merging) else [*lumps, *each]
             start += len(data)
         self.lumps = tuple(lumps)
+        self.spaces: dict[str, range] = {}
+
+    def for_boom(self) -> Wad:
+        """The same in the order that it has in Boom (W_CoalesceMarkedResource).
+
+        What is between markers for sprites, flats or colour maps in any of the files comes together at the
+        end, with each kind in a space of its own: other lumps can have the same names.
+        """
+        rest, sections = list(self.lumps), {}
+        for kind in "SFC":
+            others, marked, inside = [], [], False
+            for lump in rest:
+                if lump.name in (f"{kind}_START", f"{kind}{kind}_START"):
+                    inside = True
+                elif lump.name in (f"{kind}_END", f"{kind}{kind}_END"):
+                    inside = False
+                elif not inside:
+                    others.append(lump)
+                elif kind != "S" or lump.size > 8:
+                    marked.append(lump)
+            rest, sections[kind] = others, marked
+        found = copy.copy(self)
+        found.spaces = {"": range(len(rest))}
+        for kind, marked in sections.items():
+            rest.append(Lump(f"{kind}_START", 0, 0))
+            found.spaces[kind] = range(len(rest), len(rest) + len(marked))
+            rest += [*marked, Lump(f"{kind}_END", 0, 0)]
+        found.lumps = tuple(rest)
+        return found
 
     def is_own(self, lump: Lump) -> bool:
         """Whether something with a content is from the WAD of the game."""
@@ -137,18 +169,28 @@ class Wad:
     def bytes(self, lump: Lump) -> bytes:
         return self.data[lump.offset : lump.offset + lump.size]
 
-    def place(self, name: str) -> int | None:
-        """Where in the directory the lump is that counts under a name, if there is one."""
-        return next((index for index in range(len(self.lumps) - 1, -1, -1) if self.lumps[index].name == name), None)
+    def place(self, name: str, *spaces: str) -> int | None:
+        """Where in the directory the lump is that counts under a name, if there is one.
 
-    def lump(self, name: str) -> Lump:
-        index = self.place(name)
+        In Boom it matters in which space, or in which ones after each other: S for sprites, F for flats and C for
+        colour maps; without one it is that of all else.
+        """
+        for space in spaces or ("",):
+            for index in reversed(self.spaces.get(space, range(len(self.lumps)))):
+                if self.lumps[index].name == name:
+                    return index
+        return None
+
+    def lump(self, name: str, *spaces: str) -> Lump:
+        index = self.place(name, *spaces)
         if index is None:
             raise WadError(f"required lump {name} is missing")
         return self.lumps[index]
 
     def between(self, start: str, end: str) -> list[str]:
         """The names of the lumps between two markers, or nothing if there are no such markers."""
+        if self.spaces:
+            return [self.lumps[index].name for index in self.spaces[start[0]]]
         first, last = self.place(start), self.place(end)
         if first is None and last is None:
             return []

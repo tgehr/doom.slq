@@ -5,7 +5,9 @@ How such a file is read, and what its names stand for, follows deh_main.c, deh_i
 deh_text.c and the files deh_*.c for Doom of Chocolate Doom (Copyright (C) 2005-2014
 Simon Howard).  As there, a section [STRINGS] in the format BEX, which comes from Boom,
 says by their names what texts are to be.  From Boom there are also sections [CODEPTR]
-and [PARS], and names for the bits of a thing.
+and [PARS], and names for the bits of a thing.  Boom itself reads some of it in another
+way, which follows d_deh.c of PrBoom+ (Copyright (C) 1999 id Software, Chi Hoang, Lee
+Killough, Jim Flynn, Rand Phares, Ty Halderman).
 
 ``read`` collects what one or more files change, and tools/doom_info.py has the tables
 with that.
@@ -16,7 +18,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 import re
-from typing import Callable
+from typing import Callable, Iterable
 
 SIGNATURES = ("Patch File for DeHackEd v2.3", "Patch File for DeHackEd v3.0")
 
@@ -41,6 +43,7 @@ AMMO = {"per ammo": "clip", "max ammo": "most"}
 # The last frame is one more than DeHackEd has room for, so what it writes there hits the first weapon.
 OVERFLOW = {"duration": "ammo", "codep frame": "up", "next frame": "down", "unknown 1": "ready", "unknown 2": "attack"}
 LAST_FRAME = 966
+SECTIONS_OF_BOOM = ("[strings]", "[codeptr]", "[pars]", "[sprites]", "[sounds]", "[music]", "[helper]")  # which there go on after empty lines
 
 MISC = {
     "initial health": 100, "initial bullets": 50, "max health": 200, "max armor": 200, "green armor class": 1, "blue armor class": 2,
@@ -89,10 +92,16 @@ def _number(text: str) -> int:
     return wrapped(int(found[1])) if found else 0
 
 
-def _bits(text: str) -> int:
+def _any_number(text: str) -> int:
+    """In Boom also one with base 16 or 8."""
+    found = re.match(r"\s*(?:0[xX]([\da-fA-F]+)|0([0-7]+))", text)
+    return wrapped(int(found[1], 16) if found[1] else int(found[2], 8)) if found else _number(text)
+
+
+def _bits(text: str, number_of: Callable[[str], int]) -> int:
     """A number, or names with something between them."""
     if re.match(r"\s*[-+]?\d", text):
-        return _number(text)
+        return number_of(text)
     return wrapped(sum({BITS.get(name, 0) for name in re.findall(r"[a-z]\w*", text.lower())}))
 
 
@@ -110,7 +119,7 @@ class _Text:
         self.number += found.count("\n")
         return found
 
-    def line(self, extended: bool = False) -> str | None:
+    def line(self, extended: bool = False, boom: bool = False) -> str | None:
         """The next one, or in the section [STRINGS] as many as belong together, or nothing at the end."""
         if self.place >= len(self.text):
             return None
@@ -118,6 +127,15 @@ class _Text:
         found = self.take((len(self.text) if end < 0 else end + 1) - self.place)
         if not extended:
             return found.rstrip("\n").replace("\0", "")
+        if boom:
+            found = found.rstrip() or found.rstrip("\n")
+            while found.endswith("\\") and self.place < len(self.text):
+                if self.text[self.place] == "\n":  # which ends the section as well
+                    return found[:-1].replace("\0", "")
+                comment = self.text[self.place] == "#"
+                more = self.line_start().rstrip()
+                found = found if comment else found[:-1] + more
+            return "" if found.endswith("\\") else found.replace("\0", "")  # without an end, it does not count
         while found.endswith("\\\n"):
             found = found[:-2] + self.line_start()
         return re.sub(r"\\(.)", lambda found: "\n" if found[1] == "n" else found[1], found.rstrip("\n")).replace("\0", "")
@@ -128,18 +146,26 @@ class _Text:
         return self.take((len(self.text) if end < 0 else end + 1) - self.place).lstrip(" \t\r\v\f")
 
 
-def _assignment(line: str) -> tuple[str, str] | None:
+def _assignment_of_original(line: str) -> tuple[str, str] | None:
     name, equals, value = line.partition("=")
     return (name.strip(), value.strip()) if equals else None
 
 
-def read(data: bytes, patch: Patch, source: str) -> None:
+def _assignment_of_boom(line: str) -> tuple[str, str] | None:
+    """There, one character before the equals sign does not count, whatever it is, and there has to be something after it."""
+    name, _, value = line.partition("=")
+    return (name[:-1].lstrip(), value.strip()) if value else None
+
+
+def read(data: bytes, patch: Patch, source: str, boom: bool = False) -> None:
     """Add what a file changes to ``patch``; ``source`` is where it comes from, for the notes about what is ignored."""
-    from tools import doom_info  # which needs this module, too
+    from tools import doom_info, music  # which need this module, too
 
     text = _Text(data)
     actions = {name.lower() for name in doom_info.ACTIONS if name} | {"null"}
-    long_cheats = False  # a comment can say so; as a rule they cannot be longer than those that they replace
+    long_cheats = boom  # a comment can say so; as a rule they cannot be longer than those that they replace
+    _assignment, number_of = (_assignment_of_boom, _any_number) if boom else (_assignment_of_original, _number)
+    frames, things = (LAST_FRAME + 2, 139) if boom else (LAST_FRAME + 1, 137)
 
     def note(what: str) -> None:
         patch.ignored.append(f"{source}, line {text.number}: {what}")
@@ -155,35 +181,36 @@ def read(data: bytes, patch: Patch, source: str) -> None:
 
             def each(line: str) -> None:
                 name, value = _assignment(line) or ("", "")
-                if kind == "Frame" and number == LAST_FRAME:
+                if kind == "Frame" and number == LAST_FRAME and not boom:
                     if name.lower() in OVERFLOW:
                         patch.weapons[0][OVERFLOW[name.lower()]] = _number(value)
                     return
                 if name.lower() not in names:
                     note(f"{name or line} is not known")
                 elif names[name.lower()]:
-                    into[number][names[name.lower()]] = (_bits if name.lower() == "bits" else _number)(value)
+                    into[number][names[name.lower()]] = _bits(value, number_of) if name.lower() == "bits" else number_of(value)
             return each
         return start
 
     def pointer(line: str) -> Callable[[str], None] | None:
         found = re.match(r"Pointer\s+[-+]?\d+\s*\(\s*\S+\s+([-+]?\d+)", line, re.IGNORECASE)
         number = int(found[1]) if found else -1
-        if not 0 <= number <= LAST_FRAME:
+        if not 0 <= number < frames:
             note("there is no such frame")
             return None
 
-        def each(line: str) -> None:
+        def each(line: str) -> bool:
             name, value = _assignment(line) or ("", "")
-            if name.lower() != "codep frame" or not 0 <= _number(value) <= LAST_FRAME:
+            if name.lower() != "codep frame" or not 0 <= number_of(value) < frames:
                 note(f"{line} is not known")
-            else:
-                patch.pointers[number] = _number(value)
+                return not 0 <= number_of(value) < frames
+            patch.pointers[number] = number_of(value)
+            return False
         return each
 
     def misc(line: str) -> None:
         name, value = _assignment(line) or ("", "")
-        number = _number(value)
+        number = number_of(value)
         if name.lower() == "monsters infight":
             number = {202: 0, 221: 1}.get(number, -1)
         if name.lower() not in MISC or number < 0 and name.lower() == "monsters infight":
@@ -207,28 +234,51 @@ def read(data: bytes, patch: Patch, source: str) -> None:
 
     def named(line: str) -> None:
         name, value = _assignment(line) or ("", "")
+        if boom:
+            name, value = name.upper(), re.sub(r"\\[nN]", "\n", value)
         if name in patch.names:  # those of other programs do not matter
             patch.strings[patch.names[name]] = value
 
-    def action(line: str) -> None:
+    def renamed(names: Iterable[str], shortest: int, longest: int) -> Callable[[str], Callable[[str], None]]:
+        """Other lumps for sprites, sounds or songs, by the names of the original."""
+        known = {name.lower(): name for name in names}
+
+        def each(line: str) -> None:
+            name, value = (word[:longest] for word in _assignment(line) or ("", ""))
+            if name.lower() in known and len(value) >= shortest:
+                patch.strings[known[name.lower()]] = value
+        return lambda line: each
+
+    def action(line: str) -> bool:
         found = re.match(r"FRAME\s+(\d+)\s*=\s*(\w+)", line.strip(), re.IGNORECASE)
-        if found and int(found[1]) <= LAST_FRAME and found[2].lower().removeprefix("a_") in actions:
+        if found and int(found[1]) < frames and found[2].lower().removeprefix("a_") in actions:
             patch.pointers[int(found[1])] = found[2]
-        else:
-            note(f"{line} is not known")
+            return False
+        note(f"{line} is not known")
+        return not found or int(found[1]) >= frames
 
     def par(line: str) -> None:
-        found = [int(word) for word in re.findall(r"\d+", line)]
+        found = [int(word) for word in re.findall(r"\d+", line if not boom or line.lower().startswith("par") else "")]
         if len(found) in (2, 3):
-            patch.pars[(0, *found[:-1])[-2:]] = found[-1]
+            episode, level, seconds = (0, *found)[-3:]
+            if not boom or (1 <= episode <= 3 and 1 <= level <= 9 if len(found) == 3 else 1 <= level <= 32):
+                patch.pars[episode, level] = seconds
 
-    sections: dict[str, Callable[[str], Callable[[str], None] | None]] = {
-        "thing": fields("Thing", THING, patch.things, 137, 1), "frame": fields("Frame", FRAME, patch.frames, LAST_FRAME + 1),
+    # What is done with the first line of a section, and then with each of the others.  Boom leaves some sections at a line
+    # that means nothing, about which that says so.
+    sections: dict[str, Callable[[str], Callable[[str], bool | None] | None]] = {
+        "thing": fields("Thing", THING, patch.things, things, 1), "frame": fields("Frame", FRAME, patch.frames, frames),
         "weapon": fields("Weapon", WEAPON, patch.weapons, 9), "ammo": fields("Ammo", AMMO, patch.ammo, 4),
         "sound": fields("Sound", SOUND, patch.sounds, 109), "pointer": pointer, "text": words,
         "misc": lambda line: misc, "cheat": lambda line: cheat, "[strings]": lambda line: named, "[codeptr]": lambda line: action, "[pars]": lambda line: par,
     }
-    if text.line() not in SIGNATURES:
+    if boom:
+        songs = (name[2:].lower() for names in music.SONGS for name in names)
+        sections.update({
+            "[sprites]": renamed(doom_info.SPRITES, 4, 4), "[sounds]": renamed(doom_info.SOUNDS, 1, 6), "[music]": renamed(songs, 1, 6),
+            "[helper]": lambda line: None,
+        })
+    if not boom and text.line() not in SIGNATURES:
         # Boom does not ask for that line, and some patches for it start with a section.
         lines = (line.strip() for line in text.text.split("\n"))
         begins = re.match(r"\[\w+\]|[a-z]+(?=\s+\d)", next((line for line in lines if line and line[0] != "#"), ""), re.IGNORECASE)
@@ -236,16 +286,26 @@ def read(data: bytes, patch: Patch, source: str) -> None:
             note("this is not a patch of DeHackEd 2.3 or 3.0")
             return
         text = _Text(data)
-    inside, name = None, ""
-    while (line := text.line(name == "[strings]")) is not None:
-        line = line.lstrip()
-        if line.startswith("#"):
-            long_cheats = long_cheats or "*allow-long-cheats*" in line
-        elif not line:
+    inside, name, open_ended, end = None, "", False, (0, 0)
+    while (whole := text.line(name == "[strings]" and not open_ended, boom)) is not None:
+        line = whole.lstrip()
+        # For Boom, a line with blanks is not empty, and one that starts with a blank ends a section after it.
+        empty, blank = not (whole if boom else line), boom and whole.startswith(" ")
+        comment = (whole if boom else line).startswith("#")
+        long_cheats = long_cheats or comment and "*allow-long-cheats*" in line
+        if open_ended or not name:
+            if empty or blank or comment:
+                continue
+            word = "" if boom and line != whole else line.split()[0].lower()
+            if word in sections:
+                inside, name, open_ended = sections[word](line), word, False
+            elif name:
+                # Boom goes on with the last section where that has ended.
+                (text.place, text.number), open_ended = end, False
+            continue
+        ends = empty or blank and name != "[strings]"
+        if line and inside and not (comment and (not boom or name != "[codeptr]")):  # where it is one that means nothing
+            ends = bool(inside(whole if boom else line)) and boom or ends
+        open_ended, end = ends and boom and name in SECTIONS_OF_BOOM, (text.place, text.number)
+        if ends and not open_ended:
             inside, name = None, ""
-        elif name:
-            if inside:
-                inside(line)
-        elif line.split()[0].lower() in sections:
-            name = line.split()[0].lower()
-            inside = sections[name](line)

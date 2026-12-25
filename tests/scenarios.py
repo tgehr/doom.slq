@@ -1185,6 +1185,11 @@ def sampled(digests: list[int], screens: list[int]) -> list[int]:
     return found
 
 
+def sampled_states(digests: list[int]) -> list[int]:
+    """The same without screens."""
+    return sampled(digests, [0] * len(digests))
+
+
 def read_golden() -> dict[str, tuple[int, list[int]]]:
     """By scenario: how many states the original went through, and the digests of them."""
     found = {}
@@ -1197,10 +1202,13 @@ def read_golden() -> dict[str, tuple[int, list[int]]]:
 
 def write_golden(file: str, entries: dict[str, reference.Trace]) -> None:
     """Record digests of all states and screens of some scenarios."""
+    write_digests(file, {name: (len(trace.digests), sampled(trace.digests, trace.screens)) for name, trace in entries.items()})
+
+
+def write_digests(file: str, entries: dict[str, tuple[int, list[int]]]) -> None:
     GOLDEN.mkdir(exist_ok=True)
     (GOLDEN / f"{file}.txt").write_text("".join(
-        " ".join([name, str(len(trace.digests)), *(f"{value:08x}" for value in sampled(trace.digests, trace.screens))]) + "\n"
-        for name, trace in entries.items()
+        " ".join([name, str(count), *(f"{value:08x}" for value in digests)]) + "\n" for name, (count, digests) in entries.items()
     ))
 
 

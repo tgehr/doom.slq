@@ -23,10 +23,10 @@ from tools.wad import Wad
 SIGNATURE = "Patch File for DeHackEd v3.0\n\nDoom version = 19\nPatch format = 6\n\n"
 
 
-def read(*texts: str | bytes) -> dehacked.Patch:
+def read(*texts: str | bytes, boom: bool = False) -> dehacked.Patch:
     patch = dehacked.Patch(names=doom_screens.macros())
     for number, text in enumerate(texts):
-        dehacked.read(text if isinstance(text, bytes) else (SIGNATURE + text).encode("latin-1"), patch, f"file {number}")
+        dehacked.read(text if isinstance(text, bytes) else (SIGNATURE + text).encode("latin-1"), patch, f"file {number}", boom)
     return patch
 
 
@@ -67,15 +67,46 @@ class ReaderTests(unittest.TestCase):
     def test_sections_of_bex(self):
         patch = read(
             "[STRINGS]\nGOTARMOR = Some \\\n   armor.\\nTake it.\n# nothing\nSTSTR_MUS = Another song\n\n"
-            "[CODEPTR]\nFRAME 175 = Look\nFrame 176 = NULL\nFrame 177 = Mushroom\n\n[PARS]\npar 1 5 30\npar 7 61\n\n"
-            "[STRINGS]\nEMPTYSTRING = nothing \\\n",
+            "[CODEPTR]\nFRAME 175 = Look\nFrame 176 = NULL\n\n[PARS]\npar 1 5 30\npar 7 61\n",
         )
-        self.assertEqual(patch.ignored, ["file 0, line 15: Frame 177 = Mushroom is not known"])
-        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "Another song", "empty slot": "nothing"})
+        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "Another song"})
         self.assertEqual(patch.pointers, {175: "Look", 176: "NULL"})
         self.assertEqual(patch.pars, {(1, 5): 30, (0, 7): 61})
         names = read("Thing 3\nBits = SOLID+SHOOTABLE | COUNTKILL\n\nThing 4\nBits = TRANSLATION\n")
         self.assertEqual([each["flags"] for each in names.things.values()], [2 | 4 | 0x400000, 1 << 26])
+
+    def test_how_boom_reads(self):
+        text = (
+            "Thing 2\nHit points = 0x23\nMass  = 010\nBits = 0x44\nSpeed= 7\n\nThing 139\nReaction time = 5\n\nFrame 966\nDuration = 9\n\n"
+            "[STRINGS]\ngotarmor = Some \\\n   armor.\\nTake it.\n\nSTSTR_MUS = C:\\music\n\n[CODEPTR]\nFRAME 967 = Look\nFrame 175 = Look\n\n"
+            "Cheat 0\nGod mode = iddqdxyz\n"
+        )
+        patch = read(text, boom=True)
+        # Numbers can have other bases.  One character before the equals sign does not count, whatever it is.
+        self.assertEqual(dict(patch.things), {1: {"health": 35, "flags": 0x44}, 138: {"reaction": 5}})
+        self.assertEqual(patch.ignored, ["file 0, line 8: Mass  is not known", "file 0, line 10: Spee is not known"])
+        # There are more frames and things, and no weapon is hit.  The new sections go on after empty lines, until another one comes.
+        self.assertEqual((dict(patch.frames), dict(patch.weapons), patch.pointers), ({966: {"tics": 9}}, {}, {967: "Look", 175: "Look"}))
+        self.assertEqual(patch.strings, {"Picked up the armor.": "Some armor.\nTake it.", "Music Change": "C:\\music"})
+        with doom_info.changed(patch, True):
+            self.assertEqual(dict(doom_screens.cheats(False))["GOD"], "iddqdxyz")
+        # After a line that starts with a blank, a section is over.  What has no value does not count, and comments can be anywhere.
+        patch = read(
+            "Thing 2\n Hit points = 1\nMass = 1\n\nThing 3\nMass =\nHit points = 2\n\n Thing 4\nMass = 1\n\n"
+            "[SPRITES]\ntroo = POSS\nPOSS = SPO\n\n[SOUNDS]\nPistol = shotgunfire\n\n[MUSIC]\nE1M1 = victor\n\n[HELPER]\ntype = 3\n\n"
+            "[STRINGS]\nGOTARMOR = One \\\n# two\n three\n\n[PARS]\npar 4 1 30\npar 3 1 30\npar 5 60\n",
+            boom=True,
+        )
+        self.assertEqual(dict(patch.things), {1: {"health": 1}, 2: {"health": 2}})
+        self.assertEqual(patch.strings, {"TROO": "POSS", "pistol": "shotgu", "e1m1": "victor", "Picked up the armor.": "One three"})
+        self.assertEqual(patch.pars, {(3, 1): 30, (0, 5): 60})
+        usual = read(text)
+        self.assertEqual(dict(usual.things), {1: {"health": 0, "mass": 10, "flags": 0, "speed": 7}})
+        self.assertEqual((dict(usual.weapons), usual.pointers, usual.strings), ({0: {"ammo": 9}}, {175: "Look"}, {}))
+        # What says how much health somebody can have is only for medikits there, and other things give up to twice as much.
+        for boom, wanted in ((False, (100, 150)), (True, (150, 300))):
+            with doom_info.changed(read("Misc 0\nMax Health = 150\n", boom=boom), boom):
+                self.assertEqual((doom_info.MISC["body health"], doom_info.MISC["max health"]), wanted)
 
     def test_the_last_one_counts(self):
         by_name, by_text = "[STRINGS]\nGOTARMOR = Tin\n\n", "Text 20 5\nPicked up the armor.Brass\n"
@@ -122,13 +153,13 @@ class TableTests(unittest.TestCase):
         self.assertEqual({name: getattr(doom_info, name) for name in before}, before)
 
     def test_how_far_actions_go(self):
-        def constants(*texts: str, commercial: bool = False, weapons: tuple[int, ...] = (0, 1)) -> dict[str, int]:
-            with doom_info.changed(read(*texts)):
+        def constants(*texts: str, commercial: bool = False, weapons: tuple[int, ...] = (0, 1), boom: bool = False) -> dict[str, int]:
+            with doom_info.changed(read(*texts), boom):
                 actions = doom_info.actions_of({"POSSESSED", "BARREL"}, {*weapons})
-                return dict(doom_info.depths(actions, {*weapons}, commercial))
+                return dict(doom_info.depths(actions, {*weapons}, commercial, boom))
 
         number = doom_info.STATE_NUMBER
-        usual = {"assetDepth": 1, "assetLoud": 1, "assetEveryAction": 0, "assetStateChain": 8, "assetGunChain": 12, "assetFlashDepth": 0}
+        usual = {"assetDepth": 1, "assetLoud": 1, "assetEveryAction": 0, "assetStateRound": 0, "assetStateChain": 8, "assetGunChain": 12, "assetFlashDepth": 0}
         self.assertEqual(constants(), usual)
         self.assertEqual(constants(commercial=True), {**usual, "assetDepth": 22, "assetLoud": 22, "assetEveryAction": 1})
         # Numbers and texts do not matter.  Barrels that explode at once do, a zombie that spits lost souls, and a flash that fires.
@@ -155,6 +186,10 @@ class TableTests(unittest.TestCase):
         ):
             found = constants(changes)
             self.assertEqual((found["assetStateChain"], found["assetGunChain"]), wanted)
+            # Boom notices the first of these, when it comes to a state for the second time.
+            self.assertEqual(constants(changes, boom=True)["assetStateRound"], int(wanted == (doom_info.ENDLESS, doom_info.ENDLESS)))
+        with doom_info.changed(read(f"Frame {number['POSS_DIE3']}\nNext frame = {number['POSS_DIE2']}\n", boom=True), True):
+            self.assertEqual([doom_info.orbits()[number[name]] for name in ("NULL", "PLAY", "POSS_DIE1", "POSS_DIE2", "POSS_RUN1")], [1, 2, 3, 2, 8])
 
     def test_names_of_the_source(self):
         """The names that BEX has for the texts are those of the original's source."""
@@ -214,8 +249,10 @@ class ToolTests(unittest.TestCase):
                 # That of a game counts only for Freedoom, as in Chocolate Doom, and that of what is added to it always.
                 ([game], 100), ([free], 2), ([free, more], 3), ([free, "--deh", file], 4), ([free, "--deh", file, "--deh", other], 5),
                 ([free, more, "--deh", file], 3), ([free, more, "--nodeh"], 100), ([free, more, "--nodeh", "--deh", file], 4),
+                # In Boom it always counts, and files come last.
+                ([game, "--rules", "boom"], 1), ([free, more, "--rules", "boom"], 3), ([free, more, "--deh", file, "--rules", "boom"], 4),
             ):
-                with self.subTest(options=[str(option)[len(name):] if option != "--deh" else option for option in options]):
+                with self.subTest(options=[option.name if isinstance(option, Path) else option for option in options]):
                     source, printed = self.embedded(directory, *map(str, options))
                     self.assertIn(f"INITIALHEALTH:={wanted}:!int[32];", source)
                     self.assertEqual("Speed = 1 is not known" in printed, wanted != 100)

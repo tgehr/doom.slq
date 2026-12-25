@@ -4,7 +4,8 @@
 //
 // These follow p_tick.c of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard).
+// Howard).  What is different by the rules of Boom follows the same file of
+// PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -14,6 +15,7 @@ import src.harm;
 import src.monsters;
 import src.objects;
 import src.movers;
+import src.currents;
 import src.player;
 
 // P_RunThinkers.  Things that are added while this runs have their turn at the
@@ -52,14 +54,56 @@ def runThings(const w:World)lifted:World{
 				}else if !still||th[t+MO_TICS]≠-1||(comeBack&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
 					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
 				}
-			}else if kind>=KIND_FLICKER{
+			}else if kind>=KIND_FLICKER&&kind<=KIND_GLOW{
 				place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
 				((light,direction,count),dice):=lightMoved(th,slot,se[place],diceFor(pl,PR_LIGHTS));
 				se[place]=light;
 				th[t+MV_DIRECTION]=direction;
 				th[t+MV_COUNT]=count;
 				pl[cellOf(dice)]=dice[0];
-			}else if kind>KIND_OBJECT{
+			}else if assetBoom=1&&kind>=KIND_SCROLLER{
+				number:=th[t+CU_NUMBER];
+				(what,target):=(assetCurrentKind[number],assetCurrentTarget[number]);
+				(dx,dy,height):=(0:int[32],0:int[32],0:int[32]);
+				works:=true:𝔹;
+				if kind=KIND_SCROLLER{
+					(dx,dy,height)=scrolled(th,se,slot);
+					th[t+CU_HEIGHT]=height;
+					if assetCurrentAccelerates[number]≠0{ th[t+CU_X]=dx; th[t+CU_Y]=dy; }
+					works=dx≠0||dy≠0;
+				}else{
+					works=flows(th,se,slot);
+				}
+				if works&&what<CARRIES{
+					li[scrollStart+2*target]+=dx;
+					li[scrollStart+2*target+1]+=dy;
+				}else if works{
+					// Whatever touches the sector, or anywhere.
+					node:=if what=PUSHES then 0:int[32] else se[sectorRecord(target)+SE_TOUCHING];
+					for k in 0..assetThingLimit{
+						body:=if what=PUSHES&&k<od[OD_COUNT] then od[OD_LIST+k] else if node≠0 then bl[nodeRecord(node)+ND_THING]-1 else -(1:int[32]);
+						if node≠0{ node=bl[nodeRecord(node)+ND_SNEXT]; }
+						o:=THING*larger(body,0:int[32]);
+						if body>=0&&kind=KIND_SCROLLER{
+							if goesAlong(th,se,body,target){
+								th[o+MO_MOMX]+=dx;
+								th[o+MO_MOMY]+=dy;
+							}
+						}else if body>=0{
+							if th[o+TH_KIND]=KIND_OBJECT&&th[o+MO_PLAYER]≠0&&(th[o+MO_FLAGS]&(MF_NOGRAVITY|MF_NOCLIP))=0{
+								if kind=KIND_PUSHER{
+									(x,y):=pushed(pl,th,se,slot,body);
+									th[o+MO_MOMX]+=x;
+									th[o+MO_MOMY]+=y;
+								}else if th[o+MO_Z]<=se[sectorRecord(target)+SE_FLOOR]&&(th[o+MO_FRICTION]=FRICTION||assetCurrentDx[number]<th[o+MO_FRICTION]){
+									th[o+MO_FRICTION]=assetCurrentDx[number];
+									th[o+MO_MOVEFACTOR]=assetCurrentDy[number];
+								}
+							}
+						}
+					}
+				}
+			}else if kind>KIND_OBJECT&&(kind≠KIND_PLATFORM||th[t+MV_DIRECTION]≠PLAT_RESTING){
 				direction:=th[t+MV_DIRECTION];
 				if (if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING)&&th[t+MV_COUNT]>1{
 					th[t+MV_COUNT]=th[t+MV_COUNT]-1;

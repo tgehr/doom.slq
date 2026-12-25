@@ -6,13 +6,15 @@
 // original game, so that both can be compared tic by tic.  Things are named by
 // their position in the running order, counted from 1; 0 is none, and -1
 // something that has been removed.  Classical: the state has to be measured.
-// What is on the screen can be compared, too.
+// What is on the screen can be compared, too.  By the rules of Boom, the list has more
+// numbers, and tests/reference/boom.c makes it from the state of PrBoom+.
 
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
 import src.world;
 import src.sounds;
+import src.currents;
 import src.music;
 import src.state;
 import src.player;
@@ -22,7 +24,7 @@ import src.display;
 import src.game;
 import src.doom;
 
-TRACELIMIT:=128+72*assetPlayers+30*(assetThingLimit+1)+7*assetSectorLimit+2*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
+TRACELIMIT:=128+72*assetPlayers+(30+4*assetBoom)*(assetThingLimit+1)+(7+7*assetBoom)*assetSectorLimit+(2+2*assetBoom)*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
@@ -82,11 +84,12 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 		next:=th[t+MO_BNEXT];
 		list=[
 			kind,th[t+MO_TYPE],th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],th[t+MO_MOMX],th[t+MO_MOMY],th[t+MO_MOMZ],
-			th[t+MO_FLOORZ],th[t+MO_CEILINGZ],th[t+MO_RADIUS],th[t+MO_HEIGHT],th[t+MO_STATE],th[t+MO_TICS],th[t+MO_FLAGS],
+			th[t+MO_FLOORZ],th[t+MO_CEILINGZ],th[t+MO_RADIUS],th[t+MO_HEIGHT],th[t+MO_STATE],th[t+MO_TICS],if assetBoom=1 then th[t+MO_FLAGS]&HIGHEST else th[t+MO_FLAGS],
 			th[t+MO_HEALTH],th[t+MO_MOVEDIR],th[t+MO_MOVECOUNT],placeOf(w,places,th[t+MO_TARGET]),th[t+MO_REACTION],
 			th[t+MO_THRESHOLD],th[t+MO_LASTLOOK],sectorPlace(w,th[t+MO_SECTOR]),if next=0 then 0:!int[32] else places[next-1],
 			if th[t+MO_SNEXT]=0 then 0:!int[32] else places[th[t+MO_SNEXT]-1]
 		]:!int[32][];
+		if assetBoom=1{ list~=[th[t+MO_FRICTION],th[t+MO_MOVEFACTOR],placeOf(w,places,th[t+MO_LASTENEMY]),touchedBy(w,slot)]; }
 		// Few things have one.  The original does not know when the fire of an arch-vile has gone out.
 		if th[t+MO_TRACER]≠0&&th[t+MO_TYPE]≠MT_VILE{ list~=[placeOf(w,places,th[t+MO_TRACER])]; }
 		if assetPlayers>1{ list~=[th[t+MO_PLAYER]]; }
@@ -94,19 +97,57 @@ def describeThing(const w:!World,const places:!int[32][],slot:!ℕ):!int[32][]{
 	sector:=sectorPlace(w,th[t+MV_SECTOR]);
 	(type,direction,speed):=(th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
 	(low,high,wait,count,crush):=(th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_WAIT],th[t+MV_COUNT],th[t+MV_CRUSH]);
-	if kind=KIND_DOOR{ list=[kind,sector,type,high,speed,direction,wait,count]:!int[32][]; }
+	lit:=if th[t+MV_LINE]=0 then 0:!int[32] else th[t+MV_LINE]-assetMapLineFirst[w[0][LV_MAP]];
+	if kind=KIND_DOOR{
+		list=[kind,sector,type,high,speed,direction,wait,count]:!int[32][];
+		if assetBoom=1{ list~=[lit]; }
+	}
 	if kind=KIND_FLOOR{
 		becomes:=if type=FLOOR_DONUT||type=FLOOR_LOWERANDCHANGE then th[t+MV_NEWSPECIAL] else 0:!int[32]; // otherwise it does not matter
 		list=[kind,sector,type,crush,direction,high,speed,becomes,th[t+MV_NEWFLAT]]:!int[32][];
 	}
 	if kind=KIND_CEILING{ list=[kind,sector,type,crush,direction,low,high,speed,th[t+MV_TAG]]:!int[32][]; }
 	if kind=KIND_PLATFORM{ list=[kind,sector,type,crush,direction,low,high,speed,wait,count,th[t+MV_TAG]]:!int[32][]; }
+	if assetBoom=1&&(kind=KIND_FLOOR||kind=KIND_CEILING){
+		changes:=(if kind=KIND_FLOOR then type=FLOOR_DONUT||type=FLOOR_LOWERANDCHANGE||type>=FLOOR_GENCHANGE&&type<=FLOOR_GENCHANGET else type>=CEILING_GENCHANGE&&type<=CEILING_GENCHANGET);
+		(becomes,flat):=if changes then (th[t+MV_NEWSPECIAL],th[t+MV_NEWFLAT]) else (0:!int[32],0:!int[32]);
+		list=if kind=KIND_FLOOR then [kind,sector,type,crush,direction,high,speed,becomes,flat]:!int[32][]
+			else [kind,sector,type,crush,direction,low,high,speed,th[t+MV_OLDSPEED],th[t+MV_TAG],becomes,flat]:!int[32][];
+	}
+	if assetBoom=1&&kind=KIND_PLATFORM{ list~=[if direction=PLAT_RESTING then th[t+MV_OLD] else 0:!int[32]]; }
+	if kind=KIND_ELEVATOR{ list=[kind,sector,type,direction,high,low,speed]:!int[32][]; }
+	if assetBoom=1&&kind>=KIND_SCROLLER{
+		number:=th[t+CU_NUMBER];
+		(what,dx,dy):=(assetCurrentKind[number],assetCurrentDx[number],assetCurrentDy[number]);
+		target:=sectorPlace(w,assetCurrentTarget[number]);
+		list=if kind=KIND_SCROLLER then [kind,what,dx,dy,th[t+CU_HEIGHT],th[t+CU_X],th[t+CU_Y],assetCurrentAccelerates[number]]:!int[32][]
+			else if kind=KIND_FRICTION then [kind,dx,dy,target]:!int[32][] else [kind,what,dx,dy,target,if what=PUSHES then places[th[t+CU_SOURCE]] else 0:!int[32]]:!int[32][];
+	}
 	if kind<0{ list=[kind,sector,type,th[t+MV_OLD]]:!int[32][]; }
 	if kind=KIND_FLICKER{ list=[kind,sector,count,high,low]:!int[32][]; }
 	if kind=KIND_FLASH{ list=[kind,sector,count,high,low,64:!int[32],7:!int[32]]:!int[32][]; }
 	if kind=KIND_STROBE{ list=[kind,sector,count,high,low,wait,5:!int[32]]:!int[32][]; }
 	if kind=KIND_GLOW{ list=[kind,sector,high,low,direction]:!int[32][]; }
 	return [list.length as !int[32]]~list;
+}
+
+// A digest of the sectors that something touches, by the rules of Boom, in their order.
+def touchedBy(const w:!World,slot:!ℕ):!int[32]{
+	digest:=2166136261:!ℕ;
+	node:=w[1][THING*slot+MO_TOUCHES];
+	for k in 0..assetTouchLimit{
+		if node≠0{
+			digest=(digest*257+(sectorPlace(w,w[5][nodeRecord(node)+ND_SECTOR]) as !ℤ)+1)%4294967296;
+			node=w[5][nodeRecord(node)+ND_NEXT];
+		}
+	}
+	return ((digest as !uint[32]) as !𝔹^32) as !int[32];
+}
+// What is different about the random numbers of Boom, for all purposes.
+def digestOfSeeds(const pl:!Players):!int[32]{
+	digest:=2166136261:!ℕ;
+	for k in 0..SEEDS{ digest=(digest*257+(if k=48 then 0:!ℤ else pl[LV_SEEDS+k] as !ℤ)+1)%4294967296; }
+	return ((digest as !uint[32]) as !𝔹^32) as !int[32];
 }
 
 // The number of a sector within its map.
@@ -120,6 +161,16 @@ def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 	level:=g[GA_STATE]=ON_LEVEL;
 	// Doom II has no episodes, but skies that are not always those of their maps.
 	episode:=if assetCommercial=1 then pl[LV_SKY] else assetMapEpisode[pl[LV_MAP]];
+	if assetBoom=1{
+		// The game around the level is not compared with that of Boom.
+		more:=[
+			g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[LV_MAP]] else 0:!int[32],
+			if level then pl[LV_SKILL]-1 else 0:!int[32],if level then pl[LV_TIC] else 0:!int[32],pl[LV_SEEDS+PR_ALL_IN_ONE],digestOfSeeds(pl),
+			if level then messageOf(pl,g) else 0:!int[32]
+		]:!int[32][];
+		(count,heard):=soundsStarted(pl,seat);
+		return more~[count]~heard;
+	}
 	list:=[
 		g[GA_STATE],g[GA_ACTION],if level then episode else 0:!int[32],if level then assetMapNumber[pl[LV_MAP]] else 0:!int[32],
 		if level then pl[LV_SKILL]-1 else 0:!int[32],if level then pl[LV_TIC] else 0:!int[32],pl[LV_RANDOM],g[GA_RANDOM],
@@ -133,6 +184,11 @@ def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 		busy:=pl[c+CH_SOUND]≠0;
 		for part in [CH_SOUND,CH_VOLUME,CH_SIDE,CH_PLACE]{ list~=[if busy then pl[c+part] else 0:!int[32]]; }
 	}
+	(started,events):=soundsStarted(pl,seat);
+	return list~[started]~events;
+}
+// How many sounds have started in this tic, and which and where.
+def soundsStarted(const pl:!Players,seat:!ℕ):!int[32]×!int[32][]{
 	started:=0:!int[32];
 	events:=[]:!int[32][];
 	for i in 0..natural(pl[LV_EVENTS]){
@@ -142,7 +198,7 @@ def describeGame(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 			started+=1;
 		}
 	}
-	return list~[started]~events;
+	return (started,events);
 }
 // The message that a tic had, whether it is shown now or has to wait.
 def messageOf(const pl:!Players,const g:!Game):!int[32]{
@@ -173,6 +229,14 @@ def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 		more:=[se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_LIGHT],se[s+SE_FLOORFLAT],se[s+SE_SPECIAL],if se[s+SE_MOVER]=0 then 0:!int[32] else places[se[s+SE_MOVER]-1],placeOf(w,places,se[s+SE_HEARD])]:!int[32][];
 		for k in 0..7{ list[n+k]=more[k]; }
 		n+=7;
+		if assetBoom=1{
+			offsets:=flatOffsets(li,assetMapSectorFirst[pl[LV_MAP]]+i);
+			and:=[
+				se[s+SE_CEILINGFLAT],if se[s+SE_CEILINGMOVER]=0 then 0:!int[32] else places[se[s+SE_CEILINGMOVER]-1],se[s+SE_STAIRLOCK],offsets[0],offsets[1],offsets[2],offsets[3]
+			]:!int[32][];
+			for k in 0..7{ list[n+k]=and[k]; }
+			n+=7;
+		}
 	}
 	lines:=natural(assetMapLines[pl[LV_MAP]]);
 	list[n]=lines as !int[32];
@@ -181,9 +245,13 @@ def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 		line:=assetMapLineFirst[pl[LV_MAP]]+i;
 		l:=lineRecord(line);
 		list[n]=li[l+LI_SPECIAL];
-		// Some have been seen from the beginning.
-		list[n+1]=(li[lineRecord(keeperOf(2*line))+LI_SWITCHED]&7)|(if (lineFlags(line)&256)=0 then li[l+LI_SWITCHED]&8 else 8:!int[32]);
+		// Some have been seen from the beginning.  PrBoom+ does not see all in the same way.
+		list[n+1]=(li[lineRecord(keeperOf(2*line))+LI_SWITCHED]&7)|(if assetBoom=1 then 0:!int[32] else if (lineFlags(line)&256)=0 then li[l+LI_SWITCHED]&8 else 8:!int[32]);
 		n+=2;
+		if assetBoom=1{
+			(list[n],list[n+1])=wallOffsets(li,2*line);
+			n+=2;
+		}
 	}
 	busy:=n;
 	n+=1;
@@ -304,6 +372,14 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 def traceLevel(map:!int[32],skill:!int[32],const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
 	(w,all):=measure(startGame(map,skill)):!DoomState;
 	return traceCommands(measure((withSpecials(w,changes),all):DoomState):!DoomState,1,0,runs,first,last,most);
+}
+// The same for a demo that the game has, for so many tics.
+def traceDemo(demo:!int[32],tics:!int[32],first:!ℤ,last:!ℤ,most:!ℕ){
+	(w,all):=measure(startGame(0:!int[32],1:!int[32])):!DoomState;
+	all[0][GA_SEQUENCE]=if demo=3 then 6:!int[32] else 2*demo;
+	nothing:=array(5,0:!int[32]);
+	nothing[0]=tics;
+	return traceCommands(measure(demoStarted(w,all)):!DoomState,1,0,nothing,first,last,most);
 }
 // The same for a network game, as one of the players sees it.
 def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){

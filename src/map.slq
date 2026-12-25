@@ -8,6 +8,8 @@
 // Copyright (C) 2005-2014 Simon Howard).  Where the original calls a function
 // for everything in the blocks that something overlaps, there is one bounded
 // loop here that moves on to the next block at the end of each block's list.
+// What is different by the rules of Boom follows the same files of PrBoom+
+// 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -22,34 +24,6 @@ SECRETLINE:=32:!int[32];
 MAXRADIUS:=2097152:!int[32];   // no thing that others can bump into is wider
 STEP:=1572864:!int[32];        // 24 units: the highest step
 FLOATSPEED:=262144:!int[32];   // of what flies towards something higher or lower
-BLOCKSIZE:=8388608;            // 128 units
-
-// P_PointOnLineSide: 0 in front of the line, 1 behind it.
-def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{
-	(lx,ly,ldx,ldy):=lineDivline(line);
-	if ldx=0{
-		if x<=lx{ return (ldy>0) as int[32]; }
-		return (ldy<0) as int[32];
-	}
-	if ldy=0{
-		if y<=ly{ return (ldx<0) as int[32]; }
-		return (ldx>0) as int[32];
-	}
-	left:=fixedMul(ldy div 65536,x-lx);
-	right:=fixedMul(y-ly,ldx div 65536);
-	return (right>=left) as int[32];
-}
-
-// Whether a box touches a line: its bounding box, then P_BoxOnLineSide.
-def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:int[32])lifted:𝔹{
-	(x,y,dx,dy):=lineDivline(line);
-	if right<=(if dx<0 then x+dx else x)||left>=(if dx<0 then x else x+dx){ return false; }
-	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
-	if dx=0{ return (right<x)≠(left<x); }
-	if dy=0{ return (top>y)≠(bottom>y); }
-	if (dx<0)=(dy<0){ return lineSide(left,top,line)≠lineSide(right,bottom,line); }
-	return lineSide(right,top,line)≠lineSide(left,bottom,line);
-}
 
 // P_LineOpening for a line between two sectors: the lower ceiling, the higher
 // floor, and the lower floor.
@@ -61,11 +35,41 @@ def lineOpening(const se:int[32][],const line:int[32])lifted:int[32]^3{
 	return (top,se[b+SE_FLOOR],se[f+SE_FLOOR]);
 }
 
-// Whether the space on the other side of a line is open to the sky.
-def skyBehind(const line:int[32])lifted:𝔹{
+// Whether something at a height is in the sky on the other side of a line.  The original only asks whether there
+// is one.
+def skyBehind(const se:int[32][],const line:int[32],const height:int[32])lifted:𝔹{
 	back:=backSector(line);
 	if back=NONE{ return false; }
-	return assetFlatIsSky[ceilingFlat(back)]≠0;
+	return assetFlatIsSky[ceilingFlatOf(se,back)]≠0&&(assetBoom=0||height>se[sectorRecord(back)+SE_CEILING]);
+}
+
+// Check_Sides of Boom: whether there is a wall, or a line that is in the way of monsters, between two places near each
+// other.
+def walledOff(const map:int[32],const x0:int[32],const y0:int[32],const x1:int[32],const y1:int[32])lifted:𝔹{
+	(left,right,bottom,top):=(smaller(x0,x1),larger(x0,x1),smaller(y0,y1),larger(y0,y1));
+	first:=(bottom-assetMapBlockY[map]) div BLOCKSIZE;
+	last:=(top-assetMapBlockY[map]) div BLOCKSIZE;
+	end:=(right-assetMapBlockX[map]) div BLOCKSIZE;
+	bx:=(left-assetMapBlockX[map]) div BLOCKSIZE;
+	by:=dup(first);
+	(place,count):=linesInBlock(map,bx,by);
+	for step in 0..9*(assetBlockLinesMax+1){
+		if count=0{
+			by+=1;
+			if by>last{ by=dup(first); bx+=1; }
+			if bx>end{ return false; }
+			(place,count)=linesInBlock(map,bx,by);
+		}else{
+			line:=listedLine(place);
+			place+=1;
+			count-=1;
+			if (lineFlags(line)&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED{
+				(x,y,dx,dy):=lineDivline(line);
+				if left<=larger(x,x+dx)&&right>=smaller(x,x+dx)&&bottom<=larger(y,y+dy)&&top>=smaller(y,y+dy)&&lineSide(x0,y0,line)≠lineSide(x1,y1,line){ return true; }
+			}
+		}
+	}
+	return false;
 }
 
 // The first of the things in a block, as slot+1, or 0; blocks off the map are empty.
@@ -149,7 +153,9 @@ def checkThings(
 							found[FO_TOUCHED]+=1;
 						}
 					}
-					if (what&MF_SOLID)≠0{ return (false,found); }
+					// By the rules of Boom, what is not solid itself passes through others.
+					through:=assetBoom=1&&(what&MF_SPECIAL)=0&&((what&MF_NOCLIP)≠0||(flags&MF_SOLID)=0);
+					if (what&MF_SOLID)≠0&&!through{ return (false,found); }
 				}
 			}
 		}
@@ -277,10 +283,11 @@ def checkPosition(
 // have to change its height for that (floatok), and what checkPosition found.
 Attempt:=𝔹×𝔹×int[32]^FOUND;
 
-// Whether a thing can go to (x, y), as P_TryMove decides it, without doing it.
+// Whether a thing can go to (x, y), as P_TryMove decides it, without doing it.  By the rules of Boom, what does not
+// walk there by itself, but has momentum (carried), can fall from any height.
 def attempt(
 	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
-	const slot:int[32],const x:int[32],const y:int[32]
+	const slot:int[32],const x:int[32],const y:int[32],const carried:𝔹
 )lifted:Attempt{
 	(free,found):=checkPosition(map,th,se,li,bl,slot,x,y);
 	if !free{ return (false,false,found); }
@@ -290,7 +297,7 @@ def attempt(
 	(height,z,floor):=(th[t+MO_HEIGHT],th[t+MO_Z],found[FO_FLOOR]);
 	if found[FO_CEILING]-floor<height{ return (false,false,found); }
 	if (flags&MF_TELEPORT)=0&&(found[FO_CEILING]-z<height||floor-z>STEP){ return (false,true,found); }
-	if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP{ return (false,true,found); }
+	if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP&&(assetBoom=0||!carried){ return (false,true,found); }
 	return (true,true,found);
 }
 

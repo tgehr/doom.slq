@@ -6,7 +6,8 @@
 // of the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996
 // id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  The recursions of
 // the original are loops here: over a stack of nodes, and over a queue of
-// sectors.
+// sectors.  What is different by the rules of Boom follows the same files of
+// PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -49,7 +50,9 @@ def throughSubsector(
 		if i>=count{ return (true,top,bottom); }
 		line:=segSide(first+i) div 2;
 		(lx,ly,ldx,ldy):=lineDivline(line);
-		if sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
+		// Boom looks first whether it is anywhere near.
+		apart:=assetBoom=1&&(beside(x,dx,lx,ldx)||beside(y,dy,ly,ldy));
+		if !apart&&sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
 			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (false,top,bottom); }
 			f:=sectorRecord(frontSector(line));
 			b:=sectorRecord(backSector(line));
@@ -68,11 +71,30 @@ def throughSubsector(
 	return (true,top,bottom);
 }
 
+def beside(const a:int[32],const da:int[32],const b:int[32],const db:int[32])lifted:𝔹{
+	return smaller(b,b+db)>larger(a,a+da)||larger(b,b+db)<smaller(a,a+da);
+}
+
+// By the rules of Boom, nobody can see through the surface of water and the like.
+def behindSurface(const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
+	for turn in 0..2{
+		(a,b):=if turn=0 then (THING*looker,THING*target) else (THING*target,THING*looker);
+		surface:=heightSector(th[a+MO_SECTOR]);
+		if surface≠NONE{
+			(floor,ceiling):=(se[sectorRecord(surface)+SE_FLOOR],se[sectorRecord(surface)+SE_CEILING]);
+			(z,height,other):=(th[a+MO_Z],th[a+MO_HEIGHT],th[b+MO_Z]);
+			if z+height<=floor&&other>=floor||z>=ceiling&&other+height<=ceiling{ return true; }
+		}
+	}
+	return false;
+}
+
 // P_CheckSight: whether one thing can see any part of another.
 def canSee(const map:int[32],const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
 	a:=THING*looker;
 	b:=THING*target;
 	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return false; }
+	if assetBoom=1{ if behindSurface(th,se,looker,target){ return false; } }
 	(x,y):=(th[a+MO_X],th[a+MO_Y]);
 	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
 	dx:=th[b+MO_X]-x;

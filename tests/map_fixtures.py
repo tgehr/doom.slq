@@ -146,6 +146,7 @@ class Scene:
     # Lines without sides, from one vertex to another, which are only in the way.
     loose: list[tuple[int, int]] = field(default_factory=list)
     gap: int = 0  # so many numbers that mean nothing in BLOCKMAP
+    has_blockmap: bool = True
     lines: list[Line] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -334,7 +335,7 @@ class Scene:
                 for sector in self.sectors
             )),
             ("REJECT", build_reject(len(self.sectors), self.blind) if self.has_reject else b""),
-            ("BLOCKMAP", build_blockmap(self.vertices, [*outline, *((*ends, None, None) for ends in self.loose)], self.gap)),
+            ("BLOCKMAP", build_blockmap(self.vertices, [*outline, *((*ends, None, None) for ends in self.loose)], self.gap) if self.has_blockmap else b""),
         ]
 
     def wad(self) -> bytes:

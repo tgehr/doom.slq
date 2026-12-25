@@ -65,6 +65,16 @@ target reaction threshold lastlook sector next nextinsector tracer""".split(),
 KINDS = {1: "object", 2: "door", 3: "floor", 4: "ceiling", 5: "platform", 6: "flicker", 7: "flash", 8: "strobe", 9: "glow",
          -4: "ceiling at rest", -5: "platform at rest"}
 SECTOR = "floor ceiling light flat special mover soundtarget".split()
+# What is different about these lists by the rules of Boom.
+BOOM_HEADER = "gamestate gameaction episode map skill leveltime seed seeds message".split()
+BOOM_THING = THING | {
+    1: THING[1][:-1] + "friction movefactor lastenemy touched tracer".split(), 2: THING[2] + ["lit"],
+    4: "sector type crush direction bottom top speed oldspeed tag newspecial newflat".split(), 5: THING[5] + ["old"],
+    10: "sector type direction floor ceiling speed".split(), 11: "type dx dy height speedx speedy accelerates".split(),
+    12: "friction movefactor sector".split(), 13: "type x y sector source".split(),
+}
+BOOM_KINDS = KINDS | {10: "elevator", 11: "scroller", 12: "friction", 13: "pusher"}
+BOOM_SECTOR = SECTOR + "ceilingflat ceilingmover stairlock floorx floory ceilingx ceilingy".split()
 
 
 def resized(size: tuple[int, int]) -> dict[str, list[tuple[str, str]]]:
@@ -261,14 +271,16 @@ class Trace:
 
 def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, commands: list, first=1, last=0, most=1 << 20,
         specials: dict[int, int] | None = None, net: tuple[int, ...] | None = None, keys: bool = False,
-        size: tuple[int, int] = (320, 200), patch: bytes = b"", added: Sequence[bytes] = ()) -> Trace:
+        size: tuple[int, int] = (320, 200), patch: bytes = b"", added: Sequence[bytes] = (), demo: str = "") -> Trace:
     """Play commands in a level, or without a marker input words from the title on.
 
     ``net`` has the number of players of a network game, the one whose computer this is, and
     its rules (see reference.c).  There the commands of a tic, or with ``keys`` the input
     words, are a list with one for each player.  The pictures are those of the tics from
     first to last, of the size for which the program has been built.  A ``patch`` for DeHackEd
-    needs a program that takes one, and ``added`` are WADs that come after the first one.
+    needs a program that takes one, and ``added`` are WADs that come after the first one.  A
+    ``demo`` of the WADs, which only boom.c can play, takes the place of the level and of what the
+    commands are.
     """
     # To the original, Doom II is a first episode.  Episode 0 stands for the title.
     episode, number = place_of(marker) if marker else (0, 0)
@@ -283,6 +295,10 @@ def run(program: Path, wad: bytes, metadata: dict, marker: str, skill: int, comm
             + "".join(" ".join(map(str, numbers(command))) + "\n" for command in commands)
         )
         environment = {"SCREENS": str(directory / "screens"), "SEVERAL": str(metadata["players"])}
+        if (program.parent / "prboom-plus.wad").exists():  # that of boom.py
+            environment["PREDEFINED"] = str(program.parent / "prboom-plus.wad")
+        if demo:
+            environment["DEMO"] = demo
         if net:
             environment["NET"] = " ".join(map(str, net))
         if keys:
@@ -321,20 +337,20 @@ def numbers(command) -> list[int]:
     return [command] if isinstance(command, int) else [number for each in command for number in numbers(each)]
 
 
-def explain(state: list[int], players: int = 1) -> dict[str, int]:
+def explain(state: list[int], players: int = 1, boom: bool = False) -> dict[str, int]:
     """The numbers of one state, or of the beginning of one, under names.
 
-    ``players`` is how many the generated module is for.
+    ``players`` is how many the generated module is for, and ``boom`` says whether that has the rules of Boom.
     """
     found: dict[str, int] = {}
     try:
-        _explain(state, found, players)
+        _explain(state, found, players, boom)
     except IndexError:
         pass
     return found
 
 
-def _explain(state: list[int], found: dict[str, int], players: int) -> None:
+def _explain(state: list[int], found: dict[str, int], players: int, boom: bool) -> None:
     position = 0
 
     def take(names, prefix=""):
@@ -343,7 +359,7 @@ def _explain(state: list[int], found: dict[str, int], players: int) -> None:
             found[prefix + name] = state[position]
             position += 1
 
-    take(HEADER)
+    take(BOOM_HEADER if boom else HEADER)
     count = state[position]
     position += 1
     found["sounds"] = count
@@ -367,30 +383,30 @@ def _explain(state: list[int], found: dict[str, int], players: int) -> None:
     for number in range(1, count + 1):
         length, kind = state[position], state[position + 1]
         position += 2
-        name = KINDS.get(kind, f"kind {kind}")
+        name = BOOM_KINDS.get(kind, f"kind {kind}")
         if kind == 1:
-            name = doom_info.TYPES[state[position]].name
+            name = list(doom_info.TYPE_NUMBER)[state[position]]
         found[f"thing {number}"] = kind
-        names = THING.get(kind, [])
+        names = (BOOM_THING if boom else THING).get(kind, [])
         if kind == 1 and players > 1:
             names = [*names[:length - 2], "player"]
         take((names + [f"extra{k}" for k in range(length)])[:length - 1], f"thing {number} ({name}).")
     count = state[position]
     position += 1
     for number in range(count):
-        take(SECTOR, f"sector {number}.")
+        take(BOOM_SECTOR if boom else SECTOR, f"sector {number}.")
     count = state[position]
     position += 1
     for number in range(count):
-        take(("special", "switched"), f"line {number}.")
+        take(("special", "switched", "x", "y")[:4 if boom else 2], f"line {number}.")
     count = state[position]
     position += 1
     for number in range(count):
         take(("place", "line", "part", "timer"), f"button {number}.")
 
 
-def differences(wanted: list[int], got: list[int], ignore=lambda name: False, players: int = 1) -> list[str]:
-    a, b = explain(wanted, players), explain(got, players)
+def differences(wanted: list[int], got: list[int], ignore=lambda name: False, players: int = 1, boom: bool = False) -> list[str]:
+    a, b = explain(wanted, players, boom), explain(got, players, boom)
     return [
         f"{name}: original {a.get(name)}, port {b.get(name)}"
         for name in dict.fromkeys([*a, *b]) if a.get(name) != b.get(name) and not ignore(name)

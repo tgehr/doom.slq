@@ -3,7 +3,9 @@
 
 DOOMGENERIC has to name a checkout of doomgeneric for that, and CHOCOLATE_DOOM one
 of Chocolate Doom for the music; without one of them, that part stays as it is.
-With DOOM1_WAD, the demos and songs of the shareware WAD are recorded too.
+With DOOM1_WAD, the demos and songs of the shareware WAD are recorded too.  What
+follows from the rules of Boom needs PRBOOM_PLUS, which names the directory prboom2
+of the source of PrBoom+.
 """
 
 from __future__ import annotations
@@ -12,7 +14,8 @@ import os
 from pathlib import Path
 import sys
 
-from tests import reference, scenarios, tunes
+from tests import boom_levels, reference, scenarios, tunes
+from tests.reference import boom
 from tests.test_original import DEMOS, read_demo
 from tools.embed_wad import Wad, emit_assets
 
@@ -59,16 +62,30 @@ def record_views() -> None:
     print("recorded views of other sizes")
 
 
+def record_boom(program: Path) -> None:
+    found = {}
+    for group in boom_levels.GROUPS:
+        there, games = boom_levels.group(group)
+        metadata = there.assets()[1]
+        for name, (level, game) in games.items():
+            digests = there.played(program, metadata, level, game).digests
+            found[name] = len(digests), scenarios.sampled_states(digests)
+        print(f"recorded the games of the {group} levels")
+    scenarios.write_digests("boom", found)
+
+
 def main() -> int:
-    game, music = reference.program(), reference.music_program()
-    if game is None and music is None:
-        print("set DOOMGENERIC to a checkout of doomgeneric, or CHOCOLATE_DOOM to one of Chocolate Doom", file=sys.stderr)
+    game, music, prboom = reference.program(), reference.music_program(), boom.program()
+    if game is None and music is None and prboom is None:
+        print("set DOOMGENERIC, CHOCOLATE_DOOM or PRBOOM_PLUS to the source of doomgeneric, Chocolate Doom or PrBoom+", file=sys.stderr)
         return 2
     if game is not None:
         record_game(game)
         record_views()
     if music is not None:
         record_music(music)
+    if prboom is not None:
+        record_boom(prboom)
     return 0
 
 

@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from tools import doom_info, doom_screens, music
-from tools.level import NONE
 from tools.tables import Table, starts
 from tools.wad import Wad
 
@@ -134,6 +133,9 @@ def cast_tables() -> list[Table]:
     ]
 
 
+BOOM_DEMO = b"\xca\x1dBoom\xe6\0"  # version 202, a signature, and not in the way of the original
+
+
 @dataclass(frozen=True)
 class Demo:
     map: int  # among the embedded maps, or -1 if it cannot be played
@@ -142,37 +144,56 @@ class Demo:
     # A bit for each player, then the number of the one through whose eyes one looks, from bit 6
     # on the kind of deathmatch, and from bit 8 on the options as src/world.slq has them.
     who: int = 1
+    # In Boom, what its random numbers follow from, and whether they depend on the time and on what they are for.
+    seed: int = 0
+    insured: bool = False
 
     def players(self) -> int:
         return (self.who & 15).bit_count()
 
 
-def read_demo(data: bytes, places: Sequence[tuple[int, int]], players: int = 1) -> Demo:
-    """A demo of version 1.9 for at most so many players, on one of the embedded maps."""
-    if len(data) < 14 or data[0] != 109 or data[4] > 2 or not data[9] or any(data[9 + players:13]):
-        return Demo(-1, 0, [])
-    present = [player for player in range(4) if data[9 + player]]
-    if data[8] not in present or data[4] and len(present) == 1:
-        return Demo(-1, 0, [])
+def read_demo(data: bytes, places: Sequence[tuple[int, int]], players: int = 1, boom: bool = False) -> Demo:
+    """A demo of version 1.9, or by the rules of ``boom`` one of Boom 2.02, for at most so many players, on one of the embedded maps.
+
+    With the rules of the other one it would soon show something else.
+    """
+    none = Demo(-1, 0, [])
+    seed, insured = 0, False
+    if boom:
+        if len(data) < 110 or data[:8] != BOOM_DEMO:
+            return none
+        skill, episode, number, against, console = data[8:13]
+        remember, friction, recoil, pushers, _, _, *rules, insured = data[13:23]
+        if not (remember and friction and pushers) or recoil:
+            return none  # options that are not there
+        seed = int.from_bytes(data[23:27], "big", signed=True)
+        here, position = data[77:109], 109
+    else:
+        if len(data) < 14 or data[0] != 109:
+            return none
+        skill, episode, number, against, *rules, console = data[1:9]
+        here, position = data[9:13], 13
+    present = [player for player, there in enumerate(here) if there]
+    if 0 not in present or present[-1] >= players or console not in present or against > 2 or against and len(present) == 1:
+        return none
     # Demos of Doom II call it the first episode.
-    place = (doom_screens.DOOM_2 if data[2] == 1 and (doom_screens.DOOM_2, data[3]) in places else data[2], data[3])
+    place = (doom_screens.DOOM_2 if episode == 1 and (doom_screens.DOOM_2, number) in places else episode, number)
     if place not in places:
-        return Demo(-1, 0, [])
+        return none
     commands = []
-    position = 13
     while position + 4 <= len(data) and data[position] != 0x80:
         commands.append(int.from_bytes(data[position:position + 4], "little"))
         position += 4
     del commands[len(commands) // len(present) * len(present):]
-    options = sum(bool(value) << number for number, value in enumerate(data[5:8]))  # respawn, fast, no monsters
-    who = sum(1 << player for player in present) | data[8] << 4 | data[4] << 6 | options << 8
-    return Demo(places.index(place), min(data[1], 4) + 1, commands, who)
+    options = sum(bool(value) << number for number, value in enumerate(rules))  # respawn, fast, no monsters
+    who = sum(1 << player for player in present) | console << 4 | against << 6 | options << 8
+    return Demo(places.index(place), min(skill, 4) + 1, commands, who, seed, bool(insured))
 
 
-def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1) -> tuple[list[Table], list[Demo]]:
+def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1, boom: bool = False) -> tuple[list[Table], list[Demo]]:
     lumps = {lump.name: lump for lump in wad.lumps}
     demos = [
-        read_demo(wad.bytes(lumps[name]) if name in lumps else b"", places, players)
+        read_demo(wad.bytes(lumps[name]) if name in lumps else b"", places, players, boom)
         for name in (doom_info.said(f"demo{number}").upper() for number in range(1, 5))
     ]
     i32 = "int[32]"
@@ -180,6 +201,8 @@ def demo_tables(wad: Wad, places: Sequence[tuple[int, int]], players: int = 1) -
         ("assetDemoMap", i32, [demo.map for demo in demos]),
         ("assetDemoSkill", i32, [demo.skill for demo in demos]),
         ("assetDemoPlayers", i32, [demo.who for demo in demos]),
+        ("assetDemoSeed", i32, [demo.seed for demo in demos]),
+        ("assetDemoInsured", i32, [int(demo.insured) for demo in demos]),
         ("assetDemoFirst", i32, starts([len(demo.commands) for demo in demos])),
         ("assetDemoLength", i32, [len(demo.commands) for demo in demos]),
         ("assetDemoCommands", "uint[32]", [command for demo in demos for command in demo.commands] or [0]),

@@ -208,6 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
     parser.add_argument("--no-limits", action="store_true", help="for levels in which more can be seen and crossed at once than the original has room for")
+    parser.add_argument("--rules", choices=embed_wad.RULES, default="doom", help="what levels can have: all that is new in Boom, or only what is in the original (default: doom)")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
@@ -238,6 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
         options += [*(["--things", str(args.things)] if args.things else []), *(["--no-limits"] if args.no_limits else [])]
+        options += ["--rules", args.rules] if args.rules != "doom" else []
         files = {"--merge": args.merge, "--deh": args.deh}
         program = update(
             args.output, str(Path(slq2d).resolve()), args.wads, files, options, (width, height), args.rate, args.dflags, args.no_cache, args.windows,

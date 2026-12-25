@@ -12,7 +12,9 @@
 // P_SetThingPosition (p_maputl.c), R_PointInSubsector (r_main.c) and
 // G_PlayerReborn (g_game.c) of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard), including the order in which random numbers are drawn.
+// Howard), including the order in which random numbers are drawn.  What is
+// different by the rules of Boom, random numbers among it, follows the same files
+// and p_map.c, p_spec.c and m_random.c of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -70,7 +72,7 @@ LV_LINETARGET:=LV_BOMBSPOT+3;
 // more, but not after a demo of a fast game.  From bit 0 on, how often the times of demons have been
 // halved and not doubled again, from bit 5 on, how often at most, since a number that is halved
 // loses its last bit for good, and from bit 10 on, 1 if the missiles are fast and 2 if they are slow
-// again.
+// again.  By the rules of Boom only that counts.
 LV_PACE:=LV_BOMBSPOT+4;
 // Under the rules of Boom, whose random numbers are made by calculation: the seed for each purpose that
 // they have there, and whether the numbers depend on the time and the purpose, as in demos of Boom
@@ -147,14 +149,17 @@ PL_CHANNELS:=74;   // the sounds that play (channels of s_sound.c)
 CHANNELS:=8;
 CHANNEL:=5;        // entries per record
 CH_SOUND:=0;       // 0: free
-CH_ORIGIN:=1;      // what makes it: slot+1, -(sector+1), NOWHERE-n for button n, or 0
+CH_ORIGIN:=1;      // what makes it: slot+1, -(sector+1), NOWHERE-n for button n, or 0; see also PICKING
 CH_PLACE:=2;       // samples that have been played
 CH_VOLUME:=3;      // 0 to 127
 CH_SIDE:=4;        // sep: from 0 for the left to 254 for the right
 NOWHERE:=(-1048576):!int[32];
+PICKING:=65536:!int[32]; // by the rules of Boom, on top of a body: it has picked something up, which it can be heard to do besides what else it does
+
+VIEWHEIGHT:=2686976:!int[32]; // 41 units: how far above the ground the eyes are
 
 // --- Things.
-THING:=32;         // entries per record
+THING:=32+8*assetBoom; // entries per record
 TH_KIND:=0;        // 0: slot not in use
 TH_STAMP:=1;       // counts the uses of the slot, so that old references show
 MO_X:=2;
@@ -187,6 +192,14 @@ MO_TRACER:=28;     // a reference: whom a missile follows, or the fire that belo
 MO_PLAYER:=29;     // whose body this is: the player's number, plus 1
 MO_SNEXT:=30;      // chain of the things in a sector: slot+1, or 0
 MO_SPREV:=31;
+// Only by the rules of Boom.  An index that is always beyond the end would confuse slq2d, even where it is never
+// used, so without them they are 0, here and below.
+MO_FRICTION:=32*assetBoom; // friction and movefactor: what the ground does to whoever walks there
+MO_MOVEFACTOR:=33*assetBoom;
+MO_LASTENEMY:=34*assetBoom; // lastenemy: a reference to whom it was after before
+MO_TOUCHES:=35*assetBoom; // touching_sectorlist: the first node (see below) of the sectors that it touches, or 0
+FRICTION:=59392:!int[32];   // ORIG_FRICTION: 0.90625
+MOVEFACTOR:=2048:!int[32];  // ORIG_FRICTION_FACTOR
 
 KIND_OBJECT:=1:!int[32];
 KIND_DOOR:=2:!int[32];
@@ -197,6 +210,11 @@ KIND_FLICKER:=6:!int[32];
 KIND_FLASH:=7:!int[32];
 KIND_STROBE:=8:!int[32];
 KIND_GLOW:=9:!int[32];
+// Only by the rules of Boom.
+KIND_ELEVATOR:=10:!int[32];
+KIND_SCROLLER:=11:!int[32]; // T_Scroll, T_Friction and T_Pusher; see src/currents.slq
+KIND_FRICTION:=12:!int[32];
+KIND_PUSHER:=13:!int[32];
 
 // Movers and lights share the table, with entries of their own.
 MV_DIRECTION:=2;   // 1 up, -1 down; for platforms the original's status
@@ -211,6 +229,8 @@ MV_OLD:=10;        // the direction from before it was stopped
 MV_NEWSPECIAL:=11; // what a floor becomes when it arrives
 MV_NEWFLAT:=12;
 MV_TYPE:=13;       // of doors, floors, ceilings and platforms (DOOR_, FLOOR_, ...)
+MV_OLDSPEED:=14;   // by the rules of Boom, that of a crusher before something has been in its way
+MV_LINE:=15;       // and what has opened a door that brings light, as line+1
 MV_SECTOR:=24;
 DOORSPEED:=131072:!int[32];
 DOORWAIT:=150:!int[32];
@@ -218,9 +238,10 @@ PLATWAIT:=105:!int[32];
 PLAT_UP:=0:!int[32];
 PLAT_DOWN:=1:!int[32];
 PLAT_WAITING:=2:!int[32];
+PLAT_RESTING:=3:!int[32]; // by the rules of Boom, one that goes to the other end each time
 
 // --- Sectors.
-SECTOR:=8;
+SECTOR:=8+8*assetBoom;
 SE_FLOOR:=0;
 SE_CEILING:=1;
 SE_LIGHT:=2;
@@ -229,6 +250,14 @@ SE_SPECIAL:=4;
 SE_MOVER:=5;       // slot+1 of what moves its floor or ceiling, or 0
 SE_HEARD:=6;       // soundtarget: who made the last noise here, a reference
 SE_THINGS:=7;      // thinglist: the first thing of its chain, as slot+1, or 0
+// By the rules of Boom, a floor and a ceiling can have movers of their own, SE_MOVER being that of the
+// floor, and ceilings can change their looks.
+SE_CEILINGFLAT:=8;
+SE_CEILINGMOVER:=9;
+SE_TOUCHING:=10;   // touching_thinglist: the first node (see below) of the things that touch it, or 0
+SE_STAIRLOCK:=11;  // stairlock, nextsec and prevsec: stairs do not begin again on the way; sectors are numbers+1
+SE_NEXTSTAIR:=12;
+SE_PREVSTAIR:=13;
 
 // --- Lines.
 LINE:=2;
@@ -243,6 +272,8 @@ BU_PART:=1;        // 1, 2 or 4, as in LI_SWITCHED
 BU_SAVED:=2;       // the bit as it was
 BU_TIMER:=3;       // tics that are left; 0: not in use
 buttonStart:=LINE*assetLinePlaces;
+// By the rules of Boom, that is followed by how far walls, floors and ceilings have been moved: x and y.
+scrollStart:=buttonStart+BUTTON*BUTTONS;
 
 // --- Order: the slots of the things in the order in which they run (the
 // original's thinker list), then a queue of the slots that are not in use.
@@ -255,14 +286,27 @@ OD_LIST:=8;
 queueStart:=OD_LIST+2*assetThingLimit;
 itemStart:=OD_LIST+3*assetThingLimit; // itemrespawnque and itemrespawntime: entry of the generated list plus 1, and the time, of each
 
-// --- Blocks: the first thing of the chain in each block, as slot+1, or 0.
+// --- Blocks: the first thing of the chain in each block, as slot+1, or 0.  By the rules of Boom, nodes
+// follow, one for each thing and each sector that it touches (msecnode_t).  They are counted from 1 on, and
+// the first number there is that of a free one.
+nodeStart:=assetBlockLimit*assetBoom;
+NODES:=assetBoom*assetTouchRoom;
+NODE:=8;
+ND_THING:=0;       // slot+1, or 0 while it is not known whether it still touches the sector
+ND_SECTOR:=1;
+ND_NEXT:=2;        // m_tnext and m_tprev: other nodes of the same thing ...
+ND_BEFORE:=3;
+ND_SNEXT:=4;       // m_snext and m_sprev: ... and of the same sector
+ND_SPREV:=5;
+ND_VISITED:=6;
+def nodeRecord(const node:int[32])lifted:int[32]{ return nodeStart+NODE*node; }
 
 // Table sizes.
 thingEntries:=THING*(assetThingLimit+1);
 sectorEntries:=SECTOR*assetSectorPlaces;
-lineEntries:=buttonStart+BUTTON*BUTTONS;
+lineEntries:=scrollStart+assetBoom*2*assetScrollPlaces;
 orderEntries:=itemStart+2*assetItemPlaces;
-blockEntries:=assetBlockLimit;
+blockEntries:=assetBlockLimit+assetBoom*NODE*(NODES+1);
 
 // players, things, sectors, lines, order, blocks
 World:=Players×int[32]^thingEntries×int[32]^sectorEntries×
@@ -299,6 +343,7 @@ def optionsOn(const skill:int[32],const options:int[32])lifted:int[32]{
 }
 // G_InitNew: the pace of a game, which can be a fast one, after a game on another skill level.
 def paced(const pace:int[32],const before:int[32],const skill:int[32],const fast:𝔹)lifted:int[32]{
+	if assetBoom=1{ return if fast||skill=5 then 1024:int[32] else if pace=0 then 0:int[32] else 2048:int[32]; }
 	(halved,most):=(((pace+16)&31)-16,(pace div 32)&31);
 	if fast||skill=5&&before≠5{
 		halved=smaller(halved+1,15:int[32]);
@@ -311,6 +356,11 @@ def paced(const pace:int[32],const before:int[32],const skill:int[32],const fast
 def ticsOf(const pace:int[32],const state:int[32])lifted:int[32]{
 	tics:=assetStateTics[state]:int[32];
 	if pace=0||state<S_SARG_RUN1||state>S_SARG_PAIN2{ return tics; }
+	if assetBoom=1{
+		// There it knows whether they are, and one tic stays one.
+		quick:=if tics=1 then dup(tics) else tics div 2;
+		return if pace=1024 then quick else 2*quick;
+	}
 	(halved,most):=(((pace+16)&31)-16,(pace div 32)&31);
 	for k in 0..15{ if k<most{ tics=tics div 2; } }
 	for k in 0..30{ if k<most-halved{ tics=2*tics; } }
@@ -348,6 +398,7 @@ def newPlayers(const map:int[32])lifted:Players{
 	pl[LV_MAP]=map;
 	pl[LV_SKILL]=1:int[32];
 	pl[LV_SKY]=assetMapSky[map];
+	if assetBoom=1{ pl[LV_SEED]=1993:int[32]; }
 	pl[recordOf(0)+PL_HERE]=1:int[32];
 	pl[recordOf(0)+PL_EARS]=1:int[32];
 	for player in 0..assetPlayers{
@@ -363,6 +414,12 @@ def newPlayers(const map:int[32])lifted:Players{
 def sectorRecord(const sector:int[32])lifted:int[32]{ return SECTOR*(sector&(assetSectorPlaces-1)); }
 def lineRecord(const line:int[32])lifted:int[32]{ return LINE*(line&(assetLinePlaces-1)); }
 
+// The flat of a ceiling, which can only change by the rules of Boom.
+def ceilingFlatOf(const se:int[32][],const sector:int[32])lifted:uint[16]{
+	if assetBoom=0{ return ceilingFlat(sector); }
+	return narrow16(se[sectorRecord(sector)+SE_CEILINGFLAT]);
+}
+
 // What a part (1 upper, 2 middle, 4 lower) of a side shows now, which changes when a switch is
 // used.  65535 is nothing.
 def shownTexture(const li:int[32][],const side:int[32],const part:!int[32])lifted:uint[16]{
@@ -371,6 +428,19 @@ def shownTexture(const li:int[32][],const side:int[32],const part:!int[32])lifte
 	if texture=65535||keeper<0{ return texture; }
 	if (li[lineRecord(keeper)+LI_SWITCHED]&part)=0{ return texture; }
 	return assetSwitchOther[texture];
+}
+
+// By the rules of Boom: textureoffset and rowoffset of a side, and the same for the floor and the ceiling of
+// a sector.
+def wallOffsets(const li:int[32][],const side:int[32])lifted:int[32]×int[32]{
+	(x,y):=sideOffsets(side);
+	place:=int16(assetSideScroll[side]);
+	if place=0{ return (65536*x,65536*y); }
+	return (65536*x+li[scrollStart+2*place],65536*y+li[scrollStart+2*place+1]);
+}
+def flatOffsets(const li:int[32][],const sector:int[32])lifted:int[32]^4{
+	(floor,ceiling):=(scrollStart+2*int16(assetFloorScroll[sector]),scrollStart+2*int16(assetCeilingScroll[sector]));
+	return (li[floor],li[floor+1],li[ceiling],li[ceiling+1]);
 }
 
 // Height arguments of spawn that stand for the floor and the ceiling there.
@@ -398,6 +468,34 @@ def sideOf(const x:int[32],const y:int[32],const line:Divline)lifted:int[32]{
 	return (right>=left) as int[32];
 }
 
+// P_PointOnLineSide: 0 in front of the line, 1 behind it.
+def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{
+	(lx,ly,ldx,ldy):=lineDivline(line);
+	if ldx=0{
+		if x<=lx{ return (ldy>0) as int[32]; }
+		return (ldy<0) as int[32];
+	}
+	if ldy=0{
+		if y<=ly{ return (ldx<0) as int[32]; }
+		return (ldx>0) as int[32];
+	}
+	left:=fixedMul(ldy div 65536,x-lx);
+	right:=fixedMul(y-ly,ldx div 65536);
+	return (right>=left) as int[32];
+}
+
+// Whether a box touches a line: its bounding box, then P_BoxOnLineSide.
+def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:int[32])lifted:𝔹{
+	(x,y,dx,dy):=lineDivline(line);
+	if right<=(if dx<0 then x+dx else x)||left>=(if dx<0 then x else x+dx){ return false; }
+	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
+	if dx=0{ return (right<x)≠(left<x); }
+	if dy=0{ return (top>y)≠(bottom>y); }
+	if (dx<0)=(dy<0){ return lineSide(left,top,line)≠lineSide(right,bottom,line); }
+	return lineSide(right,top,line)≠lineSide(left,bottom,line);
+}
+
+BLOCKSIZE:=8388608;            // 128 units
 // R_PointInSubsector: the subsector that holds a point.
 def subsectorAt(const map:int[32],const x:int[32],const y:int[32])lifted:int[32]{
 	node:=assetMapRoot[map]:int[32];
@@ -519,12 +617,12 @@ def slotOf(const things:int[32][],const reference:int[32])lifted:int[32]{
 
 // S_StopSound: the sound that something makes ends; 0 stands for whatever comes
 // from nowhere.  Everything else about sounds is in src/sounds.slq.
-def silencedAt(const pl:Players,const seat:!ℕ,const origin:int[32])lifted:Players{
+def silencedAt(const pl:Players,const seat:!ℕ,const origin:int[32],const either:𝔹)lifted:Players{
 	p:=dup(pl);
 	done:=false:𝔹;
 	for k in 0..CHANNELS{
 		c:=recordOf(seat)+PL_CHANNELS+CHANNEL*k;
-		if !done&&p[c+CH_SOUND]≠0&&p[c+CH_ORIGIN]=origin{
+		if !done&&p[c+CH_SOUND]≠0&&(p[c+CH_ORIGIN]=origin||assetBoom=1&&either&&origin>0&&p[c+CH_ORIGIN]=origin+PICKING){
 			p[c+CH_SOUND]=0:int[32];
 			done=true:𝔹;
 		}
@@ -533,7 +631,7 @@ def silencedAt(const pl:Players,const seat:!ℕ,const origin:int[32])lifted:Play
 }
 def silenced(const pl:Players,const origin:int[32])lifted:Players{
 	p:=dup(pl);
-	for seat in 0..assetPlayers{ p=silencedAt(p,seat,origin); }
+	for seat in 0..assetPlayers{ p=silencedAt(p,seat,origin,true); }
 	return p;
 }
 // The first part of S_Start: all sounds end.
@@ -577,6 +675,7 @@ def newObject(
 	state:=assetTypeSpawnState[kind];
 	r[MO_STATE]=state;
 	r[MO_TICS]=ticsOf(pl[LV_PACE],state);
+	if assetBoom=1{ r[MO_FRICTION]=FRICTION; }
 
 	sector:=sectorAt(pl[LV_MAP],x,y);
 	floor:=se[sectorRecord(sector)+SE_FLOOR];
@@ -612,6 +711,132 @@ def sectorLeft(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,cons
 	return (n,m);
 }
 
+// P_CreateSecNodeList, by the rules of Boom: the sectors that a thing touches where it is now.  Those that
+// it touches already keep their places in both lists, and new ones come to the head of them.  When a level
+// starts, this is for all things so far, one after the other.
+def sectorsTouched[all:!𝔹](
+	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32],const count:int[32]
+)lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
+	(n,m,b):=(dup(th),dup(se),dup(bl));
+	for each in 0..(if all then assetThingLimit else 1){
+		own:=if all then each as int[32] else dup(slot);
+		t:=THING*own;
+		if (!all||each<count)&&(n[t+MO_FLAGS]&MF_NOSECTOR)=0{
+			(x,y,radius):=(n[t+MO_X],n[t+MO_Y],n[t+MO_RADIUS]);
+			list:=n[t+MO_TOUCHES];
+			node:=dup(list);
+			for k in 0..assetTouchLimit{
+				if node≠0{
+					b[nodeRecord(node)+ND_THING]=0:int[32];
+					node=b[nodeRecord(node)+ND_NEXT];
+				}
+			}
+			// The sectors on both sides of every line that the box around the thing touches, and in the end that
+			// which it is in.
+			first:=(y-radius-assetMapBlockY[map]) div BLOCKSIZE;
+			last:=(y+radius-assetMapBlockY[map]) div BLOCKSIZE;
+			right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
+			bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
+			by:=dup(first);
+			(place,left):=linesInBlock(map,bx,by);
+			done:=false:𝔹;
+			for step in 0..9*(assetBlockLinesMax+1){
+				if !done{
+					(sector,other):=(NONE:int[32],NONE:int[32]);
+					if left=0{
+						by+=1;
+						if by>last{ by=dup(first); bx+=1; }
+						if bx>right{
+							done=true;
+							sector=n[t+MO_SECTOR];
+						}else{
+							(place,left)=linesInBlock(map,bx,by);
+						}
+					}else{
+						line:=listedLine(place);
+						place+=1;
+						left-=1;
+						if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
+							sector=frontSector(line);
+							if backSector(line)≠sector{ other=backSector(line); }
+						}
+					}
+					for part in 0..2{
+						touched:=if part=0 then sector else other;
+						if touched≠NONE{
+							node=list;
+							known:=false:𝔹;
+							for k in 0..assetTouchLimit{
+								if node≠0&&!known{
+									if b[nodeRecord(node)+ND_SECTOR]=touched{
+										b[nodeRecord(node)+ND_THING]=own+1;
+										known=true;
+									}
+									node=b[nodeRecord(node)+ND_NEXT];
+								}
+							}
+							new:=b[nodeStart];
+							if !known&&new≠0{
+								r:=nodeRecord(new);
+								s:=sectorRecord(touched)+SE_TOUCHING;
+								b[nodeStart]=b[r+ND_NEXT];
+								b[r+ND_THING]=own+1;
+								b[r+ND_SECTOR]=touched;
+								b[r+ND_NEXT]=list;
+								b[r+ND_BEFORE]=0:int[32];
+								if list≠0{ b[nodeRecord(list)+ND_BEFORE]=new; }
+								list=new;
+								b[r+ND_SNEXT]=m[s];
+								b[r+ND_SPREV]=0:int[32];
+								if m[s]≠0{ b[nodeRecord(m[s])+ND_SPREV]=new; }
+								m[s]=new;
+								b[r+ND_VISITED]=0:int[32];
+							}
+						}
+					}
+				}
+			}
+			// It has left the others.
+			node=list;
+			for k in 0..2*assetTouchLimit{
+				if node≠0{
+					r:=nodeRecord(node);
+					next:=b[r+ND_NEXT];
+					if b[r+ND_THING]=0{
+						(before,after,behind):=(b[r+ND_BEFORE],b[r+ND_SNEXT],b[r+ND_SPREV]);
+						if before≠0{ b[nodeRecord(before)+ND_NEXT]=next; }else{ list=next; }
+						if next≠0{ b[nodeRecord(next)+ND_BEFORE]=before; }
+						if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
+						if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
+						b[r+ND_NEXT]=b[nodeStart];
+						b[nodeStart]=node;
+					}
+					node=next;
+				}
+			}
+			n[t+MO_TOUCHES]=list;
+		}
+	}
+	return (n,m,b);
+}
+// P_DelSeclist: a thing that is removed touches nothing any more.
+def nothingTouched(const th:int[32][],const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32])lifted:int[32]^sectorEntries×int[32]^blockEntries{
+	(m,b):=(dup(se),dup(bl));
+	node:=th[THING*slot+MO_TOUCHES];
+	for k in 0..assetTouchLimit{
+		if node≠0{
+			r:=nodeRecord(node);
+			(next,after,behind):=(b[r+ND_NEXT],b[r+ND_SNEXT],b[r+ND_SPREV]);
+			if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
+			if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
+			b[r+ND_NEXT]=b[nodeStart];
+			b[nodeStart]=node;
+			node=next;
+		}
+	}
+	return (m,b);
+}
+
 // P_SpawnMobj: a new object at the end of the running order, and its slot.
 //
 // The original allocates without limit.  Here, when every slot is in use, the
@@ -634,6 +859,10 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
 	(th,se)=sectorEntered(th,se,slot);
+	if assetBoom=1&&(r[MO_FLAGS]&MF_NOSECTOR)=0{
+		(th,se,bl)=sectorsTouched[false](pl[LV_MAP],th,se,bl,slot,0:int[32]);
+		pl[LV_LASTTRY]=slot+1; // this takes over tmthing
+	}
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[LV_MAP],x,y);
 		if block>=0{
@@ -671,6 +900,7 @@ def relocated(
 	n[t+MO_Y]=y;
 	n[t+MO_SECTOR]=sectorAt(map,x,y);
 	(n,m)=sectorEntered(n,m,slot);
+	if assetBoom=1{ (n,m,b)=sectorsTouched[false](map,n,m,b,slot,0:int[32]); }
 	if linked{
 		block:=blockAt(map,x,y);
 		n[t+MO_BPREV]=0:int[32];
@@ -692,6 +922,7 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	pl=silenced(pl,slot+1);
 	t:=THING*slot;
 	(th,se)=sectorLeft(th,se,slot);
+	if assetBoom=1{ (se,bl)=nothingTouched(th,se,bl,slot); }
 	if assetPlayers>1&&pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
 		// It will come back.  Only so many are remembered.
 		head:=od[OD_ITEMHEAD];
@@ -727,10 +958,47 @@ def embodied(const pl:Players,const me:!ℕ,const slot:int[32])lifted:Players{
 	p[me+PL_BONUS]=0:int[32];
 	p[me+PL_EXTRALIGHT]=0:int[32];
 	p[me+PL_COLORMAP]=0:int[32];
-	p[me+PL_VIEWHEIGHT]=2686976:int[32];
+	p[me+PL_VIEWHEIGHT]=VIEWHEIGHT;
 	// All cards, if the players are after each other.
 	if assetPlayers>1&&p[LV_DEATHMATCH]≠0{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } }
 	return p;
+}
+
+// P_CalcHeight: the bobbing height of the eyes.
+def viewed(const pl:Players,const me:!ℕ,const body:int[32][])lifted:Players{
+	p:=dup(pl);
+	z:=body[MO_Z];
+	top:=body[MO_CEILINGZ]-4*65536;
+	p[me+PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
+	if assetBoom=1{ if body[MO_FRICTION]>FRICTION{ p[me+PL_BOB]=smaller(p[me+PL_BOB],262144:int[32]); } }
+	if p[LV_ONGROUND]=0{
+		p[me+PL_VIEWZ]=if assetBoom=1 then smaller(z+VIEWHEIGHT,top) else z+p[me+PL_VIEWHEIGHT];
+		return p;
+	}
+	bob:=fixedMul(p[me+PL_BOB] div 2,assetFineSine[(409*p[LV_TIC])&8191]);
+	if p[me+PL_LIFE]=0{
+		p[me+PL_VIEWHEIGHT]=p[me+PL_VIEWHEIGHT]+p[me+PL_DELTAVIEW];
+		if p[me+PL_VIEWHEIGHT]>VIEWHEIGHT{
+			p[me+PL_VIEWHEIGHT]=VIEWHEIGHT:int[32];
+			p[me+PL_DELTAVIEW]=0:int[32];
+		}
+		if p[me+PL_VIEWHEIGHT]<VIEWHEIGHT div 2{
+			p[me+PL_VIEWHEIGHT]=(VIEWHEIGHT div 2) as int[32];
+			if p[me+PL_DELTAVIEW]<=0{ p[me+PL_DELTAVIEW]=1:int[32]; }
+		}
+		if p[me+PL_DELTAVIEW]≠0{
+			p[me+PL_DELTAVIEW]+=16384;
+			if p[me+PL_DELTAVIEW]=0{ p[me+PL_DELTAVIEW]=1:int[32]; }
+		}
+	}
+	p[me+PL_VIEWZ]=smaller(z+p[me+PL_VIEWHEIGHT]+bob,top);
+	return p;
+}
+
+def bodyOf(const pl:Players,const me:!ℕ,const th:int[32]^thingEntries)lifted:int[32]^THING{
+	body:=vector(THING,0:int[32]);
+	for k in 0..THING{ body[k]=th[THING*pl[me+PL_THING]+k]; }
+	return body;
 }
 
 // Whether an entry of the generated list is in this game (P_SpawnMapThing), of which the
@@ -747,6 +1015,8 @@ def appears(const pl:Players,const index:int[32],const present:int[32])lifted:�
 		return false;
 	}
 	if (options&16)≠0&&pl[LV_NETGAME]=0{ return false; }
+	// Only in Boom has anything one of these.
+	if pl[LV_NETGAME]≠0&&(options&(if pl[LV_DEATHMATCH]≠0 then 32:int[32] else 64:int[32]))≠0{ return false; }
 	return pl[LV_DEATHMATCH]=0||(assetTypeFlags[kind]&MF_NOTDMATCH)=0;
 }
 
@@ -806,6 +1076,7 @@ def emptyLevel(const players:Players)lifted:World{
 			se[s+SE_CEILING]=sectorCeiling(sector);
 			se[s+SE_LIGHT]=sectorLight(sector);
 			se[s+SE_FLOORFLAT]=int16(floorFlat(sector));
+			if assetBoom=1{ se[s+SE_CEILINGFLAT]=int16(ceilingFlat(sector)); }
 			se[s+SE_SPECIAL]=sectorSpecial(sector);
 		}
 	}
@@ -820,6 +1091,10 @@ def emptyLevel(const players:Players)lifted:World{
 	od[OD_FREE]=assetThingLimit as int[32];
 	for slot in 0..assetThingLimit{ od[queueStart+slot]=slot as int[32]; }
 	bl:=vector(blockEntries,0:int[32]);
+	if assetBoom=1{
+		bl[nodeStart]=1:int[32];
+		for node in 1..NODES{ bl[nodeRecord(node as int[32])+ND_NEXT]=(node+1) as int[32]; }
+	}
 	return (pl,th,se,li,od,bl);
 }
 
@@ -857,6 +1132,7 @@ def furnishedLevel(const players:Players)lifted:World{
 			}
 		}
 	}
+	if assetBoom=1{ (th,se,bl)=sectorsTouched[true](map,th,se,bl,0:int[32],count); }
 	od[OD_COUNT]=count;
 	od[OD_NEXTFREE]=count%assetThingLimit;
 	od[OD_FREE]-=count;

@@ -6,7 +6,8 @@
 // These follow P_XYMovement, P_ZMovement, P_MobjThinker, P_NightmareRespawn and
 // P_RespawnSpecials of p_mobj.c of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
-// 2005-2014 Simon Howard).
+// 2005-2014 Simon Howard).  What is different by the rules of Boom follows the
+// same file of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -34,6 +35,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 	th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
 	xmove:=th[t+MO_MOMX];
 	ymove:=th[t+MO_MOMY];
+	(oldX,oldY):=(th[t+MO_X],th[t+MO_Y]);
 	n:=(pl,th,se,li,od,bl):World;
 	for half in 0..2{
 		if half=0||xmove≠0||ymove≠0{
@@ -48,7 +50,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 				xmove=0:int[32];
 				ymove=0:int[32];
 			}
-			(m,(went,floats,found)):=tryMove[DEPTH](n,slot,x,y);
+			(m,(went,floats,found)):=tryMove[DEPTH](n,slot,x,y,true);
 			n=m;
 			if !went{
 				n=blocked(n,slot,isPlayer,found);
@@ -56,7 +58,7 @@ def moveSideways(const w:World,const slot:int[32])lifted:World{
 			}
 		}
 	}
-	return slowDown(n,slot);
+	return slowDown(n,slot,n[1][t+MO_X]=oldX&&n[1][t+MO_Y]=oldY);
 }
 
 // What happens to a thing with momentum when something is in its way.
@@ -74,7 +76,7 @@ def blocked(const w:World,const slot:int[32],const isPlayer:𝔹,const found:int
 	if (n[1][t+MO_FLAGS]&MF_MISSILE)≠0{
 		if line≠0{
 			// Missiles vanish into the sky instead of hitting the wall below it.
-			if skyBehind(line-1){ return removed(n,slot); }
+			if skyBehind(n[2],line-1,n[1][t+MO_Z]){ return removed(n,slot); }
 		}
 		return burst[DEPTH](n,slot);
 	}
@@ -105,25 +107,25 @@ def moveUpDown(const w:World,const slot:int[32])lifted:World{
 		delta:=th[o+MO_Z]+th[t+MO_HEIGHT] div 2-th[t+MO_Z];
 		if delta<0&&distance<-(delta*3){
 			th[t+MO_Z]=th[t+MO_Z]-FLOATSPEED;
-		}else if delta>0&&distance<delta*3{
+		}else if (delta>0||assetBoom=1)&&distance<delta*3{ // a distance that is too large can be negative
 			th[t+MO_Z]=th[t+MO_Z]+FLOATSPEED;
 		}
 	}
 	bounce:=(flags&MF_SKULLFLY)≠0;
 	if th[t+MO_Z]<=th[t+MO_FLOORZ]{
 		// Only later versions of the game make lost souls bounce off the floor.
-		if bounce&&(assetRetail≠0||assetFinal≠0){ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if bounce&&(assetRetail≠0||assetFinal≠0||assetBoom=1){ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
 		if th[t+MO_MOMZ]<0{
 			for player in 0..assetPlayers{
 				if isBody(th,slot,player)&&th[t+MO_MOMZ]<-(8*65536){
 					pl[recordOf(player)+PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
-					pl=heardFrom(pl,SFX_OOF,th,slot);
+					if assetBoom=0||th[t+MO_HEALTH]>0{ pl=heardFrom(pl,SFX_OOF,th,slot); }
 				}
 			}
 			th[t+MO_MOMZ]=0:int[32];
 		}
 		th[t+MO_Z]=th[t+MO_FLOORZ];
-		if bounce&&assetRetail=0&&assetFinal=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		if bounce&&assetRetail=0&&assetFinal=0&&assetBoom=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
 		if (flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE{ return burst[DEPTH]((pl,th,se,li,od,bl):World,slot); }
 	}else if (flags&MF_NOGRAVITY)=0{
 		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;

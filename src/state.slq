@@ -154,6 +154,7 @@ FI_STAGE:=110;      // 0 text, 1 picture, 2 the cast
 FI_TICS:=111;
 FI_SHOT:=112;       // laststage of F_BunnyScroll
 FI_TEXT:=116;       // which text
+FI_HURRY:=117;      // midstage: whether it is there at once; only by the rules of Boom
 // The cast at the end of Doom II.
 CA_NUMBER:=172;     // castnum: who is on the stage
 CA_STATE:=173;      // caststate, casttics: a state, and for how long
@@ -203,6 +204,7 @@ ACT_LOADGAME:=3:!int[32];
 ACT_SAVEGAME:=4:!int[32];
 ACT_PLAYDEMO:=5:!int[32];
 ACT_COMPLETED:=6:!int[32];
+ACT_VICTORY:=7:!int[32];
 ACT_WORLDDONE:=8:!int[32];
 // Songs: those of the levels are numbered from 1 by episode and map, and those of
 // Doom II from 32.

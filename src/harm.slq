@@ -4,7 +4,9 @@
 //
 // These follow p_inter.c of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard).  The tables of what each thing gives come from the generated module.
+// Howard).  The tables of what each thing gives come from the generated
+// module.  What is different by the rules of Boom follows the same file of
+// PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -63,7 +65,7 @@ def giveWeapon(const pl:Players,const player:!ℕ,const weapon:int[32],const dro
 		p[me+PL_OWNED+weapon]=1:int[32];
 		if assetWeaponAmmo[weapon]<4{ p=giveAmmo(p,me,assetWeaponAmmo[weapon],if p[LV_DEATHMATCH]≠0 then 5:int[32] else 2:int[32])[0]; }
 		p[me+PL_PENDING]=weapon;
-		return (soundedFor(p,player,SFX_WPNUP),false);
+		return (if assetBoom=1 then p else soundedFor(p,player,SFX_WPNUP),false);
 	}
 	useful:=false:𝔹;
 	if assetWeaponAmmo[weapon]<4{ (p,useful)=giveAmmo(p,me,assetWeaponAmmo[weapon],if dropped then 1:int[32] else 2:int[32]); }
@@ -87,8 +89,8 @@ def giveArmor(const pl:Players,const me:!ℕ,const kind:int[32])lifted:Players×
 // P_GiveBody.
 def giveBody(const pl:Players,const me:!ℕ,const amount:int[32])lifted:Players×𝔹{
 	p:=dup(pl);
-	if p[me+PL_HEALTH]>=100{ return (p,false); }
-	p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+amount,100:int[32]);
+	if p[me+PL_HEALTH]>=BODYHEALTH{ return (p,false); }
+	p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+amount,BODYHEALTH);
 	return (p,true);
 }
 
@@ -119,7 +121,7 @@ def taken(const pl:Players,const player:!ℕ,const sprite:uint[8],const dropped:
 		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+1,MAXHEALTH);
 	}else if class=PICKUP_ARMORBONUS{
 		p[me+PL_ARMOR]=smaller(p[me+PL_ARMOR]+1,MAXARMOR);
-		if p[me+PL_ARMORTYPE]=0{ p[me+PL_ARMORTYPE]=1:int[32]; }
+		if p[me+PL_ARMORTYPE]=0{ p[me+PL_ARMORTYPE]=if assetBoom=1 then GREENARMORCLASS else 1:int[32]; }
 	}else if class=PICKUP_SPHERE{
 		p[me+PL_HEALTH]=smaller(p[me+PL_HEALTH]+SOULSPHEREHEALTH,MAXSOULSPHERE);
 	}else if class=PICKUP_CARD{
@@ -151,11 +153,13 @@ def taken(const pl:Players,const player:!ℕ,const sprite:uint[8],const dropped:
 		(p,useful)=giveWeapon(p,player,what,dropped&&(what=SHOTGUN||what=CHAINGUN||what=SUPERSHOTGUN));
 	}else if class=PICKUP_MEGASPHERE&&assetCommercial=1{
 		p[me+PL_HEALTH]=MEGASPHEREHEALTH;
-		p=giveArmor(p,me,2:int[32])[0];
+		p=giveArmor(p,me,if assetBoom=1 then BLUEARMORCLASS else 2:int[32])[0];
 	}else{
 		return (p,false); // nothing in this version of the game
 	}
 	if useful{ p[me+PL_MESSAGE]=assetPickupMessage[sprite]; }
+	// The original has that message, too, but asks for it when there are at least 25 points again.
+	if assetBoom=1&&useful&&p[me+PL_MESSAGE]=MSG_GOTMEDIKIT&&p[me+PL_HEALTH]<50{ p[me+PL_MESSAGE]=MSG_GOTMEDINEED; }
 	return (p,useful);
 }
 
@@ -170,11 +174,15 @@ def touch(const w:World,const slot:int[32],const toucher:int[32])lifted:World{
 	for player in 0..assetPlayers{
 		if isBody(th,toucher,player){
 			me:=recordOf(player);
+			(class,what):=(assetPickupKind[sprite],assetPickupWhat[sprite]);
+			had:=if class=PICKUP_WEAPON then pl[me+PL_OWNED+what] else 0:int[32];
 			(p,useful):=taken(pl,player,sprite,(th[o+MO_FLAGS]&MF_DROPPED)≠0);
 			pl=p;
-			if !useful{ return (pl,th,se,li,od,bl); }
+			if !useful{
+				if assetBoom=1&&class=PICKUP_WEAPON{ if had≠pl[me+PL_OWNED+what]{ pl=pickupHeard(pl,SFX_WPNUP,th,pl[me+PL_THING]); } }
+				return (pl,th,se,li,od,bl);
+			}
 			body:=THING*pl[me+PL_THING];
-			(class,what):=(assetPickupKind[sprite],assetPickupWhat[sprite]);
 			if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&what=1){
 				th[body+MO_HEALTH]=pl[me+PL_HEALTH];
 			}
@@ -182,6 +190,7 @@ def touch(const w:World,const slot:int[32],const toucher:int[32])lifted:World{
 			if (th[o+MO_FLAGS]&MF_COUNTITEM)≠0{ pl[me+PL_ITEMS]+=1; }
 			pl[me+PL_BONUS]+=BONUSADD;
 			sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
+			if assetBoom=1{ return removed((pickupHeard(pl,sound,th,pl[me+PL_THING]),th,se,li,od,bl):World,slot); }
 			return removed((soundedFor(pl,player,sound),th,se,li,od,bl):World,slot);
 		}
 	}
@@ -199,7 +208,8 @@ def voiced(const pl:Players,const sound:int[32],const th:int[32][],const slot:in
 
 // Who has killed something, and whom, according to P_KillMobj: that counts for the player
 // whose body the source is, or for the first one if nobody else can play.  Players who
-// die of something else have killed themselves.
+// die of something else have killed themselves.  In a cooperative game by the rules of Boom, everything
+// else counts for the player whom the monster was after before, or for the first one.
 def killCounted(const pl:Players,const th:int[32][],const target:int[32],const source:int[32])lifted:Players{
 	p:=dup(pl);
 	monster:=(th[THING*target+MO_FLAGS]&MF_COUNTKILL)≠0;
@@ -207,6 +217,15 @@ def killCounted(const pl:Players,const th:int[32][],const target:int[32],const s
 		if monster{ p[recordOf(0)+PL_KILLS]+=1; }
 	}
 	if assetPlayers=1{ return p; }
+	if assetBoom=1&&monster&&p[LV_NETGAME]≠0&&p[LV_DEATHMATCH]=0{
+		by:=if source<0 then 0:int[32] else th[THING*source+MO_PLAYER];
+		if by=0{
+			before:=slotOf(th,th[THING*target+MO_LASTENEMY]);
+			if before>=0{ if th[THING*before+MO_HEALTH]>0{ by=th[THING*before+MO_PLAYER]; } }
+			for player in 0..assetPlayers{ if by=0&&plays(p,player){ by=(player+1) as int[32]; } }
+			p[LV_SIZE+PLAYER*larger(by-1,0:int[32])+PL_KILLS]+=1;
+		}
+	}
 	for killer in 0..assetPlayers{
 		me:=recordOf(killer);
 		if source>=0{
@@ -335,7 +354,8 @@ def wounded(const w:World,const target:int[32],const inflictor:int[32],const sou
 			me:=recordOf(player);
 			// The end of the first episode does not kill.
 			if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]=11&&damage>=th[t+MO_HEALTH]{ damage=th[t+MO_HEALTH]-1; }
-			if damage<1000&&(pl[me+PL_POWERS]≠0||(pl[me+PL_CHEATS]&CF_GODMODE)≠0){ return ((pl,th,se,li,od,bl):World,UNHURT:int[32]); }
+			immortal:=(pl[me+PL_CHEATS]&CF_GODMODE)≠0;
+			if (damage<1000||assetBoom=1&&immortal)&&(pl[me+PL_POWERS]≠0||immortal){ return ((pl,th,se,li,od,bl):World,UNHURT:int[32]); }
 			(p,left):=armored(pl,me,damage,if source<0 then 0:int[32] else referenceTo(th,source));
 			pl=p;
 			damage=left;

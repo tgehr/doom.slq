@@ -4,7 +4,8 @@
 //
 // These follow wi_stuff.c of the Doom source as distributed with doomgeneric
 // (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard).
+// Howard).  What is different by the rules of Boom follows the same file of
+// PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -58,9 +59,13 @@ def motionsTicked(const g:Game,const episode:int[32])lifted:Game{
 	return n;
 }
 
+MOSTFRAGS:=(99+900*assetBoom) as !int[32];
+// Boom does not count secrets where there are none, and shows 100 %.
+def noSecrets(const pl:Players,const kind:int[32])lifted:𝔹{ return assetBoom=1&&kind=2&&pl[LV_TOTALSECRETS]=0; }
 // How much of its kills, items or secrets a player has found in a level, in percent.
 def achieved(const pl:Players,const player:int[32],k:!ℕ)lifted:int[32]{
 	total:=pl[LV_TOTALKILLS+k];
+	if noSecrets(pl,k as int[32]){ return 100:int[32]; }
 	return pl[LV_SIZE+PLAYER*player+PL_KILLS+k]*100 div (if total=0 then 1:int[32] else total);
 }
 // WI_fragSum: how many of the others a player has killed, less the times that he has died by
@@ -121,15 +126,19 @@ def leaving(const g:Game)lifted:Game{
 	return n;
 }
 
-// From the numbers to the way to the next level, or in Doom II to that level.
-def travelling(const g:Game,const episode:int[32])lifted:Game{
+// From the numbers of a map to the way to the next level, or in Doom II to that level.
+def travelling(const g:Game,const map:int[32])lifted:Game{
 	if assetCommercial=1{ return leaving(g); }
 	// WI_initShowNextLoc.
 	n:=dup(g);
+	if assetBoom=1&&assetMapNumber[map]=8{
+		n[GA_ACTION]=ACT_VICTORY:int[32];
+		return n;
+	}
 	n[WI_STAGE]=WI_TRAVELLING:int[32];
 	n[WI_HURRY]=0:int[32];
 	n[WI_COUNT]=140:int[32];
-	return motionsStarted(n,episode);
+	return motionsStarted(n,assetMapEpisode[map]);
 }
 
 // WI_updateNetgameStats and WI_updateDeathmatchStats, which show numbers of several players:
@@ -159,18 +168,18 @@ def someCounted(const pl:Players,const g:Game,const kind:int[32])lifted:Game×�
 				for other in 0..assetPlayers{
 					(c,frags):=(WI_DUELS+4*each+other,pl[recordOf(each)+PL_FRAGS+other]);
 					if plays(pl,other)&&n[c]≠frags{
-						n[c]=if frags<0 then larger(n[c]-1,-(99:int[32])) else smaller(n[c]+1,99:int[32]);
+						n[c]=if frags<0 then larger(n[c]-1,-MOSTFRAGS) else smaller(n[c]+1,MOSTFRAGS);
 						ticking=true;
 					}
 				}
-				n[WI_DUELS+16+each]=smaller(larger(fragsOf(pl,each),-(99:int[32])),99:int[32]);
+				n[WI_DUELS+16+each]=smaller(larger(fragsOf(pl,each),-MOSTFRAGS),MOSTFRAGS);
 			}else{
 				for k in 0..4{
 					if kind=k{
 						c:=WI_COUNTS+4*k+each;
 						goal:=if k<3 then achieved(pl,each as int[32],k) else fragsOf(pl,each);
 						n[c]+=if k<3 then 2:int[32] else 1:int[32];
-						if n[c]>=goal{ n[c]=goal; }else{ ticking=true; }
+						if n[c]>=goal||noSecrets(pl,k as int[32]){ n[c]=goal; }else{ ticking=true; }
 					}
 				}
 			}
@@ -193,7 +202,7 @@ def countsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×G
 	}
 	if n[WI_NETSTEP]=end{
 		if n[WI_HURRY]=0{ return (p,n); }
-		return (soundedAt(p,seat,if against then SFX_SLOP else SFX_SGCOCK),travelling(n,episode));
+		return (soundedAt(p,seat,if against then SFX_SLOP else SFX_SGCOCK),travelling(n,pl[LV_MAP]));
 	}
 	if n[WI_NETSTEP]%2=1{
 		n[WI_PAUSE]-=1;
@@ -228,7 +237,7 @@ def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Ga
 	if step=10{
 		if n[WI_HURRY]≠0{
 			p=soundedAt(p,seat,SFX_SGCOCK);
-			n=travelling(n,episode);
+			n=travelling(n,pl[LV_MAP]);
 		}
 		return (p,n);
 	}
@@ -245,17 +254,21 @@ def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Ga
 		k:=step div 2-1;
 		n[WI_COUNTS+4*k]+=2;
 		if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
-		if n[WI_COUNTS+4*k]>=n[WI_FINAL+k]{
+		if n[WI_COUNTS+4*k]>=n[WI_FINAL+k]||noSecrets(pl,k){
 			n[WI_COUNTS+4*k]=n[WI_FINAL+k];
 			p=soundedAt(p,seat,SFX_BAREXP);
 			n[WI_STEP]+=1;
 		}
 		return (p,n);
 	}
-	if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
+	// Where levels have been added, the par times mean nothing to Boom, which is quiet when it has counted the time.
+	early:=assetBoom=1&&assetAdded=1;
+	before:=n[WI_SHOWN];
+	if (n[WI_TIC]&3)=0&&!(early&&before=n[WI_FINAL+3]){ p=soundedAt(p,seat,SFX_PISTOL); }
 	for k in 0..2{ n[WI_SHOWN+k]=smaller(n[WI_SHOWN+k]+3,n[WI_FINAL+3+k]); }
+	if early&&before≠n[WI_SHOWN]&&n[WI_SHOWN]=n[WI_FINAL+3]{ p=soundedAt(p,seat,SFX_BAREXP); }
 	if n[WI_SHOWN]=n[WI_FINAL+3]&&n[WI_SHOWN+1]=n[WI_FINAL+4]{
-		p=soundedAt(p,seat,SFX_BAREXP);
+		if !early{ p=soundedAt(p,seat,SFX_BAREXP); }
 		n[WI_STEP]+=1;
 	}
 	return (p,n);
@@ -440,7 +453,7 @@ def betweenPictures(const g:Game,const pl:Players,const looker:int[32])lifted:Pi
 		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_COUNTS+4]);
 		l=withPercent(placed(l,PIC_WISCRT2,50:int[32],50+2*step),270:int[32],50+2*step,g[WI_COUNTS+8]);
 		l=withTime(placed(l,PIC_WITIME,16:int[32],168:int[32]),144:int[32],168:int[32],g[WI_SHOWN]);
-		if episode<4{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+1]); }
+		if episode<4&&assetPars=1{ l=withTime(placed(l,PIC_WIPAR,176:int[32],168:int[32]),304:int[32],168:int[32],g[WI_SHOWN+1]); }
 		return l;
 	}
 	// WI_drawShowNextLoc.

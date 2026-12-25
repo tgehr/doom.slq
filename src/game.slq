@@ -6,13 +6,15 @@
 // These follow G_Responder, G_Ticker and what they call in g_game.c, and
 // D_DoAdvanceDemo and D_PageTicker of d_main.c of the Doom source as
 // distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).
+// Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of
+// Boom follows the same file of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
 import src.world;
 import src.sounds;
 import src.state;
+import src.weapons;
 import src.player;
 import src.level;
 import src.saved;
@@ -40,6 +42,7 @@ def entering(const pl:Players,const map:int[32])lifted:Players{
 	}
 	p[LV_LASTTRY]=0:int[32];
 	p[LV_LASTLINE]=0:int[32];
+	if assetBoom=1{ p[LV_SKY]=assetMapSky[map]; }
 	return p;
 }
 
@@ -69,10 +72,10 @@ def levelLoaded(const pl:Players,const games:Games,const map:int[32])lifted:Doom
 	return (w,levelBegun(games,w[0]));
 }
 
-// G_InitNew.  Only here the sky is chosen.
+// G_InitNew.  Only here the sky is chosen, but in Boom it is that of every level.
 def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill:int[32],const options:int[32])lifted:DoomState{
 	p:=dup(pl);
-	p[LV_RANDOM]=0:int[32];
+	if assetBoom=0{ p[LV_RANDOM]=0:int[32]; }else{ p=seeded(p,p[LV_SEED]); }
 	for player in 0..assetPlayers{ p[recordOf(player)+PL_LIFE]=2:int[32]; }
 	p[LV_PACE]=paced(p[LV_PACE],p[LV_SKILL],skill,(options&OPTION_FAST)≠0);
 	p[LV_SKILL]=skill;
@@ -90,10 +93,14 @@ def gameStarted(const pl:Players,const games:Games,const map:int[32],const skill
 	return levelLoaded(p,all,map);
 }
 
-// The first player alone, as at the beginning of G_DoNewGame and at the end of
-// G_CheckDemoStatus.
-def alone(const pl:Players)lifted:Players{
+// The first player alone, as at the beginning of G_DoNewGame and at the end of G_CheckDemoStatus, and
+// the usual options (G_ReloadDefaults): in Boom the time makes the random numbers of every game others.
+def alone(const pl:Players,const tic:int[32])lifted:Players{
 	p:=dup(pl);
+	if assetBoom=1{
+		p[LV_SEED]+=tic;
+		p[LV_INSURED]=0:int[32];
+	}
 	p[LV_NETGAME]=0:int[32];
 	p[LV_DEATHMATCH]=0:int[32];
 	for player in 0..assetPlayers{
@@ -440,7 +447,9 @@ def completed(const pl:Players,const games:Games)lifted:Players×Games{
 	if next=0{ next=larger(all[0][WI_NEXT],1:int[32]); }
 	for seat in 0..assetPlayers{
 		all[seat][AM_ON]=0:int[32];
-		if seated(p,seat){ all[seat]=if number=8 then endingStarted(all[seat],last) else betweenStarted(all[seat],p,seat,last,next); }
+		// By the rules of Boom, as PrBoom+ has them, there are numbers before that end, too.
+		ends:=number=8&&assetBoom=0;
+		if seated(p,seat){ all[seat]=if ends then endingStarted(all[seat],last) else betweenStarted(all[seat],p,seat,last,next); }
 	}
 	return (p,all);
 }
@@ -453,7 +462,11 @@ def demoStarted(const w:World,const games:Games)lifted:DoomState{
 		all[0][GA_ADVANCE]=1:int[32];
 		return (w,all);
 	}
-	p:=alone(w[0]);
+	p:=alone(w[0],0:int[32]);
+	if assetBoom=1{
+		p[LV_SEED]=assetDemoSeed[demo];
+		p[LV_INSURED]=assetDemoInsured[demo];
+	}
 	who:=assetDemoPlayers[demo]:int[32];
 	if assetPlayers>1{
 		// Who is in it, and through whose eyes one looks.
@@ -474,12 +487,15 @@ def demoStarted(const w:World,const games:Games)lifted:DoomState{
 def acted(const w:World,const games:Games,const action:int[32],const copy:DoomState,const loads:𝔹)lifted:DoomState{
 	if action=ACT_LOADGAME{ return if loads then gameLoaded(w[0],games,copy) else (w,games):DoomState; }
 	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],games,w[0][LV_MAP]); }
-	if action=ACT_NEWGAME{ return gameStarted(alone(w[0]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL],0:int[32]); }
+	if action=ACT_NEWGAME{ return gameStarted(alone(w[0],games[0][GA_TIC]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL],0:int[32]); }
 	if action=ACT_WORLDDONE{ return levelLoaded(w[0],games,assetLevelMap[games[0][WI_NEXT]]); }
 	if action=ACT_PLAYDEMO{ return demoStarted(w,games); }
 	(pl,th,se,li,od,bl):=dup(w);
 	all:=dup(games);
 	if action=ACT_COMPLETED{ (pl,all)=completed(pl,all); }
+	if assetBoom=1&&action=ACT_VICTORY{
+		for seat in 0..assetPlayers{ if seated(pl,seat){ all[seat]=endingStarted(all[seat],all[seat][WI_LAST]); } }
+	}
 	if action=ACT_SAVEGAME{
 		for seat in 0..assetPlayers{
 			if seated(pl,seat){
@@ -502,7 +518,7 @@ def demoRead(const pl:Players,const games:Games,const commands:Commands)lifted:P
 		all[0][GA_DEMO]=0:int[32];
 		all[0][GA_ADVANCE]=1:int[32];
 		if p[LV_SKILL]≠5{ p[LV_OPTIONS]&=~OPTION_EAGER; }
-		return (alone(p),all,orders);
+		return (alone(p,all[0][GA_TIC]),all,orders);
 	}
 	for player in 0..assetPlayers{
 		if plays(p,player){
@@ -621,12 +637,12 @@ def gameTicked(const state:DoomState,const commands:Commands,const copy:DoomStat
 	what:=all[0][GA_STATE];
 	if what=ON_LEVEL{ return levelTicked(((pl,th,se,li,od,bl):World,all):DoomState); }
 	hurry:=false:𝔹;
-	if what=ON_INTERMISSION{ (pl,hurry)=hurried(pl); }
+	if what=ON_INTERMISSION||assetBoom=1&&what=ON_ENDING{ (pl,hurry)=hurried(pl); }
 	for seat in 0..assetPlayers{
 		if seated(pl,seat){
 			(p,n):=(dup(pl),dup(all[seat]));
 			if what=ON_INTERMISSION{ (p,n)=betweenTicked(p,seat,n,hurry); }
-			if what=ON_ENDING{ (p,n)=endingTicked(p,seat,n,pressed); }
+			if what=ON_ENDING{ (p,n)=endingTicked(p,seat,n,if assetBoom=1 then hurry else pressed); }
 			if what=ON_PAGE{
 				// D_PageTicker.
 				n[GA_PAGETICS]-=1;
@@ -683,6 +699,7 @@ def keysHeard(const state:DoomState,const inputs:Inputs)lifted:DoomState×Comman
 			(p,n):=responded(pl,seat,th,all[seat],inputs[seat]);
 			pl=p;
 			(command,m):=commandFrom(menuTicked(n));
+			if assetBoom=1&&(command[3]&BT_SPECIAL)=0{ command[3]=buttonsByBoom(pl,recordOf(seat),command[3]); }
 			all[seat]=m;
 			commands[seat]=command;
 		}

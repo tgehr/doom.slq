@@ -7,6 +7,7 @@ the choice of things follows P_LoadThings and P_SpawnMapThing of p_mobj.c, the
 switch and scrolling effects follow p_switch.c and p_spec.c, and the skies
 G_InitNew of g_game.c of the Doom source as distributed with doomgeneric
 (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+How Boom reads a map follows the same files of PrBoom+ 2.6.66 (see tools/boom.py).
 
 One generated module can hold several maps.  Everything is numbered through
 all of them, so that a line, a sector or a node is the same number wherever it
@@ -29,7 +30,7 @@ import re
 import struct
 from typing import Sequence
 
-from tools import doom_info, doom_screens
+from tools import boom as boom_levels, doom_info, doom_screens
 from tools.tables import Table, packed, packed_list, starts
 from tools.wad import Wad, WadError, checked_slice, name_bytes, records
 
@@ -41,6 +42,7 @@ BLOCK = 128
 ANG45 = 0x20000000
 AMBUSH = 8
 ONLY_NETGAMES = 16
+NOT_IN_DEATHMATCHES, NOT_COOPERATIVE = 32, 64  # only in Boom
 MOST_PLAYERS = 4
 # Marks of starts: those of the players have their numbers, and the others are for deathmatches.
 DEATHMATCH_START = 11
@@ -102,7 +104,8 @@ class Spawn:
     angle: int
     kind: int  # position in doom_info.TYPES
     # Bits 0 to 2: present in easy, medium, hard games; bit 3: deaf; bit 4: only in network
-    # games.  Of the start of a player, bits 4 and 5 say whose it is.
+    # games; bits 5 and 6: not in a deathmatch, or a cooperative network game.  Of the start of a
+    # player, bits 4 and 5 say whose it is.
     options: int
 
 
@@ -184,7 +187,7 @@ class Level:
 
         def flat(raw: bytes) -> str:
             name = name_bytes(raw)
-            if limits or wad.place(name) is not None:
+            if limits or wad.place(name, "F") is not None:
                 return name
             self.lost.add(name)
             return doom_info.said("F_SKY1")
@@ -195,6 +198,9 @@ class Level:
         ]
         textures = read_texture_order(wad)
         there = set(textures)
+        self.switches = boom_levels.switches(wad) if boom else None
+        if self.switches is not None:
+            self.switches = [each for each in self.switches if {*each[:2]} <= there]
 
         def texture(raw: bytes) -> str:
             """A hyphen stands for no texture, whatever follows it, and so does number 0, which the first texture has."""
@@ -211,9 +217,15 @@ class Level:
             for x, y, upper, lower, middle, sector in read("SIDEDEFS", 30, "<hh8s8s8sH")
         ]
         self.lines = [
-            Line(v1, v2, flags, special if 0 <= special < len(doom_info.LINE_SPECIALS) else UNKNOWN_SPECIAL, tag, (right, left))
-            for v1, v2, flags, special, tag, right, left in read("LINEDEFS", 14, "<HHHhhHH")
+            Line(v1, v2, flags, special if boom or 0 <= special < len(doom_info.LINE_SPECIALS) else UNKNOWN_SPECIAL, tag, (right, left))
+            for v1, v2, flags, special, tag, right, left in read("LINEDEFS", 14, "<HHHHhHH" if boom else "<HHHhhHH")
         ]
+        if boom:
+            # A line without a side in front gets the first one of the map, and one without the other side is not two-sided.
+            self.lines = [
+                replace(line, sides=(line.sides[0] if line.sides[0] != NONE else 0, line.sides[1]), flags=line.flags & ~(TWOSIDED * (line.sides[1] == NONE)))
+                for line in self.lines
+            ]
         self._check(marker)
         self.segs = read("SEGS", 12, "<HHHHHH")
         self.subsectors = read("SSECTORS", 4, "<HH")
@@ -224,6 +236,8 @@ class Level:
         self._read_blockmap(wad.bytes(lumps["BLOCKMAP"]) if "BLOCKMAP" in lumps else b"")
         self.spawns = self._choose_things(read("THINGS", 10, "<hhHhH"))
         self._group_lines()
+        self.currents = boom_levels.currents(self) if boom else []
+        self.surfaces = boom_levels.surfaces(self) if boom else {}
         self.reject = self._read_reject(wad.bytes(lumps["REJECT"]) if "REJECT" in lumps else b"")
 
     def _check(self, marker: str) -> None:
@@ -268,11 +282,19 @@ class Level:
         used = [number for line in self.lines for number in line.sides if number != NONE]
         return len(set(used)) < len(used)
 
+    def reach(self, line: int) -> tuple[int, int]:
+        """How far a line goes in both directions, 16.16."""
+        (x1, y1), (x2, y2) = (self.vertices[vertex] for vertex in (self.lines[line].v1, self.lines[line].v2))
+        return x2 - x1 << 16, y2 - y1 << 16
+
     def side_sector(self, line: int, which: int) -> int:
         side = self.side(line, which)
         return NONE if side is None else side.sector
 
     def _read_blockmap(self, data: bytes) -> None:
+        if self.boom and (len(data) < 8 or len(data) >= 2 << 16):
+            self.block_x, self.block_y, self.block_width, self.block_height, self.block_lists = boom_levels.blockmap(self)
+            return
         if len(data) < 8 or len(data) % 2:
             raise WadError(f"{self.marker} has no usable BLOCKMAP")
         words = struct.unpack(f"<{len(data) // 2}H", data)
@@ -282,7 +304,8 @@ class Level:
         for block in range(self.block_width * self.block_height):
             found = []
             try:
-                position = words[4 + block]
+                # Every list starts with a 0, which the original takes for a line, too.
+                position = words[4 + block] + self.boom
                 while words[position] != NONE:
                     found.append(words[position])
                     position += 1
@@ -296,11 +319,12 @@ class Level:
         """If this table is too short, the original reads what comes after it in the memory (PadRejectArray).
 
         That is the head of the next block, which has the lines around all sectors: its size, whose it is and for how long.
+        In Boom there is nothing.
         """
         lines = sum(map(len, self.sector_lines)) + sum(line.sides[0] == NONE for line in self.lines)
         head = struct.pack("<4I", (4 * lines + 3 & ~3) + 24, 0, 50, 0x1D4A11)
         size = (len(self.sectors) ** 2 + 7) // 8
-        return data if len(data) >= size else (data + head).ljust(size, b"\0")
+        return data if len(data) >= size else (data + (b"" if self.boom else head)).ljust(size, b"\0")
 
     def _choose_things(self, things: list[tuple]) -> list[Spawn]:
         """What P_LoadThings puts into games of some skill, in order, and where players start.
@@ -314,6 +338,8 @@ class Level:
         arenas = []
         for x, y, angle, number, options in things:
             if number in _DOOM_2_ONLY and not self.commercial:
+                if self.boom:
+                    continue
                 break
             if 1 <= number <= MOST_PLAYERS:
                 starts[number] = Spawn(x, y, spawn_angle(angle), doom_info.TYPE_NUMBER["PLAYER"], 7 | number - 1 << 4)
@@ -326,8 +352,11 @@ class Level:
             if number <= 0 or options & ONLY_NETGAMES and self.players == 1 or not options & 7:
                 continue
             if number not in doom_info.TYPE_OF_THING:
+                if self.boom:
+                    continue
                 raise WadError(f"{self.marker}/THINGS contains the unknown type {number} at ({x}, {y})")
-            chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_OF_THING[number], options & (7 | AMBUSH | ONLY_NETGAMES)))
+            kept = 7 | AMBUSH | ONLY_NETGAMES | self.boom * (NOT_IN_DEATHMATCHES | NOT_COOPERATIVE)
+            chosen.append(Spawn(x, y, spawn_angle(angle), doom_info.TYPE_OF_THING[number], options & kept))
         if 1 not in starts:
             if not arenas:
                 raise WadError(f"{self.marker} has no player-one start")
@@ -340,7 +369,7 @@ class Level:
                     chosen.append(starts[number])
         self.starts = [starts[number] for number in range(1, MOST_PLAYERS + 1)]
         # The original refuses a deathmatch where there are fewer than four places to start.
-        self.arenas = (arenas if len(arenas) >= MOST_PLAYERS else arenas + self.starts)[:MOST_DEATHMATCH_STARTS]
+        self.arenas = (arenas if len(arenas) >= MOST_PLAYERS else arenas + self.starts)[:None if self.boom else MOST_DEATHMATCH_STARTS]
         return chosen
 
     def _group_lines(self) -> None:
@@ -359,7 +388,8 @@ class Level:
             points = [self.vertices[v] for line in lines for v in (self.lines[line].v1, self.lines[line].v2)]
             if not points:
                 self.block_boxes.append((0, -1, 0, -1))
-                self.sound_origins.append((0, 0))
+                # That of nothing, whose least number is the highest, and in Boom each is halved by itself.
+                self.sound_origins.append((-self.boom, -self.boom))
                 continue
             left, right = min(x for x, _ in points), max(x for x, _ in points)
             bottom, top = min(y for _, y in points), max(y for _, y in points)
@@ -369,7 +399,11 @@ class Level:
                 max((bottom - self.block_y - MAX_RADIUS) // BLOCK, 0),
                 min((top - self.block_y + MAX_RADIUS) // BLOCK, self.block_height - 1),
             ))
-            self.sound_origins.append(((left + right) * FIXED // 2, (bottom + top) * FIXED // 2))
+            # The original adds both ends first, for which they can be too far away.
+            self.sound_origins.append(tuple(
+                a * FIXED // 2 + b * FIXED // 2 if self.boom else (((a + b) * FIXED + (1 << 31)) % (1 << 32) - (1 << 31)) // 2
+                for a, b in ((left, right), (bottom, top))
+            ))
 
     def has_donut_at_wall(self) -> bool:
         """Whether some donut has no floor outside, for which the original then takes flat number 22 (DonutOverrun)."""
@@ -406,6 +440,9 @@ class Level:
         return found
 
     def switch_names(self) -> list[tuple[str, str]]:
+        if self.switches is not None:
+            game = 1 if self.shareware else 3 if self.commercial else 2
+            return [(off, on) for off, on, first in self.switches if first <= game]
         names = _SWITCHES if self.shareware else _SWITCHES + _REGISTERED_SWITCHES
         return [tuple(doom_info.said(f"SW{face}{name}") for face in (1, 2)) for name in (names + _DOOM_2_SWITCHES if self.commercial else names)]
 
@@ -488,6 +525,7 @@ class Level:
             return 1 + (kind.name in _LEAVE_SOMETHING) + 2 * (kind.missile != "NULL")
 
         busy = sum(sector.special != 0 or sector.tag != 0 for sector in self.sectors)
+        moving = len(self.currents)
         most = max(sum(room(spawn) for spawn in self.spawns if spawn.options & bit) for bit in (1, 2, 4))
         actions = self.actions()
         more = 256 if {"BrainSpit", "SpawnSound", "SpawnFly"} & actions else 32 if {"PainAttack", "PainDie"} & actions else 0
@@ -495,8 +533,23 @@ class Level:
             more += 96  # 32 bodies of those who have started again, and more shots
         if not doom_info.acts_as_ever():
             more += 256  # who knows
-        return (most + 2 * busy + 128 + more + 31) // 32 * 32
+        return (most + 2 * busy + moving + 128 + more + 31) // 32 * 32
 
+    def scroll_places(self) -> dict[tuple[int, int], int]:
+        """Numbers from 1 on for the sides, floors and ceilings that are moved (tools/boom.py), by kind and number."""
+        moved = dict.fromkeys((each.kind, each.target) for each in self.currents if each.kind <= boom_levels.CEILING)
+        return {place: number for number, place in enumerate(moved, 1)}
+
+    def touch_limit(self) -> int:
+        """How many sectors something can touch at once: as many as there are around the lines of three by three blocks."""
+        wide, high = self.block_width, self.block_height
+        near = [
+            {sector for line in lines for which in (0, 1) if (sector := self.side_sector(line, which)) != NONE} for lines in self.block_lists
+        ]
+        return 1 + max((
+            len(set().union(*(near[y * wide + x] for y in range(top, min(top + 3, high)) for x in range(left, min(left + 3, wide)))))
+            for top in range(high) for left in range(wide)
+        ), default=0)
 
     def sound_limit(self) -> int:
         """How many sounds there is room for that start in one tic.
@@ -510,7 +563,7 @@ class Level:
 def frames(levels: list[Level]) -> list[tuple[str, str]]:
     """(sprite, frame) of every state that can be on screen in one of the levels."""
     names = {name for level in levels for name in level.states()}
-    entries = [doom_info.STATES[doom_info.STATE_NUMBER[name]] for name in names]
+    entries = [doom_info.STATES[doom_info.STATE_NUMBER[name]] for name in names - {"TNT1"}]
     return sorted({(state.sprite, state.frame) for state in entries})
 
 
@@ -558,6 +611,13 @@ def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> li
         ("assetPlayers", levels[0].players),
         ("assetSeveral", int(levels[0].players > 1)),
         ("assetBoom", int(levels[0].boom)),
+        ("assetSpecialCount", len(doom_info.BOOM_LINE_SPECIALS if levels[0].boom else doom_info.LINE_SPECIALS)),
+        # By the rules of Boom, every thing has a list of the sectors that it touches: how many that can be, and room for these lists.
+        ("assetTouchLimit", max(level.touch_limit() for level in levels) if levels[0].boom else 1),
+        ("assetTouchRoom", 3 * (max(level.thing_limit() for level in levels) + room)),
+        # What scrolls there: walls, floors and ceilings, from 1 on.
+        ("assetScrollPlaces", 1 + max(len(level.scroll_places()) for level in levels)),
+        ("assetCurrentLimit", max(1, *(len(level.currents) for level in levels))),
         # Whether anything has other colours than its picture (MF_TRANSLATION).
         ("assetClothes", int(levels[0].players > 1 or any(kind.flags >> 26 & 3 for kind in doom_info.TYPES))),
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),
@@ -631,6 +691,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             map_spawn_first=[count("spawn_x")], map_spawns=[len(level.spawns)], map_reject_first=[count("reject")],
             map_start_first=[count("spawn_x") + len(level.spawns)], map_arenas=[len(level.arenas)],
             map_sky=[textures.get(level.sky(), NONE)],
+            map_current_first=[count("current_kind")], map_currents=[len(level.currents)],
             **{f"map_{name}": [value] for name, value in zip(("min_x", "max_x", "min_y", "max_y"), level.bounds())},
         )
         add(
@@ -646,9 +707,11 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
         numbers = [number for line in lines for number in line.sides]
         fronts = {number: line for line, number in reversed(list(enumerate(numbers[::2]))) if number != NONE}
         movers = Counter(line.sides[0] for line in lines if line.special == SCROLLING)
+        places = level.scroll_places()
         add(
             side_keeper=[line_base + fronts[number] if number in fronts else -1 for number in numbers],
             side_scrollers=[movers[number] for number in numbers],
+            side_scroll=[places.get((boom_levels.SIDE, number), 0) for number in numbers],
             side_sector=[NONE if side is None else sector_base + side.sector for side in halves],
             side_upper=[texture(side, "upper") for side in halves],
             side_lower=[texture(side, "lower") for side in halves],
@@ -661,6 +724,8 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             sector_ceiling_flat=[flats[sector.ceiling_flat] for sector in sectors],
             sector_light=[sector.light for sector in sectors], sector_special=[sector.special for sector in sectors],
             sector_tag=[sector.tag for sector in sectors],
+            **{f"sector_{name}_scroll": [places.get((kind, number), 0) for number in range(len(sectors))] for name, kind in (("floor", boom_levels.FLOOR), ("ceiling", boom_levels.CEILING))},
+            sector_height=[sector_base + level.surfaces[number] if number in level.surfaces else NONE for number in range(len(sectors))],
             sector_line_first=listed(around), sector_lines=[len(each) for each in around],
             sector_centre_x=[x for x, _ in level.sound_origins], sector_centre_y=[y for _, y in level.sound_origins],
             **{f"sector_{name}": [box[place] for box in level.block_boxes] for place, name in enumerate(("left", "right", "bottom", "top"))},
@@ -693,6 +758,12 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             block_lines=[len(each) for each in level.block_lists],
             block_first=listed([[line_base + line for line in each] for each in level.block_lists]),
         )
+        add(
+            current_kind=[each.kind for each in level.currents], current_dx=[each.dx for each in level.currents], current_dy=[each.dy for each in level.currents],
+            current_target=[places.get((each.kind, each.target), sector_base + each.target) for each in level.currents],
+            current_control=[-1 if each.control < 0 else sector_base + each.control for each in level.currents],
+            current_accelerates=[int(each.accelerates) for each in level.currents],
+        )
         # Then come the places where somebody can start again: first those of the players.
         spawns = [*level.spawns, *(level.starts + level.arenas if level.players > 1 else [])]
         add(
@@ -709,8 +780,9 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
     other = list(range(len(textures)))
     for place, (off, on) in enumerate(levels[0].switch_names()):
         if off in textures and on in textures:
-            order[textures[off]], order[textures[on]] = 2 * place, 2 * place + 1
-            other[textures[off]], other[textures[on]] = textures[on], textures[off]
+            for number, name, opposite in ((2 * place, off, on), (2 * place + 1, on, off)):
+                if order[textures[name]] == NONE:  # the first one counts, if there are several
+                    order[textures[name]], other[textures[name]] = number, textures[opposite]
     i16, u16, i32, u32 = "int[16]", "uint[16]", "int[32]", "uint[32]"
     shared = any(level.shares_sides() for level in levels)
     return [
@@ -719,11 +791,17 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
             for name, values in columns.items() if name.startswith("map_")
         ),
         records("assetLinePlace", (i16, "line_x"), (i16, "line_y"), (i16, "line_dx"), (i16, "line_dy")),
-        records("assetLineKind", (u16, "line_flags"), (i16, "line_special"), (i16, "line_tag")),
+        records("assetLineKind", (u16, "line_flags"), (u16, "line_special"), (i16, "line_tag")),
         records("assetLineOffsets", (i16, "offset_x0"), (i16, "offset_y0"), (i16, "offset_x1"), (i16, "offset_y1")),
         records("assetSide", (u16, "side_sector"), (u16, "side_upper"), (u16, "side_lower"), (u16, "side_middle")),
         ("assetSideKeeper", i32, columns["side_keeper"] if shared else []),
         ("assetSideScrollers", "uint[8]", columns["side_scrollers"] if shared else []),
+        *(
+            (f"asset{name}Scroll", u16, columns[column] if levels[0].boom else [])
+            for name, column in (("Side", "side_scroll"), ("Floor", "sector_floor_scroll"), ("Ceiling", "sector_ceiling_scroll"))
+        ),
+        ("assetHeightSector", u16, columns["sector_height"] if levels[0].boom else []),
+        *((f"assetCurrent{name.capitalize()}", i32, columns[f"current_{name}"]) for name in ("kind", "dx", "dy", "target", "control", "accelerates")),
         records(
             "assetSectorPlace", (i16, "sector_floor"), (i16, "sector_ceiling"), (u16, "sector_floor_flat"), (u16, "sector_ceiling_flat"),
         ),
@@ -746,7 +824,7 @@ def level_tables(levels: list[Level], textures: dict[str, int], flats: dict[str,
     ]
 
 
-def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
+def info_tables(embedded: list[tuple[str, str]], boom: bool = False) -> list[Table]:
     """Doom's own tables; a state whose sprite is not embedded has frame NONE."""
     number = {frame: index for index, frame in enumerate(embedded)}
     states, types = doom_info.STATES, doom_info.TYPES
@@ -759,6 +837,7 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
         ("assetStateTics", i32, [each.tics for each in states]),
         ("assetStateAction", i32, [doom_info.ACTION_NUMBER[each.action] for each in states]),
         ("assetStateNext", i32, [state[each.next] for each in states]),
+        ("assetStateOrbit", i32, doom_info.orbits() if boom else []),
         ("assetStateMisc1", i32, [each.misc[0] for each in states]),
         ("assetStateMisc2", i32, [each.misc[1] for each in states]),
         ("assetStateSprite", "uint[8]", [doom_info.SPRITE_NUMBER[each.sprite] for each in states]),
@@ -783,10 +862,12 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
     for name in ("up", "down", "ready", "attack", "flash"):
         tables.append((f"assetWeapon{name.capitalize()}", i32, [state[getattr(each, name)] for each in weapons]))
     tables.append(("assetRandom", i32, list(doom_info.RANDOM)))
+    specials = doom_info.BOOM_LINE_SPECIALS if boom else doom_info.LINE_SPECIALS
     for name in ("trigger", "again", "effect", "kind", "amount", "key", "monsters"):
         tables.append((
-            f"assetSpecial{name.capitalize()}", i32, [int(getattr(each, name)) for each in doom_info.LINE_SPECIALS]
+            f"assetSpecial{name.capitalize()}", i32, [int(getattr(each, name)) for each in specials]
         ))
+    tables.append(("assetSpecialUntagged", i32, [int(number in doom_info.UNTAGGED) for number in range(len(specials))]))
     for name in ("kind", "what", "amount", "message"):
         tables.append((f"assetPickup{name.capitalize()}", i32, [getattr(each, name) for each in doom_info.PICKUPS]))
     return tables
@@ -795,8 +876,8 @@ def info_tables(embedded: list[tuple[str, str]]) -> list[Table]:
 def info_constants() -> list[tuple[str, int]]:
     """The numbers of states, types, sounds, actions and flags under their names."""
     return [
-        *((f"S_{each.name}", number) for number, each in enumerate(doom_info.STATES)),
-        *((f"MT_{each.name}", number) for number, each in enumerate(doom_info.TYPES)),
+        *((f"S_{name}", number) for name, number in doom_info.STATE_NUMBER.items()),
+        *((f"MT_{name}", number) for name, number in doom_info.TYPE_NUMBER.items()),
         *((f"SFX_{name.upper()}", number) for number, name in enumerate(doom_info.SOUNDS)),
         *((f"A_{name.upper()}", number) for number, name in enumerate(doom_info.ACTIONS) if name),
         *((f"MF_{name}", value) for name, value in doom_info.FLAGS.items()),

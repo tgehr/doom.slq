@@ -28,7 +28,7 @@ def divline(const entry:uint[64])lifted:Divline{
 // --- Lines: where they are, what they do, and what is on their sides.
 def lineDivline(const line:int[32])lifted:Divline{ return divline(assetLinePlace[line]); }
 def lineFlags(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[0..16]); }
-def lineSpecial(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[16..32]); }
+def lineSpecial(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[16..32]); }
 def lineTag(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[32..48]); }
 
 // Side 2*line is the right one, in front of the line, and 2*line+1 the left one.
@@ -65,6 +65,12 @@ def ceilingFlat(const sector:int[32])lifted:uint[16]{ return ((assetSectorPlace[
 def sectorLight(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[0..16]); }
 def sectorSpecial(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[16..32]); }
 def sectorTag(const sector:int[32])lifted:int[32]{ return signed((assetSectorKind[sector] as 𝔹^64)[32..48]); }
+// By the rules of Boom, the sector whose floor and ceiling are the surfaces of water in this one, for example, or
+// NONE (heightsec).
+def heightSector(const sector:int[32])lifted:int[32]{
+	if assetBoom=0{ return NONE; }
+	return int16(assetHeightSector[sector]);
+}
 // Where its sounds come from.
 def sectorCentre(const sector:int[32])lifted:int[32]×int[32]{
 	centre:=assetSectorCentre[sector] as 𝔹^64;
@@ -126,8 +132,9 @@ def segSide(const seg:int[32])lifted:int[32]{ return (assetSegSide[seg] as 𝔹^
 def spawnX(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[0..16])*65536; }
 def spawnY(const index:int[32])lifted:int[32]{ return signed((assetSpawn[index] as 𝔹^64)[16..32])*65536; }
 def spawnType(const index:int[32])lifted:int[32]{ return counted((assetSpawn[index] as 𝔹^64)[32..48]); }
-// Bits 0 to 2: in easy, medium and hard games; bit 3: deaf; bit 4: only in network games.
-// Of the start of a player, bits 4 and 5 are the player's number.
+// Bits 0 to 2: in easy, medium and hard games; bit 3: deaf; bit 4: only in network games; bits 5 and
+// 6: not in a deathmatch, or a cooperative network game.  Of the start of a player, bits 4 and 5 are
+// the player's number.
 def spawnOptions(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[48..56]~vector(24,0:𝔹)) as int[32]; }
 def spawnEighth(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32]; }
 def spawnAngle(const index:int[32])lifted:int[32]{ return ANG45*spawnEighth(index); }

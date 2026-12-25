@@ -4,6 +4,10 @@
 The default asset mode is the path used by the Silq game-step kernel. Optional
 raw mode additionally embeds every original WAD byte in separately generated
 chunks. No third-party Python packages are required.
+
+How pictures are put together follows r_data.c of the Doom source as distributed
+with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014
+Simon Howard), and by the rules of Boom r_things.c of PrBoom+ 2.6.66 (see tools/boom.py).
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import dehacked, doom_info, doom_screens, music, screens, sounds
+from tools import boom as boom_levels, dehacked, doom_info, doom_screens, music, screens, sounds
 from tools.level import (
     MARKER, NONE, Level, fine_sine, fine_tangent, frames, gamma_table, info_constants, info_tables, level_scalars, level_tables, marker_of,
     pack_of, read_texture_order,
@@ -30,6 +34,7 @@ from tools.wad import Wad, WadError, checked_slice, name_bytes
 PALETTES = 14
 ANIMATION_SPEED = 8
 DONUT_FLAT = 22  # DONUT_FLOORPIC_DEFAULT
+RULES = ("doom", "boom")
 REACH = 128  # how far beyond the end of a lump the original can read, where there are zeros here
 END = bytes([1] * 4 + [0xFF] * 264)  # what is an end after that for who looks for posts there, wherever he does
 # Start and end names follow Doom's p_spec.c animdefs order. Each sequence
@@ -210,7 +215,7 @@ def compile_textures(wad: Wad, required_names: set[str]) -> list[Texture]:
         columns = [("", 0)] * width
         placed = []
         for origin_x, origin_y, patch_name in patches:
-            data = wad.bytes(wad.lump(patch_name))
+            data = wad.bytes(wad.lump(patch_name, "", "S"))  # in Boom also the picture of a sprite
             _, _, posts, offsets = decode_patch(data, patch_name)
             for x, (offset, column) in enumerate(zip(offsets, posts), origin_x):
                 if 0 <= x < width:
@@ -242,7 +247,7 @@ def compile_flats(wad: Wad, required_names: set[str]) -> list[Flat]:
     """Read the original 64x64 palette-index floor and ceiling flat lumps."""
     flats = []
     for name in sorted(required_names):
-        pixels = wad.bytes(wad.lump(name))[:64 * 64]
+        pixels = wad.bytes(wad.lump(name, "F"))[:64 * 64]
         if len(pixels) != 64 * 64:
             raise WadError(f"flat {name} has {len(pixels)} bytes, expected 4096")
         flats.append(Flat(name, pixels))
@@ -310,6 +315,34 @@ def resolve_sprite_frame(
     return SpriteFrame(tuple(names), tuple(flips), rotating)
 
 
+def frame_from_all(sprite_order: Sequence[str], prefix: str, frame: str) -> SpriteFrame | None:
+    """The same as Boom does it, where every WAD can replace some angles of a frame: for each the last picture counts that shows it.
+
+    A picture for all angles only takes those that are left, but if there are any, it counts for all of them.
+    """
+    prefix = doom_info.said(prefix).upper()
+    found: list[tuple[str, bool] | None] = [None] * 8
+    rotating = True
+    for lump_name in reversed(sprite_order):
+        if not lump_name.startswith(prefix):
+            continue
+        for letter, rotation, flipped in ((lump_name[4:5], lump_name[5:6], False), (lump_name[6:7], lump_name[7:8], True)):
+            if letter != frame or rotation not in tuple("012345678"):
+                continue
+            left = [index for index in (range(8) if rotation == "0" else [int(rotation) - 1]) if found[index] is None]
+            for index in left:
+                found[index] = lump_name, flipped
+            if left:
+                rotating = rotation != "0"
+    if not any(found):
+        return None
+    if not rotating:
+        found = found[:1] * 8
+    if None in found:
+        raise WadError(f"sprite {prefix}{frame} is missing rotations")
+    return SpriteFrame(tuple(name for name, _ in found), tuple(flipped for _, flipped in found), rotating)
+
+
 def compile_sprites(wad: Wad, required_names: set[str]) -> list[Patch]:
     """The patches of sprites, which have to be right, since what draws them only follows their offsets."""
     available = set(wad.between("S_START", "S_END"))
@@ -318,7 +351,7 @@ def compile_sprites(wad: Wad, required_names: set[str]) -> list[Patch]:
         raise WadError(f"S_START/S_END is missing: {', '.join(sorted(missing))}")
     sprites = []
     for name in sorted(required_names):
-        data = wad.bytes(wad.lump(name))
+        data = wad.bytes(wad.lump(name, "S"))
         decode_patch(data, name)
         sprites.append(Patch(name, *struct.unpack_from("<hhhh", data), data))
     return sprites
@@ -349,9 +382,13 @@ def compile_pictures(wad: Wad, names: Sequence[str]) -> list[Picture]:
     return [replace(compose_patch(wad, lumps[name]), name=name) if lumps[name] in present else Picture(name, 0, 0, 0, 0, b"", b"") for name in names]
 
 
-def text_screen(wad: Wad) -> bytes:
-    """What the original leaves behind when it ends: a character and its colours for each of 80 columns and 25 rows."""
-    there = [wad.bytes(lump) for lump in wad.lumps if lump.name == doom_info.said("ENDOOM")]
+def text_screen(wad: Wad, boom: bool = False) -> bytes:
+    """What the original leaves behind when it ends: a character and its colours for each of 80 columns and 25 rows.
+
+    Levels for Boom can have another one for that.
+    """
+    name = "ENDBOOM" if boom and wad.place("ENDBOOM") is not None else doom_info.said("ENDOOM")
+    there = [wad.bytes(lump) for lump in wad.lumps if lump.name == name]
     return there[-1] if there and len(there[-1]) == 4000 else bytes(4000)
 
 
@@ -367,14 +404,14 @@ def places_of(ordered_names: Sequence[str], label: str) -> dict[str, int]:
 def select_animation_groups(
     required_names: set[str],
     ordered_names: Sequence[str],
-    definitions: Sequence[tuple[str, str]],
+    definitions: Sequence[tuple],
     label: str,
 ) -> list[AnimationGroup]:
-    """Mirror P_InitPicAnims, retaining only groups referenced by this map."""
+    """Mirror P_InitPicAnims, retaining only groups referenced by this map.  A definition can have a speed after the names of both ends."""
     original_indices = places_of(ordered_names, label)
     selected = []
     for definition in definitions:
-        start_name, end_name = map(doom_info.said, definition)
+        start_name, end_name = map(doom_info.said, definition[:2])
         if start_name not in original_indices:
             continue
         if end_name not in original_indices:
@@ -387,7 +424,7 @@ def select_animation_groups(
         names = tuple(ordered_names[basepic : picnum + 1])
         if required_names.isdisjoint(names):
             continue
-        selected.append(AnimationGroup(basepic, names))
+        selected.append(AnimationGroup(basepic, names, *definition[2:]))
     return selected
 
 
@@ -445,13 +482,13 @@ def tangent_angle_table() -> list[int]:
     return values
 
 
-def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[Sprite], list[Table]]:
+def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[Patch], list[Table]]:
     """Artwork for the wanted (sprite, frame) pairs that the WAD has."""
     order = wad.between("S_START", "S_END")
     found = []
     resolved = []
     for prefix, letter in wanted:
-        frame = resolve_sprite_frame(order, prefix, letter)
+        frame = (frame_from_all if wad.spaces else resolve_sprite_frame)(order, prefix, letter)
         if frame is not None:
             found.append((prefix, letter))
             resolved.append(frame)
@@ -530,7 +567,7 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
                 used.setdefault(name, set()).add(start - 3)
                 if texture.name in gratings:
                     posted.add(name)
-    patches = {name: put(wad.bytes(wad.lump(name)), sorted(columns), name in posted) for name, columns in sorted(used.items())}
+    patches = {name: put(wad.bytes(wad.lump(name, "", "S")), sorted(columns), name in posted) for name, columns in sorted(used.items())}
     columns = []
     for texture in textures:
         own = [start for name, start in texture.columns if not name]
@@ -550,16 +587,17 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": most}
 
 
-def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True) -> dehacked.Patch:
+def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True, boom: bool = False) -> dehacked.Patch:
     """What patches for DeHackEd change: that of Freedoom, then these files, and then those in WADs that have been added.
 
-    That is the order of Chocolate Doom.  Without ``lumps``, only the files count.
+    That is the order of Chocolate Doom.  PrBoom+ takes the files last.  Without ``lumps``, only the files count.
     """
     patch = dehacked.Patch(names=doom_screens.macros())
     there = [lump for lump in wad.lumps if lumps and lump.name == "DEHACKED" and lump.size]
-    own = [(wad.bytes(lump), "DEHACKED") for lump in there if wad.is_own(lump) and "FREEDOOM" in wad.game]
-    for data, source in (*own[-1:], *files, *((wad.bytes(lump), "DEHACKED") for lump in there if not wad.is_own(lump))):
-        dehacked.read(data, patch, source)
+    own = [(wad.bytes(lump), "DEHACKED") for lump in there if wad.is_own(lump) and (boom or "FREEDOOM" in wad.game)]
+    added = [(wad.bytes(lump), "DEHACKED") for lump in there if not wad.is_own(lump)]
+    for data, source in (*own, *added, *files) if boom else (*own[-1:], *files, *added):
+        dehacked.read(data, patch, source, boom)
     return patch
 
 
@@ -575,13 +613,13 @@ def emit_assets(
     Without the ``limits`` of the original, as much can be seen at once as there is.  With the
     rules of ``boom`` there are none either.
     """
-    patch = patch_of(wad) if patch is None else patch
-    with doom_info.changed(patch):
-        source, metadata = _emit(wad, markers, every_song, players, pack, room, limits and not boom, boom)
+    patch = patch_of(wad, boom=boom) if patch is None else patch
+    with doom_info.changed(patch, boom):
+        source, metadata = _emit(wad.for_boom() if boom else wad, markers, every_song, players, pack, room, limits and not boom, boom, bool(patch.pars))
     return source, {**metadata, "ignored": patch.ignored}
 
 
-def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool, boom: bool) -> tuple[str, dict]:
+def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool, boom: bool, pars: bool) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players, limits, boom) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
@@ -608,7 +646,10 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     skies = {level.sky() for level in levels} if has_sky else set()
     required_textures = skies.union(*(level.texture_names() for level in levels))
     texture_order = read_texture_order(wad)
-    texture_animations = select_animation_groups(required_textures, texture_order, TEXTURE_ANIMATIONS, "texture")
+    texture_motions, flat_motions = TEXTURE_ANIMATIONS, FLAT_ANIMATIONS
+    if boom and (own := boom_levels.animations(wad)) is not None:
+        texture_motions, flat_motions = ([motion for wall, *motion in own if wall == walls] for walls in (True, False))
+    texture_animations = select_animation_groups(required_textures, texture_order, texture_motions, "texture")
     for group in texture_animations:
         required_textures.update(group.names)
     textures = compile_textures(wad, required_textures)
@@ -618,10 +659,10 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     ending_flats = [ending.flat for ending in doom_screens.endings(episodes, pack)]
     border_flat = doom_info.said(doom_screens.BORDER_FLATS[episodes[0]])
     donut_flat = flat_order[DONUT_FLAT] if len(flat_order) > DONUT_FLAT and any(level.has_donut_at_wall() for level in levels) else None
-    if donut_flat and wad.lump(donut_flat).size < 64 * 64:
+    if donut_flat and wad.lump(donut_flat, "F").size < 64 * 64:
         donut_flat = None  # a marker
     required_flats.update({*ending_flats, border_flat, donut_flat} & set(flat_order))
-    flat_animations = select_animation_groups(required_flats, flat_order, FLAT_ANIMATIONS, "flat")
+    flat_animations = select_animation_groups(required_flats, flat_order, flat_motions, "flat")
     for group in flat_animations:
         required_flats.update(group.names)
     flats = compile_flats(wad, required_flats)
@@ -637,7 +678,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
-    demo_tables, demos = screens.demo_tables(wad, places, players)
+    demo_tables, demos = screens.demo_tables(wad, places, players, boom)
     wanted_sounds = sounds.audible(
         set().union(*(level.object_types() for level in levels)), set().union(*(level.weapons() for level in levels)),
         commercial, any(level.cast() for level in levels), players > 1,
@@ -669,13 +710,17 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
             ("assetColormapCount", len(colormap) // 256),
             # The first version of the program that came with Final Doom.
             ("assetFinal", int(pack != "doom2")),
+            # Whether other WADs add to it (modifiedgame), which only matters in Boom.
+            ("assetAdded", int(boom and any(not wad.is_own(lump) for lump in wad.lumps))),
+            # With added levels, Boom only shows par times if a patch has some.
+            ("assetPars", int(not boom or pars or all(wad.is_own(lump) for lump in wad.lumps))),
             ("assetHasSky", int(has_sky)),
             ("assetHasTextureAnimation", int(bool(texture_animations))),
             ("assetHasFlatAnimation", int(bool(flat_animations))),
             # What the original finds under texture number 0, its "no texture".
             ("assetNoTextureHeight", read_textures(wad, {texture_order[0]})[texture_order[0]][1]),
             ("assetSongBurst", max(1, *map(music.longest_burst, songs))),
-            *doom_info.depths(set().union(*(level.actions() for level in levels)), set().union(*(level.weapons() for level in levels)), commercial),
+            *doom_info.depths(set().union(*(level.actions() for level in levels)), set().union(*(level.weapons() for level in levels)), commercial, boom),
         )),
         "\n".join(f"{name}:={value}:!int[32];" for name, value in info_constants()),
         "\n".join(f"PIC_{name}:={number}:!int[32];" for name, number in picture_numbers.items()),
@@ -688,7 +733,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     ]
     tables = [
         *level_tables(levels, texture_indices, flat_indices),
-        *info_tables(embedded_frames),
+        *info_tables(embedded_frames, boom),
         *sprite_frames,
         *drawn,
         ("assetTextureAnimationOffset", "uint[32]", texture_animation[0]),
@@ -717,7 +762,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         ("assetFlatAnimationFrames", "uint[16]", flat_animation[4]),
         packed("assetPalettes", *(("uint[8]", [each[place] for each in colors]) for place in range(3))),
         ("assetGamma", "uint[8]", gamma_table()),
-        ("assetTextScreen", "uint[8]", text_screen(wad)),
+        ("assetTextScreen", "uint[8]", text_screen(wad, boom)),
         ("assetColormap", "uint[8]", list(colormap)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetFineTangent", "int[32]", fine_tangent()),
@@ -737,7 +782,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         ]
 
     metadata = {
-        "format": 19,
+        "format": 20,
         "source": wad.source,
         "sha256": wad.sha256,
         "wad_size": len(wad.data),
@@ -819,7 +864,7 @@ def write_if_changed(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def with_added(game: Wad, added: Sequence[tuple[bytes, str]], merging: Sequence[tuple[bytes, str]] = ()) -> Wad:
+def with_added(game: Wad, added: Sequence[tuple[bytes, str]], merging: Sequence[tuple[bytes, str]] = (), boom: bool = False) -> Wad:
     """The game with WADs that add to it, unless it cannot be meant or the original would not run."""
     commercial = "MAP01" in game.game
     if not commercial and "E3M1" not in game.game:
@@ -828,6 +873,8 @@ def with_added(game: Wad, added: Sequence[tuple[bytes, str]], merging: Sequence[
     levels = {lump.name for data, source in (*merging, *added) for lump in Wad(data, source).lumps if MARKER.fullmatch(lump.name)}
     if {name.startswith("MAP") for name in levels} == {not commercial}:
         raise WadError(f"the game is Doom{' II' * commercial}, but what is added has levels for Doom{' II' * (not commercial)}")
+    if boom:
+        return wad  # which merges everything
     # Of what is between markers, the last ones count.
     used = {state.sprite for state in doom_info.STATES}
     there, here = ({name[:4] + frame for name in each.between("S_START", "S_END") for frame in name[4::2]} for each in (game, wad))
@@ -858,6 +905,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
     parser.add_argument("--no-limits", action="store_true", help="for levels in which more can be seen and crossed at once than the original has room for")
+    parser.add_argument("--rules", choices=RULES, default="doom", help="what levels can have: all that is new in Boom, or only what is in the original (default: doom)")
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
     parser.add_argument("--raw-chunk-size", type=int, default=256)
     args = parser.parse_args(argv)
@@ -873,7 +921,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "PLAYPAL" not in wad.game:
             raise WadError(f"{args.wad} is not the WAD of a game; if it adds to one, it has to come after that")
         if args.added or args.merge:
-            wad = with_added(wad, *([(file.read_bytes(), str(file)) for file in files] for files in (args.added, args.merge)))
+            wad = with_added(wad, *([(file.read_bytes(), str(file)) for file in files] for files in (args.added, args.merge)), args.rules == "boom")
         present = {lump.name for lump in wad.lumps}
         commercial = "MAP01" in wad.game
         # A fourth episode that is added to the game with three cannot be chosen.
@@ -884,8 +932,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             markers = [marker for marker in every if marker in present and (whole or marker[1] == args.episode)]
             if not markers:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
-        patch = patch_of(wad, [(file.read_bytes(), str(file)) for file in args.deh], not args.nodeh)
-        source, metadata = emit_assets(wad, markers, players=args.players, pack=args.pack, patch=patch, room=args.things, limits=not args.no_limits)
+        patch = patch_of(wad, [(file.read_bytes(), str(file)) for file in args.deh], not args.nodeh, args.rules == "boom")
+        source, metadata = emit_assets(
+            wad, markers, players=args.players, pack=args.pack, patch=patch, room=args.things, limits=not args.no_limits, boom=args.rules == "boom",
+        )
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")
         write_if_changed(manifest, json.dumps(metadata, indent=2, sort_keys=True) + "\n")

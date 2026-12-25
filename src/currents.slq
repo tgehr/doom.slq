@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What moves things or textures all the time in levels for Boom: scrolling walls, floors and ceilings,
+// floors that carry things along, ice and mud, wind and currents, and what pushes or pulls from a point.
+//
+// The generator has worked out what there is of that in each level (tools/boom.py).  Each has a record in
+// the table of things, so that it runs in its order.  There can be hundreds of them, so runThings in
+// src/tic.slq does what they do in place, and asks here only what that is.
+//
+// These follow T_Scroll, T_Friction, T_Pusher and the functions that start them in p_spec.c of PrBoom+
+// 2.6.66 (Copyright (C) 1999 by id Software, Chi Hoang, Lee Killough, Jim Flynn, Rand Phares, Ty
+// Halderman; Copyright (C) 1999-2006 by Colin Phipps, Florian Schulze, Andrey Budko and others), at
+// compatibility level 9.
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.world;
+import src.map;
+import src.sight;
+
+// The kinds, as in tools/boom.py.
+MOVES_SIDE:=0:!int[32];
+MOVES_FLOOR:=1:!int[32];
+MOVES_CEILING:=2:!int[32];
+CARRIES:=3:!int[32];
+SLIPPERY:=4:!int[32];
+PUSHES:=5:!int[32]; // or pulls, from where a thing for that is
+BLOWS:=6:!int[32];
+FLOWS:=7:!int[32];
+// The entries of a record.
+CU_NUMBER:=2;  // which one it is, through all embedded levels
+CU_HEIGHT:=3;  // last_height: floor and ceiling of the sector that decides about it, as they were in the last tic
+CU_X:=4;       // vdx and vdy: how fast it is, if it gets faster; or where it pushes from
+CU_Y:=5;
+CU_SOURCE:=6;  // the slot of the thing that pushes
+FRICTIONBIT:=256:!int[32]; // of the special of a sector, without which nothing of that happens there any more
+PUSHBIT:=512:!int[32];
+
+// P_SpawnScrollers, P_SpawnFriction and P_SpawnPushers.
+def startCurrents(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	map:=pl[LV_MAP];
+	for i in 0..assetCurrentLimit{
+		if i<assetMapCurrents[map]&&od[OD_FREE]>0{
+			number:=assetMapCurrentFirst[map]+i;
+			kind:=assetCurrentKind[number];
+			source:=if kind=PUSHES then pusherIn(th,se,assetCurrentTarget[number]) else 0:int[32];
+			if source>=0{
+				slot:=od[queueStart+od[OD_NEXTFREE]];
+				od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
+				od[OD_FREE]-=1;
+				last:=OD_LIST+od[OD_COUNT];
+				od[last]=slot;
+				od[OD_COUNT]+=1;
+				t:=THING*slot;
+				stamp:=(th[t+TH_STAMP]+1)&32767;
+				for k in 0..THING{ th[t+k]=0:int[32]; }
+				th[t+TH_KIND]=if kind<=CARRIES then KIND_SCROLLER else if kind=SLIPPERY then KIND_FRICTION else KIND_PUSHER;
+				th[t+TH_STAMP]=stamp;
+				th[t+CU_NUMBER]=number;
+				control:=assetCurrentControl[number];
+				if control>=0{ th[t+CU_HEIGHT]=se[sectorRecord(control)+SE_FLOOR]+se[sectorRecord(control)+SE_CEILING]; }
+				if kind=PUSHES{
+					th[t+CU_SOURCE]=source;
+					th[t+CU_X]=th[THING*source+MO_X];
+					th[t+CU_Y]=th[THING*source+MO_Y];
+				}
+			}
+		}
+	}
+	return (pl,th,se,li,od,bl);
+}
+// P_GetPushThing: the thing in a sector that pushes or pulls, by slot, or -1.
+def pusherIn(const th:int[32][],const se:int[32][],const sector:int[32])lifted:int[32]{
+	next:=se[sectorRecord(sector)+SE_THINGS];
+	for k in 0..assetThingLimit{
+		if next=0{ return -(1:int[32]); }
+		kind:=th[THING*(next-1)+MO_TYPE];
+		if kind=MT_PUSH||kind=MT_PULL{ return next-1; }
+		next=th[THING*(next-1)+MO_SNEXT];
+	}
+	return -(1:int[32]);
+}
+
+// The first part of T_Scroll: how far something moves in this tic, and the heights that decide about it.
+def scrolled(const th:int[32][],const se:int[32][],const slot:int[32])lifted:int[32]^3{
+	t:=THING*slot;
+	number:=th[t+CU_NUMBER];
+	(dx,dy,height):=(assetCurrentDx[number]:int[32],assetCurrentDy[number]:int[32],0:int[32]);
+	control:=assetCurrentControl[number];
+	if control>=0{
+		height=se[sectorRecord(control)+SE_FLOOR]+se[sectorRecord(control)+SE_CEILING];
+		dx=fixedMul(dx,height-th[t+CU_HEIGHT]);
+		dy=fixedMul(dy,height-th[t+CU_HEIGHT]);
+	}
+	if assetCurrentAccelerates[number]≠0{
+		dx+=th[t+CU_X];
+		dy+=th[t+CU_Y];
+	}
+	return (dx,dy,height);
+}
+// Whether something in a sector whose floor carries things goes along: what stands there, and what is under water.
+def goesAlong(const th:int[32][],const se:int[32][],const slot:int[32],const sector:int[32])lifted:𝔹{
+	t:=THING*slot;
+	flags:=th[t+MO_FLAGS];
+	if (flags&MF_NOCLIP)≠0{ return false; }
+	floor:=se[sectorRecord(sector)+SE_FLOOR];
+	if (flags&MF_NOGRAVITY)=0&&th[t+MO_Z]<=floor{ return true; }
+	water:=heightSector(sector);
+	if water=NONE{ return false; }
+	surface:=se[sectorRecord(water)+SE_FLOOR];
+	return surface>floor&&th[t+MO_Z]<surface;
+}
+
+// Whether T_Friction or T_Pusher still does anything.
+def flows(const th:int[32][],const se:int[32][],const slot:int[32])lifted:𝔹{
+	special:=se[sectorRecord(assetCurrentTarget[th[THING*slot+CU_NUMBER]])+SE_SPECIAL];
+	return (special&(if th[THING*slot+TH_KIND]=KIND_FRICTION then FRICTIONBIT else PUSHBIT))≠0;
+}
+// How such a thing changes the momentum of a player's body.
+def pushed(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const body:int[32])lifted:int[32]×int[32]{
+	(t,o):=(THING*slot,THING*body);
+	number:=th[t+CU_NUMBER];
+	(kind,x,y):=(assetCurrentKind[number],assetCurrentDx[number]:int[32],assetCurrentDy[number]:int[32]);
+	z:=th[o+MO_Z];
+	if kind=PUSHES{
+		// PIT_PushThing.
+		away:=distanceEstimate(th[o+MO_X]-th[t+CU_X],th[o+MO_Y]-th[t+CU_Y]) div 131072;
+		speed:=(distanceEstimate(x,y)-away)*256;
+		if speed<=0{ return (0:int[32],0:int[32]); }
+		if !canSee(pl[LV_MAP],th,se,body,th[t+CU_SOURCE]){ return (0:int[32],0:int[32]); }
+		angle:=angleOf(th[t+CU_X]-th[o+MO_X],th[t+CU_Y]-th[o+MO_Y])+(if th[THING*th[t+CU_SOURCE]+MO_TYPE]=MT_PUSH then ANG180 else 0:int[32]);
+		return (fixedMul(speed,cosine(angle)),fixedMul(speed,sine(angle)));
+	}
+	water:=heightSector(assetCurrentTarget[number]);
+	surface:=se[sectorRecord(if water=NONE then assetCurrentTarget[number] else water)+SE_FLOOR];
+	// Half of it counts for those who are on the ground, or in water that does not cover their heads.
+	half:=false:𝔹;
+	if kind=FLOWS{
+		if z>surface{ return (0:int[32],0:int[32]); }
+	}else if water=NONE{
+		half=z<=th[o+MO_FLOORZ];
+	}else if z<=surface{
+		if pl[LV_SIZE+PLAYER*(th[o+MO_PLAYER]-1)+PL_VIEWZ]<surface{ return (0:int[32],0:int[32]); }
+		half=true;
+	}
+	return (512*(if half then x div 2 else x),512*(if half then y div 2 else y));
+}
