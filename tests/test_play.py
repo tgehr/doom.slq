@@ -168,6 +168,17 @@ class PlayTests(unittest.TestCase):
         self.assertEqual([sound for *_, sound in got[:same]], [digest(samples) for samples in self.track[:same]])
         self.assertGreater(len({sound for *_, sound in got}), 100)
 
+    def test_skipping_dead_branches(self):
+        """What slq2d runs only for branches that the state does not take makes no difference."""
+        place = self.path / "skipping"
+        built = self.start("--skip-dead-branches", "--output", str(place), "--build-only")
+        self.assertEqual((built.returncode, built.stdout.splitlines()[-1:], built.stderr), (0, [str(place / "doom")], ""))
+        self.assertNotEqual(place.resolve(), self.program.resolve().parent)
+        usual = self.run_program(FIRST, "--digests")
+        skipping = subprocess.run([place / "doom", "--replay", "keys.txt", "--digests"], cwd=self.path, text=True, capture_output=True, timeout=120)
+        self.assertEqual((skipping.returncode, skipping.stdout), (0, usual.stdout), skipping.stderr)
+        self.assertGreater(len(usual.stdout.splitlines()), 100)
+
     def test_saved_games_outlast_the_program(self):
         first, _ = self.digests(FIRST, "--saves", "saves")
         own = self.path / "saves" / (self.path / "play" / "identity").read_text()

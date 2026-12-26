@@ -144,13 +144,13 @@ Other rules are three numbers. The first one is the kind of deathmatch, or 0. In
 
 ### The size of a step
 
-The state of the game is quantum data, so in a circuit nothing can be left out because of what is in it. Both branches of a condition are there, a loop runs to its bound although a `return` has been reached, and a function that calls itself does so until something classical ends that. slq2d runs only what one state needs, so there a program that is far too large for a circuit can be fast. This one is written so that a step has the same size whatever happens in it:
+The state of the game is quantum data, so in a circuit nothing can be left out because of what is in it. Both branches of a condition are there, a loop runs to its bound although a `return` has been reached, and a function that calls itself does so until something classical ends that. slq2d has only one state to work on, and of the branches that this does not take it runs what is classical and nothing else, so there a program that is far too large for a circuit can be fast. This one is written so that a step has the same size whatever happens in it:
 
 - **A tic is done by jobs on a stack**, which is in the table of the running order (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind, and lets searches look at eight lines, things or sectors in every round.
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
 - **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
 
-`src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests); if something has been missing nevertheless, it says at its end in how many frames.
+`src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a fifth longer; if something has been missing nevertheless, it says at its end in how many frames.
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
@@ -258,7 +258,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `VIEW_ROOM` (how many times as long [the lists for a view](#the-size-of-a-step) are), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `VIEW_ROOM` (how many times as long [the lists for a view](#the-size-of-a-step) are), `DEAD_BRANCHES` (`skip` for [a faster program](#starting-the-game)), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -363,7 +363,7 @@ make play WAD=/path/to/doom1.wad
 
 builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux and, with Wine, on Windows (see [below](#for-windows)).
 
-A build takes about a minute and one to two gigabytes of memory for one episode, a little longer and 2.5 GB for FreeDM, and for all of Freedoom's Phase 1 or Phase 2 a minute and a half and 3.4 GB. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+On the virtual machine of the table below, a build takes about two minutes and 2.7 GB of memory for the shareware version, 3.2 GB for FreeDM, and a little longer and 4.1 GB for all of Freedoom's Phase 1 or Phase 2. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -430,16 +430,18 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 3 ms | 5 to 6 ms | 7 to 43 ms |
-| the automap of E1M1 for 400 steps, and the way there | 2 ms | 4 to 6 ms | 5 to 8 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 3 ms | 5 to 7 ms | 5 to 9 ms |
-| a game of three players on E1M3, as one of them sees it, 500 steps | 2 to 3 ms | 3 to 4 ms | 4 to 7 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 4 ms | 6 to 7 ms | 8 to 34 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 3 to 4 ms | 5 to 6 ms | 6 to 11 ms |
-| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 3 to 4 ms | 5 to 7 ms | 7 to 10 ms |
-| the first map of The Community Chest by the rules of Boom, 3,177 steps | 3 ms | 5 to 6 ms | 6 to 9 ms |
+| the title sequence with its three demos, 11,700 steps | 4.5 ms | 7 ms | 12 to 13 ms |
+| the automap of E1M1 for 400 steps, and the way there | 3 ms | 6 to 7 ms | 10 to 12 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 4 ms | 6 ms | 11 to 12 ms |
+| a game of three players on E1M3, as one of them sees it, 500 steps | 3.5 ms | 6 to 7 ms | 11 to 17 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 6 ms | 9 to 10 ms | 18 to 20 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 5 ms | 7 to 8 ms | 17 to 20 ms |
+| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 4 to 5 ms | 6 to 8 ms | 11 to 14 ms |
+| the first map of The Community Chest by the rules of Boom, 3,177 steps | 7 to 8 ms | 10 to 11 ms | 18 to 20 ms |
 
-In the title sequence, drawing takes about 60 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take three times as long, 9 to 10 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, that takes 3 ms. Room for one player only does not make it faster.
+In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take more than twice as long, 10 to 11 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, such a step takes 9 ms.
+
+These times include everything classical in the branches that the state does not take, and after a `return` that it has taken, since a quantum computer would have to do that as well. `make play DEAD_BRANCHES=skip`, or `--skip-dead-branches` for `tools/play.py`, lets slq2d leave it out. The game is the same then, and a step of the title sequence takes 3 to 4 ms on average, instead of 4.5.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `pads.d` with gamepads, `keys.d` with what the keys mean, `bindings.d` with those that can be changed, `settings.d` with what is kept, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
 

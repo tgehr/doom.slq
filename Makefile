@@ -31,6 +31,9 @@ KEYS ?= 1*20,17*4,1*60,33*10,1*20
 SIZE ?= 320x200
 # Options for the program that `make play` starts; ARGS=--help lists them.
 ARGS ?=
+# DEAD_BRANCHES=skip lets slq2d leave out what is only there for branches that the state does not take,
+# in the program that `make play` starts, which is faster, but not what a circuit does.
+DEAD_BRANCHES ?=
 # What type-checks and runs the Silq code: the slq2d submodule. It pins the
 # Silq frontend it is built with (slq2d/silq) and uses that checkout's D
 # compiler, also for the code it emits; SILQ_SRC names another Silq source
@@ -99,7 +102,7 @@ preview-real: require-slq2d generate
 # there, and start it.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" --slq2d "$(SLQ2D)" -- $(ARGS)
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" $(if $(filter skip,$(DEAD_BRANCHES)),--skip-dead-branches) --slq2d "$(SLQ2D)" -- $(ARGS)
 
 # The same as a program for Windows, build/windows/doom.exe, which needs SDL2.dll next to it.
 # WINDOWS_LDC is LDC for that system, unpacked.  By default it is the one that
@@ -108,7 +111,7 @@ WINDOWS_LDC ?= $(firstword $(wildcard slq2d/silq/ldc2-*-windows-*))
 windows: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
 	@test -d "$(WINDOWS_LDC)" || { printf 'LDC for Windows not found; run: cd slq2d/silq && ./dependencies-xwindows-release.sh\n'; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" --slq2d "$(SLQ2D)" --windows "$(WINDOWS_LDC)" --output build/windows
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" $(if $(filter skip,$(DEAD_BRANCHES)),--skip-dead-branches) --slq2d "$(SLQ2D)" --windows "$(WINDOWS_LDC)" --output build/windows
 
 clean:
 	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq

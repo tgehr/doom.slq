@@ -107,8 +107,8 @@ def rules_of(project: Path) -> str:
     return meaning_of(project / "generated" / ASSETS, *sources)
 
 
-def translate(project: Path, slq2d: str, width: int, height: int, samples: int) -> None:
-    """Write slqmain.d: the functions of src/play.slq, for frames of a size and so many samples a tic."""
+def translate(project: Path, slq2d: str, width: int, height: int, samples: int, how: Sequence[str] = ()) -> None:
+    """Write slqmain.d: the functions of src/play.slq, for frames of a size and so many samples a tic; ``how`` has options for slq2d."""
     source = project / "src" / "play.slq"
     text = source.read_text(encoding="utf-8")
     for name, value in (("WIDTH", width), ("HEIGHT", height), ("SAMPLES", samples)):
@@ -117,7 +117,7 @@ def translate(project: Path, slq2d: str, width: int, height: int, samples: int) 
             raise RuntimeError(f"there is no {name} in {source}")
     source.write_text(text, encoding="utf-8")
     roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
-    run([slq2d, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
+    run([slq2d, *how, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
     (project / "identity").write_text(state_of(project))
     (project / "rules").write_text(rules_of(project))
 
@@ -151,12 +151,12 @@ def link(project: Path, slq2d: str, flags: list[str]) -> None:
 
 def update(
     output: Path, slq2d: str, wads: list[Path], more: dict[str, list[Path]], options: list[str], size: tuple[int, int], rate: int, flags: str | None,
-    again: bool = False, windows: Path | None = None,
+    again: bool = False, windows: Path | None = None, how: Sequence[str] = (),
 ) -> Path:
     """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built.
 
-    ``more`` has the files for further options of tools/embed_wad.py.  With the directory of an LDC for ``windows``,
-    it is a program for that.
+    ``more`` has the files for further options of tools/embed_wad.py, and ``how`` options for slq2d.  With the directory
+    of an LDC for ``windows``, it is a program for that.
     """
     flags, configuration = options_of(flags, windows is not None), windows_configuration(windows) if windows else ""
 
@@ -173,7 +173,7 @@ def update(
             shared(file, place / "generated" / file.name)
         if windows:
             (place / CONFIGURATION).write_text(configuration, encoding="utf-8")
-        translate(place, slq2d, *size, rate // 35)
+        translate(place, slq2d, *size, rate // 35, how)
         compile_game(place, slq2d, flags)
         link(place, slq2d, flags)
 
@@ -184,7 +184,7 @@ def update(
     counts = [len(files) for files in (wads, *more.values())]
     assets = builds.digest(options, counts, *wads, *(file for files in more.values() for file in files), *generator)
     generated = builds.kept(f"assets-{assets}", embed, again)
-    code = [size, rate, identity_of(compiler_of(slq2d), flags), configuration, Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
+    code = [size, rate, *how, identity_of(compiler_of(slq2d), flags), configuration, Path(slq2d), this, *sorted((ROOT / "src").glob("*.slq"))]
     project = builds.kept(builds.digest(assets, *code), build, again)
     link(project, slq2d, flags)  # another version of play/ does not make another build
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -217,6 +217,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true", help="build it even if it has been built before")
     parser.add_argument("--clear-cache", action="store_true", help=f"remove all builds first, from {builds.directory()}; without a WAD, that is all")
     parser.add_argument("--slq2d", default=os.environ.get("SLQ2D") or str(ROOT / "slq2d/build/slq2d"))
+    parser.add_argument(
+        "--skip-dead-branches", action="store_true",
+        help="let slq2d leave out what is only there for branches that the state does not take, which is faster, but not what a circuit does",
+    )
     parser.add_argument("--dflags", help=f"options for the D compiler (default: {FLAGS}, or {WINDOWS_FLAGS} with --windows)")
     parser.add_argument(
         "--windows", type=Path, metavar="LDC", help="build doom.exe for Windows, with the libraries of the LDC for Windows that is unpacked in this directory",
@@ -245,6 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         files = {"--merge": args.merge, "--deh": args.deh}
         program = update(
             args.output, str(Path(slq2d).resolve()), args.wads, files, options, (width, height), args.rate, args.dflags, args.no_cache, args.windows,
+            ["--skip-dead-branches"] if args.skip_dead_branches else [],
         )
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
