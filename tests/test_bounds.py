@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What happens if a step has too little room (src/bounds.slq)."""
+"""How large a step is (src/bounds.slq), what happens if that is too little, and tools/count.py, which says what it comes to."""
 
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
 import unittest
 
 from tests.map_fixtures import courtyard, game_wad
 from tests.scenarios import ESCAPE, FIRE, RIGHT, UP
 from tests.screen_fixtures import screen_art, weapon_art
-from tests.silq_runner import Project
+from tests.silq_runner import ROOT, Project
+from tools import count, silq_syntax
 from tools.embed_wad import Wad, emit_assets
 
 SCRIPT = [UP] * 4 + [FIRE] * 6 + [RIGHT] * 5 + [ESCAPE, 0, ESCAPE] + [UP] * 6
@@ -28,6 +31,13 @@ def stepped(const start:!DoomState,first:!uint[64],others:!uint[64]):!ℕ×!Worl
 }
 """
 START = "initialDoomState()"
+
+
+def example(text: str) -> count.Step:
+    """What the function ``main`` of such a file comes to."""
+    with tempfile.TemporaryDirectory(prefix="silq-doom-") as directory:
+        (Path(directory) / "example.slq").write_text(text, encoding="utf-8")
+        return count.Program("example", Path(directory) / "none", Path(directory)).count("main")
 
 
 class BoundsTests(unittest.TestCase):
@@ -65,6 +75,73 @@ class BoundsTests(unittest.TestCase):
         cut = f"isCut(gameStep[24,15,true,true,true]({START},0:uint[64])[0],0)"
         self.assertEqual(self.evaluated({"cut": cut}), {"cut": 0})
         self.assertEqual(self.evaluated({"cut": cut}, WALKS=2), {"cut": 1})
+
+    def test_a_step_has_a_bounded_size(self):
+        """Every branch and every round of a step, for the smallest level, but a frame of the usual size."""
+        with tempfile.TemporaryDirectory(prefix="silq-doom-") as directory:
+            path = Path(directory) / "doom1_assets.slq"
+            path.write_text(self.assets, encoding="utf-8")
+            step = count.Program("src.doom", path).count(count.STEP)
+        self.assertLess(step.total(), 250_000_000)
+        self.assertGreater(step.total(), 100_000_000)
+        self.assertGreater(step.entries(), step.total())
+
+
+class CountTests(unittest.TestCase):
+    def test_all_sources_are_understood(self):
+        for path in sorted((ROOT / "src").glob("*.slq")):
+            with self.subTest(path.name):
+                self.assertGreater(len(silq_syntax.read(path)), 1)
+
+    def test_what_a_circuit_has(self):
+        """Loops run to their ends, and both branches count, unless what decides is classical."""
+        loop = "def main(const x:int[32])lifted:int[32]{{ for i in 0..{}{{ if x=0{{ return x+1; }} }} return x; }}"
+        one, ten = (example(loop.format(rounds)).total() for rounds in (1, 10))
+        round_ = (ten - one) // 9
+        self.assertEqual((ten - one) % 9, 0)
+        self.assertEqual(round_, 5)  # the round, the comparison, the condition, the sum and the return
+        self.assertEqual(example(loop.format(1000)).total(), one + 999 * round_)
+        # Whether the number of the round is used makes no difference.
+        counting = loop.replace("x+1", "x+i")
+        self.assertEqual(example(counting.format(1000)).total(), one + 999 * round_)
+        classical = "def main(const x:int[32])lifted:int[32]{{ if {}{{ return x+x+x; }} return x; }}"
+        self.assertLess(example(classical.format("1=2")).total(), example(classical.format("1=1")).total())
+        self.assertGreater(example(classical.format("x=2")).total(), example(classical.format("1=1")).total())
+
+    def test_functions_that_call_themselves(self):
+        walk = """def walk[depth:!ℕ](const x:uint[8])lifted:uint[8]{{
+            if {} {{ return 0:uint[8]; }}
+            return walk[depth sub 1](x-1)+walk[depth sub 1](x div 2);
+        }}
+        def main(const x:uint[8])lifted:uint[8]{{ return walk[{}](x); }}"""
+        three, four, five = (example(walk.format("depth=0", depth)).total() for depth in (3, 4, 5))
+        self.assertEqual(five - four, 2 * (four - three))
+        with self.assertRaisesRegex(ValueError, "0 sub 1"):
+            example(walk.format("x=0", 3))
+        with self.assertRaisesRegex(RecursionError, "walk calls itself"):
+            example("def walk(const x:uint[8])lifted:uint[8]{ if x=0{ return x; } return walk(x-1); }\ndef main(const x:uint[8])lifted:uint[8]{ return walk(x); }")
+
+    def test_arrays(self):
+        """An array is looked through where the place depends on the state, and only there."""
+        step = example("""TABLE:=([1,2,3,4,5]:!int[32][]);
+        def main(const x:int[32]^40,const i:int[32])lifted:int[32]^40{
+            y:=dup(x);
+            for k in 0..3{ y[k]=TABLE[i]; }
+            y[i]=y[7];
+            return y;
+        }""")
+        self.assertEqual(dict(step.looks), {5: 3, 40: 1})
+        self.assertEqual(step.entries(), 55)
+
+    def test_records(self):
+        """Of an array of records whose size is a power of two, only the same place in each of them matters."""
+        text = """def main(const x:int[32]^320,const i:int[32],const j:int[32])lifted:int[32]{{
+            r:={}*(if j=0 then i else j);
+            return x[r]+x[r+{}];
+        }}"""
+        for record, place, looks in ((32, "5", {10: 2}), (32, "2*j", {10: 1, 160: 1}), (32, "j", {10: 1, 320: 1}), (40, "5", {40: 2}), (5, "2", {320: 2})):
+            with self.subTest(record=record, place=place):
+                self.assertEqual(dict(example(text.format(record, place)).looks), looks)
 
 
 if __name__ == "__main__":

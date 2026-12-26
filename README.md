@@ -60,6 +60,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
+- `tools/count.py` — counts [what a step comes to](#the-size-of-a-step) if nothing is left out, with `tools/silq_syntax.py`, which reads Silq.
 - `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it. In `play/windows/` is what the code from slq2d takes from POSIX, for Windows.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game, its music, and PrBoom+.
 
@@ -153,6 +154,16 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
+`tools/count.py`, or `make count` with a `WAD`, goes through the source as a circuit would, and counts operators, places in arrays, assignments, calls, rounds and returns. It does not know how many gates each of them takes. An array that is indexed with a number from the state is a case of its own, since every entry matters that this can lead to. That is all of them, or if the array has records whose size is a power of two, one from each. So it also counts how often that happens, and how many entries matter in all. For the nine levels of the shareware version, one player, and frames of 320×200:
+
+| | operations | places that depend on the state | entries that matter |
+|---|---|---|---|
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 224 million | 19 million | 5.8 · 10^11 |
+| `renderView`, one view | 67 million | 6.1 million | 2.6 · 10^11 |
+| `ticOf`, the rules of the game | 44 million | 4.7 million | 5.9 · 10^9 |
+
+A third of all these entries are texels of walls and things, in one table that every pixel looks into, and a quarter are pixels of the frame, at places that depend on the state.
+
 ## Rendering
 
 The view is what the original draws, pixel by pixel. That walks through the BSP tree of the level from front to back and leaves out what is behind the viewer or behind something solid. It draws each line on the way column by column, and keeps for each column how much of it is still open above and below. Then come the floors and ceilings, row by row, and then things, textures with holes and the weapon from back to front, each cut off by the walls before it. What the original computes in 16.16 bits is computed in 16.16 bits here, with the same tables, so textures swim and slip by a texel in the same places.
@@ -238,6 +249,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make check`, `make check-raw` | generate, then type-check and translate without running |
 | `make smoke` | also run the small default replay |
 | `make test`, `make verify` | the test suite |
+| `make count` | count what a step comes to for a circuit, see [The size of a step](#the-size-of-a-step) |
 | `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, for the music and the patches for DeHackEd `CHOCOLATE_DOOM`, and for the rules of Boom `PRBOOM_PLUS` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
@@ -477,7 +489,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_dehacked.py` checks how patches for DeHackEd are read, what is left of the tables, and where the tools take them from, and compares the names of texts with the source of the original.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
-- `test_bounds.py` checks that a tic can take several steps, and that a view says when something is missing.
+- `test_bounds.py` checks that a tic can take several steps, that a view says when something is missing, that a step stays as small as it is, and that `tools/count.py` counts right.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.

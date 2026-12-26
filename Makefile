@@ -38,7 +38,7 @@ ARGS ?=
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw smoke test verify verify-real preview-real play windows clean clean-cache slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw count smoke test verify verify-real preview-real play windows clean clean-cache slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -58,6 +58,10 @@ check: require-slq2d generate
 
 check-raw: require-slq2d generate-raw
 	$(SLQ2D) --emit-d=/dev/null --run=0 generated/doom1_raw.slq
+
+# What a step comes to if nothing is left out, as in a circuit.
+count: generate
+	$(PYTHON) tools/count.py
 
 smoke: check
 	$(SLQ2D) src/replay.slq
