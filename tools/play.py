@@ -207,6 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
+    parser.add_argument("--view-room", type=int, metavar="N", help="lists for each view that are N times as long as they have to be as a rule (default: 2, or 1 with --no-limits or the rules of Boom, where they are longer anyway)")
     parser.add_argument("--no-limits", action="store_true", help="for levels in which more can be seen and crossed at once than the original has room for")
     parser.add_argument("--rules", choices=embed_wad.RULES, default="doom", help="what levels can have: all that is new in Boom, or only what is in the original (default: doom)")
     parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
@@ -240,6 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
         options += [*(["--things", str(args.things)] if args.things else []), *(["--no-limits"] if args.no_limits else [])]
         options += ["--rules", args.rules] if args.rules != "doom" else []
+        options += ["--view-room", str(args.view_room or (1 if args.no_limits or args.rules == "boom" else 2))]
         files = {"--merge": args.merge, "--deh": args.deh}
         program = update(
             args.output, str(Path(slq2d).resolve()), args.wads, files, options, (width, height), args.rate, args.dflags, args.no_cache, args.windows,

@@ -18,11 +18,13 @@ MERGE ?=
 DEH ?=
 # Room for so many more things in a level than it usually needs.
 THINGS ?=
+# How many times as long the lists for a view are (src/bounds.slq), if not as long as usual.
+VIEW_ROOM ?=
 # LIMITS=none for levels in which more can be seen and crossed at once than the original has room for.
 LIMITS ?=
 # RULES=boom for levels that need Boom or a later program that can do what it does.
 RULES ?=
-OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(MERGE:%=--merge %) $(DEH:%=--deh %) $(if $(THINGS),--things $(THINGS)) $(if $(filter none,$(LIMITS)),--no-limits) $(if $(RULES),--rules $(RULES))
+OPTIONS = $(if $(EPISODE),--episode $(EPISODE),$(if $(MAP),--map $(MAP))) $(if $(PLAYERS),--players $(PLAYERS)) $(if $(PACK),--pack $(PACK)) $(MERGE:%=--merge %) $(DEH:%=--deh %) $(if $(THINGS),--things $(THINGS)) $(if $(VIEW_ROOM),--view-room $(VIEW_ROOM)) $(if $(filter none,$(LIMITS)),--no-limits) $(if $(RULES),--rules $(RULES))
 RAW_CHUNK_SIZE ?= 4096
 # Input words of the preview, each with a repeat count, and the frame size.
 KEYS ?= 1*20,17*4,1*60,33*10,1*20

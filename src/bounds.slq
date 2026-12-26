@@ -7,8 +7,45 @@
 // them is inside another one that has to wait for something, and each does what is next, wherever that is.
 //
 // What a tic has not come to when its rounds are over, the next step goes on with (src/tic.slq), so these only
-// decide how many steps some tics need.
+// decide how many steps some tics need.  A view has room for all that can be seen from 4,080 places at random in the levels of
+// Freedoom, 60 in each; in brackets is the most of each.  Should one need still more, as when many large monsters are
+// right in front, then something is missing in its picture, and the state says so (isCut in src/doom.slq).  With the
+// option --view-room N of tools/embed_wad.py all lists are N times as long, and so is the time to fill them.
+
+import generated.doom1_assets;
 
 // --- A tic: rounds of a job each, and in every round so many searches.
 ROUNDS:=512;
 SEARCHES:=8;
+
+// --- A view: how long its lists are.  Some depend on the size of the frame, but only in part: a small one can show as much.
+// Levels that are not made for the original get more of everything, and still more of what they have most of; there the numbers
+// in brackets are from 5,740 places in The Community Chest, No End In Sight, Deathless and 32of64 LR.
+LARGE:=1 sub assetOverruns;
+LISTS:=(1+LARGE)*assetViewRoom;
+CROWDS:=(1+7*LARGE)*assetViewRoom;
+WALLLIMIT:=assetWallLimit;     // parts of walls: 256 (251), or 4,096 (1,622)
+PLANELIMIT:=assetPlaneLimit;   // floors and ceilings: 128, or the original ends, and twice as many here (67), or 2,046 (129)
+SPRITELIMIT:=assetSpriteLimit; // things that can be seen: 128 (128), or 4,096 (2,807)
+ROOMS:=256*LISTS;              // sectors that the walk through the BSP tree comes to (88; 195)
+OVERLAPS:=3072*CROWDS;         // things and walls that have columns in common (2,032; 15,597)
+def columnsLimit(width:!ℕ):!ℕ ⇒ (16*width+256)*LISTS;  // columns of all parts of walls (4,715; 8,044)
+def spansLimit(height:!ℕ):!ℕ ⇒ (16*height+256)*LISTS;  // rows of floors and ceilings (1,871; 2,873)
+def stripsLimit(width:!ℕ):!ℕ ⇒ (24*width+256)*LISTS;   // posts of things and of textures with holes, as far as they show (6,211; 4,588)
+
+// ... and how many rounds there are for each part of it.
+def rowRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (16*width+16*height+256)*LISTS; // rows, and columns that one of them has come from (5,526; 2,873)
+WALKS:=1536*CROWDS;            // segs, boxes, and more nodes (1,152; 11,404)
+GLANCES:=512*CROWDS;           // sectors, and the things in them (199; 3,263)
+PAIRS:=32768*(1+15*LARGE)*assetViewRoom; // a thing and a wall (30,371; 644,565)
+def stripRounds(width:!ℕ):!ℕ ⇒ (48*width+512)*LISTS; // columns and posts (12,062; 21,237)
+STRIPPIXELS:=8;                // their pixels in a round, and rounds (7,635; 9,256)
+def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (3*width*height div 16+16*width+256)*LISTS;
+
+// --- Pictures in front of the view, or instead of it: rounds with eight pixels in a row, on top of one for each picture.
+def pictureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (3*width*height div 16)*assetViewRoom;
+// Somebody of the cast of Doom II: posts of him, or eight pixels of one.
+def figureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width div 2)*(height div 8+8)*assetViewRoom;
+// The automap: steps along its lines that go beyond its borders, and rounds with eight pixels of a line, both on top of one for each line.
+clipRounds:=1024;
+def lineRounds(width:!ℕ,rows:!ℕ):!ℕ ⇒ (width*rows div 8)*assetViewRoom;

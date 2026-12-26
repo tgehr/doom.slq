@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// How a level looks from somewhere: the eye and its window, which column of the view something is in, how bright it
+// is there, and what there is to be seen of a sector.
+//
+// This follows r_main.c, r_bsp.c and r_segs.c of the Doom source as distributed with doomgeneric (Copyright (C)
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of Boom
+// follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.images;
+import src.tables;
+import src.world;
+
+// Where the view of a seat is on the screen: left and upper edge, width and height, and
+// whether its columns are twice as wide.
+Window:=int[32]^4×𝔹;
+
+// The eye: position (16.16), angle, tic that the animations are at, light added to every
+// sector (gun flashes), and the colour map that replaces all shading if it is not 0.
+Eye:=int[32]^7;
+
+// Both, and what follows from them (R_SetupFrame, R_ExecuteSetViewSize).
+SIGHT:=20+4*assetBoom; // entries
+Sight:=int[32]^SIGHT;
+SI_X:=0;
+SI_Y:=1;
+SI_Z:=2;
+SI_ANGLE:=3;
+SI_SINE:=4;
+SI_COSINE:=5;
+SI_TIC:=6;
+SI_LIGHT:=7;       // extralight
+SI_MAP:=8;         // fixedcolormap
+SI_COLUMNS:=9;     // viewwidth
+SI_ROWS:=10;       // viewheight
+SI_LOW:=11;        // detailshift: 1 if every column is drawn twice
+SI_SIZE:=12;       // scaledviewwidth
+SI_CENTREX:=13;    // centerx and centery
+SI_CENTREY:=14;
+SI_CLIP:=15;       // clipangle
+SI_FOCAL:=16;      // focallength of R_InitTextureMapping
+SI_CORNER:=17;     // the place in the frame of the first pixel of the view
+SI_STEPX:=18;      // basexscale and baseyscale: how far a column is to the right of the one before it,
+SI_STEPY:=19;      // at a distance of 1
+// By the rules of Boom, there can be sectors in which something has a surface at the heights of another
+// sector: water at that of its floor, or something above that of its ceiling.
+SI_COLORS:=20*assetBoom;     // where the colour maps of this view start (fullcolormap)
+SI_SURFACE:=21*assetBoom;    // whether the eye is in such a sector, and these two heights
+SI_WATER:=22*assetBoom;
+SI_LID:=23*assetBoom;
+
+// --- From angles to columns.
+
+// viewangletox: the column to the right of an angle, which is given in steps of 1/8192 of a circle
+// from the right.
+def columnAt(const columns:int[32],const focal:int[32],const step:int[32])lifted:int[32]{
+	tangent:=assetFineTangent[step];
+	if tangent>131072{ return -(1:int[32]); }
+	if tangent<-131072{ return columns+1; }
+	column:=((columns div 2)*65536-fixedMul(tangent,focal)+65535) div 65536;
+	return larger(-(1:int[32]),smaller(column,columns+1));
+}
+// xtoviewangle: the smallest angle, relative to that of the eye, for each column.
+def anglesOf[width:!ℕ](const columns:int[32],const focal:int[32])lifted:int[32]^(width+1){
+	angles:=vector(width+1,0:int[32]);
+	for x in 0..width+1{
+		(low,high):=(0:int[32],4095:int[32]);
+		for k in 0..12{
+			middle:=(low+high) div 2;
+			if columnAt(columns,focal,middle)>x{ low=middle+1; }else{ high=dup(middle); }
+		}
+		angles[x]=524288*low-ANG90;
+	}
+	return angles;
+}
+
+def sightOf[width:!ℕ](const eye:Eye,const window:Window)lifted:Sight{
+	sight:=vector(SIGHT,0:int[32]);
+	((left,top,size,rows),low):=window;
+	columns:=if low then size div 2 else size;
+	sight[SI_X]=eye[0];
+	sight[SI_Y]=eye[1];
+	sight[SI_Z]=eye[2];
+	sight[SI_ANGLE]=eye[3];
+	sight[SI_SINE]=sine(eye[3]);
+	sight[SI_COSINE]=cosine(eye[3]);
+	sight[SI_TIC]=eye[4];
+	sight[SI_LIGHT]=eye[5];
+	sight[SI_MAP]=eye[6];
+	sight[SI_COLUMNS]=columns;
+	sight[SI_ROWS]=rows;
+	sight[SI_LOW]=if low then 1:int[32] else 0:int[32];
+	sight[SI_SIZE]=size;
+	sight[SI_CENTREX]=columns div 2;
+	sight[SI_CENTREY]=rows div 2;
+	sight[SI_FOCAL]=fixedDiv((columns div 2)*65536,assetFineTangent[3072]);
+	sight[SI_CORNER]=top*width+left;
+	sight[SI_STEPX]=fixedDiv(cosine(eye[3]-ANG90),(columns div 2)*65536);
+	sight[SI_STEPY]=-fixedDiv(sine(eye[3]-ANG90),(columns div 2)*65536);
+	return sight;
+}
+
+// The first column of what is between two angles, and the one after the last; they are the same if
+// there is none in the view (the part that R_AddLine and R_CheckBBox have in common).
+def columnsBetween(const sight:Sight,const left:int[32],const right:int[32])lifted:int[32]×int[32]{
+	clip:=sight[SI_CLIP];
+	(from,to):=(dup(left),dup(right));
+	if unsigned(left+clip)>unsigned(2*clip){
+		if unsigned(left-clip)>=unsigned(left-right){ return (0:int[32],0:int[32]); }
+		from=dup(clip);
+	}
+	if unsigned(clip-right)>unsigned(2*clip){
+		if unsigned(-clip-right)>=unsigned(left-right){ return (0:int[32],0:int[32]); }
+		to=-clip;
+	}
+	(columns,focal):=(sight[SI_COLUMNS],sight[SI_FOCAL]);
+	return (
+		larger(0:int[32],smaller(columnAt(columns,focal,fineStep(from+ANG90)),columns)),
+		larger(0:int[32],smaller(columnAt(columns,focal,fineStep(to+ANG90)),columns))
+	);
+}
+
+// --- Light.
+
+// scalelight: the colour map for a wall or a thing, by the light where it is, in steps of 16, and by
+// its scale.
+def scaledLevel[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],const scale:int[32])lifted:int[32]{
+	if sight[SI_MAP]≠0{ return ofView(sight,sight[SI_MAP]); }
+	if !shading{ return ofView(sight,0:int[32]); }
+	bright:=larger(0:int[32],smaller(light+sight[SI_LIGHT],15:int[32]));
+	near:=smaller((if width=320 then scale else narrow(wide(scale)*320 div width)) div 4096,47:int[32]);
+	return ofView(sight,larger(0:int[32],smaller(4*(15-bright)-(near*width div sight[SI_SIZE]) div 2,31:int[32])));
+}
+// Boom can have other colour maps for all that is seen from somewhere.
+def ofView(const sight:Sight,const level:int[32])lifted:int[32]{ return if assetBoom=1 then sight[SI_COLORS]+level else dup(level); }
+// zlight: the one for a floor or a ceiling, by the distance of a row of it.
+def planeLevel[shading:!𝔹](const sight:Sight,const light:int[32],const distance:int[32])lifted:int[32]{
+	if sight[SI_MAP]≠0{ return ofView(sight,sight[SI_MAP]); }
+	if !shading{ return ofView(sight,0:int[32]); }
+	bright:=larger(0:int[32],smaller(light div 16+sight[SI_LIGHT],15:int[32]));
+	step:=if distance<0||distance>=134217728 then 127:int[32] else distance div 1048576;
+	return ofView(sight,larger(0:int[32],smaller(4*(15-bright)-int8(assetPlaneLight[step]),31:int[32])));
+}
+
+// --- Sectors.
+
+// What is drawn of a sector: the heights of its floor and ceiling, the flats of both, and its light.
+PLACE:=5+8*assetBoom;
+Place:=int[32]^PLACE;
+AT_FLOOR:=0;
+AT_CEILING:=1;
+AT_BELOW:=2;
+AT_OVER:=3;
+AT_LIGHT:=4;
+// By the rules of Boom, also how far the flats have been moved, the sectors that the light of the floor and of the
+// ceiling comes from, if it is not this one, and that light.
+AT_BELOWX:=5*assetBoom;
+AT_BELOWY:=6*assetBoom;
+AT_OVERX:=7*assetBoom;
+AT_OVERY:=8*assetBoom;
+AT_BELOWFROM:=9*assetBoom;
+AT_OVERFROM:=10*assetBoom;
+AT_BELOWLIGHT:=11*assetBoom;
+AT_OVERLIGHT:=12*assetBoom;
+// Behind a line that is said to have two sides, but has one, the original takes what DOS has
+// at the beginning of the memory for a sector (GetSectorAtNullAddress).
+NOWHERE:=(-2):!int[32];
+def placeOf(const se:int[32][],const li:int[32][],const sight:Sight,const sector:int[32],const behind:𝔹)lifted:Place{
+	if assetBoom=1{ return if heightSector(sector)=NONE then realPlaceOf(se,li,sector) else fakePlaceOf(se,li,sight,sector,behind); }
+	place:=vector(PLACE,0:int[32]);
+	if sector=NOWHERE{
+		(place[0],place[1],place[2],place[3])=(1675863:int[32],7341812:int[32],FIRSTFLAT,FIRSTFLAT);
+		return place;
+	}
+	s:=sectorRecord(sector);
+	(place[0],place[1],place[2],place[3],place[4])=(se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_FLOORFLAT],int16(ceilingFlatOf(se,sector)),se[s+SE_LIGHT]);
+	return place;
+}
+// The same for a sector of Boom, and ...
+def realPlaceOf(const se:int[32][],const li:int[32][],const sector:int[32])lifted:Place{
+	place:=vector(PLACE,0:int[32]);
+	s:=sectorRecord(sector);
+	(place[0],place[1],place[2],place[3],place[4])=(se[s+SE_FLOOR],se[s+SE_CEILING],se[s+SE_FLOORFLAT],int16(ceilingFlatOf(se,sector)),se[s+SE_LIGHT]);
+	offsets:=flatOffsets(li,sector);
+	for k in 0..4{ place[AT_BELOWX+k]=offsets[k]; }
+	place[AT_BELOWFROM]=int16(assetFloorLight[sector]);
+	place[AT_OVERFROM]=int16(assetCeilingLight[sector]);
+	for k in 0..2{
+		from:=place[AT_BELOWFROM+k];
+		place[AT_BELOWLIGHT+k]=if from=NONE then place[AT_LIGHT] else se[sectorRecord(from)+SE_LIGHT];
+	}
+	return place;
+}
+// ... as it looks if there is water in it, for example (R_FakeFlat): from above, its floor is the surface of that,
+// and from below, its ceiling is.  If it is on the other side of a line, only the heights are different then.
+def fakePlaceOf(const se:int[32][],const li:int[32][],const sight:Sight,const sector:int[32],const behind:𝔹)lifted:Place{
+	(own,other):=(realPlaceOf(se,li,sector),realPlaceOf(se,li,heightSector(sector)));
+	place:=dup(own);
+	place[AT_FLOOR]=other[AT_FLOOR];
+	place[AT_CEILING]=other[AT_CEILING];
+	dives:=sight[SI_SURFACE]≠0&&sight[SI_Z]<=sight[SI_WATER]; // underwater
+	if dives{
+		place[AT_FLOOR]=own[AT_FLOOR];
+		place[AT_CEILING]=other[AT_FLOOR]-1;
+	}
+	if dives&&!behind{
+		place=withFlat(place,0,other,0);
+		if isSky(other[AT_OVER]){
+			place[AT_FLOOR]=place[AT_CEILING]+1;
+			place=withFlat(place,1,other,0);
+		}else{
+			place=withFlat(place,1,other,1);
+		}
+	}else if sight[SI_SURFACE]≠0&&sight[SI_Z]>=sight[SI_LID]&&own[AT_CEILING]>other[AT_CEILING]{
+		place[AT_CEILING]=other[AT_CEILING];
+		place[AT_FLOOR]=other[AT_CEILING]+1;
+		place=withFlat(place,1,other,1);
+		if isSky(other[AT_BELOW]){
+			place=withFlat(place,0,other,1);
+		}else{
+			place[AT_CEILING]=own[AT_CEILING];
+			place=withFlat(place,0,other,0);
+		}
+	}else{
+		return place;
+	}
+	place[AT_LIGHT]=other[AT_LIGHT];
+	for k in 0..2{ place[AT_BELOWLIGHT+k]=other[AT_BELOWLIGHT+k]; }
+	return place;
+}
+// With the flat below (0) or above (1) from another place, where it can be on the other side.
+def withFlat(const place:Place,const side:!ℕ,const other:Place,const from:!ℕ)lifted:Place{
+	result:=dup(place);
+	result[AT_BELOW+side]=other[AT_BELOW+from];
+	for k in 0..2{ result[AT_BELOWX+2*side+k]=other[AT_BELOWX+2*from+k]; }
+	return result;
+}
+// The one on the other side of a seg's line, for a side of the line (backsector).
+def sectorBehind(const side:int[32])lifted:int[32]{
+	if (lineFlags(side div 2)&4)=0{ return NONE; }
+	sector:=sideSector(side+1-2*(side&1));
+	return if sector=NONE then NOWHERE else sector;
+}
+
+// In place of a flat, the sky that comes from the side of a line (sector_t's sky, PL_SKYFLAT).
+SKYLINES:=1048576:!int[32];
+def isSky(const flat:int[32])lifted:𝔹{
+	if assetHasSky=0||flat<0{ return false; }
+	if assetBoom=1&&flat>=SKYLINES{ return true; }
+	return assetFlatIsSky[flat]≠0;
+}
+
+// The row of a texture's column, which begins again after so many rows.  That is always 128 in the original, but in
+// Boom it is the height of the texture, or 0 if it does not.
+def rowIn(const frac:int[32],const tall:int[32])lifted:int[32]{
+	row:=frac div 65536;
+	if assetBoom=0{ return row&127; }
+	if tall=0{ return row; }
+	return if (tall&(tall-1))=0 then row&(tall-1) else row%tall;
+}
+def tallnessOf(const texture:uint[16])lifted:int[32]{
+	if assetBoom=0||texture=65535{ return 0:int[32]; }
+	return assetTextureHeight[texture];
+}
+
+// How far the textures of a side have been moved, 16.16.
+def wallShift(const li:int[32][],const side:int[32])lifted:int[32]×int[32]{
+	if assetBoom=1{ return wallOffsets(li,side); }
+	(x,y):=sideOffsets(side);
+	return (65536*x,65536*y);
+}

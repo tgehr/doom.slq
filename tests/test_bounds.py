@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What happens if a step has too little room for a tic (src/bounds.slq)."""
+"""What happens if a step has too little room (src/bounds.slq)."""
 
 from __future__ import annotations
 
@@ -60,6 +60,11 @@ class BoundsTests(unittest.TestCase):
         self.assertGreater(small["stepped"][0], 4)
         self.assertEqual(small["stepped"][1], usual["stepped"][1])
         self.assertEqual(small["session"], usual["session"])
+
+    def test_a_view_says_whether_something_is_missing(self):
+        cut = f"isCut(gameStep[24,15,true,true,true]({START},0:uint[64])[0],0)"
+        self.assertEqual(self.evaluated({"cut": cut}), {"cut": 0})
+        self.assertEqual(self.evaluated({"cut": cut}, WALKS=2), {"cut": 1})
 
 
 if __name__ == "__main__":

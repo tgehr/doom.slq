@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Walls: the parts of them that the walk has found, column by column, and what these leave open for the rest.
+//
+// The original draws every column of a wall at once, and floors and ceilings when all of them are there.  Here
+// a column gets a list of what is in it, from top to bottom, and the pixels come after that, all in one go
+// (src/render.slq).
+//
+// This follows r_segs.c, and R_CheckPlane of r_plane.c, of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the
+// rules of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.images;
+import src.tables;
+import src.world;
+import src.bounds;
+import src.sight;
+import src.walk;
+import src.planes;
+
+// --- What R_StoreWallRange finds out about a part of a wall (drawseg_t, and the variables of R_RenderSegLoop).
+WALL:=38+assetBoom;
+Wall:=int[32]^WALL;
+Walls:=int[32]^(WALL*WALLLIMIT);
+WA_LEFT:=0;        // x1 and x2, and the place of its first column among those of all
+WA_RIGHT:=1;
+WA_FIRST:=2;
+WA_ROOM:=3;        // from the walk, and whether it is the first one of a subsector
+WA_FRESH:=4;
+WA_SCALE:=5;       // at the first column, at the last one, and how it changes from one to the next
+WA_SCALE2:=6;
+WA_STEP:=7;
+WA_TOP:=8;         // topfrac, bottomfrac, pixhigh, pixlow: where the edges are, in rows times 4096
+WA_TOPSTEP:=9;
+WA_BOTTOM:=10;
+WA_BOTTOMSTEP:=11;
+WA_HIGH:=12;
+WA_HIGHSTEP:=13;
+WA_LOW:=14;
+WA_LOWSTEP:=15;
+WA_CENTRE:=16;     // rw_centerangle, rw_offset, rw_distance: for the columns of the textures
+WA_OFFSET:=17;
+WA_DISTANCE:=18;
+WA_TEXTURED:=19;   // segtextured
+WA_MIDDLE:=20;     // the textures, or NONE, and which height they have at the eye
+WA_UPPER:=21;
+WA_LOWER:=22;
+WA_MIDDLEPLACE:=23;
+WA_UPPERPLACE:=24;
+WA_LOWERPLACE:=25;
+WA_LIGHT:=26;      // of the sector, in steps of 16, and darker or brighter by the direction of the wall
+WA_MARKSFLOOR:=27; // whether the floor and the ceiling that it is seen from end there
+WA_MARKSCEILING:=28;
+WA_HIDES:=29;      // silhouette: 1 the bottom of things, 2 their top ...
+WA_HIDEBOTTOM:=30; // ... if that is below or above these (bsilheight, tsilheight)
+WA_HIDETOP:=31;
+WA_ALL:=32;        // of these, what is hidden in all rows, and not only in those that the wall leaves
+WA_MASKED:=33;     // whether it has a texture with holes in the middle, which one, its height and its light
+WA_GRATING:=34;
+WA_GRATINGPLACE:=35;
+WA_GRATINGLIGHT:=36;
+WA_SEG:=37;
+WA_FILTER:=38*assetBoom; // by the rules of Boom, whether one can see through that, and how
+
+// finetangent for the angle between a wall and a column.  The original's table is followed by that of the sine.
+def wallTangent(const step:int[32])lifted:int[32]{ return if step<4096 then assetFineTangent[step] else assetFineSine[step-4096]; }
+
+// R_PointToDist: how far away a point is.
+def distanceTo(const x:int[32],const y:int[32])lifted:int[32]{
+	(far,near):=(absolute(x),absolute(y));
+	if near>far{ (far,near)=(near,far); }
+	slope:=if far=0 then 0:int[32] else fixedDiv(near,far);
+	return fixedDiv(far,sine(assetSlopeAngle[slope div 32]+ANG90));
+}
+// R_ScaleFromGlobalAngle, for a wall at a distance, by the angle of a column relative to that of the eye
+// and to the direction that the wall faces.
+def scaleAt(const sight:Sight,const distance:int[32],const fromEye:int[32],const fromWall:int[32])lifted:int[32]{
+	number:=fixedMul(sight[SI_CENTREX]*65536,sine(ANG90+fromWall))*(if sight[SI_LOW]≠0 then 2:int[32] else 1:int[32]);
+	by:=fixedMul(distance,sine(ANG90+fromEye));
+	if by<=number div 65536{ return 4194304:int[32]; }
+	return larger(256:int[32],smaller(fixedDiv(number,by),4194304:int[32]));
+}
+
+// R_StoreWallRange: a part of a wall, seen from a sector.  Its columns come after so many others.
+def wallOf(
+	const se:int[32][],const li:int[32][],const sight:Sight,const angles:int[32][],const part:int[32]^PART,const front:int[32],const before:int[32]
+)lifted:Wall{
+	wall:=vector(WALL,0:int[32]);
+	(seg,left,right,z):=(part[PT_SEG],part[PT_LEFT],part[PT_RIGHT],sight[SI_Z]);
+	side:=segSide(seg);
+	(line,back):=(side div 2,sectorBehind(side));
+	flags:=lineFlags(line);
+	(x1,y1,x2,y2):=segEnds(seg);
+	(shiftX,shiftY):=wallShift(li,side);
+	wall[WA_LEFT]=left;
+	wall[WA_RIGHT]=right;
+	wall[WA_FIRST]=before;
+	wall[WA_ROOM]=part[PT_ROOM];
+	wall[WA_FRESH]=part[PT_FRESH];
+	wall[WA_SEG]=seg;
+
+	// How far away the line is that the wall is on, and its scale at both ends.
+	facing:=segAngle(seg)+ANG90; // rw_normalangle
+	(dx,dy):=(x1-sight[SI_X],y1-sight[SI_Y]);
+	(toEnd,far):=(angleOf(dx,dy),distanceTo(dx,dy)); // rw_angle1
+	turned:=absolute(facing-toEnd);
+	if turned<0||turned>ANG90{ turned=ANG90; }
+	distance:=fixedMul(far,sine(ANG90-turned));
+	scale:=scaleAt(sight,distance,angles[left],sight[SI_ANGLE]+angles[left]-facing);
+	other:=if right>left then scaleAt(sight,distance,angles[right],sight[SI_ANGLE]+angles[right]-facing) else scale;
+	step:=if right>left then quotient(other-scale,right-left) else 0:int[32];
+	wall[WA_SCALE]=scale;
+	wall[WA_SCALE2]=other;
+	wall[WA_STEP]=step;
+	wall[WA_DISTANCE]=distance;
+
+	// Which textures there are, and where they start, and whether what is above and below shows.
+	here:=placeOf(se,li,sight,front,false);
+	(floor,ceiling,flat,above,light):=(here[0],here[1],here[2],here[3],here[4]);
+	(top,bottom):=(ceiling-z,floor-z);
+	(high,low):=(0:int[32],0:int[32]);
+	(middle,upper,lower):=(65535:uint[16],65535:uint[16],65535:uint[16]);
+	(marksFloor,marksCeiling,masked):=(true:𝔹,true:𝔹,false:𝔹);
+	plain:=shownTexture(li,side,2:!int[32]);
+	shown:=animatedTexture(plain,sight[SI_TIC]);
+	// Walls from east to west are darker, and those from north to south brighter.
+	slanted:=if y1=y2 then -(1:int[32]) else if x1=x2 then 1:int[32] else 0:int[32];
+	(hides,hideTop,hideBottom,all):=(3:int[32],LOWEST:int[32],HIGHEST:int[32],3:int[32]);
+	if back=NONE{
+		middle=shown;
+		wall[WA_MIDDLEPLACE]=shiftY+(if (flags&16)≠0&&plain≠65535 then bottom+assetTextureHeight[plain]*65536 else top);
+	}else{
+		there:=placeOf(se,li,sight,back,true);
+		(floorB,ceilingB,flatB,aboveB,lightB):=(there[0],there[1],there[2],there[3],there[4]);
+		// Of doors that are shut, Boom knows more.
+		shut:=false:𝔹;
+		if assetBoom=1{ shut=ceilingB>floor&&floorB<ceiling&&isShut(here,there,side); }
+		(hides,hideTop,hideBottom,all)=(0:int[32],0:int[32],0:int[32],0:int[32]);
+		if floor>floorB{ hides=1:int[32]; hideBottom=dup(floor); }else if floorB>z{ hides=1:int[32]; hideBottom=HIGHEST; }
+		if ceiling<ceilingB{ hides+=2; hideTop=dup(ceiling); }else if ceilingB<z{ hides+=2; hideTop=LOWEST; }
+		if ceilingB<=floor||assetBoom=1&&shut{ all=1:int[32]; hideBottom=HIGHEST; hides=hides|1; }
+		if floorB>=ceiling||assetBoom=1&&shut{ all+=2; hideTop=LOWEST; hides=hides|2; }
+		(high,low)=(ceilingB-z,floorB-z);
+		// Two skies of different heights meet without a wall.
+		if isSky(above)&&isSky(aboveB){ top=dup(high); }
+		closed:=ceilingB<=floor||floorB>=ceiling||light≠lightB;
+		marksFloor=closed||low≠bottom||flat≠flatB;
+		marksCeiling=closed||high≠top||above≠aboveB;
+		if assetBoom=1{
+			// Whether the flats are in another place, or in another light.
+			for k in 0..2{
+				marksFloor=marksFloor||here[AT_BELOWX+k]≠there[AT_BELOWX+k];
+				marksCeiling=marksCeiling||here[AT_OVERX+k]≠there[AT_OVERX+k];
+			}
+			marksFloor=marksFloor||here[AT_BELOWFROM]≠there[AT_BELOWFROM]||heightSector(front)≠NONE;
+			marksCeiling=marksCeiling||here[AT_OVERFROM]≠there[AT_OVERFROM]||heightSector(front)≠NONE&&!isSky(above);
+		}
+		if high<top{
+			own:=shownTexture(li,side,1:!int[32]);
+			upper=animatedTexture(own,sight[SI_TIC]);
+			wall[WA_UPPERPLACE]=shiftY+(if (flags&8)≠0||own=65535 then top else high+assetTextureHeight[own]*65536);
+		}
+		if low>bottom{
+			lower=animatedTexture(shownTexture(li,side,4:!int[32]),sight[SI_TIC]);
+			wall[WA_LOWERPLACE]=shiftY+(if (flags&16)≠0 then top else low);
+		}
+		if middleTexture(side)≠65535{
+			// A texture with holes.  It hangs from the lower ceiling, or stands on the higher floor.
+			masked=true;
+			if (hides&2)=0{ hideTop=LOWEST; }
+			if (hides&1)=0{ hideBottom=HIGHEST; }
+			hides=3:int[32];
+			own:=sideSector(side);
+			(one,two):=if assetBoom=1 then (realPlaceOf(se,li,own),realPlaceOf(se,li,back)) else (placeOf(se,li,sight,own,false),there);
+			bright:=if assetBoom=1 then placeOf(se,li,sight,own,false)[AT_LIGHT] else one[AT_LIGHT];
+			wall[WA_GRATING]=int16(shown);
+			wall[WA_GRATINGLIGHT]=bright div 16+slanted;
+			wall[WA_GRATINGPLACE]=(if (flags&16)≠0
+				then larger(one[AT_FLOOR],two[AT_FLOOR])+assetTextureHeight[shown]*65536
+				else smaller(one[AT_CEILING],two[AT_CEILING]))-z+shiftY;
+			if assetBoom=1{ wall[WA_FILTER]=int8(assetLineFilter[line]); }
+		}
+	}
+	wall[WA_HIDES]=hides;
+	wall[WA_HIDETOP]=hideTop;
+	wall[WA_HIDEBOTTOM]=hideBottom;
+	wall[WA_ALL]=all;
+	wall[WA_MASKED]=masked as int[32];
+	wall[WA_MIDDLE]=int16(middle);
+	wall[WA_UPPER]=int16(upper);
+	wall[WA_LOWER]=int16(lower);
+	if masked||middle≠65535||upper≠65535||lower≠65535{
+		wall[WA_TEXTURED]=1:int[32];
+		between:=facing-toEnd;
+		aside:=if between<0 then -between else dup(between); // as an angle without a sign
+		if aside<0||aside>ANG90{ aside=ANG90; }
+		along:=fixedMul(far,sine(aside));
+		wall[WA_OFFSET]=(if between>=0 then -along else along)+shiftX+segOffset(seg);
+		// Some scroll by a column per tic.
+		if assetBoom=0{ wall[WA_OFFSET]+=scrollersOf(side)*(sight[SI_TIC]+1)*65536; }
+		wall[WA_CENTRE]=ANG90+sight[SI_ANGLE]-facing;
+		wall[WA_LIGHT]=light div 16+slanted;
+	}
+	// What is on the other side of the eye's height is not seen.
+	if assetBoom=0||heightSector(front)=NONE{
+		if floor>=z{ marksFloor=false; }
+		if ceiling<=z&&!isSky(above){ marksCeiling=false; }
+	}
+	wall[WA_MARKSFLOOR]=marksFloor as int[32];
+	wall[WA_MARKSCEILING]=marksCeiling as int[32];
+
+	(top,bottom,high,low)=(top div 16,bottom div 16,high div 16,low div 16);
+	middleRow:=sight[SI_CENTREY]*4096;
+	wall[WA_TOP]=middleRow-fixedMul(top,scale);
+	wall[WA_TOPSTEP]=-fixedMul(step,top);
+	wall[WA_BOTTOM]=middleRow-fixedMul(bottom,scale);
+	wall[WA_BOTTOMSTEP]=-fixedMul(step,bottom);
+	wall[WA_HIGH]=middleRow-fixedMul(high,scale);
+	wall[WA_HIGHSTEP]=-fixedMul(step,high);
+	wall[WA_LOW]=middleRow-fixedMul(low,scale);
+	wall[WA_LOWSTEP]=-fixedMul(step,low);
+	return wall;
+}
+
+// All of them, the table of lines, in which those are marked that have been seen, and whether there is room for all their
+// columns.
+def wallsOf[width:!ℕ](
+	const se:int[32][],const li:int[32]^lineEntries,const sight:Sight,const angles:int[32][],const parts:Parts,const count:int[32],const rooms:Rooms
+)lifted:Walls×int[32]^lineEntries×int[32]×𝔹{
+	(walls,lines,columns,done):=(vector(WALL*WALLLIMIT,0:int[32]),dup(li),0:int[32],0:int[32]);
+	(part,nothing):=(vector(PART,0:int[32]),vector(WALL,0:int[32]):Wall);
+	for p in 0..WALLLIMIT{
+		for k in 0..PART{ part[k]=parts[PART*p+k]; }
+		wide:=part[PT_RIGHT]-part[PT_LEFT]+1;
+		// Where one has no room, those after it are not there either.
+		fits:=p<count&&done=p&&columns+wide<=columnsLimit(width);
+		wall:=if fits then wallOf(se,li,sight,angles,part,rooms[ROOM*part[PT_ROOM]+RO_SECTOR],columns) else dup(nothing);
+		for k in 0..WALL{ walls[WALL*p+k]=wall[k]; }
+		if fits{
+			l:=lineRecord(segSide(part[PT_SEG]) div 2);
+			lines[l+LI_SWITCHED]=lines[l+LI_SWITCHED]|8;
+			columns+=wide;
+			done+=1;
+		}
+	}
+	return (walls,lines,done,done=count);
+}
+
+// --- R_RenderSegLoop.  What there is in a column of the view is a list from its top down.  The walk goes from front to
+// back, so what is added comes below everything that has been added to the upper half, and above everything in the
+// lower one.
+
+// A column of a wall.
+COLUMN:=6;
+def WallColumns(width:!ℕ) ⇒ int[32]^(COLUMN*columnsLimit(width));
+CO_X:=0;           // where it is in the view
+CO_TOP:=1;         // ceilingclip and floorclip after it: how far down it hides what is behind it, and from which row on
+CO_BOTTOM:=2;
+CO_STEP:=3;        // dc_iscale, and the colour map
+CO_LEVEL:=4;
+CO_HOLES:=5;       // maskedtexturecol: which column of its texture with holes it shows
+// What such a column has: some of the ceiling, a texture, another one below that, and some of the floor.
+SPAN:=5+assetBoom;
+def Spans(width:!ℕ) ⇒ int[32]^(4*SPAN*columnsLimit(width));
+SN_CEILING:=0;
+SN_WALL:=1;
+SN_STEP:=2;
+SN_FLOOR:=3;
+SN_START:=0;       // its rows
+SN_END:=1;
+SN_NEXT:=2;        // the next one in the same half of the column of the view, or -1
+SN_SOURCE:=3;      // where the column of the texture is (src/images.slq), or which floor or ceiling this is
+SN_PLACE:=4;       // the height of its texture at the eye; of a ceiling the last row that it goes to beneath others, and of a floor the first one
+SN_TALL:=5*assetBoom; // after how many rows the texture begins again
+// The upper half of each column of the view: its first and its last one of these, and then the first one of the lower half.
+def Halves(width:!ℕ) ⇒ int[32]^width×int[32]^width×int[32]^width;
+
+// Which walls are in a column that can hide a part of a thing, or show it through their holes: a bit for each.
+WALLWORDS:=(WALLLIMIT+63) div 64;
+def Covers(width:!ℕ) ⇒ uint[64]^(WALLWORDS*width);
+
+// Which of them has something of a floor or ceiling in a column: twice the number of the column of the wall, plus 1 for a ceiling
+// and 2 for a floor.
+def Marks(width:!ℕ) ⇒ int[32]^(PLANELIMIT*width);
+// All floors and ceilings, now with those that R_CheckPlane has made, and which one of the first they look like; and all
+// places where one has something in a column, as in the last table, but less 1.
+def Floors(width:!ℕ) ⇒ Ages×int[32]^PLANELIMIT×Marks(width)×int[32]^(2*columnsLimit(width))×int[32];
+
+// Whether a floor or ceiling has nothing yet in all columns from one on that are before another one.
+def isEmptyIn[width:!ℕ](const filled:uint[64][],const plane:int[32],const first:int[32],const next:int[32])lifted:𝔹{
+	empty:=true:𝔹;
+	for word in 0..(width+63) div 64{ empty=empty&&(filled[((width+63) div 64)*plane+word]&columnsFrom(first,next,word))=0; }
+	return empty;
+}
+// What is still open in a column of a wall, with the rows on either side of that, and what the wall leaves of it: its own first row
+// and its last one, the last row of the ceiling and the first one of the floor, both again as far as they are drawn, and whether
+// these show at all.
+def rowsAround(
+	const wall:Wall,const ages:Ages,const i:int[32],const above:int[32],const under:int[32],const over:int[32],const below:int[32]
+)lifted:int[32]^6×𝔹×𝔹{
+	(top,bottom):=(wall[WA_TOP]+i*wall[WA_TOPSTEP],wall[WA_BOTTOM]+i*wall[WA_BOTTOMSTEP]);
+	(first,last):=(larger((top+4095) div 4096,above+1),smaller(bottom div 4096,under-1));
+	(ceilingTo,floorFrom):=(smaller(first,under)-1,larger(last,above)+1);
+	floorShows:=below>=0&&floorFrom<under;
+	// If sky is above and below, both are one, which has room for one of them in a column, unless it is Boom's.
+	ceilingShows:=over>=0&&ceilingTo>above&&(assetBoom=1||!(floorShows&&below=over));
+	// They can overlap, if a sector is less than nothing high.  Then the one shows that is drawn later.
+	(ceilingEnd,floorStart):=(dup(ceilingTo),dup(floorFrom));
+	if floorShows&&ceilingShows&&floorFrom<=ceilingTo{
+		if isYounger(ages,over,below){ floorStart=ceilingTo+1; }else{ ceilingEnd=floorFrom-1; }
+	}
+	return ((first,last,ceilingTo,floorFrom,ceilingEnd,floorStart),ceilingShows,floorShows);
+}
+// The last row of its texture in the middle or the one above, and the first one of that below, and then what is still open.
+def rowsWithin(
+	const wall:Wall,const i:int[32],const around:int[32]^6,const floorShows:𝔹,
+	const above:int[32],const under:int[32],const over:int[32],const below:int[32],const rows:int[32]
+)lifted:int[32]^4{
+	(first,last,floorFrom):=(around[0],around[1],around[3]);
+	(middle,upper,lower):=(wall[WA_MIDDLE]≠NONE,wall[WA_UPPER]≠NONE,wall[WA_LOWER]≠NONE);
+	end:=if middle then dup(last) else smaller((wall[WA_HIGH]+i*wall[WA_HIGHSTEP]) div 4096,under-1);
+	// A floor comes before what reaches into it.
+	stop:=if floorShows then smaller(end,floorFrom-1) else dup(end);
+	if middle{ return (stop,rows,rows,-(1:int[32])); }
+	hides:=if upper then larger(end,first-1) else if over>=0 then first-1 else dup(above);
+	from:=if lower then larger((wall[WA_LOW]+i*wall[WA_LOWSTEP]+4095) div 4096,hides+1) else dup(rows);
+	return (stop,from,hides,if lower||below>=0 then smaller(from,last+1) else dup(under));
+}
+// With something more in a column: its rows, and where it comes from.
+def withSpan[width:!ℕ](
+	const spans:Spans(width),const span:int[32],const start:int[32],const end:int[32],const source:int[32],const place:int[32]
+)lifted:Spans(width){
+	more:=dup(spans);
+	s:=SPAN*span;
+	more[s+SN_START]=start;
+	more[s+SN_END]=end;
+	more[s+SN_SOURCE]=source;
+	more[s+SN_PLACE]=place;
+	return more;
+}
+// That at the end of the upper half of a column of the view, or at the beginning of the lower one.
+def linked[width:!ℕ](
+	const spans:Spans(width),const halves:Halves(width),const x:int[32],const span:int[32],const lower:𝔹
+)lifted:Spans(width)×Halves(width){
+	(more,(firsts,lasts,lows)):=(dup(spans),dup(halves));
+	if lower{
+		more[SPAN*span+SN_NEXT]=lows[x];
+		lows[x]=span;
+	}else{
+		if firsts[x]<0{ firsts[x]=span; }else{ more[SPAN*lasts[x]+SN_NEXT]=span; }
+		lasts[x]=span;
+	}
+	return (more,(firsts,lasts,lows));
+}
+
+// The texture of a wall in the middle or above, and then the one below, in a column, by the first and the last row of each.
+def textured[width:!ℕ](
+	const spans:Spans(width),const halves:Halves(width),const wall:Wall,const x:int[32],const s:int[32],const column:int[32],const rows:int[32]^4
+)lifted:Spans(width)×Halves(width){
+	(more,ends):=(dup(spans),dup(halves));
+	middle:=wall[WA_MIDDLE]≠NONE;
+	for which in 0..2{
+		texture:=if which=1 then wall[WA_LOWER] else if middle then wall[WA_MIDDLE] else wall[WA_UPPER];
+		(start,end):=if which=0 then (rows[0],rows[1]) else (rows[2],rows[3]);
+		if texture≠NONE&&start<=end{
+			span:=if which=0 then s+SN_WALL else s+SN_STEP;
+			place:=if which=1 then wall[WA_LOWERPLACE] else if middle then wall[WA_MIDDLEPLACE] else wall[WA_UPPERPLACE];
+			more=withSpan[width](more,span,start,end,textureColumn(narrow16(texture),column),place);
+			if assetBoom=1{ more[SPAN*span+SN_TALL]=tallnessOf(narrow16(texture)); }
+			(more,ends)=linked[width](more,ends,x,span,which=1);
+		}
+	}
+	return (more,ends);
+}
+
+def columnsOf[width:!ℕ,shading:!𝔹](
+	const sight:Sight,const angles:int[32][],const walls:Walls,const count:int[32],const surfaces:Surfaces,const older:Ages,const kinds:int[32]
+)lifted:WallColumns(width)×Spans(width)×Halves(width)×Covers(width)×Floors(width)×𝔹{
+	(columns,spans):=(vector(COLUMN*columnsLimit(width),0:int[32]),vector(4*SPAN*columnsLimit(width),0:int[32]));
+	halves:=(vector(width,-(1:int[32])),vector(width,-(1:int[32])),vector(width,-(1:int[32]))):Halves(width);
+	covers:=vector(WALLWORDS*width,0:uint[64]);
+	(ages,looks,marks):=(dup(older),vector(PLANELIMIT,0:int[32]),vector(PLANELIMIT*width,0:int[32]));
+	for each in 0..PLANELIMIT{ looks[each]=each as int[32]; }
+	filled:=vector(PLANELIMIT*((width+63) div 64),0:uint[64]); // which columns they have something in
+	(list,places):=(vector(2*columnsLimit(width),0:int[32]),0:int[32]);
+	made:=0:int[32]; // by R_CheckPlane, with the last numbers that there are
+	(tops,bottoms):=(vector(width,-(1:int[32])),vector(width,sight[SI_ROWS])); // ceilingclip, floorclip
+	(p,x,right):=(-(1:int[32]),0:int[32],-(1:int[32]));
+	wall:=vector(WALL,0:int[32]):Wall;
+	(ceiling,floor,over,below):=(-(1:int[32]),-(1:int[32]),-(1:int[32]),-(1:int[32])); // ceilingplane and floorplane, and those that this wall ends
+	enough:=true:𝔹;
+	for block in 0..columnsLimit(width) div 8+WALLLIMIT{
+		if x>right&&p+1<count{
+			p+=1;
+			for k in 0..WALL{ wall[k]=walls[WALL*p+k]; }
+			(x,right)=(wall[WA_LEFT],wall[WA_RIGHT]);
+			if wall[WA_FRESH]≠0{ (floor,ceiling)=(surfaces[2*wall[WA_ROOM]],surfaces[2*wall[WA_ROOM]+1]); }
+			// R_CheckPlane, first for the ceiling.  In Boom two skies are never one, so that both have room in a column.
+			for which in 0..2{
+				plane:=if which=0 then ceiling else floor;
+				if plane>=0&&wall[if which=0 then WA_MARKSCEILING else WA_MARKSFLOOR]≠0{
+					both:=assetBoom=1&&which=1&&wall[WA_MARKSCEILING]≠0&&plane=ceiling;
+					if both||!isEmptyIn[width](filled,plane,x,right+1){
+						other:=PLANELIMIT-1-made;
+						if other>=kinds{
+							looks[other]=looks[plane];
+							ages[other]=4*p+1+which;
+							made+=1;
+							plane=other;
+						}else{
+							plane=-(1:int[32]);
+						}
+						if which=0{ ceiling=plane; }else{ floor=plane; }
+					}
+				}
+			}
+			over=if wall[WA_MARKSCEILING]≠0 then dup(ceiling) else -(1:int[32]);
+			below=if wall[WA_MARKSFLOOR]≠0 then dup(floor) else -(1:int[32]);
+		}
+		for k in 0..8{
+			if x<=right{
+				i:=x-wall[WA_LEFT];
+				n:=wall[WA_FIRST]+i;
+				(c,s):=(COLUMN*n,4*n);
+				(above,under):=(tops[x],bottoms[x]);
+				(around,ceilingShows,floorShows):=rowsAround(wall,ages,i,above,under,over,below);
+				(stop,from,hidden,free):=rowsWithin(wall,i,around,floorShows,above,under,over,below,sight[SI_ROWS]);
+				for which in 0..2{
+					if (if which=0 then ceilingShows else floorShows){
+						(plane,span):=(if which=0 then over else below,if which=0 then s+SN_CEILING else s+SN_FLOOR);
+						(start,end):=if which=0 then (above+1,around[4]) else (around[5],under-1);
+						spans=withSpan[width](spans,span,start,end,plane,if which=0 then around[2] else around[3]);
+						word:=((width+63) div 64)*plane+x div 64;
+						filled[word]=filled[word]|(LOWBITS[x&63]+1);
+						marks[plane*width+x]=2*n+1+which;
+						if start<=end{
+							list[places]=2*n+which;
+							places+=1;
+							(spans,halves)=linked[width](spans,halves,x,span,which=1);
+						}
+					}
+				}
+				// The columns of textures and light are the same for all of them.
+				column:=0:int[32];
+				if wall[WA_TEXTURED]≠0{
+					scale:=wall[WA_SCALE]+i*wall[WA_STEP];
+					column=(wall[WA_OFFSET]-fixedMul(wallTangent(fineStep(wall[WA_CENTRE]+angles[x])),wall[WA_DISTANCE])) div 65536;
+					columns[c+CO_STEP]=narrow(4294967295 div wideUnsigned(scale));
+					columns[c+CO_LEVEL]=scaledLevel[width,shading](sight,wall[WA_LIGHT],scale);
+					columns[c+CO_HOLES]=signed(((column as 𝔹^32)[0..16]));
+				}
+				(spans,halves)=textured[width](spans,halves,wall,x,s,column,(around[0],stop,from,around[1]));
+				tops[x]=hidden;
+				bottoms[x]=free;
+				columns[c+CO_X]=x;
+				columns[c+CO_TOP]=hidden;
+				columns[c+CO_BOTTOM]=free;
+				if wall[WA_HIDES]≠0{ covers[WALLWORDS*x+p div 64]=covers[WALLWORDS*x+p div 64]|(LOWBITS[p&63]+1); }
+				x+=1;
+			}
+		}
+	}
+	return (columns,spans,halves,covers,(ages,looks,marks,list,places),enough&&x>right&&p+1>=count);
+}

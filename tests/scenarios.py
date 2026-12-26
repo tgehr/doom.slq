@@ -1165,7 +1165,7 @@ def scenario_wad(name: str) -> tuple[bytes, list[str]]:
 
 def options_of(name: str) -> dict:
     """Those for the module that is made of one of the WADs."""
-    return {"players": PLAYERS.get(name, 1), "patch": patch_of(name), "limits": name != "limitless"}
+    return {"players": PLAYERS.get(name, 1), "patch": patch_of(name), "limits": name != "limitless", "view_room": 1 if name == "limitless" else 2}
 
 
 def map_of(scenario: Scenario | Program) -> int:

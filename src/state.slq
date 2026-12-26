@@ -67,6 +67,7 @@ GA_DOING:=233;      // the action that it has begun with
 GA_ORDER:=234;      // 4: the command of the player with the number of this seat
 GA_RUNS:=238;       // whether the level goes on in this tic
 GA_ALIVE:=239;      // and whether the player here has been alive then
+GA_CUT:=248;        // whether something of the last view has had no room (src/bounds.slq)
 GA_WATCHED:=208;    // displayplayer: through whose eyes one looks
 GA_OWNER:=209;      // plyr: whose status bar and messages are shown
 GA_SECRETEXIT:=29;  // the level has been left by the secret exit

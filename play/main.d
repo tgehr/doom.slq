@@ -128,10 +128,12 @@ struct Recording{
 /// How long the steps have taken.
 struct Times{
 	private double[] steps; // in ms
+	private size_t cut; // in how many something was missing in the view
 	void step(ref Game game,ref Slots slots,const ulong[] words){
 		const begin=MonoTime.currTime;
 		slots.step(game,words);
 		steps~=(MonoTime.currTime-begin).total!"usecs"/1000.0;
+		cut+=game.isCut;
 	}
 	void report(){
 		if(!steps.length) return;
@@ -139,6 +141,7 @@ struct Times{
 		steps.sort();
 		stderr.writefln("%s steps of %.1f ms on average, 99 of 100 below %.1f ms, the slowest %.1f ms; %s took longer than a tic",
 			steps.length,steps.sum/steps.length,steps[$*99/100],steps[$-1],late);
+		if(cut) stderr.writefln("in %s frames something was missing; a build with a larger VIEW_ROOM (--view-room) has more room for that",cut);
 	}
 }
 

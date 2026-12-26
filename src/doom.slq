@@ -47,6 +47,7 @@ def shared(const state:DoomState)lifted:DoomState{
 	for seat in 0..assetPlayers{
 		all[seat][GA_FUZZ]=0:int[32];
 		all[seat][GA_LASTFUZZ]=0:int[32];
+		all[seat][GA_CUT]=0:int[32];
 	}
 	return ((pl,th,se,li,od,bl):World,all);
 }
@@ -171,6 +172,8 @@ def countingInputs(const state:DoomState,const inputs:Inputs)lifted:Inputs{
 // shown by the function with the name of the step and After.  The copy is that of a
 // saved game which is to be loaded, and for all other tics any state.
 def isUnfinished(const state:DoomState)lifted:𝔹{ return unfinished(state); }
+// The view also has only so much room.  Whether something has been missing in the last picture at a seat:
+def isCut(const state:DoomState,const seat:!ℕ)lifted:𝔹{ return state[1][seat][GA_CUT]≠0; }
 def ticOf(const state:DoomState,const inputs:Inputs)lifted:DoomState{ return playKeys(state,countingInputs(state,inputs)); }
 def ticFrom(const state:DoomState,const copy:DoomState,const inputs:Inputs)lifted:DoomState{
 	return playKeysFrom(state,copy,countingInputs(state,inputs));

@@ -82,6 +82,9 @@ class OriginalTests(unittest.TestCase):
     def test_views(self):
         self.play("views")
 
+    def test_views_in_the_usual_room(self):
+        self.play("views", view_room=1)
+
     def test_small_steps(self):
         """With room for so little in a step that most tics take several."""
         self.play("patched", ROUNDS=16, SEARCHES=2)
@@ -119,10 +122,12 @@ class OriginalTests(unittest.TestCase):
     def test_deathmatches(self):
         self.play("duels")
 
-    def play(self, wad_name: str, **bounds: int) -> None:
+    def play(self, wad_name: str, view_room: int | None = None, **bounds: int) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
-        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, **scenarios.options_of(wad_name))
+        options = scenarios.options_of(wad_name)
+        options["view_room"] = view_room or options["view_room"]
+        source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, **options)
         program, project = scenarios.program(wad_name), Project(source)
         project.bound(**bounds)
         try:

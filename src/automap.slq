@@ -15,6 +15,7 @@ import generated.doom1_assets;
 import src.fixed;
 import src.tables;
 import src.world;
+import src.bounds;
 import src.state;
 import src.menu;
 import src.pictures;
@@ -224,45 +225,11 @@ def quotient64(const a:int[64],const b:int[64])lifted:int[64]{
 	return q;
 }
 
-// AM_clipMline: the part of a line that is on the map, from (x, y) to (x, y),
-// and whether there is any.
-def clipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const line:int[32]^4)lifted:int[64]^4×𝔹{
+// The part of AM_clipMline that only looks whether a line of the level can be on the map.
+def isNear(const g:Game,const line:int[32]^4)lifted:𝔹{
 	(ax,ay,bx,by):=line;
-	nothing:=vector(4,0:int[64]);
 	(right,top):=(g[AM_X]+g[AM_WIDTH],g[AM_Y]+g[AM_HEIGHT]);
-	if (ay>top&&by>top)||(ay<g[AM_Y]&&by<g[AM_Y]){ return (nothing,false); }
-	if (ax<g[AM_X]&&bx<g[AM_X])||(ax>right&&bx>right){ return (nothing,false); }
-	x0:=mapColumn[width](g,ax);
-	y0:=mapRow[height,rows](g,ay);
-	x1:=mapColumn[width](g,bx);
-	y1:=mapRow[height,rows](g,by);
-	code0:=outside[width,rows](x0,y0);
-	code1:=outside[width,rows](x1,y1);
-	for k in 0..8{
-		if (code0&code1)≠0{ return (nothing,false); }
-		if code0=0&&code1=0{ return ((x0,y0,x1,y1):int[64]^4,true); }
-		code:=if code0≠0 then code0 else code1;
-		(x,y):=(0:int[64],0:int[64]);
-		if (code&8)≠0{
-			x=x0+quotient64((x1-x0)*y0,y0-y1);
-		}else if (code&4)≠0{
-			x=x0+quotient64((x1-x0)*(y0-rows),y0-y1);
-			y=(rows sub 1) as int[64];
-		}else if (code&2)≠0{
-			y=y0+quotient64((y1-y0)*(((width sub 1) as int[64])-x0),x1-x0);
-			x=(width sub 1) as int[64];
-		}else{
-			y=y0+quotient64((y1-y0)*(-x0),x1-x0);
-		}
-		if code0≠0{
-			x0=x; y0=y;
-			code0=outside[width,rows](x0,y0);
-		}else{
-			x1=x; y1=y;
-			code1=outside[width,rows](x1,y1);
-		}
-	}
-	return (nothing,false);
+	return !((ay>top&&by>top)||(ay<g[AM_Y]&&by<g[AM_Y])||(ax<g[AM_X]&&bx<g[AM_X])||(ax>right&&bx>right));
 }
 
 // Everything that the map consists of: line number n with its colour, or
@@ -369,43 +336,121 @@ def thingLine(const th:int[32]^thingEntries,n:!ℕ)lifted:int[32]^4×int[32]{
 	return (placedLine(th,slot,line),112:int[32]);
 }
 
-def longest(a:!ℕ,b:!ℕ):!ℕ ⇒ if a>b then a else b;
-
 // AM_Drawer without the marks: one palette index per pixel of a screen of the
-// given size, of which the map takes so many rows.
-def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:uint[8]^(width*height){
-	pixels:=vector(width*height,0:uint[8]);
-	for n in 0..mapLines+3*assetThingLimit{
+// given size, of which the map takes so many rows, and whether there has been time for all of it.  First comes a list of lines ...
+LINE5:=5;
+LINELIST:=mapLines+3*assetThingLimit;
+MapLines:=int[32]^(LINE5*LINELIST);
+def linesOnMap(const w:World,const own:Record,const g:Game)lifted:MapLines×int[32]{
+	(list,count):=(vector(LINE5*LINELIST,0:int[32]),0:int[32]);
+	for n in 0..LINELIST{
 		(line,color):=if n<mapLines then mapLine(w,own,g,n) else if g[AM_CHEATING]=2 then thingLine(w[1],n sub mapLines)
 			else (vector(4,0:int[32]),-(1:int[32]));
-		if color>=0{
-			(ends,visible):=clipped[width,height,rows](g,line);
-			if visible{
-				// AM_drawFline.
-				(x,y,x1,y1):=ends;
-				dx:=if x1<x then x-x1 else x1-x;
-				dy:=if y1<y then y-y1 else y1-y;
-				sx:=if x1<x then -(1:int[64]) else 1:int[64];
-				sy:=if y1<y then -(1:int[64]) else 1:int[64];
-				flat:=dx>dy;
-				d:=if flat then 2*dy-dx else 2*dx-dy;
-				steps:=if flat then dx else dy;
-				shade:=narrow8(color);
-				for k in 0..longest(width,rows){
-					if k<=steps{
-						pixels[y*width+x]=shade;
-						if d>=0{
-							if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
-						}
-						if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
+		if color>=0&&isNear(g,line){
+			for k in 0..4{ list[LINE5*count+k]=line[k]; }
+			list[LINE5*count+4]=color;
+			count+=1;
+		}
+	}
+	return (list,count);
+}
+// ... then what is left of them within its borders (the rest of AM_clipMline), in pixels, ...
+def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:MapLines,const number:int[32])lifted:MapLines×int[32]×𝔹{
+	(list,count):=(vector(LINE5*LINELIST,0:int[32]),0:int[32]);
+	(next,turns):=(0:int[32],0:int[32]);
+	(x0,y0,x1,y1):=(0:int[64],0:int[64],0:int[64],0:int[64]);
+	(code0,code1):=(0:int[32],0:int[32]);
+	for round in 0..LINELIST+clipRounds{
+		if turns=0&&next<number{
+			l:=LINE5*next;
+			x0=mapColumn[width](g,lines[l]);
+			y0=mapRow[height,rows](g,lines[l+1]);
+			x1=mapColumn[width](g,lines[l+2]);
+			y1=mapRow[height,rows](g,lines[l+3]);
+			code0=outside[width,rows](x0,y0);
+			code1=outside[width,rows](x1,y1);
+			next+=1;
+			turns=8:int[32];
+		}
+		for turn in 0..2{
+			if turns≠0{
+				turns-=1;
+				if (code0&code1)≠0{
+					turns=0:int[32];
+				}else if code0=0&&code1=0{
+					l:=LINE5*count;
+					list[l]=narrow(x0);
+					list[l+1]=narrow(y0);
+					list[l+2]=narrow(x1);
+					list[l+3]=narrow(y1);
+					list[l+4]=lines[LINE5*(next-1)+4];
+					count+=1;
+					turns=0:int[32];
+				}else{
+					code:=if code0≠0 then code0 else code1;
+					(x,y):=(0:int[64],0:int[64]);
+					if (code&12)≠0{
+						// Below or above.
+						edge:=if (code&8)≠0 then 0:int[64] else rows as int[64];
+						x=x0+quotient64((x1-x0)*(y0-edge),y0-y1);
+						if (code&8)=0{ y=(rows sub 1) as int[64]; }
+					}else{
+						edge:=if (code&2)≠0 then (width sub 1) as int[64] else 0:int[64];
+						y=y0+quotient64((y1-y0)*(edge-x0),x1-x0);
+						x=edge;
+					}
+					if code0≠0{
+						x0=x; y0=y;
+						code0=outside[width,rows](x0,y0);
+					}else{
+						x1=x; y1=y;
+						code1=outside[width,rows](x1,y1);
 					}
 				}
 			}
 		}
 	}
+	return (list,count,turns=0&&next>=number);
+}
+// ... and then their pixels (AM_drawFline).
+def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:uint[8]^(width*height)×𝔹{
+	pixels:=vector(width*height,0:uint[8]);
+	(near,number):=linesOnMap(w,own,g);
+	(lines,count,all):=linesClipped[width,height,rows](g,near,number);
+	(next,steps,shade):=(0:int[32],-(1:int[32]),0:uint[8]);
+	(x,y,sx,sy,dx,dy,d):=(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]);
+	whole:=false:𝔹;
+	for round in 0..LINELIST+lineRounds(width,rows){
+		if steps<0{
+			if next<count{
+				l:=LINE5*next;
+				(x,y)=(lines[l],lines[l+1]);
+				(dx,dy)=(absolute(lines[l+2]-x),absolute(lines[l+3]-y));
+				sx=if lines[l+2]<x then -(1:int[32]) else 1:int[32];
+				sy=if lines[l+3]<y then -(1:int[32]) else 1:int[32];
+				d=if dx>dy then 2*dy-dx else 2*dx-dy;
+				steps=larger(dx,dy);
+				shade=narrow8(lines[l+4]);
+				next+=1;
+			}else{
+				whole=dup(all);
+			}
+		}
+		for turn in 0..8{
+			if steps>=0{
+				pixels[y*width+x]=shade;
+				flat:=dx>dy;
+				if d>=0{
+					if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
+				}
+				if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
+				steps-=1;
+			}
+		}
+	}
 	// AM_drawCrosshair.
 	pixels[rows div 2*width+width div 2]=96:uint[8];
-	return pixels;
+	return (pixels,whole);
 }
 
 // AM_drawMarks, and the name of the level.

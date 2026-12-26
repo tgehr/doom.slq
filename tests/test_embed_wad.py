@@ -18,7 +18,7 @@ import zlib
 
 from tests import reference
 from tests.map_fixtures import (
-    NO_TEXTURE, SKY_TEXTURE, Pattern, Sector, Scene, Thing, cell, courtyard, game_wad, gallery, grating, mosaic, moving_pictures, niches, patchwork,
+    NO_TEXTURE, SKY_TEXTURE, Pattern, Scene, Thing, cell, courtyard, game_wad, gallery, grating, mosaic, moving_pictures, niches, patchwork,
 )
 from tests.screen_fixtures import demo, screen_art, screen_flats
 from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
@@ -150,8 +150,6 @@ class MapTableTests(unittest.TestCase):
         nodes = [*struct.iter_unpack("<hhhhhhhhhhhhHH", lumps["NODES"])]
         boxes = [*zip(*(tables[f"box{part}"] for part in ("Top", "Bottom", "Left", "Right")))]
         self.assertEqual(boxes, [box for node in nodes for box in (node[4:8], node[8:12])])
-        # Every node is gone through once down and once up, and every subsector once.
-        self.assertEqual(tables["assetWalkLimit"], 2 * len(nodes) + len(subsectors) + 1)
 
     def test_blocks_and_blind_sectors(self):
         scene = courtyard()
@@ -293,20 +291,20 @@ class ThingTableTests(unittest.TestCase):
     def test_lists_without_limits(self):
         def lengths(scene: Scene, **options: bool) -> dict[str, int]:
             tables = read_tables(emit_assets(Wad(game_wad([scene], registered=True), "test.wad"), "E1M1", **options)[0])
-            names = ("Overruns", "WallLimit", "PlaneLimit", "MarkBits", "SpriteLimit", "Openings", "CrossLimit", "PathLimit", "ThingLimit")
+            names = ("Overruns", "WallLimit", "PlaneLimit", "PlanePlaces", "SpriteLimit", "CrossLimit", "PathLimit", "ThingLimit")
             return {name: tables[f"asset{name}"] for name in names}
 
         # Those of the original, whatever is in the level.
         usual = {
-            "Overruns": 1, "WallLimit": 256, "PlaneLimit": 254, "MarkBits": 8, "SpriteLimit": 128, "Openings": 130, "CrossLimit": 24, "PathLimit": 189,
+            "Overruns": 1, "WallLimit": 256, "PlaneLimit": 254, "PlanePlaces": 4096, "SpriteLimit": 128, "CrossLimit": 24, "PathLimit": 189,
         }
         for scene in (courtyard(), mosaic()):
             self.assertEqual({name: each for name, each in lengths(scene).items() if name != "ThingLimit"}, usual)
         # A small level needs few of them to be longer.  The other two have more floors, things and lines in one place.
         small = lengths(cell(), limits=False)
-        self.assertEqual(small, {**usual, "Overruns": 0, "Openings": 514, "PathLimit": 1024, "SpriteLimit": small["ThingLimit"], "ThingLimit": small["ThingLimit"]})
+        self.assertEqual(small, {**usual, "Overruns": 0, "PathLimit": 1024, "SpriteLimit": small["ThingLimit"], "ThingLimit": small["ThingLimit"]})
         vast = lengths(mosaic(), limits=False)
-        self.assertEqual((vast["PlaneLimit"], vast["MarkBits"], vast["WallLimit"], vast["CrossLimit"]), (4 * 26 * 18, 16, 4096, 24))
+        self.assertEqual((vast["PlaneLimit"], vast["PlanePlaces"], vast["WallLimit"], vast["CrossLimit"]), (4 * 26 * 18, 8192, 4096, 24))
         self.assertEqual(vast["SpriteLimit"], vast["ThingLimit"])
         self.assertEqual(lengths(grating(40, 240), limits=False)["CrossLimit"], 40)
 
@@ -470,7 +468,6 @@ class ImageTests(unittest.TestCase):
             self.assertEqual([tables[f"assetSprite{part}"][number] for part in ("Width", "LeftOffset", "TopOffset")], [
                 struct.unpack_from("<h", data, place)[0] for place in (0, 4, 6)
             ])
-        self.assertGreaterEqual(tables["assetPostLimit"], 6)  # a column of 88 pixels of which 8 are there and 8 are not
 
     def test_pictures_keep_colour_zero_apart_from_transparency(self):
         art = patch([[(0, bytes((0, 9)))], [(1, bytes((0,)))]], 2, left=3, top=-4)

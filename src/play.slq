@@ -65,6 +65,7 @@ def playStepAfter(
 )lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
 	return netStepAfter[WIDTH,HEIGHT,SAMPLES,true,true](state,played,music,screens,inputs,seatOf(seat));
 }
+def playCut(const state:DoomState,const seat:!int[32])lifted:𝔹{ return isCut(state,seatOf(seat)); }
 def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }
 def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }
 def playNetRestored(const copy:DoomState)lifted:DoomState{ return netGameRestored(copy); }

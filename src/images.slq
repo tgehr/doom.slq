@@ -16,13 +16,6 @@ def packedByte(const word:uint[64],const position:int[64])lifted:uint[8]{
 	return (if (position&1)≠0 then quarter[8..16] else quarter[0..8]) as uint[8];
 }
 
-// Whether a texel is there, by the bits from a place in a table on.  Where that is
-// negative, nothing is transparent.
-def isThere(const masks:uint[64][],const first:int[64],const texel:int[64])lifted:𝔹{
-	if first<0{ return true; }
-	return masks[first+texel div 64][texel&63];
-}
-
 // P_UpdateSpecials: basepic + ((tic / speed + index) % numpics), where index is
 // the absolute original position of the picture in the WAD.  Maps without
 // animation skip the tables altogether.
@@ -69,29 +62,10 @@ def spriteColumn(const sprite:uint[16],const column:int[32])lifted:int[32]{
 def postTop(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-3)); }
 def postLength(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-2)); }
 
-// A pixel of a sprite, whose columns do not repeat, if there is one.
-def spritePixel(const sprite:uint[16],const column:int[32],const row:int[32])lifted:uint[8]×𝔹{
-	post:=spriteColumn(sprite,column);
-	for k in 0..assetPostLimit{
-		top:=postTop(post);
-		if top=255{ return (0:uint[8],false:𝔹); }
-		if top<=row&&row<top+postLength(post){ return (drawnByte(post+row-top),true:𝔹); }
-		post+=postLength(post)+4;
-	}
-	return (0:uint[8],false:𝔹);
-}
-
 // Flats are 64 by 64 and repeat over world coordinates.
 def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{
 	tx:=x&63;
 	return packedByte(assetFlatPacked[wide16(flat)*512+(y&63)*8+tx div 8],tx&7);
-}
-
-// Pictures in front of the view; (x, y) has to lie inside.
-def samplePicture(const picture:int[32],const x:int[64],const y:int[64])lifted:uint[8]×𝔹{
-	texel:=y*wide(assetPictureWidth[picture])+x;
-	color:=packedByte(assetPicturePixels[wide(assetPictureFirst[picture])+texel div 8],texel&7);
-	return (color,isThere(assetPictureMasks,wide(assetPictureMaskFirst[picture]),texel));
 }
 
 // The colours of a palette as they get to the screen: red, green and blue, or how bright each

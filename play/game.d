@@ -90,6 +90,8 @@ struct Game{
 	/// The keys that count for the player here, as bits of an input word.
 	ulong countingKeys(){ return cast(ulong)slq_playCountingKeys(state,seat); }
 	bool usesMouse(){ return slq_playUsesMouse(state,seat)!=0; }
+	/// Whether something is missing in the frame, because a view has only so much room.
+	bool isCut(){ return slq_playCut(state,seat)!=0; }
 	/// The options of the player here, as an input word that sets them.
 	ulong options(){ return cast(ulong)slq_playOptions(state,seat); }
 	/// The number of the weapon key for the next weapon, or the one before.

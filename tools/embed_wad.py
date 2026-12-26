@@ -563,8 +563,8 @@ def posts_from(data: bytes, place: int) -> list[tuple[int, int]]:
     return found
 
 
-def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch], gratings: set[str], boom: bool = False) -> tuple[int, list[Table], dict]:
-    """What columns of walls and things are drawn from, and how many posts one of them has at most.
+def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch], gratings: set[str], boom: bool = False) -> tuple[list[Table], dict]:
+    """What columns of walls and things are drawn from.
 
     That is the patches as they are in the WAD, and the blocks of textures that follow from several
     patches, all in one table of bytes.  The original can read beyond the end of either, but not
@@ -575,15 +575,12 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     first, and those with posts come after the others.
     """
     drawn = bytearray()
-    most = 0
 
     def put(data: bytes, columns: Sequence[int], posted: bool = True) -> int:
         """Add a block of bytes, whose columns start at these places.  The result is where it is."""
-        nonlocal most
         drawn.extend(bytes(8))  # something for what looks for the head of a post before the first column
         whole = bytes(8) + data + bytes(REACH) + END
         posts = [posts_from(whole, column + 8) for column in columns] if posted else []
-        most = max(most, *map(len, posts), 0)
         ends = [column + 11 for column in columns] + [start for each in posts for start, length in each if length]
         size = max(8 + len(data), *(end + REACH for end in ends))
         if any(each[-1][0] + each[-1][1] >= 8 + len(data) for each in posts if each):
@@ -611,7 +608,6 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         return columns
 
     def boom_columns() -> list[list[int]]:
-        nonlocal most
         places: dict[bytes, int] = {}  # those that are the same are there only once
 
         def place_of(column: bytes) -> int:
@@ -624,13 +620,12 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         for texture in textures:
             walls = [place_of(texture.composite[start:start + texture.height]) for _, start in texture.columns]
             columns.append(walls + [place_of(column) + 3 for column in texture.posts])
-            most = max(most, *(len(posts_from(column, 0)) for column in texture.posts), 0)
         drawn.extend(bytes(-len(drawn) % 8))
         return columns
 
     columns = boom_columns() if boom else original_columns()
     firsts = [put(sprite.data, struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)) for sprite in sprites]
-    return most, [
+    return [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
         ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),
         ("assetTextureFirst", "int[32]", starts(map(len, columns))),
@@ -640,7 +635,7 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         ("assetSpriteTopOffset", "int[32]", [sprite.top_offset for sprite in sprites]),
         ("assetSpriteFirst", "int[32]", firsts),
         ("assetDrawn", "uint[64]", pack_bytes(bytes(drawn))),
-    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": most}
+    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns))}
 
 
 def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True, boom: bool = False) -> dehacked.Patch:
@@ -659,7 +654,7 @@ def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = Tr
 
 def emit_assets(
     wad: Wad, markers: str | Sequence[str], every_song: bool = False, players: int = 1, pack: str | None = None, patch: dehacked.Patch | None = None,
-    room: int = 0, limits: bool = True, boom: bool = False,
+    room: int = 0, limits: bool = True, boom: bool = False, view_room: int = 1,
 ) -> tuple[str, dict]:
     """The generated module for one or more maps and up to so many players, and its manifest.
 
@@ -667,15 +662,16 @@ def emit_assets(
     doom_screens.PACKS makes it that game, whatever is in the WAD.  Without a ``patch`` it
     is that of the WADs, if they have one.  There is ``room`` for so many things more than usual.
     Without the ``limits`` of the original, as much can be seen at once as there is.  With the
-    rules of ``boom`` there are none either.
+    rules of ``boom`` there are none either.  The lists for a view are ``view_room`` times as long as
+    usual (src/bounds.slq).
     """
     patch = patch_of(wad, boom=boom) if patch is None else patch
     with doom_info.changed(patch, boom):
-        source, metadata = _emit(wad.for_boom() if boom else wad, markers, every_song, players, pack, room, limits and not boom, boom, bool(patch.pars))
+        source, metadata = _emit(wad.for_boom() if boom else wad, markers, every_song, players, pack, room, limits and not boom, boom, bool(patch.pars), view_room)
     return source, {**metadata, "ignored": patch.ignored}
 
 
-def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool, boom: bool, pars: bool) -> tuple[str, dict]:
+def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int, pack: str | None, room: int, limits: bool, boom: bool, pars: bool, view_room: int) -> tuple[str, dict]:
     markers = [markers] if isinstance(markers, str) else list(markers)
     levels = [Level(wad, marker, players, limits, boom) for marker in markers]
     palette = wad.bytes(wad.lump("PLAYPAL"))
@@ -736,7 +732,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
 
     wanted_frames = frames(levels)
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
-    posts, drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings, boom)
+    drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings, boom)
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
     picture_images, picture_sizes = packed_images("Picture", pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
@@ -763,8 +759,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         header,
         scalars((
             ("assetWadSize", len(wad.data)),
-            *level_scalars(levels, room, limits),
-            ("assetPostLimit", posts),
+            *level_scalars(levels, room, limits), ("assetViewRoom", view_room),
             ("assetTextureCount", len(textures)),
             ("assetFlatCount", len(flats)),
             ("assetFrameCount", len(embedded_frames)),
@@ -967,6 +962,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
+    parser.add_argument("--view-room", type=int, default=1, metavar="N", help="make the lists for each view and the time for them N times as long, for scenes with much that is close (see src/bounds.slq)")
     parser.add_argument("--no-limits", action="store_true", help="for levels in which more can be seen and crossed at once than the original has room for")
     parser.add_argument("--rules", choices=RULES, default="doom", help="what levels can have: all that is new in Boom, or only what is in the original (default: doom)")
     parser.add_argument("--raw-output", type=Path, help="also emit the complete WAD as chunked Silq bytes")
@@ -997,7 +993,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise WadError(f"the WAD has no maps of episode {args.episode}")
         patch = patch_of(wad, [(file.read_bytes(), str(file)) for file in args.deh], not args.nodeh, args.rules == "boom")
         source, metadata = emit_assets(
-            wad, markers, players=args.players, pack=args.pack, patch=patch, room=args.things, limits=not args.no_limits, boom=args.rules == "boom",
+            wad, markers, players=args.players, pack=args.pack, patch=patch, room=args.things, limits=not args.no_limits, boom=args.rules == "boom", view_room=args.view_room,
         )
         write_if_changed(args.output, source)
         manifest = args.output.with_suffix(".json")

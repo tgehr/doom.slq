@@ -16,6 +16,7 @@ import generated.doom1_assets;
 import src.fixed;
 import src.tables;
 import src.images;
+import src.bounds;
 import src.state;
 
 // How many pictures there are, then for each its number, where its upper left
@@ -171,57 +172,87 @@ def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
 	return (2*pixels*place+(units-1)) div (2*units);
 }
 
-// The frame with the pictures of a list painted over it, in their order.
-def painted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const list:Pictures)lifted:uint[8]^(width*height){
+// The frame with the pictures of a list painted over it, in their order, and whether there has been time for all of them.  So
+// many of them are only there above some row in each column, for a screen that melts.  In a round come some pixels of a
+// row of one of them.
+def painted[width:!ℕ,height:!ℕ](
+	const frame:uint[8]^(width*height),const list:Pictures,const behind:int[32],const ends:int[32]^width
+)lifted:uint[8]^(width*height)×𝔹{
 	pixels:=dup(frame);
-	for n in 0..PICTURELIMIT{
-		if n<list[0]{
-			picture:=list[PICTURE*n+1];
-			x:=list[PICTURE*n+2];
-			y:=list[PICTURE*n+3];
-			(from,size):=(list[PICTURE*n+4],list[PICTURE*n+5]);
-			left:=firstPixel(x+from div 256,width,320);
-			right:=smaller(firstPixel(x+from div 256+size div 256,width,320),width as int[32]);
-			top:=firstPixel(y+(from&255),height,200);
-			bottom:=firstPixel(y+(from&255)+(size&255),height,200);
-			for row in 0..height{
-				if top<=row&&row<bottom{
-					v:=wide(((((2*row+1)*100) div height) as int[32])-y);
-					// Most pictures are small: skip through the rest of a row.
-					for block in 0..(width+15) div 16{
-						if 16*block<right&&16*block+16>left{
-							for column in 16*block..16*block+16{
-								if left<=column&&column<right{
-									(color,opaque):=samplePicture(picture,wide(((((2*column+1)*160) div width) as int[32])-x),v);
-									if opaque{ pixels[row*width+column]=color; }
-								}
-							}
-						}
+	(next,melts):=(0:int[32],false:𝔹);
+	(x,y,left,right,bottom,row,column):=(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]);
+	(first,masks,wide):=(0:int[32],0:int[32],0:int[32]); // where its pixels are, and what says which of them are there, and how many are in a row
+	for round in 0..PICTURELIMIT+pictureRounds(width,height){
+		if row>=bottom&&next<list[0]{
+			picture:=list[PICTURE*next+1];
+			x=list[PICTURE*next+2];
+			y=list[PICTURE*next+3];
+			(from,size):=(list[PICTURE*next+4],list[PICTURE*next+5]);
+			left=firstPixel(x+from div 256,width,320);
+			right=smaller(firstPixel(x+from div 256+size div 256,width,320),width as int[32]);
+			row=firstPixel(y+(from&255),height,200);
+			bottom=if left<right then smaller(firstPixel(y+(from&255)+(size&255),height,200),height as int[32]) else dup(row);
+			column=dup(left);
+			(first,masks,wide)=(assetPictureFirst[picture],assetPictureMaskFirst[picture],assetPictureWidth[picture]);
+			melts=next<behind;
+			next+=1;
+		}
+		if row<bottom{
+			line:=(((2*row+1)*100) div height-y)*wide-x;
+			for turn in 0..8{
+				if column<right{
+					texel:=line+((2*column+1)*160) div width;
+					if row>=0&&column>=0{
+						there:=!melts||row<ends[column];
+						if masks>=0{ if !assetPictureMasks[masks+texel div 64][texel&63]{ there=false; } }
+						if there{ pixels[row*width+column]=packedByte(assetPicturePixels[first+texel div 8],((texel as 𝔹^32)[0..3]~vector(61,0:𝔹)) as int[64]); }
 					}
+					column+=1;
 				}
 			}
-		}
-	}
-	return pixels;
-}
-
-// The frame with what a thing in some state looks like from in front, its origin at
-// (x, y) on that screen (V_DrawPatch and V_DrawPatchFlipped).
-def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const state:int[32],const x:int[32],const y:int[32])lifted:uint[8]^(width*height){
-	pixels:=dup(frame);
-	look:=int16(assetStateFrame[state]);
-	if look=NONE{ return pixels; }
-	sprite:=assetFrameSprite[8*look];
-	size:=assetSpriteWidth[sprite];
-	(left,top):=(x-assetSpriteLeftOffset[sprite],y-assetSpriteTopOffset[sprite]);
-	for column in 0..width{
-		u:=((((2*column+1)*160) div width) as int[32])-left;
-		if u>=0&&u<size{
-			for row in 0..height{
-				(color,opaque):=spritePixel(sprite,if assetFrameFlip[8*look]≠0 then size-1-u else u,((((2*row+1)*100) div height) as int[32])-top);
-				if opaque{ pixels[row*width+column]=color; }
+			if column>=right{
+				row+=1;
+				column=dup(left);
 			}
 		}
 	}
-	return pixels;
+	return (pixels,row>=bottom&&next>=list[0]);
+}
+// The frame with what a thing in some state looks like from in front, its origin at
+// (x, y) on that screen (V_DrawPatch and V_DrawPatchFlipped), and whether there has been time for that.  In a round come
+// some pixels of a post.
+def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const state:int[32],const x:int[32],const y:int[32])lifted:uint[8]^(width*height)×𝔹{
+	pixels:=dup(frame);
+	look:=int16(assetStateFrame[state]);
+	if look=NONE{ return (pixels,true); }
+	(sprite,flipped):=(assetFrameSprite[8*look],assetFrameFlip[8*look]≠0);
+	size:=assetSpriteWidth[sprite];
+	(left,top):=(x-assetSpriteLeftOffset[sprite],y-assetSpriteTopOffset[sprite]);
+	(column,right):=(larger(firstPixel(left,width,320),0:int[32]),smaller(firstPixel(left+size,width,320),width as int[32]));
+	(post,row,bottom,source):=(0:int[32],0:int[32],0:int[32],0:int[32]); // the next post, or 0, and the rows of this one that are left
+	for round in 0..figureRounds(width,height){
+		if row>=bottom&&(post≠0||column<right){
+			if post=0{
+				u:=((2*column+1)*160) div width-left;
+				post=spriteColumn(sprite,if flipped then size-1-u else u);
+				column+=1;
+			}
+			(from,length):=(postTop(post),postLength(post));
+			if from=255{
+				post=0:int[32];
+			}else{
+				row=larger(firstPixel(top+from,height,200),0:int[32]);
+				bottom=smaller(firstPixel(top+from+length,height,200),height as int[32]);
+				source=post-top-from;
+				post+=length+4;
+			}
+		}
+		for turn in 0..8{
+			if row<bottom{
+				pixels[row*width+column-1]=drawnByte(source+((2*row+1)*100) div height);
+				row+=1;
+			}
+		}
+	}
+	return (pixels,row>=bottom&&post=0&&column>=right);
 }

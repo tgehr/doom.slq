@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Floors and ceilings, and the sky: which of them there are in a view, and where each row of pixels of one starts.
+//
+// This follows r_plane.c and r_sky.c, and R_Subsector of r_bsp.c, of the Doom source as distributed with
+// doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is
+// different by the rules of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.images;
+import src.tables;
+import src.world;
+import src.bounds;
+import src.sight;
+import src.walk;
+
+// Floors and ceilings (visplane_t).  Those that look the same are one, until that has something in a column where
+// there is something of it already (R_CheckPlane).
+PLANE:=3+2*assetBoom;
+Planes:=int[32]^(PLANE*PLANELIMIT);
+SU_HEIGHT:=0;
+SU_FLAT:=1;
+SU_LIGHT:=2;
+SU_X:=3*assetBoom; // by the rules of Boom, how far the flat has been moved
+SU_Y:=4*assetBoom;
+// Each has been made after some others, and that matters where two are in one place: by the parts of walls that there have
+// been before it, times 4, and whether it has been made for one of these.
+Ages:=int[32]^PLANELIMIT;
+// The floor and the ceiling of every sector on the list of the walk, or -1 if nothing of that can be seen.
+Surfaces:=int[32]^(2*ROOMS);
+
+// The floor (0) or the ceiling (1) of a sector as somebody sees it: whether that shows, its height, flat and light, and how
+// far that flat has been moved.
+def surfaceOf(const se:int[32][],const li:int[32][],const sight:Sight,const sector:int[32],const which:int[32])lifted:𝔹×int[32]^5{
+	here:=placeOf(se,li,sight,sector,false);
+	(height,flat):=(here[AT_FLOOR+which],here[AT_BELOW+which]);
+	(light,x,y):=(here[AT_LIGHT],0:int[32],0:int[32]);
+	shows:=if which=0 then height<sight[SI_Z] else height>sight[SI_Z]||isSky(flat);
+	if assetBoom=1{
+		(light,x,y)=(here[AT_BELOWLIGHT+which],here[AT_BELOWX+2*which],here[AT_BELOWX+2*which+1]);
+		// Where a surface is sky, Boom takes the other side for sky, too.
+		surface:=heightSector(sector);
+		if surface≠NONE{ shows=shows||isSky(if which=0 then int16(ceilingFlatOf(se,surface)) else se[sectorRecord(surface)+SE_FLOORFLAT]); }
+		from:=int16(assetSectorSky[sector]);
+		if from≠NONE&&isSky(flat){ flat=SKYLINES+from; }
+	}
+	// Skies are all the same.
+	return if isSky(flat) then (shows,(0:int[32],flat,0:int[32],x,y)) else (shows,(height,flat,light,x,y));
+}
+
+// R_FindPlane for all sectors that the walk has come to, one floor or ceiling after the other: which are the same
+// says a table with a place for each of them, or the next one that is free.
+def placeFor(const height:int[32],const flat:int[32],const light:int[32])lifted:int[32]{
+	mixed:=(((height div 65536)*61+flat)*61+light)*(-1640531527);
+	return (((mixed as 𝔹^32)[19..32]~vector(19,0:𝔹)) as int[32])&(assetPlanePlaces-1);
+}
+def planesFound(
+	const se:int[32][],const li:int[32][],const sight:Sight,const rooms:Rooms,const found:int[32]
+)lifted:Planes×Ages×Surfaces×int[32]×𝔹{
+	(planes,ages,surfaces,count):=(vector(PLANE*PLANELIMIT,0:int[32]),vector(PLANELIMIT,0:int[32]),vector(2*ROOMS,-(1:int[32])),0:int[32]);
+	places:=vector(assetPlanePlaces,0:int[32]);
+	(room,which,tries):=(0:int[32],0:int[32],0:int[32]);
+	for step in 0..2*(ROOMS+PLANELIMIT){
+		if room<found{
+			(shows,(height,flat,light,x,y)):=surfaceOf(se,li,sight,rooms[ROOM*room+RO_SECTOR],which);
+			place:=(placeFor(height,flat,light)+tries)&(assetPlanePlaces-1);
+			number:=places[place]-1;
+			p:=PLANE*larger(number,0:int[32]);
+			same:=number>=0&&planes[p+SU_HEIGHT]=height&&planes[p+SU_FLAT]=flat&&planes[p+SU_LIGHT]=light;
+			if assetBoom=1{ same=same&&planes[p+SU_X]=x&&planes[p+SU_Y]=y; }
+			if !shows||same||number<0{
+				if shows{
+					if !same&&count<PLANELIMIT{
+						n:=PLANE*count;
+						planes[n+SU_HEIGHT]=height;
+						planes[n+SU_FLAT]=flat;
+						planes[n+SU_LIGHT]=light;
+						if assetBoom=1{
+							planes[n+SU_X]=x;
+							planes[n+SU_Y]=y;
+						}
+						ages[count]=4*rooms[ROOM*room+RO_BEFORE];
+						number=count;
+						count+=1;
+						places[place]=count;
+					}
+					surfaces[2*room+which]=number;
+				}
+				tries=0:int[32];
+				room+=which;
+				which=1-which;
+			}else{
+				tries+=1;
+			}
+		}
+	}
+	return (planes,ages,surfaces,count,room>=found);
+}
+
+// Whether the first of two planes has been made after the other one.
+def isYounger(const ages:Ages,const one:int[32],const other:int[32])lifted:𝔹{
+	return if ages[one]=ages[other] then one>other else ages[one]>ages[other];
+}

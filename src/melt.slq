@@ -37,20 +37,23 @@ def meltDepth(const tics:int[32])lifted:int[32]{
 // Whether nothing moves in a tic any more, which is when it ends.
 def meltOver(const position:int[32],const tics:int[32])lifted:𝔹{
 	starts:=meltStarts(position);
-	for strip in 0..STRIPS{ if meltDepth(tics-1+starts[strip])<200{ return false; } }
-	return true;
+	over:=true:𝔹;
+	for strip in 0..STRIPS{ over=over&&meltDepth(tics-1+starts[strip])>=200; }
+	return over;
 }
 
-// The screen after so many tics.
-def melted[width:!ℕ,height:!ℕ](const old:uint[8]^(width*height),const new:uint[8]^(width*height),const position:int[32],const tics:int[32])lifted:uint[8]^(width*height){
-	frame:=vector(width*height,0:uint[8]);
+// The screen after so many tics, and up to which row each column shows the new one.
+def melted[width:!ℕ,height:!ℕ](
+	const old:uint[8]^(width*height),const new:uint[8]^(width*height),const position:int[32],const tics:int[32]
+)lifted:uint[8]^(width*height)×int[32]^width{
+	(frame,ends):=(vector(width*height,0:uint[8]),vector(width,0:int[32]));
 	starts:=meltStarts(position);
-	for column in 0..width{
-		strip:=(2*column+1)*160 div width div 2;
-		depth:=firstPixel(meltDepth(tics+starts[strip]),height,200);
-		for row in 0..height{
-			frame[row*width+column]=if row<depth then new[row*width+column] else old[(row-depth)*width+column];
+	for column in 0..width{ ends[column]=firstPixel(meltDepth(tics+starts[(2*column+1)*160 div width div 2]),height,200); }
+	for row in 0..height{
+		for column in 0..width{
+			(end,fresh):=(ends[column],new[row*width+column]);
+			frame[row*width+column]=if row<end then fresh else old[(row-end)*width+column];
 		}
 	}
-	return frame;
+	return (frame,ends);
 }

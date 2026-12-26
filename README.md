@@ -46,7 +46,10 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/world.slq` — the state of a level, and putting things into it.
 - `src/tables.slq` — reading the generated tables of the maps.
 - `src/state.slq` — the whole state: a level, and what there is around it.
-- `src/render.slq` — the view: walls, floors and ceilings, things, the weapon in hand.
+- `src/render.slq` — the view: its parts in their order, and all pixels of walls, floors and ceilings.
+- `src/sight.slq` — how a level looks from somewhere: the eye, columns, light, and what is to be seen of a sector.
+- `src/walk.slq` — the walk through the BSP tree, which finds the parts of walls that can be seen.
+- `src/planes.slq`, `src/walls.slq`, `src/figures.slq` — floors and ceilings; walls, column by column; things, textures with holes and the weapon in hand.
 - `src/status.slq` — the status bar with the player's face, messages, tints.
 - `src/pictures.slq` — painting pictures and texts over a frame of any size.
 - `src/images.slq` — texels of textures, flats, sprites and pictures; animated pictures; palettes.
@@ -144,20 +147,23 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 - **A tic is done by jobs on a stack**, which is in the table of the running order (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind, and lets searches look at eight lines, things or sectors in every round.
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
+- **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
 
-`src/bounds.slq` has these numbers.
+`src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests); if something has been missing nevertheless, it says at its end in how many frames.
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
 ## Rendering
 
-The view is drawn in the way of the original, so all pixels are the same. The BSP tree of the level is walked from front to back, leaving out what is behind the viewer or behind something solid. Each line on the way is drawn column by column, and for each column it is kept how much of it is still open above and below. Then come the floors and ceilings, row by row, and then things, textures with holes and the weapon from back to front, each cut off by the walls before it. What the original computes in 16.16 bits is computed in 16.16 bits here, with the same tables, so textures swim and slip by a texel in the same places.
+The view is what the original draws, pixel by pixel. That walks through the BSP tree of the level from front to back and leaves out what is behind the viewer or behind something solid. It draws each line on the way column by column, and keeps for each column how much of it is still open above and below. Then come the floors and ceilings, row by row, and then things, textures with holes and the weapon from back to front, each cut off by the walls before it. What the original computes in 16.16 bits is computed in 16.16 bits here, with the same tables, so textures swim and slip by a texel in the same places.
 
-What differs is how this is written down, since a lifted Silq function cannot recurse, and what a loop does has to have a bound:
+Here all of this is a number of loops, one after the other, none of which is inside another one that has to wait for something:
 
-- **The tree** is walked in one loop, with a stack of its own. It has a step for every node and every leaf, and one more for coming back to each node (`assetWalkLimit`); it is left when there is nothing more to see.
-- **Floors and ceilings** are not kept as lists of spans. For each pixel it is noted which of them it belongs to, and one pass over all pixels of the view draws them all.
-- **Lists have fixed lengths.** There is room for 256 parts of walls and 128 things, and as in the original, what is beyond that is not drawn. For different floors and ceilings, which can be 254, and for the edges that cut things off, there is twice as much room as in the original, which ends when it has not enough. With `LIMITS=none` the lists are as long as the embedded levels can need: up to 4,096 parts of walls, as many things, and 2,046 floors and ceilings.
+- **The walk** has a stack of its own and draws nothing, but makes a list of the parts of walls that can be seen, and one of the sectors that it comes by. In a round it looks at one line, or at the box around one side of a node.
+- **Walls** come next: what each column of each part shows, and what stays open there. This gives each column of the view a list of textures, floors and ceilings, from its top to its bottom.
+- **Floors and ceilings** are drawn in rows of neighbouring pixels. Where these start follows from those lists, and what they look like is computed once for each. Then one pass over all pixels of the view draws walls, floors, ceilings and the sky.
+- **Things, textures with holes and the weapon** become strips, columns of pixels without a hole. The list of these is made from front to back, so nothing gets on it that is hidden by something nearer, and they are drawn from back to front.
+- **Lists have fixed lengths.** There is room for 256 parts of walls and 128 things, and as in the original, what is beyond that is not drawn. Different floors and ceilings can be 254, twice as many as in the original, which ends when it has not enough room. How long the other lists are says [`src/bounds.slq`](#the-size-of-a-step). With `LIMITS=none` all of them are longer: up to 4,096 parts of walls, as many things, 2,046 floors and ceilings, and nine times as much of everything else.
 - **Where nothing is drawn**, because a level has a hole there or a wall no texture, the original shows what is still on its screen. `netStep` shows the same, since it is given that screen, which is part of no state; with the other steps, the view is black there. As in doomgeneric and in Chocolate Doom it is the last frame that shows, while the versions for DOS drew on several pages by turns. Where the original reads beyond the end of a patch, which is something else each time, there are zeros.
 - **Animated pictures** change with the tic in the state, by the position of their names in the WAD as in `P_UpdateSpecials`. The step renders before it counts the tic, which is the order in Doom.
 - **Drawing changes the state** in two ways, as in the original: the lines that have been drawn are marked, which is what the automap shows, and the blur of what is partly invisible goes on from pixel to pixel and from tic to tic.
@@ -165,7 +171,7 @@ What differs is how this is written down, since a lifted Silq function cannot re
 - **Smaller views and low detail** are numbers at run time, since the player can change them in the options. The arrays keep the size of the frame.
 - **Frames of another size** than 320×200 are what the original draws when other numbers for the size of its screen are compiled into it, with two exceptions: how bright something is at a distance, and how much of the screen the weapon takes, do not depend on the number of columns. Pictures show what lies under the middle of a pixel, and the automap draws the same lines at any size, one pixel wide.
 
-`renderView[width,height,shading](world,eye,window,player,blur,before)` returns one palette index per pixel, drawn over what has been there before, the lines with their marks, and where the blur goes on. The eye is given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map, and the window says which part of the frame the view takes. `presentFrame[colorEnabled]` turns palette indices into bytes, given the number of a palette and that of a gamma correction. `screenOf[width,height,shading](state,seat)` is the whole screen, with the state after drawing it, and `screenOver`, which has one argument more, the same over another one.
+`renderView[width,height,shading](world,eye,window,player,blur,before)` returns one palette index per pixel, drawn over what has been there before, the lines with their marks, where the blur goes on, and whether there has been room for all of the view. The eye is given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map, and the window says which part of the frame the view takes. `presentFrame[colorEnabled]` turns palette indices into bytes, given the number of a palette and that of a gamma correction. `screenOf[width,height,shading](state,seat)` is the whole screen, with the state after drawing it, and `screenOver`, which has one argument more, the same over another one.
 
 ## Sound
 
@@ -240,7 +246,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `VIEW_ROOM` (how many times as long [the lists for a view](#the-size-of-a-step) are), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
 
 ## Playing
 
@@ -361,7 +367,7 @@ A build takes about a minute and one to two gigabytes of memory for one episode,
 | Escape | menu; there Enter chooses, Backspace goes back, letters go to its items, and Y and N answer questions |
 | Pause | pause |
 | Enter | show the last message again |
-| + and − | make the view larger or smaller |
+| + and − | make the view larger or smaller; the largest has no status bar |
 | F1 | help |
 | F2, F3 | save the game, load one |
 | F4 | volumes |
@@ -471,7 +477,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_dehacked.py` checks how patches for DeHackEd are read, what is left of the tables, and where the tools take them from, and compares the names of texts with the source of the original.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
-- `test_bounds.py` checks that a tic can take several steps, and that it ends in the same way then.
+- `test_bounds.py` checks that a tic can take several steps, and that a view says when something is missing.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.

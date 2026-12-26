@@ -611,7 +611,7 @@ def bounds_of_lists(levels: list[Level], limits: bool) -> list[tuple[str, int]]:
     these limits, parts of walls are more than there are segs, since what is before them can cut them, and
     floors are more than there are sectors, since R_CheckPlane makes others like them.
     """
-    walls, planes, things, openings, crossed, on_path = 256, 254, 128, 130, 24, 189
+    walls, planes, things, crossed, on_path = 256, 254, 128, 24, 189
     if not limits:
         def close(level: Level) -> int:
             """Most lines with a special in three by three blocks, more than the largest thing can touch."""
@@ -625,12 +625,11 @@ def bounds_of_lists(levels: list[Level], limits: bool) -> list[tuple[str, int]]:
         segs, sectors = max(len(level.segs) for level in levels), max(len(level.sectors) for level in levels)
         walls, planes = min(max(walls, 4 * segs), 4096), min(max(planes, 4 * sectors), 2046)
         things = min(max(things, *(level.thing_limit() for level in levels)), 4096)
-        openings = 514
         crossed = max(crossed, *map(close, levels))
         on_path = 1024
     return [
-        ("assetOverruns", int(limits)), ("assetWallLimit", walls), ("assetPlaneLimit", planes), ("assetMarkBits", 8 if planes < 255 else 16),
-        ("assetSpriteLimit", things), ("assetOpenings", openings), ("assetCrossLimit", crossed), ("assetPathLimit", on_path),
+        ("assetOverruns", int(limits)), ("assetWallLimit", walls), ("assetPlaneLimit", planes), ("assetPlanePlaces", _power_of_two(4096, 4 * planes)),
+        ("assetSpriteLimit", things), ("assetCrossLimit", crossed), ("assetPathLimit", on_path),
     ]
 
 
@@ -674,10 +673,6 @@ def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> li
         *bounds_of_lists(levels, limits),
         # Loop bounds.
         ("assetNodeDepth", max(level.node_depth() for level in levels)),
-        ("assetNodeLimit", max(len(level.nodes) + len(level.subsectors) for level in levels)),
-        # Down through a node, and up again past the other side of it.
-        ("assetWalkLimit", max(2 * len(level.nodes) + len(level.subsectors) for level in levels) + 1),
-        ("assetSubsectorSegsMax", max(count for level in levels for count, _ in level.subsectors)),
         ("assetSectorLinesMax", max(len(lines) for level in levels for lines in level.sector_lines)),
         ("assetBlockLinesMax", max(len(lines) for level in levels for lines in level.block_lists)),
     ]
