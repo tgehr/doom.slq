@@ -44,20 +44,35 @@ def summary(const state:!DoomState){
 	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],own[PL_HEALTH],pl[LV_TIC],digest);
 }
 
-// Run exactly one gameStep per input.  Frames and sounds become digests; each
-// state is measured once its successor exists.
+// A tic to its end, for which it can need more than one step.  If it loads a game, that is the copy.
+def wholeTic(const played:!DoomState,const copy:!DoomState):!DoomState{
+	state:=dup(played):!DoomState;
+	for turn in 0..1000000{
+		if !isUnfinished(state){ return state; }
+		state=measure(ticOn(state,copy)):!DoomState;
+	}
+	return state;
+}
+// What such a tic with a word for the first seat, or for all of them, leads to.
+def playedTic(const state:!DoomState,const inputs:!Inputs):!DoomState{ return wholeTic(measure(ticOf(state,inputs)),state); }
+
+// Run one gameStep per input.  Frames and sounds become digests.
+def wholeStep[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const state:!DoomState,input:!Input){
+	(next,frame,audio):=measure(gameStep[width,height,audioEnabled,shading,colorEnabled](state,input));
+	if isUnfinished(next){ (next,frame,audio)=measure(gameStepAfter[width,height,audioEnabled,shading,colorEnabled](state,wholeTic(next,state),input)); }
+	return (next,frame,audio);
+}
 def replayFrom[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!Input[]){
-	state:=dup(start):DoomState;
+	state:=dup(start):!DoomState;
 	frames:=[]:!ℕ[];
 	sounds:=[]:!ℕ[];
 	for index in 0..script.length{
-		(next,frame,audio):=gameStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
-		frames~=[digestBytes(measure(frame))];
-		sounds~=[digestBytes(measure(audio))];
-		old:=measure(state);
+		(next,frame,audio):=wholeStep[width,height,audioEnabled,shading,colorEnabled](state,script[index]);
+		frames~=[digestBytes(frame)];
+		sounds~=[digestBytes(audio)];
 		state=next;
 	}
-	return (summary(measure(state)),frames,sounds);
+	return (summary(state),frames,sounds);
 }
 // From the start of the first level, or from the title of the program.
 def runReplay[width:!ℕ,height:!ℕ,audioEnabled:!𝔹,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[]){
@@ -78,12 +93,15 @@ def session[width:!ℕ,height:!ℕ](const start:!DoomState,const script:!Input[]
 	playing:=true:!𝔹;
 	for index in 0..script.length{
 		if playing{
-			(next,frame,audio):=measure(gameStep[width,height,true,true,true](state,script[index]));
+			(next,frame,audio):=wholeStep[width,height,true,true,true](state,script[index]);
 			request:=measure(requestOf(next,0)) as !ℕ;
 			if request=REQUEST_QUIT{ playing=false; }
 			for slot in 0..6{
 				if request=REQUEST_SAVE+slot{ saved[slot]=measure(savedGame(state,single(script[index]))); }
-				if request=REQUEST_LOAD+slot{ (next,frame,audio)=measure(gameStepFrom[width,height,true,true,true](state,saved[slot],script[index])); }
+				if request=REQUEST_LOAD+slot{
+					(next,frame,audio)=measure(gameStepFrom[width,height,true,true,true](state,saved[slot],script[index]));
+					if isUnfinished(next){ (next,frame,audio)=measure(gameStepAfter[width,height,true,true,true](state,wholeTic(next,saved[slot]),script[index])); }
+				}
 			}
 			state=next;
 			(x,y,z,angle,health,tic,all):=summary(state);
@@ -107,6 +125,7 @@ def netSession[width:!ℕ,height:!ℕ,samples:!ℕ](const start:!DoomState,const
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
 		(next,after,kept,frame,track):=measure(netStep[width,height,samples,true,true](state,card,screens,inputs,seat));
+		if isUnfinished(next){ (next,after,kept,frame,track)=measure(netStepAfter[width,height,samples,true,true](state,wholeTic(next,state),card,screens,inputs,seat)); }
 		(state,card)=(next,after);
 		screens=kept;
 		heard:=vector(2*samples,0:!int[32]);
@@ -125,7 +144,7 @@ def netSaved(const start:!DoomState,const words:!Input[]){
 	for index in 0..words.length div assetPlayers{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
-		(next,frame,rest):=measure(framedTic[16,10,true,true](state,inputs,0));
+		(next,rest):=measure(framed[16,10,true,true,false](state,playedTic(state,inputs),inputs,0,noScreens[16,10]()))[0..2];
 		if (measure(requestOf(next,0)) as !ℕ)>=REQUEST_SAVE{ return measure(netGameRestored(savedGame(state,inputs))); }
 		state=next;
 	}
@@ -140,11 +159,11 @@ def soundsFrom[samples:!ℕ,music:!𝔹](const start:!DoomState,const script:!In
 	for index in 0..script.length{
 		heard:=vector(2*samples,0:!int[16]);
 		if music{
-			(next,after,frame,samples16):=measure(musicStep[32,20,samples,false,false](state,card,script[index]));
+			(next,after,frame,samples16):=measure(musicStepAfter[32,20,samples,false,false](state,playedTic(state,measure(single(script[index]))),card,script[index]));
 			(state,card)=(next,after);
 			for i in 0..2*samples{ heard[i]=samples16[i]; }
 		}else{
-			(next,frame,samples16):=measure(soundStep[32,20,samples,false,false](state,script[index]));
+			(next,frame,samples16):=measure(soundStepAfter[32,20,samples,false,false](state,playedTic(state,measure(single(script[index]))),script[index]));
 			state=next;
 			for i in 0..2*samples{ heard[i]=samples16[i]; }
 		}
@@ -157,16 +176,13 @@ def soundsOfProgram[samples:!ℕ,music:!𝔹](const script:!Input[]){ return sou
 
 // The frames after every so many steps, to look at (tools/preview.py).
 def filmFrom[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const start:!DoomState,const script:!Input[],every:!ℕ){
-	state:=dup(start):DoomState;
+	state:=dup(start):!DoomState;
 	frames:=[]:!uint[8][][];
 	for index in 0..script.length{
-		(next,frame,audio):=gameStep[width,height,false,shading,colorEnabled](state,script[index]);
-		seen:=measure(frame);
-		if (index+1)%every=0{ frames~=[seen]; }
-		old:=measure(state,audio);
+		(next,frame,audio):=wholeStep[width,height,false,shading,colorEnabled](state,script[index]);
+		if (index+1)%every=0{ frames~=[frame]; }
 		state=next;
 	}
-	last:=measure(state);
 	return frames;
 }
 def filmReplay[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](const script:!Input[],every:!ℕ){

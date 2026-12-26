@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Questions about places on the map: sides of lines, openings between
-// sectors, what is in the way at a position, what a path crosses.
+// sectors, where a path crosses something.
 //
-// These follow p_maputl.c and the checking half of p_map.c of the Doom source
-// as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).  Where the original calls a function
-// for everything in the blocks that something overlaps, there is one bounded
-// loop here that moves on to the next block at the end of each block's list.
-// What is different by the rules of Boom follows the same files of PrBoom+
-// 2.6.66 (see src/general.slq).
+// These follow p_maputl.c and some of p_map.c of the Doom source as distributed
+// with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C)
+// 2005-2014 Simon Howard).  What is different by the rules of Boom follows the
+// same files of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
@@ -43,273 +40,13 @@ def skyBehind(const se:int[32][],const line:int[32],const height:int[32])lifted:
 	return assetFlatIsSky[ceilingFlatOf(se,back)]≠0&&(assetBoom=0||height>se[sectorRecord(back)+SE_CEILING]);
 }
 
-// Check_Sides of Boom: whether there is a wall, or a line that is in the way of monsters, between two places near each
-// other.
-def walledOff(const map:int[32],const x0:int[32],const y0:int[32],const x1:int[32],const y1:int[32])lifted:𝔹{
-	(left,right,bottom,top):=(smaller(x0,x1),larger(x0,x1),smaller(y0,y1),larger(y0,y1));
-	first:=(bottom-assetMapBlockY[map]) div BLOCKSIZE;
-	last:=(top-assetMapBlockY[map]) div BLOCKSIZE;
-	end:=(right-assetMapBlockX[map]) div BLOCKSIZE;
-	bx:=(left-assetMapBlockX[map]) div BLOCKSIZE;
-	by:=dup(first);
-	(place,count):=linesInBlock(map,bx,by);
-	for step in 0..9*(assetBlockLinesMax+1){
-		if count=0{
-			by+=1;
-			if by>last{ by=dup(first); bx+=1; }
-			if bx>end{ return false; }
-			(place,count)=linesInBlock(map,bx,by);
-		}else{
-			line:=listedLine(place);
-			place+=1;
-			count-=1;
-			if (lineFlags(line)&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED{
-				(x,y,dx,dy):=lineDivline(line);
-				if left<=larger(x,x+dx)&&right>=smaller(x,x+dx)&&bottom<=larger(y,y+dy)&&top>=smaller(y,y+dy)&&lineSide(x0,y0,line)≠lineSide(x1,y1,line){ return true; }
-			}
-		}
-	}
-	return false;
-}
-
 // The first of the things in a block, as slot+1, or 0; blocks off the map are empty.
 def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:int[32])lifted:int[32]{
 	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return 0:int[32]; }
 	return bl[by*assetMapBlockWidth[map]+bx];
 }
 
-// --- What P_CheckPosition finds out about a position.
-FOUND:=40+assetCrossLimit;
-FO_FLOOR:=0;        // tmfloorz: highest floor touched
-FO_CEILING:=1;      // tmceilingz: lowest ceiling touched
-FO_DROPOFF:=2;      // tmdropoffz: lowest floor touched
-FO_CEILINGLINE:=3;  // the line that lowered the ceiling last, plus 1
-FO_HIT:=4;          // what a flying missile or skull hits, as slot+1
-FO_TOUCHED:=5;      // number of pickups touched, or one more than there is room for
-FO_CROSSED:=6;      // number of special lines touched
-FO_FLOATS:=7;       // floatok, which step in src/monsters.slq keeps here
-FO_TOUCHLIST:=8;    // their slots
-TOUCHLIMIT:=24;
-FO_SKIP:=32;        // so many pickups are left out at first
-FO_CROSSLIST:=40;   // the lines
-CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
-
-// PIT_CheckThing for everything near (x, y): whether nothing is in the way.
-// The original damages what a missile or a skull hits, and collects pickups,
-// from in here.  This only reports them; both are the last or the only effect
-// of the check, so the caller can do it afterwards.
-def checkThings(
-	const map:int[32],const th:int[32][],const bl:int[32][],const slot:int[32],const x:int[32],const y:int[32],
-	const before:int[32]^FOUND
-)lifted:𝔹×int[32]^FOUND{
-	found:=dup(before);
-	t:=THING*slot;
-	flags:=th[t+MO_FLAGS];
-	radius:=th[t+MO_RADIUS];
-	height:=th[t+MO_HEIGHT];
-	z:=th[t+MO_Z];
-	shooter:=if (flags&MF_MISSILE)≠0 then slotOf(th,th[t+MO_TARGET]) else -(1:int[32]);
-	first:=(y-radius-assetMapBlockY[map]-MAXRADIUS) div BLOCKSIZE;
-	last:=(y+radius-assetMapBlockY[map]+MAXRADIUS) div BLOCKSIZE;
-	right:=(x+radius-assetMapBlockX[map]+MAXRADIUS) div BLOCKSIZE;
-	bx:=(x-radius-assetMapBlockX[map]-MAXRADIUS) div BLOCKSIZE;
-	by:=dup(first);
-	next:=blockFirst(map,bl,bx,by);
-	for step in 0..assetThingLimit+36{
-		if next=0{
-			by+=1;
-			if by>last{ by=dup(first); bx+=1; }
-			if bx>right{ return (true,found); }
-			next=blockFirst(map,bl,bx,by);
-		}else{
-			other:=next-1;
-			o:=THING*other;
-			next=th[o+MO_BNEXT];
-			what:=th[o+MO_FLAGS];
-			reach:=th[o+MO_RADIUS]+radius;
-			if (what&(MF_SOLID|MF_SPECIAL|MF_SHOOTABLE))≠0&&absolute(th[o+MO_X]-x)<reach&&absolute(th[o+MO_Y]-y)<reach&&other≠slot{
-				if (flags&MF_SKULLFLY)≠0{
-					found[FO_HIT]=other+1;
-					return (false,found);
-				}else if (flags&MF_MISSILE)≠0{
-					// It can fly over and under things, and never hits its shooter.
-					if z<=th[o+MO_Z]+th[o+MO_HEIGHT]&&z+height>=th[o+MO_Z]&&other≠shooter{
-						kin:=false:𝔹;
-						if shooter>=0{ kin=sameKind(th[THING*shooter+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER&&MONSTERSINFIGHT=0; }
-						if kin{ return (false,found); } // explodes without harm
-						if (what&MF_SHOOTABLE)≠0{
-							found[FO_HIT]=other+1;
-							return (false,found);
-						}
-						if (what&MF_SOLID)≠0{ return (false,found); }
-					}
-				}else{
-					if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0{
-						if found[FO_SKIP]>0{
-							found[FO_SKIP]-=1;
-						}else if found[FO_TOUCHED]<=TOUCHLIMIT{
-							place:=FO_TOUCHLIST+found[FO_TOUCHED];
-							if found[FO_TOUCHED]<TOUCHLIMIT{ found[place]=other; }
-							found[FO_TOUCHED]+=1;
-						}
-					}
-					// By the rules of Boom, what is not solid itself passes through others.
-					through:=assetBoom=1&&(what&MF_SPECIAL)=0&&((what&MF_NOCLIP)≠0||(flags&MF_SOLID)=0);
-					if (what&MF_SOLID)≠0&&!through{ return (false,found); }
-				}
-			}
-		}
-	}
-	return (true,found);
-}
-
-// Monsters whose missiles do not hurt each other.
-def sameKind(const a:int[32],const b:int[32])lifted:𝔹{
-	return a=b||(a=MT_KNIGHT&&b=MT_BRUISER)||(a=MT_BRUISER&&b=MT_KNIGHT);
-}
-
-// Whether a line comes in a block before a place in the lists of the blocks from (left, first) to
-// (bx, by), column by column.
-def listedBefore(
-	const map:int[32],const line:int[32],const left:int[32],const first:int[32],const last:int[32],
-	const bx:int[32],const by:int[32],const end:int[32]
-)lifted:𝔹{
-	(x,y):=(dup(left),dup(first));
-	(place,rest):=linesInBlock(map,x,y);
-	for step in 0..9*(assetBlockLinesMax+1){
-		if x=bx&&y=by&&(rest=0||place=end){ return false; }
-		if rest=0{
-			y+=1;
-			if y>last{ y=dup(first); x+=1; }
-			(place,rest)=linesInBlock(map,x,y);
-		}else{
-			if listedLine(place)=line{ return true; }
-			place+=1;
-			rest-=1;
-		}
-	}
-	return false;
-}
-
-// PIT_CheckLine for every line that the box around (x, y) touches.
-//
-// The original has room for 8 special lines there, and writes the next ones over other variables,
-// unless a level is not made for that (assetOverruns).
-// Those are known (SpechitOverrun), and so is what gets there: where the line was in the memory of
-// doom2.exe.  The first four are the sides of the box, which decides about all lines that are left.
-// After that it is hardly more than a point, so it takes a line through this very point for a 13th.
-SPECIALADDRESS:=29400216:!int[32]; // and 62 bytes for each line
-def checkLines(
-	const map:int[32],const flags:int[32],const isPlayer:𝔹,const radius:int[32],const se:int[32][],const li:int[32][],
-	const x:int[32],const y:int[32],const before:int[32]^FOUND
-)lifted:𝔹×int[32]^FOUND{
-	found:=dup(before);
-	first:=(y-radius-assetMapBlockY[map]) div BLOCKSIZE;
-	last:=(y+radius-assetMapBlockY[map]) div BLOCKSIZE;
-	right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
-	from:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
-	bx:=dup(from);
-	by:=dup(first);
-	(west,east,south,north):=(x-radius,x+radius,y-radius,y+radius);
-	(place,left):=linesInBlock(map,bx,by);
-	for step in 0..9*(assetBlockLinesMax+1){
-		if left=0{
-			by+=1;
-			if by>last{ by=dup(first); bx+=1; }
-			if bx>right{ return (true,found); }
-			(place,left)=linesInBlock(map,bx,by);
-		}else{
-			line:=listedLine(place);
-			// A line that is in several blocks counts once.  This only matters when the box has changed.
-			again:=assetOverruns≠0&&found[FO_CROSSED]>8&&listedBefore(map,line,from,first,last,bx,by,place);
-			place+=1;
-			left-=1;
-			if !again&&boxOnLine(west,east,south,north,line){
-				if backSector(line)=NONE{ return (false,found); }
-				if (flags&MF_MISSILE)=0{
-					if (lineFlags(line)&BLOCKING)≠0{ return (false,found); }
-					if !isPlayer&&(lineFlags(line)&BLOCKMONSTERS)≠0{ return (false,found); }
-				}
-				(top,bottom,low):=lineOpening(se,line);
-				if top<found[FO_CEILING]{
-					found[FO_CEILING]=top;
-					found[FO_CEILINGLINE]=line+1;
-				}
-				if bottom>found[FO_FLOOR]{ found[FO_FLOOR]=bottom; }
-				if low<found[FO_DROPOFF]{ found[FO_DROPOFF]=low; }
-				if li[lineRecord(line)+LI_SPECIAL]≠0&&found[FO_CROSSED]<CROSSLIMIT{
-					known:=false:𝔹;
-					for k in 0..CROSSLIMIT{ if k<found[FO_CROSSED]&&found[FO_CROSSLIST+k]=line{ known=true:𝔹; } }
-					if !known{
-						number:=found[FO_CROSSED]+1;
-						end:=FO_CROSSLIST+number-1;
-						found[end]=line;
-						found[FO_CROSSED]=number;
-						if assetOverruns≠0&&number>8{
-							address:=SPECIALADDRESS+62*line;
-							if number=9{ north=address; }
-							if number=10{ south=address; }
-							if number=11{ west=address; }
-							if number=12{ east=address; }
-						}
-					}
-				}
-			}
-		}
-	}
-	return (true,found);
-}
-
-// P_CheckPosition: whether a thing could be at (x, y), with what it touches
-// there.  When something is in the way, the heights are those of what was
-// looked at until then, as in the original.
-def checkPosition(
-	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
-	const slot:int[32],const x:int[32],const y:int[32]
-)lifted:𝔹×int[32]^FOUND{
-	found:=vector(FOUND,0:int[32]);
-	s:=sectorRecord(sectorAt(map,x,y));
-	found[FO_FLOOR]=se[s+SE_FLOOR];
-	found[FO_DROPOFF]=se[s+SE_FLOOR];
-	found[FO_CEILING]=se[s+SE_CEILING];
-	flags:=th[THING*slot+MO_FLAGS];
-	if (flags&MF_NOCLIP)≠0{ return (true,found); }
-	(free,more):=checkThings(map,th,bl,slot,x,y,found);
-	if !free{ return (false,more); }
-	return checkLines(map,flags,th[THING*slot+MO_PLAYER]≠0,th[THING*slot+MO_RADIUS],se,li,x,y,more);
-}
-
-// What P_TryMove reports: whether the thing has moved, whether it would only
-// have to change its height for that (floatok), and what checkPosition found.
-Attempt:=𝔹×𝔹×int[32]^FOUND;
-
-// Whether a thing can go to (x, y), as P_TryMove decides it, without doing it.  By the rules of Boom, what does not
-// walk there by itself, but has momentum (carried), can fall from any height.
-def attempt(
-	const map:int[32],const th:int[32][],const se:int[32][],const li:int[32][],const bl:int[32][],
-	const slot:int[32],const x:int[32],const y:int[32],const carried:𝔹
-)lifted:Attempt{
-	(free,found):=checkPosition(map,th,se,li,bl,slot,x,y);
-	if !free{ return (false,false,found); }
-	t:=THING*slot;
-	flags:=th[t+MO_FLAGS];
-	if (flags&MF_NOCLIP)≠0{ return (true,false,found); }
-	(height,z,floor):=(th[t+MO_HEIGHT],th[t+MO_Z],found[FO_FLOOR]);
-	if found[FO_CEILING]-floor<height{ return (false,false,found); }
-	if (flags&MF_TELEPORT)=0&&(found[FO_CEILING]-z<height||floor-z>STEP){ return (false,true,found); }
-	if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-found[FO_DROPOFF]>STEP&&(assetBoom=0||!carried){ return (false,true,found); }
-	return (true,true,found);
-}
-
-// --- What a path crosses, nearest first.  The original has room for 128, and has nothing but
-// itself to lose with what comes after them, until the 143rd: then all other shots of the same
-// shotgun go straight ahead (InterceptsOverrun).  From the 144th on it is the places where the
-// players start, and from the 148th on it loses its way on the map; here there is only no room
-// for more than 189, or for as many as a level can have if it is not made for the original.
-PATHLIMIT:=assetPathLimit;
-OVERSLOPE:=142;
-// Line numbers are kept as they are and slots as -(slot+1).
-Path:=int[32]×int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1); // number, fractions, what
+// --- What a path crosses.
 
 // P_PointOnDivlineSide: the side of the path from (px, py) that (x, y) is on.
 def pathSide(const x:int[32],const y:int[32],const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32])lifted:int[32]{
@@ -339,134 +76,25 @@ def pathFraction(
 	return fixedDiv(fixedMul((x-px) div 256,dy)+fixedMul((py-y) div 256,dx),den);
 }
 
-// PIT_AddLineIntercepts: the fraction at which the path crosses a line, or -1.
-def lineCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const line:int[32])lifted:int[32]{
-	(x,y,dx,dy):=lineDivline(line);
-	side:=0:int[32];
-	other:=0:int[32];
+// PIT_AddLineIntercepts and PIT_AddThingIntercepts: the fraction at which the path crosses a line, or for a thing the diagonal
+// of its box, or -1.
+def crossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const of:Divline,const thing:𝔹)lifted:int[32]{
+	(x,y,dx,dy):=of;
+	(side,other):=(0:int[32],0:int[32]);
 	// The original avoids precision problems with two routines.
-	if absolute(pdx)>1048576||absolute(pdy)>1048576{
+	if thing||absolute(pdx)>1048576||absolute(pdy)>1048576{
 		side=pathSide(x,y,px,py,pdx,pdy);
 		other=pathSide(x+dx,y+dy,px,py,pdx,pdy);
 	}else{
-		side=lineSide(px,py,line);
-		other=lineSide(px+pdx,py+pdy,line);
+		side=besideLine(px,py,of);
+		other=besideLine(px+pdx,py+pdy,of);
 	}
 	if side=other{ return -(1:int[32]); }
 	return pathFraction(px,py,pdx,pdy,x,y,dx,dy);
 }
-
-// PIT_AddThingIntercepts: the same for the diagonal of a thing's box.
-def thingCrossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[32],const th:int[32][],const slot:int[32])lifted:int[32]{
+def diagonalOf(const th:int[32][],const slot:int[32],const pdx:int[32],const pdy:int[32])lifted:Divline{
 	o:=THING*slot;
 	r:=th[o+MO_RADIUS];
-	x:=th[o+MO_X]-r;
 	rising:=(pdx<0)=(pdy<0)&&pdx≠pdy; // (dx ^ dy) > 0
-	y:=if rising then th[o+MO_Y]+r else th[o+MO_Y]-r;
-	dy:=if rising then -2*r else 2*r;
-	if pathSide(x,y,px,py,pdx,pdy)=pathSide(x+2*r,y+dy,px,py,pdx,pdy){ return -(1:int[32]); }
-	return pathFraction(px,py,pdx,pdy,x,y,2*r,dy);
-}
-
-// P_PathTraverse without the visits: everything that the path from (x1, y1)
-// to (x2, y2) meets, sorted by distance and in the order of discovery where
-// that is equal.  The start of the path can be nudged off a block border; with it comes what
-// the original writes over its bulletslope, plus 1, or 0 for nothing.
-def pathThrough[things:!𝔹](
-	const map:int[32],const th:int[32][],const bl:int[32][],
-	const fromX:int[32],const fromY:int[32],const x2:int[32],const y2:int[32]
-)lifted:Path×int[32]^3{
-	count:=0:int[32];
-	(all,over):=(0:int[32],0:int[32]); // with what is beyond the end of the path
-	fractions:=vector(PATHLIMIT+1,0:int[32]);
-	what:=vector(PATHLIMIT+1,0:int[32]);
-	seen:=vector(assetLinePlaces div 64+17,0:uint[64]);
-	x1:=if ((fromX-assetMapBlockX[map])&(BLOCKSIZE-1))=0 then fromX+65536 else dup(fromX);
-	y1:=if ((fromY-assetMapBlockY[map])&(BLOCKSIZE-1))=0 then fromY+65536 else dup(fromY);
-	pdx:=x2-x1;
-	pdy:=y2-y1;
-	rx1:=x1-assetMapBlockX[map];
-	ry1:=y1-assetMapBlockY[map];
-	rx2:=x2-assetMapBlockX[map];
-	ry2:=y2-assetMapBlockY[map];
-	bx:=rx1 div BLOCKSIZE;
-	by:=ry1 div BLOCKSIZE;
-	endX:=rx2 div BLOCKSIZE;
-	endY:=ry2 div BLOCKSIZE;
-	stepX:=if endX>bx then 1:int[32] else if endX<bx then -(1:int[32]) else 0:int[32];
-	stepY:=if endY>by then 1:int[32] else if endY<by then -(1:int[32]) else 0:int[32];
-	partX:=(rx1 div 128)&65535;
-	partY:=(ry1 div 128)&65535;
-	if stepX>0{ partX=65536-partX; }else if stepX=0{ partX=65536:int[32]; }
-	if stepY>0{ partY=65536-partY; }else if stepY=0{ partY=65536:int[32]; }
-	rise:=if stepX=0 then 16777216:int[32] else fixedDiv(ry2-ry1,absolute(rx2-rx1));
-	run:=if stepY=0 then 16777216:int[32] else fixedDiv(rx2-rx1,absolute(ry2-ry1));
-	crossY:=ry1 div 128+fixedMul(partX,rise);
-	crossX:=rx1 div 128+fixedMul(partY,run);
-	visited:=0:int[32];
-	(place,left):=linesInBlock(map,bx,by);
-	next:=if things then blockFirst(map,bl,bx,by) else 0:int[32];
-	for step in 0..64*(assetBlockLinesMax+1)+assetThingLimit{
-		fraction:=-(1:int[32]);
-		found:=0:int[32];
-		if left≠0{
-			line:=listedLine(place);
-			place+=1;
-			left-=1;
-			word:=(line&(assetLinePlaces-1)) div 64;
-			bit:=line&63;
-			if !seen[word][bit]{
-				bits:=seen[word];
-				bits[bit]=true:𝔹;
-				seen[word]=bits;
-				fraction=lineCrossing(x1,y1,pdx,pdy,line);
-				found=line;
-			}
-		}else if next≠0{
-			fraction=thingCrossing(x1,y1,pdx,pdy,th,next-1);
-			found=-next;
-			next=th[THING*(next-1)+MO_BNEXT];
-		}else{
-			visited+=1;
-			if (bx=endX&&by=endY)||visited=64{ return ((count,fractions,what):Path,(x1,y1,over):int[32]^3); }
-			if crossY div 65536=by{
-				crossY+=rise;
-				bx+=stepX;
-			}else if crossX div 65536=bx{
-				crossX+=run;
-				by+=stepY;
-			}
-			(place,left)=linesInBlock(map,bx,by);
-			if things{ next=blockFirst(map,bl,bx,by); }
-		}
-		if fraction>=0&&all<PATHLIMIT{
-			if assetOverruns≠0&&all=OVERSLOPE{ over=if found<0 then 1:int[32] else 2:int[32]; }
-			all+=1;
-			if fraction<=65536{
-				(fractions,what)=inserted(count,fractions,what,fraction,found);
-				count+=1;
-			}
-		}
-	}
-	return ((count,fractions,what):Path,(x1,y1,over):int[32]^3);
-}
-
-// A sorted list with one more entry, behind those that are as near.
-def inserted(
-	const count:int[32],const fractions:int[32]^(PATHLIMIT+1),const what:int[32]^(PATHLIMIT+1),
-	const fraction:int[32],const found:int[32]
-)lifted:int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1){
-	f:=dup(fractions);
-	a:=dup(what);
-	for k in 0..PATHLIMIT{
-		i:=count-k;
-		if i=0||fractions[larger(i-1,0:int[32])]<=fraction{
-			f[i]=fraction;
-			a[i]=found;
-			return (f,a);
-		}
-		f[i]=fractions[i-1];
-		a[i]=what[i-1];
-	}
-	return (f,a);
+	return (th[o+MO_X]-r,if rising then th[o+MO_Y]+r else th[o+MO_Y]-r,2*r,if rising then -2*r else 2*r);
 }

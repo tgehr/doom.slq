@@ -1,149 +1,274 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// One tic of a level: the player, then everything that runs, in order.
+// One tic of a level: the players, then everything that runs, in order, and the loop that does all jobs.
 //
-// These follow p_tick.c of the Doom source as distributed with doomgeneric
-// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
-// Howard).  What is different by the rules of Boom follows the same file of
-// PrBoom+ 2.6.66 (see src/general.slq).
+// These follow p_tick.c, P_UpdateSpecials of p_spec.c and P_RespawnSpecials of p_mobj.c of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).
+// What is different by the rules of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
+import src.tables;
+import src.bounds;
+import src.jobs;
 import src.world;
-import src.specials;
+import src.sounds;
+import src.map;
+import src.search;
 import src.harm;
+import src.sectors;
+import src.general;
 import src.monsters;
+import src.shots;
+import src.attacks;
+import src.actions;
+import src.specials;
+import src.steps;
+import src.things;
 import src.objects;
 import src.movers;
 import src.currents;
+import src.weapons;
 import src.player;
+import src.level;
 
-// P_RunThinkers.  Things that are added while this runs have their turn at the
-// end; the slots of things that were removed are free from the next tic on.
-def runThings(const w:World)lifted:World{
+// P_RunThinkers, one thing in a round.  Things that are added while this goes on have their turn at the end.  Those that have
+// been removed leave the list here, so their slots can be used again, and the others move up; what is behind them has the
+// slot of nobody until the end.
+RU_AT:=JO_A;
+RU_KEPT:=JO_B;
+def runOn(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	pace:=pl[LV_PACE];
-	comeBack:=(pl[LV_OPTIONS]&OPTION_RESPAWN)≠0;
-	for i in 0..assetThingLimit{
-		if i<od[OD_COUNT]{
-			slot:=od[OD_LIST+i];
-			t:=THING*slot;
-			kind:=th[t+TH_KIND];
-			if kind=KIND_OBJECT{
-				still:=rests(th,slot);
-				// The copies that the general case makes of the world are the bulk of
-				// the work of a tic, so what happens most is done in place.
-				calm:=still&&th[t+MO_TICS]>=1&&(!comeBack||th[t+MO_TICS]≠-1);
-				next:=assetStateNext[th[t+MO_STATE]];
-				place:=0:int[32]; // where it looks next time
-				if calm&&th[t+MO_TICS]=1{
-					calm=next≠S_NULL&&ticsOf(pace,next)≠0&&(assetStateAction[next]=0||assetStateAction[next]=A_LOOK);
-					if calm&&assetStateAction[next]=A_LOOK{ (calm,place)=looksInVain(pl,th,se,slot); }
-				}
-				if calm{
-					if th[t+MO_TICS]>1{
-						th[t+MO_TICS]=th[t+MO_TICS]-1;
-					}else{
-						th[t+MO_STATE]=next;
-						th[t+MO_TICS]=ticsOf(pace,next);
-						if assetStateAction[next]=A_LOOK{
-							th[t+MO_THRESHOLD]=0:int[32];
-							th[t+MO_LASTLOOK]=place;
-						}
-					}
-				}else if !still||th[t+MO_TICS]≠-1||(comeBack&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0){
-					(pl,th,se,li,od,bl)=runObject((pl,th,se,li,od,bl):World,slot);
-				}
-			}else if kind>=KIND_FLICKER&&kind<=KIND_GLOW{
-				place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
-				((light,direction,count),dice):=lightMoved(th,slot,se[place],diceFor(pl,PR_LIGHTS));
-				se[place]=light;
-				th[t+MV_DIRECTION]=direction;
-				th[t+MV_COUNT]=count;
-				pl[cellOf(dice)]=dice[0];
-			}else if assetBoom=1&&kind>=KIND_SCROLLER{
-				number:=th[t+CU_NUMBER];
-				(what,target):=(assetCurrentKind[number],assetCurrentTarget[number]);
-				(dx,dy,height):=(0:int[32],0:int[32],0:int[32]);
-				works:=true:𝔹;
-				if kind=KIND_SCROLLER{
-					(dx,dy,height)=scrolled(th,se,slot);
-					th[t+CU_HEIGHT]=height;
-					if assetCurrentAccelerates[number]≠0{ th[t+CU_X]=dx; th[t+CU_Y]=dy; }
-					works=dx≠0||dy≠0;
-				}else{
-					works=flows(th,se,slot);
-				}
-				if works&&what<CARRIES{
-					li[scrollStart+2*target]+=dx;
-					li[scrollStart+2*target+1]+=dy;
-				}else if works{
-					// Whatever touches the sector, or anywhere.
-					node:=if what=PUSHES then 0:int[32] else se[sectorRecord(target)+SE_TOUCHING];
-					for k in 0..assetThingLimit{
-						body:=if what=PUSHES&&k<od[OD_COUNT] then od[OD_LIST+k] else if node≠0 then bl[nodeRecord(node)+ND_THING]-1 else -(1:int[32]);
-						if node≠0{ node=bl[nodeRecord(node)+ND_SNEXT]; }
-						o:=THING*larger(body,0:int[32]);
-						if body>=0&&kind=KIND_SCROLLER{
-							if goesAlong(th,se,body,target){
-								th[o+MO_MOMX]+=dx;
-								th[o+MO_MOMY]+=dy;
-							}
-						}else if body>=0{
-							if th[o+TH_KIND]=KIND_OBJECT&&th[o+MO_PLAYER]≠0&&(th[o+MO_FLAGS]&(MF_NOGRAVITY|MF_NOCLIP))=0{
-								if kind=KIND_PUSHER{
-									(x,y):=pushed(pl,th,se,slot,body);
-									th[o+MO_MOMX]+=x;
-									th[o+MO_MOMY]+=y;
-								}else if th[o+MO_Z]<=se[sectorRecord(target)+SE_FLOOR]&&(th[o+MO_FRICTION]=FRICTION||assetCurrentDx[number]<th[o+MO_FRICTION]){
-									th[o+MO_FRICTION]=assetCurrentDx[number];
-									th[o+MO_MOVEFACTOR]=assetCurrentDy[number];
-								}
-							}
-						}
-					}
-				}
-			}else if kind>KIND_OBJECT&&(kind≠KIND_PLATFORM||th[t+MV_DIRECTION]≠PLAT_RESTING){
-				direction:=th[t+MV_DIRECTION];
-				if (if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING)&&th[t+MV_COUNT]>1{
-					th[t+MV_COUNT]=th[t+MV_COUNT]-1;
-				}else{
-					(pl,th,se,li,od,bl)=runMover((pl,th,se,li,od,bl):World,slot);
-				}
-			}
-		}
+	j:=jobRecord(od);
+	(at,kept):=(od[j+RU_AT],od[j+RU_KEPT]);
+	if at>=od[OD_COUNT]{
+		od[OD_COUNT]=kept;
+		return (pl,th,se,li,jobOver(od),bl);
 	}
-	kept:=0:int[32];
-	count:=od[OD_COUNT];
-	for i in 0..assetThingLimit{
-		if i<count{
-			slot:=od[OD_LIST+i];
-			if th[THING*slot+TH_KIND]≠0{
-				od[OD_LIST+kept]=slot;
-				kept+=1;
-			}else{
-				end:=queueStart+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit;
-				od[end]=slot;
-				od[OD_FREE]+=1;
-			}
+	slot:=od[OD_LIST+at];
+	t:=THING*slot;
+	kind:=th[t+TH_KIND];
+	od[j+RU_AT]=at+1;
+	if kind=0{
+		if slot<assetThingLimit{
+			end:=queueStart+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit;
+			od[end]=slot;
+			od[OD_FREE]+=1;
 		}
+		return (pl,th,se,li,od,bl);
 	}
-	od[OD_COUNT]=kept;
+	od[OD_LIST+at]=assetThingLimit as int[32];
+	od[OD_LIST+kept]=slot;
+	od[j+RU_KEPT]=kept+1;
+	if kind=KIND_OBJECT{
+		tics:=th[t+MO_TICS];
+		if !rests(th,slot)||tics=-1&&(pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
+			od=jobBegun(od,J_OBJECT,slot,0:int[32],0:int[32],0:int[32]);
+		}else if tics>1{
+			th[t+MO_TICS]=tics-1;
+		}else if tics=1{
+			next:=assetStateNext[th[t+MO_STATE]];
+			(calm,time):=(false:𝔹,0:int[32]);
+			if next≠S_NULL{
+				time=ticsOf(pl[LV_PACE],next);
+				calm=time≠0&&assetStateAction[next]=0;
+			}
+			th[t+MO_TICS]=if calm then time else 0:int[32];
+			if calm{ th[t+MO_STATE]=next; }else{ od=jobBegun(od,J_ENTER,slot,next,0:int[32],0:int[32]); }
+		}else if tics≠-1{
+			od=jobBegun(od,J_OBJECT,slot,0:int[32],0:int[32],0:int[32]);
+		}
+	}else if kind>=KIND_FLICKER&&kind<=KIND_GLOW{
+		place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
+		((light,direction,count),dice):=lightMoved(th,slot,se[place],diceFor(pl,PR_LIGHTS));
+		se[place]=light;
+		th[t+MV_DIRECTION]=direction;
+		th[t+MV_COUNT]=count;
+		pl[cellOf(dice)]=dice[0];
+	}else if assetBoom=1&&kind>=KIND_SCROLLER{
+		od=jobBegun(od,J_CURRENT,slot,0:int[32],0:int[32],0:int[32]);
+	}else if kind>KIND_OBJECT{
+		direction:=th[t+MV_DIRECTION];
+		waits:=if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING;
+		if waits&&th[t+MV_COUNT]>1{ th[t+MV_COUNT]=th[t+MV_COUNT]-1; }else{ od=jobBegun(od,J_MOVER,slot,0:int[32],0:int[32],0:int[32]); }
+	}
 	return (pl,th,se,li,od,bl);
 }
 
-// P_Ticker: one tic of the level, so many tics after the program has started.
-def playTic(const w:World,const gametic:int[32])lifted:World{
-	n:=dup(w);
-	// As a rule, only Doom II has something that goes by it.  Without it a level depends on nothing else.
-	if assetEveryAction=1{ n[0][LV_GAMETIC]=gametic; }
-	for player in 0..assetPlayers{ if plays(n[0],player){ n=playerThink(n,recordOf(player)); } }
-	n=popButtons(runThings(n));
-	if assetPlayers>1&&n[0][LV_DEATHMATCH]≠0{
-		// The timer of P_UpdateSpecials, and P_RespawnSpecials.
-		if n[0][LV_TIMER]≠0&&n[0][LV_TIC]+1=2100*n[0][LV_TIMER]{ n[0][LV_EXIT]=1:int[32]; }
-		if n[0][LV_DEATHMATCH]=2{ n=itemReturned(n); }
+// P_Ticker.
+TI_NEXT:=JO_A; // the next player, or button
+TIC_PLAYERS:=0:!int[32];
+TIC_BUTTONS:=1:!int[32];
+TIC_ITEM:=2:!int[32]; // an item comes back
+TIC_FOG:=3:!int[32];
+TIC_BACK:=4:!int[32];
+TI_ITEM:=JO_B;
+def ticOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,next):=(od[j+JO_STAGE],od[j+TI_NEXT]);
+	if stage=TIC_PLAYERS{
+		od[j+TI_NEXT]=next+1;
+		if next<assetPlayers{
+			here:=pl[recordAt(next)+PL_HERE]≠0;
+			return (pl,th,se,li,if here then jobBegun(od,J_PLAYER,next,0:int[32],0:int[32],0:int[32]) else od,bl);
+		}
+		od[j+JO_STAGE]=TIC_BUTTONS;
+		od[j+TI_NEXT]=0:int[32];
+		return (pl,th,se,li,jobBegun(od,J_RUN,NOBODY,0:int[32],0:int[32],0:int[32]),bl);
 	}
-	n[0][LV_TIC]+=1;
+	if stage=TIC_BUTTONS{
+		// The end of P_UpdateSpecials: switches pop back, one after the other.  Their sound comes from nowhere on the map, as in the
+		// original, which takes its position from the wrong place in memory.
+		pops:=-(1:int[32]);
+		for i in 0..BUTTONS{
+			timer:=buttonStart+BUTTON*i+BU_TIMER;
+			if li[timer]≠0&&next=0{ li[timer]=li[timer]-1; }
+			if li[timer]=0&&li[timer-BU_TIMER+BU_PART]≠0&&pops<0{ pops=i as int[32]; }
+		}
+		od[j+TI_NEXT]=1:int[32];
+		if pops>=0{
+			e:=buttonStart+BUTTON*pops;
+			l:=lineRecord(keeperOf(2*li[e+BU_LINE]));
+			li[l+LI_SWITCHED]=(li[l+LI_SWITCHED]&~li[e+BU_PART])|li[e+BU_SAVED];
+			li[e+BU_PART]=0:int[32];
+			return (pl,th,se,li,soundAsked(od,SFX_SWTCHN,NOWHERE-pops),bl);
+		}
+		if assetPlayers>1&&pl[LV_DEATHMATCH]≠0{
+			// The timer of P_UpdateSpecials.
+			if pl[LV_TIMER]≠0&&pl[LV_TIC]+1=2100*pl[LV_TIMER]{ pl[LV_EXIT]=1:int[32]; }
+			stage=TIC_ITEM;
+		}
+	}
+	if assetPlayers>1{
+		// P_RespawnSpecials: 30 seconds after somebody has taken it, an item comes back where it has been.  No more than one does in a
+		// tic.
+		place:=itemStart+2*od[OD_ITEMTAIL];
+		if stage=TIC_ITEM&&pl[LV_DEATHMATCH]=2&&od[OD_ITEMHEAD]≠od[OD_ITEMTAIL]{
+			if pl[LV_TIC]-od[place+1]>=1050{
+				index:=od[place]-1;
+				od[j+TI_ITEM]=index;
+				od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1);
+				od[j+JO_STAGE]=TIC_FOG;
+				return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),ONFLOOR,MT_IFOG),bl);
+			}
+		}
+		index:=od[j+TI_ITEM];
+		if stage=TIC_FOG{
+			od=soundAsked(od,SFX_ITMBK,od[JB_FOUND]);
+			od[j+JO_STAGE]=TIC_BACK;
+			kind:=spawnType(index);
+			return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind),bl);
+		}
+		if stage=TIC_BACK{
+			t:=THING*od[JB_FOUND];
+			th[t+MO_SPAWN]=index+1;
+			th[t+MO_ANGLE]=spawnAngle(index);
+		}
+	}
+	pl[LV_TIC]+=1;
+	return (pl,th,se,li,jobOver(od),bl);
+}
+
+// --- The loop.
+
+// One round of the job on top, unless that is a search.
+def jobDoneFor(const w:World)lifted:World{
+	what:=w[4][jobRecord(w[4])+JO_WHAT];
+	return if what<=J_TURN then (
+		if what=J_ENTER then enterOn(w) else if what=J_DAMAGE then damageOn(w) else if what=J_KILL then killOn(w)
+		else if what=J_TOUCH then touchOn(w) else if what=J_HIT then hitOn(w) else if what=J_TRY then tryOn(w)
+		else if what=J_CROSS then crossOn(w) else if what=J_TELEPORT then teleportOn(w) else if what=J_PUTAT then putOn(w)
+		else if what=J_STEP then stepOn(w) else turnOn(w)
+	) else if what<=J_BOSSDEATH then (
+		if what=J_LOOK then lookingOn(w) else if what=J_NOTICE then noticeOn(w) else if what=J_CHASE then chaseOn(w)
+		else if what=J_RAISE then raiseOn(w) else if what=J_REFIRE then refireOn(w) else if what=J_BURN then burnOn(w)
+		else bossDeathOn(w)
+	) else if what<=J_FLAME then (
+		if what=J_AIM then aimOn(w) else if what=J_SHOOT then shootOn(w) else if what=J_SPLASH then splashOn(w)
+		else if what=J_LAUNCH then launchOn(w) else if what=J_BURST then burstOn(w) else if what=J_ATTACK then attackOn(w)
+		else if what=J_SPRAY then sprayOn(w) else rarerOn(w,what)
+	) else if what<=J_SETTLE then (
+		if what=J_OBJECT then objectOn(w) else if what=J_COMEBACK then comebackOn(w) else if what=J_GLIDE then glideOn(w)
+		else if what=J_SLIDE then slideOn(w) else if what=J_CORNER then cornerOn(w) else if what=J_MOVER then moverOn(w)
+		else if what=J_PLANE then planeOn(w) else settleOn(w)
+	) else if what<=J_STAIRS then (
+		if what=J_USE||what=J_SHOTLINE then useOn(w) else if what=J_AFFECT then affectOn(w) else if what=J_SECTOR then sectorOn(w)
+		else stairsOn(w)
+	) else (
+		if what=J_PLAYER then playerOn(w) else if what=J_AHEAD then aheadOn(w) else if what=J_DRAW then drawOn(w)
+		else if what=J_GUN then gunOn(w) else if what=J_FIRE then fireOn(w) else if what=J_SEEK then seekOn(w)
+		else if what=J_START then startOn(w) else if what=J_RETURN then backOn(w) else if what=J_TIC then ticOn(w)
+		else dup(w)
+	);
+}
+// What is only in some games, or only if several play.
+def rarerOn(const w:World,const what:int[32])lifted:World{
+	if assetEveryAction=1{
+		return if what=J_SPECIAL then specialOn(w) else if what=J_SOUL then soulOn(w) else if what=J_FLAME then flameOn(w) else dup(w);
+	}
+	return dup(w);
+}
+def backOn(const w:World)lifted:World{
+	if assetPlayers>1{ return returnOn(w); }
+	return dup(w);
+}
+// One entry of the search on top, if there is one.
+def searched(const w:World)lifted:World{
+	what:=if w[4][JB_COUNT]=0 then 0:int[32] else w[4][jobRecord(w[4])+JO_WHAT];
+	return if what<J_SEARCHES then dup(w) else if what=J_CHECK then checkOn(w) else if what=J_PATH then pathOn(w)
+		else if what=J_SEE then lookOn(w) else if what=J_RUN then runOn(w) else if what=J_NOISE then noiseOn(w)
+		else if what=J_FIND then findOn(w) else if what=J_TAGGED then taggedOn(w) else if what=J_LINES then linesOn(w)
+		else if what=J_STOMP then stompOn(w) else if what=J_BLAST then blastOn(w) else if what=J_HEIGHTS then heightsOn(w)
+		else rarerSearched(w,what);
+}
+def rarerSearched(const w:World,const what:int[32])lifted:World{
+	if assetEveryAction=1{ if what=J_BODIES{ return bodiesOn(w); } }
+	if assetBoom=1{ return if what=J_CURRENT then currentOn(w) else if what=J_WALL then wallOn(w) else dup(w); }
+	return dup(w);
+}
+// What a job has asked for.
+def served(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl=soundMade(pl,th,od[RQ_SOUND],od[RQ_FROM]);
+	od[RQ_SOUND]=SFX_NONE:int[32];
+	(gone,kind,who,begins):=(od[RQ_GONE]-1,od[RQ_KIND]-1,od[RQ_MOVED]-1,od[RQ_BEGINS]≠0);
+	for each in [RQ_GONE,RQ_KIND,RQ_MOVED,RQ_BEGINS]{ od[each]=0:int[32]; }
+	if gone>=0{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,gone); }
+	if kind>=0||who>=0||begins{
+		(x,y):=(od[RQ_X],od[RQ_Y]);
+		sector:=sectorAt(pl[LV_MAP],x,y);
+		if kind>=0{
+			(slot,z):=(0:int[32],od[RQ_Z]);
+			((pl,th,se,li,od,bl),slot)=spawn((pl,th,se,li,od,bl):World,x,y,sector,z,kind);
+			od[JB_FOUND]=slot;
+		}
+		if who>=0{ (th,se,bl)=relocated(pl[LV_MAP],th,se,bl,who,x,y,sector); }
+		if begins{ od=heightsBefore(od,se,sector); }
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// So many rounds in a step of the game, whatever happens in it (src/bounds.slq).  What is left after them goes on in the next
+// step.  A tic of the level that waits begins after everything else.
+def jobsDone(const w:World)lifted:World{
+	n:=dup(w);
+	for round in 0..ROUNDS{
+		if n[4][JB_COUNT]=0&&n[4][JB_WAITS]≠0{
+			n[4][JB_WAITS]=0:int[32];
+			n[4]=jobBegun(n[4],J_TIC,NOBODY,0:int[32],0:int[32],0:int[32]);
+		}
+		if n[4][JB_COUNT]≠0{
+			if n[4][jobRecord(n[4])+JO_WHAT]<J_SEARCHES{ n=served(jobDoneFor(n)); }
+			for k in 0..SEARCHES{ n=searched(n); }
+		}
+	}
+	return n;
+}
+// For what is no step: as many as the greatest level needs to start, which has a few rounds for each sector.
+STARTS:=(8*assetSectorLimit+1024) div ROUNDS+1;
+def settled(const w:World)lifted:World{
+	n:=dup(w);
+	for turn in 0..STARTS{ n=jobsDone(n); }
 	return n;
 }

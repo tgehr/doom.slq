@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Where shots go and what they hit, and which actions are attacks.
+// Shots, missiles and explosions.
 //
-// These follow the shooting half of p_map.c, and some of p_mobj.c and p_enemy.c, of the
-// Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).
+// These follow the shooting half of p_map.c, and the missiles of p_mobj.c and p_enemy.c, of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).  What is different by the rules of Boom follows the same files of PrBoom+ 2.6.66 (see
+// src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
-import src.sounds;
 import src.map;
+import src.search;
 import src.harm;
-import src.sight;
 import src.monsters;
 
 MISSILERANGE:=134217728:!int[32]; // 32*64 units
@@ -21,88 +22,366 @@ AIMRANGE:=67108864:!int[32];      // 16*64 units
 SLOPE:=40960:!int[32];            // 100*FRACUNIT/160, half of what is on screen
 TRACEANGLE:=201326592:!int[32];   // 0xc000000: how far a missile turns that follows its target
 
+// --- Along the path of a shot.
+
 // The height from which a thing shoots.
 def muzzle(const th:int[32][],const slot:int[32])lifted:int[32]{
 	return th[THING*slot+MO_Z]+th[THING*slot+MO_HEIGHT] div 2+8*65536;
 }
-// The path of a shot at an angle.
-def shotPath(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:Path×int[32]^3{
+// The path of a shot at an angle, which goes so far (attackrange).
+def shotBegun(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	pl[LV_PUNCHED]=(distance=MELEERANGE) as int[32];
 	t:=THING*shooter;
-	(x,y):=(w[1][t+MO_X],w[1][t+MO_Y]);
-	reach:=distance div 65536;
-	return pathThrough[true](w[0][LV_MAP],w[1],w[5],x,y,x+reach*cosine(angle),y+reach*sine(angle));
+	(x,y,reach):=(th[t+MO_X],th[t+MO_Y],distance div 65536);
+	return pathBegun((pl,th,se,li,od,bl):World,x,y,x+reach*cosine(angle),y+reach*sine(angle),true);
 }
 
-// P_AimLineAttack: the slope at which a shot would hit something, and what, or
-// NOBODY.
-def aim(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:int[32]×int[32]{
-	(th,se):=(w[1],w[2]);
+// P_AimLineAttack: the slope at which a shot would hit something (AI_SLOPE), and what (JB_FOUND), or NOBODY.
+AI_TOWARDS:=JO_A;
+AI_DISTANCE:=JO_B;
+AI_TOP:=JO_C;
+AI_BOTTOM:=JO_D;
+AI_AT:=JO_E;
+def aimOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(shooter,distance):=(od[j+JO_SLOT],od[j+AI_DISTANCE]);
+	if od[j+JO_STAGE]=0{
+		od[j+JO_STAGE]=1:int[32];
+		od[j+AI_TOP]=SLOPE:int[32];
+		od[j+AI_BOTTOM]=-SLOPE:int[32];
+		od[j+AI_AT]=0:int[32];
+		return shotBegun((pl,th,se,li,od,bl):World,shooter,od[j+AI_TOWARDS],distance);
+	}
+	at:=od[j+AI_AT];
 	z:=muzzle(th,shooter);
-	top:=SLOPE:int[32];
-	bottom:=-SLOPE:int[32];
-	((count,fractions,what),start):=shotPath(w,shooter,angle,distance);
-	for k in 0..PATHLIMIT{
-		if k>=count{ return (0:int[32],NOBODY:int[32]); }
-		away:=fixedMul(distance,fractions[k]);
-		if what[k]>=0{
-			line:=what[k];
-			if (lineFlags(line)&TWOSIDED)=0||backSector(line)=NONE{ return (0:int[32],NOBODY:int[32]); }
-			(high,low,lowest):=lineOpening(se,line);
-			if low>=high{ return (0:int[32],NOBODY:int[32]); }
-			f:=sectorRecord(frontSector(line));
-			b:=sectorRecord(backSector(line));
-			if se[f+SE_FLOOR]≠se[b+SE_FLOOR]{ bottom=larger(bottom,fixedDiv(low-z,away)); }
-			if se[f+SE_CEILING]≠se[b+SE_CEILING]{ top=smaller(top,fixedDiv(high-z,away)); }
-			if top<=bottom{ return (0:int[32],NOBODY:int[32]); }
+	(top,bottom):=(od[j+AI_TOP],od[j+AI_BOTTOM]);
+	(slope,target,over):=(0:int[32],NOBODY:int[32],at>=od[PA_COUNT]);
+	if !over{
+		od[j+AI_AT]=at+1;
+		(away,what):=(fixedMul(distance,od[PA_FRACTIONS+at]),od[PA_WHATS+at]);
+		if what>=0{
+			over=true;
+			if (lineFlags(what)&TWOSIDED)≠0&&backSector(what)≠NONE{
+				(high,low,lowest):=lineOpening(se,what);
+				(f,b):=(sectorRecord(frontSector(what)),sectorRecord(backSector(what)));
+				if se[f+SE_FLOOR]≠se[b+SE_FLOOR]{ bottom=larger(bottom,fixedDiv(low-z,away)); }
+				if se[f+SE_CEILING]≠se[b+SE_CEILING]{ top=smaller(top,fixedDiv(high-z,away)); }
+				over=low>=high||top<=bottom;
+				od[j+AI_TOP]=top;
+				od[j+AI_BOTTOM]=bottom;
+			}
 		}else{
-			slot:=-what[k]-1;
+			slot:=-what-1;
 			o:=THING*slot;
 			if slot≠shooter&&(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0{
 				head:=fixedDiv(th[o+MO_Z]+th[o+MO_HEIGHT]-z,away);
 				feet:=fixedDiv(th[o+MO_Z]-z,away);
 				if head>=bottom&&feet<=top{
-					return (quotient(smaller(head,top)+larger(feet,bottom),2:int[32]),slot);
+					(slope,target,over)=(quotient(smaller(head,top)+larger(feet,bottom),2:int[32]),slot,true);
 				}
 			}
 		}
 	}
-	return (0:int[32],NOBODY:int[32]);
-}
-
-// Remember how far the last shot or punch was to go (see LV_PUNCHED).
-def reaching(const w:World,const distance:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	pl[LV_PUNCHED]=(distance=MELEERANGE) as int[32];
+	if over{
+		od[AI_SLOPE]=slope;
+		od[JB_FOUND]=target;
+		pl[LV_LINETARGET]=target;
+		od=jobDone(od,target>=0);
+	}
 	return (pl,th,se,li,od,bl);
 }
 
-// A_SkullAttack: fly at the target.
-def flyAt(const w:World,const slot:int[32])lifted:World{
+// P_LineAttack: a shot at an angle and a slope, which hits what is first in its way.
+SH_ANGLE:=JO_A;
+SH_DISTANCE:=JO_B;
+SH_SLOPE:=JO_C;
+SH_AMOUNT:=JO_D;
+SH_AT:=JO_E;
+SH_TARGET:=JO_F;
+def shootBegun(const od:Order,const shooter:int[32],const angle:int[32],const distance:int[32],const slope:int[32],const amount:int[32])lifted:Order{
+	o:=jobBegun(od,J_SHOOT,shooter,angle,distance,slope);
+	j:=jobRecord(o);
+	o[j+SH_AMOUNT]=amount;
+	o[j+SH_AT]=0:int[32];
+	return o;
+}
+def shootOn(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,shooter,distance,slope,amount):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SH_DISTANCE],od[j+SH_SLOPE],od[j+SH_AMOUNT]);
+	if stage=0{
+		od[j+JO_STAGE]=1:int[32];
+		return shotBegun((pl,th,se,li,od,bl):World,shooter,od[j+SH_ANGLE],distance);
+	}
+	if stage=1{
+		if od[PA_OVER]≠0{ pl[LV_BULLETSLOPE]=od[PA_OVER]-1; }
+		od[j+JO_STAGE]=2:int[32];
+	}
+	if stage=4{ return (pl,th,se,li,damageBegun(jobOver(od),od[j+SH_TARGET],shooter,shooter,amount),bl); }
+	at:=od[j+SH_AT];
+	if at>=od[PA_COUNT]{ return (pl,th,se,li,jobOver(od),bl); }
+	(part,what):=(od[PA_FRACTIONS+at],od[PA_WHATS+at]);
+	z:=muzzle(th,shooter);
+	away:=fixedMul(distance,part);
+	hits:=true:𝔹;
+	line:=larger(what,0:int[32]);
+	slot:=if what<0 then -what-1 else shooter;
+	o:=THING*slot;
+	if what>=0{
+		if stage≠3&&li[lineRecord(line)+LI_SPECIAL]≠0{
+			// The special of a line works before the shot goes on.
+			od[j+JO_STAGE]=3:int[32];
+			return (pl,th,se,li,jobBegun(od,J_SHOTLINE,shooter,line,0:int[32],0:int[32]),bl);
+		}
+		od[j+JO_STAGE]=2:int[32];
+		if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
+			(high,low,lowest):=lineOpening(se,line);
+			(f,b):=(sectorRecord(frontSector(line)),sectorRecord(backSector(line)));
+			hits=(se[f+SE_FLOOR]≠se[b+SE_FLOOR]&&fixedDiv(low-z,away)>slope)||(se[f+SE_CEILING]≠se[b+SE_CEILING]&&fixedDiv(high-z,away)<slope);
+		}
+	}else{
+		hits=slot≠shooter&&(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0;
+		if hits{ hits=fixedDiv(th[o+MO_Z]+th[o+MO_HEIGHT]-z,away)>=slope&&fixedDiv(th[o+MO_Z]-z,away)<=slope; }
+	}
+	if !hits{
+		od[j+SH_AT]=at+1;
+		return (pl,th,se,li,od,bl);
+	}
+	// A little in front of it.
+	fraction:=part-fixedDiv(if what>=0 then 4*UNIT else 10*UNIT,distance);
+	x:=od[PA_X]+fixedMul(od[PA_DX],fraction);
+	y:=od[PA_Y]+fixedMul(od[PA_DY],fraction);
+	height:=z+fixedMul(slope,fixedMul(fraction,distance));
+	bleeds:=what<0&&(th[o+MO_FLAGS]&MF_NOBLOOD)=0;
+	if what>=0{
+		front:=frontSector(line);
+		if front≠NONE{ // which some lines have that are only in the way
+			if assetFlatIsSky[ceilingFlatOf(se,front)]≠0&&(height>se[sectorRecord(front)+SE_CEILING]||skyBehind(se,line,height)){
+				return (pl,th,se,li,jobOver(od),bl); // into the sky
+			}
+		}
+		od=jobOver(od);
+	}else{
+		od[j+SH_TARGET]=slot;
+		if amount≠0{ od[j+JO_STAGE]=4:int[32]; }else{ od=jobOver(od); }
+	}
+	return (pl,th,se,li,splashBegun(od,x,y,height,bleeds,if bleeds then amount else 0:int[32]),bl);
+}
+
+// P_SpawnPuff and P_SpawnBlood, after so much harm.
+SP_X:=JO_A;
+SP_Y:=JO_B;
+SP_Z:=JO_C;
+SP_BLOOD:=JO_D;
+SP_AMOUNT:=JO_E;
+def splashBegun(const od:Order,const x:int[32],const y:int[32],const z:int[32],const blood:𝔹,const amount:int[32])lifted:Order{
+	o:=jobBegun(od,J_SPLASH,NOBODY,x,y,z);
+	j:=jobRecord(o);
+	o[j+SP_BLOOD]=blood as int[32];
+	o[j+SP_AMOUNT]=amount;
+	return o;
+}
+def splashOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(blood,amount):=(od[j+SP_BLOOD]≠0,od[j+SP_AMOUNT]);
+	purpose:=if blood then PR_SPAWNBLOOD else PR_SPAWNPUFF;
+	if od[j+JO_STAGE]=0{
+		(position,difference):=randomDifference(diceFor(pl,purpose));
+		pl[cellOf(position)]=position[0];
+		od[j+JO_STAGE]=1:int[32];
+		return (pl,th,se,li,spawnAsked(od,od[j+SP_X],od[j+SP_Y],od[j+SP_Z]+difference*1024,if blood then MT_BLOOD else MT_PUFF),bl);
+	}
+	slot:=od[JB_FOUND];
 	t:=THING*slot;
-	target:=slotOf(th,th[t+MO_TARGET]);
-	if target<0{ return (pl,th,se,li,od,bl); }
-	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_SKULLFLY;
-	pl=heardFrom(pl,assetTypeAttackSound[th[t+MO_TYPE]],th,slot);
-	(pl,th,se,li,od,bl)=faceTarget((pl,th,se,li,od,bl):World,slot);
-	o:=THING*target;
-	angle:=th[t+MO_ANGLE];
-	th[t+MO_MOMX]=fixedMul(20*UNIT,cosine(angle));
-	th[t+MO_MOMY]=fixedMul(20*UNIT,sine(angle));
-	tics:=larger(quotient(distanceEstimate(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]),20*UNIT),1:int[32]);
-	th[t+MO_MOMZ]=quotient(th[o+MO_Z]+th[o+MO_HEIGHT] div 2-th[t+MO_Z],tics);
+	th[t+MO_MOMZ]=if blood then 131072:int[32] else 65536:int[32];
+	(position,early):=random(diceFor(pl,purpose));
+	pl[cellOf(position)]=position[0];
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	// Punches do not spark.
+	later:=if blood then (if amount<9 then S_BLOOD3 else if amount<=12 then S_BLOOD2 else S_NULL) else if pl[LV_PUNCHED]≠0 then S_PUFF3 else S_NULL;
+	od=if later=S_NULL then jobOver(od) else jobBecome(od,J_ENTER,slot,later,0:int[32],0:int[32]);
 	return (pl,th,se,li,od,bl);
+}
+
+// --- Explosions.
+
+// P_RadiusAttack: harm to everything around a spot that can see it.  The blocks are looked at row by row, so rows
+// and columns have changed their places in the record.  If something else explodes because of this one, the rest of this
+// is like that, as in the original.
+BL_HARM:=JO_H;
+def blastBegun(const w:World,const spot:int[32],const source:int[32],const amount:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	map:=pl[LV_MAP];
+	(x,y):=(th[THING*spot+MO_X],th[THING*spot+MO_Y]);
+	reach:=(amount+2097152)*65536; // the original's MAXRADIUS is in fixed point already, so this overflows
+	pl[LV_BOMBSPOT]=spot;
+	pl[LV_BOMBSOURCE]=source;
+	pl[LV_BOMBDAMAGE]=amount;
+	od=jobBegun(od,J_BLAST,spot,0:int[32],0:int[32],0:int[32]);
+	j:=jobRecord(od);
+	od[j+CK_COLUMN]=(y-reach-assetMapBlockY[map]) div BLOCKSIZE;
+	od[j+CK_RIGHT]=(y+reach-assetMapBlockY[map]) div BLOCKSIZE;
+	od[j+CK_FIRST]=(x-reach-assetMapBlockX[map]) div BLOCKSIZE;
+	od[j+CK_LAST]=(x+reach-assetMapBlockX[map]) div BLOCKSIZE;
+	od[j+CK_ROW]=od[j+CK_FIRST];
+	od[j+CK_NEXT]=blockFirst(map,bl,od[j+CK_ROW],od[j+CK_COLUMN]);
+	return (pl,th,se,li,od,bl);
+}
+def blastOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,next):=(od[j+JO_STAGE],od[j+CK_NEXT]);
+	slot:=larger(next-1,0:int[32]);
+	o:=THING*slot;
+	center:=pl[LV_BOMBSPOT];
+	if stage=1&&od[JB_RESULT]≠0{
+		od[j+JO_STAGE]=2:int[32];
+		od=damageBegun(od,slot,center,pl[LV_BOMBSOURCE],od[j+BL_HARM]);
+		return (pl,th,se,li,od,bl);
+	}
+	if stage=0{
+		if next=0{
+			more:=true:𝔹;
+			(od,more)=blockAfter(od);
+			if !more{ return (pl,th,se,li,jobOver(od),bl); }
+			od[j+CK_NEXT]=blockFirst(pl[LV_MAP],bl,od[j+CK_ROW],od[j+CK_COLUMN]);
+			return (pl,th,se,li,od,bl);
+		}
+		kind:=th[o+MO_TYPE];
+		c:=THING*center;
+		gap:=larger(absolute(th[o+MO_X]-th[c+MO_X]),absolute(th[o+MO_Y]-th[c+MO_Y]))-th[o+MO_RADIUS];
+		harm:=pl[LV_BOMBDAMAGE]-larger(gap div 65536,0:int[32]);
+		if (th[o+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER&&harm>0{
+			od[j+BL_HARM]=harm;
+			od[j+JO_STAGE]=1:int[32];
+			return lookBegun((pl,th,se,li,od,bl):World,slot,center);
+		}
+	}
+	od[j+JO_STAGE]=0:int[32];
+	od[j+CK_NEXT]=th[o+MO_BNEXT];
+	return (pl,th,se,li,od,bl);
+}
+
+// --- Missiles.
+
+// P_SpawnMissile and P_SpawnPlayerMissile: a missile starts at the source, 32 units up, with half a tic's move, and
+// may burst at once (P_CheckMissileSpawn).  Monsters throw it at something, or where there is nothing, at the origin of
+// the map; for players the direction and the rise are given.  JB_FOUND is its slot.
+LA_KIND:=JO_A;
+LA_TARGET:=JO_B; // by slot, or NOBODY
+LA_ANGLE:=JO_C;
+LA_RISE:=JO_D;
+LA_AIMED:=JO_E;  // whether the direction is given
+LA_MISSILE:=JO_F;
+def throwBegun(const od:Order,const source:int[32],const target:int[32],const kind:int[32])lifted:Order{
+	o:=jobBegun(od,J_LAUNCH,source,kind,target,0:int[32]);
+	j:=jobRecord(o);
+	o[j+LA_AIMED]=0:int[32];
+	return o;
+}
+def launchBegun(const od:Order,const source:int[32],const kind:int[32],const angle:int[32],const rise:int[32])lifted:Order{
+	o:=jobBegun(od,J_LAUNCH,source,kind,NOBODY,angle);
+	j:=jobRecord(o);
+	o[j+LA_RISE]=rise;
+	o[j+LA_AIMED]=1:int[32];
+	return o;
+}
+def launchOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,source,kind,target):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+LA_KIND],od[j+LA_TARGET]);
+	s:=THING*source;
+	speed:=speedOf(pl[LV_PACE],kind);
+	if stage=0{
+		if od[j+LA_AIMED]=0{
+			o:=THING*larger(target,0:int[32]);
+			(x,y,z):=if target<0 then (0:int[32],0:int[32],0:int[32]) else (th[o+MO_X],th[o+MO_Y],th[o+MO_Z]);
+			(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
+			tics:=larger(quotient(distanceEstimate(dx,dy),speed),1:int[32]);
+			od[j+LA_ANGLE]=angleOf(dx,dy);
+			od[j+LA_RISE]=quotient(z-th[s+MO_Z],tics);
+		}
+		od[j+JO_STAGE]=1:int[32];
+		od=spawnAsked(od,th[s+MO_X],th[s+MO_Y],th[s+MO_Z]+32*65536,kind);
+		return (pl,th,se,li,od,bl);
+	}
+	if stage=1{
+		slot:=od[JB_FOUND];
+		t:=THING*slot;
+		od[j+LA_MISSILE]=slot;
+		od[j+JO_STAGE]=2:int[32];
+		od=soundAsked(od,assetTypeSeeSound[kind],slot);
+		th[t+MO_TARGET]=referenceTo(th,source);
+		(direction,rise):=(od[j+LA_ANGLE],od[j+LA_RISE]);
+		if target>=0{
+			// Shots at the partly invisible go astray.
+			if (th[THING*target+MO_FLAGS]&MF_SHADOW)≠0{
+				(position,difference):=randomDifference(diceFor(pl,PR_SHADOW));
+				pl[cellOf(position)]=position[0];
+				direction+=difference*1048576;
+			}
+		}
+		(dx,dy):=(fixedMul(speed,cosine(direction)),fixedMul(speed,sine(direction)));
+		th[t+MO_ANGLE]=direction;
+		th[t+MO_MOMX]=dx;
+		th[t+MO_MOMY]=dy;
+		th[t+MO_MOMZ]=rise;
+		(next,early):=random(diceFor(pl,PR_MISSILE));
+		pl[cellOf(next)]=next[0];
+		th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+		return (pl,th,se,li,od,bl);
+	}
+	missile:=od[j+LA_MISSILE];
+	if stage=2{
+		m:=THING*missile;
+		th[m+MO_X]=th[m+MO_X]+th[m+MO_MOMX] div 2;
+		th[m+MO_Y]=th[m+MO_Y]+th[m+MO_MOMY] div 2;
+		th[m+MO_Z]=th[m+MO_Z]+th[m+MO_MOMZ] div 2;
+		od[j+JO_STAGE]=3:int[32];
+		od=jobBegun(od,J_TRY,missile,th[m+MO_X],th[m+MO_Y],TRY_WALKS);
+		return (pl,th,se,li,od,bl);
+	}
+	if stage=3&&od[JB_RESULT]=0{
+		od[j+JO_STAGE]=4:int[32];
+		return (pl,th,se,li,jobBegun(od,J_BURST,missile,0:int[32],0:int[32],0:int[32]),bl);
+	}
+	od[JB_FOUND]=missile;
+	return (pl,th,se,li,jobOver(od),bl);
+}
+
+// P_ExplodeMissile.
+def burstOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	slot:=od[j+JO_SLOT];
+	t:=THING*slot;
+	kind:=th[t+MO_TYPE];
+	if od[j+JO_STAGE]=0{
+		th[t+MO_MOMX]=0:int[32];
+		th[t+MO_MOMY]=0:int[32];
+		th[t+MO_MOMZ]=0:int[32];
+		od[j+JO_STAGE]=1:int[32];
+		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,assetTypeDeathState[kind],0:int[32],0:int[32]),bl);
+	}
+	(position,early):=random(diceFor(pl,PR_EXPLODE));
+	pl[cellOf(position)]=position[0];
+	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
+	th[t+MO_FLAGS]&=~MF_MISSILE;
+	return (pl,th,se,li,soundAsked(jobOver(od),assetTypeDeathSound[kind],slot),bl);
 }
 
 // The second part of A_Tracer: a missile turns to its target.
-def guided(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+def guided(const pace:int[32],const things:int[32]^thingEntries,const slot:int[32])lifted:int[32]^thingEntries{
+	th:=dup(things);
 	t:=THING*slot;
 	(x,y,z):=(th[t+MO_X],th[t+MO_Y],th[t+MO_Z]);
 	goal:=slotOf(th,th[t+MO_TRACER]);
-	if goal<0{ return (pl,th,se,li,od,bl); }
+	if goal<0{ return th; }
 	g:=THING*goal;
-	if th[g+MO_HEALTH]<=0{ return (pl,th,se,li,od,bl); }
+	if th[g+MO_HEALTH]<=0{ return th; }
 	(dx,dy):=(th[g+MO_X]-x,th[g+MO_Y]-y);
 	exact:=angleOf(dx,dy);
 	angle:=th[t+MO_ANGLE];
@@ -115,23 +394,12 @@ def guided(const w:World,const slot:int[32])lifted:World{
 			if unsigned(exact-angle)>2147483648{ angle=exact; }
 		}
 	}
-	speed:=speedOf(pl[LV_PACE],th[t+MO_TYPE]);
+	speed:=speedOf(pace,th[t+MO_TYPE]);
 	th[t+MO_ANGLE]=angle;
 	th[t+MO_MOMX]=fixedMul(speed,cosine(angle));
 	th[t+MO_MOMY]=fixedMul(speed,sine(angle));
 	tics:=larger(quotient(distanceEstimate(dx,dy),speed),1:int[32]);
 	slope:=quotient(th[g+MO_Z]+40*UNIT-z,tics);
 	th[t+MO_MOMZ]=if slope<th[t+MO_MOMZ] then th[t+MO_MOMZ]-8192 else th[t+MO_MOMZ]+8192;
-	return (pl,th,se,li,od,bl);
-}
-
-// The actions of monsters that attack, and those of Doom II.
-def attacks(const action:int[32])lifted:𝔹{
-	return action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK||action=A_TROOPATTACK||action=A_SARGATTACK||action=A_HEADATTACK
-		||action=A_BRUISATTACK||action=A_SKULLATTACK||action=A_CYBERATTACK||action=A_BSPIATTACK||action=A_SKELFIST;
-}
-def attacksInDoom2(const action:int[32])lifted:𝔹{
-	return action=A_TRACER||action=A_FATATTACK1||action=A_FATATTACK2||action=A_FATATTACK3||action=A_PAINDIE||action=A_PAINATTACK
-		||action=A_SKELMISSILE||action=A_VILETARGET||action=A_VILEATTACK||action=A_BRAINAWAKE||action=A_BRAINSPIT||action=A_BRAINDIE
-		||action=A_BRAINEXPLODE||action=A_SPAWNSOUND||action=A_SPAWNFLY;
+	return th;
 }

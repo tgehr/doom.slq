@@ -1923,9 +1923,8 @@ def depths(actions: set[str], weapons: set[int], commercial: bool, boom: bool = 
     # Lost souls that have been spat out can wake each other in their flight, all of them in the end.
     depth = NESTED if not calm else SOULS + 1 if everything else 1
     return [
-        ("assetDepth", depth), ("assetLoud", depth if calm else 1), ("assetEveryAction", int(everything)),
+        ("assetDepth", depth), ("assetEveryAction", int(everything)),
         # Whether Boom has to notice that states go round (see orbits).
         ("assetStateRound", int(boom and endless)),
         ("assetStateChain", ENDLESS if chases or endless else 4 * (run + 1)), ("assetGunChain", ENDLESS if fires or endless else 6 * (run + 1)),
-        ("assetFlashDepth", 0 if all(_actions(flash_states(WEAPONS[number])) <= {"Light0", "Light1", "Light2"} for number in weapons) else NESTED),
     ]

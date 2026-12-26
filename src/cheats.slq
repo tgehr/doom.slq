@@ -56,7 +56,7 @@ def powerToggled(const pl:Players,const me:!ℕ,const power:int[32])lifted:Playe
 	p[me+PL_POWERS+power]=powerTics[power];
 	if power=1{
 		given:=false:𝔹;
-		(p,given)=giveBody(p,me,100:int[32]);
+		(p,given)=giveBody(p,me as int[32],100:int[32]);
 		if given{ p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_HEALED; }
 	}
 	if power=2{ p[me+PL_CHEATS]=p[me+PL_CHEATS]|CF_BLURRED; }

@@ -82,6 +82,10 @@ class OriginalTests(unittest.TestCase):
     def test_views(self):
         self.play("views")
 
+    def test_small_steps(self):
+        """With room for so little in a step that most tics take several."""
+        self.play("patched", ROUNDS=16, SEARCHES=2)
+
     def test_three_episodes(self):
         self.play("episodes")
 
@@ -115,11 +119,12 @@ class OriginalTests(unittest.TestCase):
     def test_deathmatches(self):
         self.play("duels")
 
-    def play(self, wad_name: str) -> None:
+    def play(self, wad_name: str, **bounds: int) -> None:
         wad, markers = scenarios.scenario_wad(wad_name)
         chosen = {name: each for name, each in scenarios.SCENARIOS.items() if each.wad == wad_name}
         source, metadata = emit_assets(Wad(wad, f"{wad_name}.wad"), markers, **scenarios.options_of(wad_name))
         program, project = scenarios.program(wad_name), Project(source)
+        project.bound(**bounds)
         try:
             results = project.evaluate(
                 [self.call(each) for each in chosen.values()], "src/trace.slq"

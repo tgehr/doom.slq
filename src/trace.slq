@@ -18,16 +18,32 @@ import src.currents;
 import src.music;
 import src.state;
 import src.player;
+import src.tic;
 import src.render;
 import src.menu;
 import src.display;
 import src.game;
 import src.doom;
+import src.replay;
 
 TRACELIMIT:=128+72*assetPlayers+(30+4*assetBoom)*(assetThingLimit+1)+(7+7*assetBoom)*assetSectorLimit+(2+2*assetBoom)*assetLineLimit+4*BUTTONS+64+3*EVENTLIMIT;
 
 def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
+// The running order without the things that have been removed since they had their turn.
+def tidied(const w:!World):!World{
+	(pl,th,se,li,od,bl):=dup(w):!World;
+	kept:=0:!ℕ;
+	for i in 0..natural(od[OD_COUNT]){
+		slot:=od[OD_LIST+i];
+		if th[THING*slot+TH_KIND]≠0{
+			od[OD_LIST+kept]=slot;
+			kept+=1;
+		}
+	}
+	od[OD_COUNT]=kept as !int[32];
+	return (pl,th,se,li,od,bl);
+}
 // The places of all slots in the running order.
 def placesOf(const w:!World):!int[32][]{
 	(th,od):=(w[1],w[4]);
@@ -208,8 +224,8 @@ def messageOf(const pl:!Players,const g:!Game):!int[32]{
 
 // The whole state, as it is at a seat.
 def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
-	w:=state[0];
 	if state[1][seat][GA_STATE]≠ON_LEVEL{ return describeGame(state,seat,samples); }
+	w:=tidied(state[0]);
 	(pl,th,se,li,od,bl):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
@@ -361,7 +377,7 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 		}
 		trace=tracedTic(trace,state,seat,samples,digest,screen,wanted,most);
 		if tic<tics{
-			((pl,th,se,li,od,bl),all):=measure(playGame(state,commandsAt(commands,players,tic))):!DoomState;
+			((pl,th,se,li,od,bl),all):=wholeTic(measure(playGame(state,commandsAt(commands,players,tic))),state);
 			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,seat,0:!int[32],vector(315,0:!int[32])))));
 			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,bl):!World;
 			state=(v,measure(displayed((v,all):!DoomState))):!DoomState;
@@ -379,7 +395,8 @@ def traceDemo(demo:!int[32],tics:!int[32],first:!ℤ,last:!ℤ,most:!ℕ){
 	all[0][GA_SEQUENCE]=if demo=3 then 6:!int[32] else 2*demo;
 	nothing:=array(5,0:!int[32]);
 	nothing[0]=tics;
-	return traceCommands(measure(demoStarted(w,all)):!DoomState,1,0,nothing,first,last,most);
+	(v,every):=measure(demoStarted(w,all)):!DoomState;
+	return traceCommands((measure(settled(v)),every):!DoomState,1,0,nothing,first,last,most);
 }
 // The same for a network game, as one of the players sees it.
 def traceNet(map:!int[32],skill:!int[32],players:!ℕ,seat:!ℕ,rules:!int[32]^3,const changes:!int[32][],const runs:!int[32][],first:!ℤ,last:!ℤ,most:!ℕ){
@@ -395,7 +412,7 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 	digests:=[]:!uint[32][];
 	pictures:=[]:!uint[8][][];
 	for tic in 1..commands.length div 4+1{
-		((pl,th,se,li,od,bl),all):=measure(playGame(state,commandsAt(commands,1,tic sub 1))):!DoomState;
+		((pl,th,se,li,od,bl),all):=wholeTic(measure(playGame(state,commandsAt(commands,1,tic sub 1))),state);
 		w:=(pl,th,se,li,od,bl):!World;
 		all=measure(displayed((w,all):!DoomState)):!Games;
 		own:=recordFor(pl,all[0][GA_WATCHED]);
@@ -453,12 +470,12 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 			inputs=measure(single(0:!uint[64])):!Inputs;
 			state[1][0][GA_ACTION]=ACT_LOADGAME:!int[32];
 		}
-		played:=measure(playKeys(state,inputs)):!DoomState;
-		if again{ played=measure(playKeysFrom(state,saved[0],inputs)); }
+		played:=wholeTic(measure(playKeys(state,inputs)),state);
+		if again{ played=wholeTic(measure(playKeysFrom(state,saved[0],inputs)),saved[0]); }
 		request:=measure(requestOf(played,seat)) as !ℕ;
 		for slot in 0..6{
 			if request=REQUEST_SAVE+slot{ saved[slot]=measure(gameSaved(state,inputs)); }
-			if request=REQUEST_LOAD+slot{ played=measure(playKeysFrom(state,saved[slot],inputs)); }
+			if request=REQUEST_LOAD+slot{ played=wholeTic(measure(playKeysFrom(state,saved[slot],inputs)),saved[slot]); }
 		}
 		(digest,samples):=(0:!uint[32],0:!uint[32]);
 		picture:=[]:!uint[8][];

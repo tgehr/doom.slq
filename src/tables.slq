@@ -30,6 +30,8 @@ def lineDivline(const line:int[32])lifted:Divline{ return divline(assetLinePlace
 def lineFlags(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[0..16]); }
 def lineSpecial(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[16..32]); }
 def lineTag(const line:int[32])lifted:int[32]{ return signed((assetLineKind[line] as 𝔹^64)[32..48]); }
+// The line of the level, counted from 1, that one leads to if it does so by its tag, as only some of Boom do, or 0.
+def lineExit(const line:int[32])lifted:int[32]{ return counted((assetLineKind[line] as 𝔹^64)[48..64]); }
 
 // Side 2*line is the right one, in front of the line, and 2*line+1 the left one.
 def sideSector(const side:int[32])lifted:int[32]{ return counted((assetSide[side] as 𝔹^64)[0..16]); }
@@ -136,5 +138,6 @@ def spawnType(const index:int[32])lifted:int[32]{ return counted((assetSpawn[ind
 // 6: not in a deathmatch, or a cooperative network game.  Of the start of a player, bits 4 and 5 are
 // the player's number.
 def spawnOptions(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[48..56]~vector(24,0:𝔹)) as int[32]; }
+def spawnSector(const index:int[32])lifted:int[32]{ return int16(assetSpawnSector[index]); }
 def spawnEighth(const index:int[32])lifted:int[32]{ return ((assetSpawn[index] as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32]; }
 def spawnAngle(const index:int[32])lifted:int[32]{ return ANG45*spawnEighth(index); }

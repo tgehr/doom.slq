@@ -4,8 +4,7 @@
 // floors that carry things along, ice and mud, wind and currents, and what pushes or pulls from a point.
 //
 // The generator has worked out what there is of that in each level (tools/boom.py).  Each has a record in
-// the table of things, so that it runs in its order.  There can be hundreds of them, so runThings in
-// src/tic.slq does what they do in place, and asks here only what that is.
+// the table of things, so that it runs in its order.
 //
 // These follow T_Scroll, T_Friction, T_Pusher and the functions that start them in p_spec.c of PrBoom+
 // 2.6.66 (Copyright (C) 1999 by id Software, Chi Hoang, Lee Killough, Jim Flynn, Rand Phares, Ty
@@ -15,9 +14,10 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
 import src.map;
-import src.sight;
+import src.search;
 
 // The kinds, as in tools/boom.py.
 MOVES_SIDE:=0:!int[32];
@@ -83,23 +83,6 @@ def pusherIn(const th:int[32][],const se:int[32][],const sector:int[32])lifted:i
 	return -(1:int[32]);
 }
 
-// The first part of T_Scroll: how far something moves in this tic, and the heights that decide about it.
-def scrolled(const th:int[32][],const se:int[32][],const slot:int[32])lifted:int[32]^3{
-	t:=THING*slot;
-	number:=th[t+CU_NUMBER];
-	(dx,dy,height):=(assetCurrentDx[number]:int[32],assetCurrentDy[number]:int[32],0:int[32]);
-	control:=assetCurrentControl[number];
-	if control>=0{
-		height=se[sectorRecord(control)+SE_FLOOR]+se[sectorRecord(control)+SE_CEILING];
-		dx=fixedMul(dx,height-th[t+CU_HEIGHT]);
-		dy=fixedMul(dy,height-th[t+CU_HEIGHT]);
-	}
-	if assetCurrentAccelerates[number]≠0{
-		dx+=th[t+CU_X];
-		dy+=th[t+CU_Y];
-	}
-	return (dx,dy,height);
-}
 // Whether something in a sector whose floor carries things goes along: what stands there, and what is under water.
 def goesAlong(const th:int[32][],const se:int[32][],const slot:int[32],const sector:int[32])lifted:𝔹{
 	t:=THING*slot;
@@ -113,12 +96,86 @@ def goesAlong(const th:int[32][],const se:int[32][],const slot:int[32],const sec
 	return surface>floor&&th[t+MO_Z]<surface;
 }
 
-// Whether T_Friction or T_Pusher still does anything.
-def flows(const th:int[32][],const se:int[32][],const slot:int[32])lifted:𝔹{
-	special:=se[sectorRecord(assetCurrentTarget[th[THING*slot+CU_NUMBER]])+SE_SPECIAL];
-	return (special&(if th[THING*slot+TH_KIND]=KIND_FRICTION then FRICTIONBIT else PUSHBIT))≠0;
+// T_Scroll, T_Friction and T_Pusher.  What moves a wall, a floor or a ceiling does so at once.  For the others, one
+// thing after the other has its turn, of those that touch a sector, or of all.
+CN_X:=JO_A;    // how far it moves in this tic, or how slippery it is
+CN_Y:=JO_B;
+CN_NODE:=JO_C; // the next node (src/world.slq), or the next thing in the running order
+def currentOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
+	t:=THING*slot;
+	(kind,number):=(th[t+TH_KIND],th[t+CU_NUMBER]);
+	(what,target):=(assetCurrentKind[number],assetCurrentTarget[number]);
+	s:=sectorRecord(target);
+	if stage=0{
+		(dx,dy):=(assetCurrentDx[number]:int[32],assetCurrentDy[number]:int[32]);
+		if kind=KIND_SCROLLER{
+			control:=assetCurrentControl[number];
+			height:=0:int[32];
+			if control>=0{
+				height=se[sectorRecord(control)+SE_FLOOR]+se[sectorRecord(control)+SE_CEILING];
+				dx=fixedMul(dx,height-th[t+CU_HEIGHT]);
+				dy=fixedMul(dy,height-th[t+CU_HEIGHT]);
+			}
+			th[t+CU_HEIGHT]=height;
+			if assetCurrentAccelerates[number]≠0{
+				dx+=th[t+CU_X];
+				dy+=th[t+CU_Y];
+				th[t+CU_X]=dx;
+				th[t+CU_Y]=dy;
+			}
+			if what<CARRIES{
+				li[scrollStart+2*target]+=dx;
+				li[scrollStart+2*target+1]+=dy;
+			}
+			if what<CARRIES||dx=0&&dy=0{ return (pl,th,se,li,jobOver(od),bl); }
+		}else if (se[s+SE_SPECIAL]&(if kind=KIND_FRICTION then FRICTIONBIT else PUSHBIT))=0{
+			return (pl,th,se,li,jobOver(od),bl); // that has changed
+		}
+		od[j+CN_X]=dx;
+		od[j+CN_Y]=dy;
+		od[j+CN_NODE]=if what=PUSHES then 0:int[32] else se[s+SE_TOUCHING];
+		od[j+JO_STAGE]=1:int[32];
+		return (pl,th,se,li,od,bl);
+	}
+	node:=od[j+CN_NODE];
+	(dx,dy):=(od[j+CN_X],od[j+CN_Y]);
+	if (if what=PUSHES then node>=od[OD_COUNT] else node=0){ return (pl,th,se,li,jobOver(od),bl); }
+	body:=if what=PUSHES then od[OD_LIST+node] else bl[nodeRecord(node)+ND_THING]-1;
+	o:=THING*body;
+	if stage=1{
+		if kind=KIND_SCROLLER{
+			if goesAlong(th,se,body,target){
+				th[o+MO_MOMX]+=dx;
+				th[o+MO_MOMY]+=dy;
+			}
+		}else if th[o+TH_KIND]=KIND_OBJECT&&th[o+MO_PLAYER]≠0&&(th[o+MO_FLAGS]&(MF_NOGRAVITY|MF_NOCLIP))=0{
+			if kind=KIND_FRICTION{
+				if th[o+MO_Z]<=se[s+SE_FLOOR]&&(th[o+MO_FRICTION]=FRICTION||dx<th[o+MO_FRICTION]){
+					th[o+MO_FRICTION]=dx;
+					th[o+MO_MOVEFACTOR]=dy;
+				}
+			}else if what=PUSHES{
+				od[j+JO_STAGE]=2:int[32];
+				return lookBegun((pl,th,se,li,od,bl):World,body,th[t+CU_SOURCE]);
+			}else{
+				(x,y):=pushed(pl,th,se,slot,body);
+				th[o+MO_MOMX]+=x;
+				th[o+MO_MOMY]+=y;
+			}
+		}
+	}else if od[JB_RESULT]≠0{
+		(x,y):=pushed(pl,th,se,slot,body);
+		th[o+MO_MOMX]+=x;
+		th[o+MO_MOMY]+=y;
+	}
+	od[j+JO_STAGE]=1:int[32];
+	od[j+CN_NODE]=if what=PUSHES then node+1 else bl[nodeRecord(node)+ND_SNEXT];
+	return (pl,th,se,li,od,bl);
 }
-// How such a thing changes the momentum of a player's body.
+// How something that pushes changes the momentum of a player's body, for a point only if that can be seen from there.
 def pushed(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const body:int[32])lifted:int[32]×int[32]{
 	(t,o):=(THING*slot,THING*body);
 	number:=th[t+CU_NUMBER];
@@ -129,7 +186,6 @@ def pushed(const pl:Players,const th:int[32][],const se:int[32][],const slot:int
 		away:=distanceEstimate(th[o+MO_X]-th[t+CU_X],th[o+MO_Y]-th[t+CU_Y]) div 131072;
 		speed:=(distanceEstimate(x,y)-away)*256;
 		if speed<=0{ return (0:int[32],0:int[32]); }
-		if !canSee(pl[LV_MAP],th,se,body,th[t+CU_SOURCE]){ return (0:int[32],0:int[32]); }
 		angle:=angleOf(th[t+CU_X]-th[o+MO_X],th[t+CU_Y]-th[o+MO_Y])+(if th[THING*th[t+CU_SOURCE]+MO_TYPE]=MT_PUSH then ANG180 else 0:int[32]);
 		return (fixedMul(speed,cosine(angle)),fixedMul(speed,sine(angle)));
 	}

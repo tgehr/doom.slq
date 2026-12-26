@@ -66,13 +66,19 @@ struct Game{
 		heard=music;
 		seen=screens;
 		given=withNumbers(given.init,padded);
-		take(slq_playStep(state,music,screens,given,seat));
+		take(slq_playStep(state,music,screens,given,seat),before);
 	}
 	/// The same step once more, but with the saved game that it loads.
-	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,seen,given,seat)); }
+	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,seen,given,seat),copy); }
 	/// The saved game that the last step wants to have kept.
 	State savedGame(){ return slq_playSavedGame(before,given); }
-	private void take(typeof(slq_playStep(state,music,screens,given,seat)) next){
+	private void take(typeof(slq_playStep(state,music,screens,given,seat)) next,State copy){
+		// Every step has the same size, whatever happens in it, and so a tic can need more than one.
+		if(slq_playUnfinished(next.f0)){
+			auto played=next.f0;
+			while(slq_playUnfinished(played)) played=slq_playOn(played,copy);
+			next=slq_playStepAfter(before,played,heard,seen,given,seat);
+		}
 		state=next.f0;
 		music=next.f1;
 		screens=next.f2;

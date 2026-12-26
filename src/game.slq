@@ -11,6 +11,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.jobs;
 import src.world;
 import src.sounds;
 import src.state;
@@ -40,8 +41,6 @@ def entering(const pl:Players,const map:int[32])lifted:Players{
 		p[me+PL_ATTACKER]=0:int[32];
 		for other in 0..4{ p[me+PL_FRAGS+other]=0:int[32]; }
 	}
-	p[LV_LASTTRY]=0:int[32];
-	p[LV_LASTLINE]=0:int[32];
 	if assetBoom=1{ p[LV_SKY]=assetMapSky[map]; }
 	return p;
 }
@@ -59,7 +58,12 @@ def levelBegunAt(const g:Game,const pl:Players,const seat:!ℕ)lifted:Game{
 	n[GA_SONGPAUSED]=0:int[32];
 	n[GA_WATCHED]=playerAt(pl,seat);
 	n[GA_OWNER]=n[GA_WATCHED];
-	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[LV_MAP]]]),recordFor(pl,n[GA_OWNER])); // S_Start
+	return barStarted(songChanged(n,assetLevelSong[assetMapLevel[pl[LV_MAP]]]),recordInLevel(pl,n[GA_OWNER])); // S_Start
+}
+// What a player begins with who comes into a level, or comes back, which a job sees to later (src/level.slq).
+def recordInLevel(const pl:Players,const player:int[32])lifted:Record{
+	me:=recordAt(player);
+	return recordFor(if pl[me+PL_LIFE]=2 then reborn(pl,me) else pl,player);
 }
 // ... at all of them.
 def levelBegun(const games:Games,const pl:Players)lifted:Games{
@@ -69,7 +73,8 @@ def levelBegun(const games:Games,const pl:Players)lifted:Games{
 }
 def levelLoaded(const pl:Players,const games:Games,const map:int[32])lifted:DoomState{
 	w:=enterLevel(entering(pl,map));
-	return (w,levelBegun(games,w[0]));
+	begun:=levelBegun(games,w[0]);
+	return (w,begun);
 }
 
 // G_InitNew.  Only here the sky is chosen, but in Boom it is that of every level.
@@ -121,7 +126,7 @@ def newGames()lifted:Games{
 def begun(const pl:Players,const map:int[32],const skill:int[32],const options:int[32])lifted:DoomState{
 	(w,all):=gameStarted(pl,newGames(),map,skill,options);
 	for seat in 0..assetPlayers{ all[seat][GA_SHOWN]=ON_LEVEL:int[32]; }
-	return (w,all);
+	return (settled(w),all);
 }
 def startGame(const map:int[32],const skill:int[32])lifted:DoomState{ return begun(newPlayers(map),map,skill,0:int[32]); }
 
@@ -145,22 +150,21 @@ def startNetGame(const map:int[32],const skill:int[32],const players:int[32],con
 
 // G_DoLoadGame: a saved game takes the place of the one that is going on.  What is not part of a
 // game, such as the options, stays.  The game is known before it starts, so its skill level does
-// not count as a change.
-def gameLoaded(const pl:Players,const games:Games,const copy:DoomState)lifted:DoomState{
+// not count as a change.  First its level starts anew.
+def loadBegun(const pl:Players,const games:Games,const copy:DoomState)lifted:DoomState{
 	p:=dup(pl);
 	of:=copy[0][0];
 	for each in [LV_SKILL,LV_NETGAME,LV_DEATHMATCH,LV_TIMER]{ p[each]=of[each]; }
 	for player in 0..assetPlayers{ p[recordOf(player)+PL_HERE]=of[recordOf(player)+PL_HERE]; }
-	(w,all):=gameStarted(p,games,of[LV_MAP],of[LV_SKILL],if isNetgame(of) then of[LV_OPTIONS] else 0:int[32]);
-	return (unarchived(w,copy[0]),all);
+	return gameStarted(p,games,of[LV_MAP],of[LV_SKILL],if isNetgame(of) then of[LV_OPTIONS] else 0:int[32]);
 }
 // A network game that goes on from a saved one: its first state.
 def netGameRestored(const copy:DoomState)lifted:DoomState{
 	p:=newPlayers(copy[0][0][LV_MAP]);
 	for player in 0..assetPlayers{ p[recordOf(player)+PL_EARS]=copy[0][0][recordOf(player)+PL_EARS]; }
-	(w,all):=gameLoaded(p,newGames(),copy);
+	(w,all):=loadBegun(p,newGames(),copy);
 	for seat in 0..assetPlayers{ all[seat][GA_SHOWN]=ON_LEVEL:int[32]; }
-	return (w,all);
+	return (unarchived(settled(w),copy[0]),all);
 }
 
 // The program as it starts: before the title.
@@ -485,7 +489,7 @@ def demoStarted(const w:World,const games:Games)lifted:DoomState{
 
 // The actions that a tic can begin with.  If there is a saved game to load, that is the copy.
 def acted(const w:World,const games:Games,const action:int[32],const copy:DoomState,const loads:𝔹)lifted:DoomState{
-	if action=ACT_LOADGAME{ return if loads then gameLoaded(w[0],games,copy) else (w,games):DoomState; }
+	if action=ACT_LOADGAME{ return if loads then loadBegun(w[0],games,copy) else (w,games):DoomState; }
 	if action=ACT_LOADLEVEL{ return levelLoaded(w[0],games,w[0][LV_MAP]); }
 	if action=ACT_NEWGAME{ return gameStarted(alone(w[0],games[0][GA_TIC]),games,games[0][GA_NEWMAP],games[0][GA_NEWSKILL],0:int[32]); }
 	if action=ACT_WORLDDONE{ return levelLoaded(w[0],games,assetLevelMap[games[0][WI_NEXT]]); }
@@ -552,77 +556,58 @@ def buttonsPressed(const games:Games,const buttons:int[32])lifted:Games{
 	return all;
 }
 
-// The level's part of a tic, and what it does to the seats: P_Ticker, ST_Ticker,
-// AM_Ticker and HU_Ticker.
-def levelTicked(const state:DoomState)lifted:DoomState{
-	(w,all):=dup(state);
-	// A menu stops the player's own game, but not before its first tic.
-	waits:=all[0][GA_MENU]≠0&&all[0][GA_DEMO]=0&&!isNetgame(w[0])&&w[0][recordOf(0)+PL_VIEWZ]≠1;
-	if all[0][GA_PAUSED]=0&&!waits{
-		before:=dup(w[0]);
-		w=playTic(w,all[0][GA_TIC]);
-		for seat in 0..assetPlayers{
-			if w[0][LV_EXIT]≠0{
-				all[seat][GA_ACTION]=ACT_COMPLETED:int[32];
-				all[seat][GA_SECRETEXIT]=if assetHasSecretMaps=1 then w[0][LV_EXIT]-1 else 0:int[32];
-			}
-			// P_KillMobj has closed the automap of whoever has died.
-			life:=LV_SIZE+PLAYER*playerAt(w[0],seat)+PL_LIFE;
-			if before[life]≠1&&w[0][life]=1{ all[seat][AM_ON]=0:int[32]; }
-		}
-		w[0][LV_EXIT]=0:int[32];
-	}
-	written:=vector(assetPlayers,0:int[32]);
-	if assetPlayers>1{ for player in 0..assetPlayers{ if isNetgame(w[0])&&all[0][GA_DEMO]=0{ written[player]=all[player][GA_CHATCHAR]; } } }
-	for seat in 0..assetPlayers{
-		if seated(w[0],seat){
-			owner:=all[seat][GA_OWNER];
-			own:=recordFor(w[0],owner);
-			(n,read):=barTicked(mapTicked(w[0][LV_MAP],own,w[1],all[seat]),own,w[1]);
-			if read{ w[0]=toldTo(w[0],owner,0:int[32]); }
-			if assetPlayers>1{
-				(p,m):=chatTicked(w[0],seat,n,written);
-				w[0]=p;
-				n=m;
-			}
-			all[seat]=n;
-		}
-	}
-	return (w,all);
-}
+// --- G_Ticker: one tic of the game with the commands of all players.  Most of the work in it is that of jobs (src/jobs.slq),
+// and what has to be done before and after those are the parts of it.  Sometimes one of the parts has to wait for jobs that the
+// one before it has begun; then somebody has to go on with a tic that is not over (GA_PHASE).
 
-// G_DoReborn in a network game: whoever has died starts again, while the others go on.
-def returned(const w:World,const games:Games,const player:!ℕ)lifted:DoomState{
-	n:=startedAgain(w,player);
-	all:=dup(games);
-	for seat in 0..assetPlayers{
-		if seated(n[0],seat)&&playerAt(n[0],seat)=player{
-			all[seat]=barStarted(all[seat],recordFor(n[0],player as int[32]));
-			all[seat][GA_OWNER]=player as int[32];
-		}
-	}
-	return (n,all);
-}
-
-// The beginning of G_Ticker, and what is to be done then.
-def ticBegun(const state:DoomState)lifted:DoomState×int[32]{
+// The first part: whoever is dead and has pressed use starts again, and the level too, but not for others.
+def ticBegun(const state:DoomState,const commands:Commands)lifted:DoomState{
 	(w,all):=dup(state);
 	action:=all[0][GA_ACTION];
-	for seat in 0..assetPlayers{ all[seat][GA_ACTION]=0:int[32]; }
-	// Whoever is dead and has pressed use starts again: the level too, but not for others.
-	for player in 0..assetPlayers{
+	for seat in 0..assetPlayers{
+		all[seat][GA_ACTION]=0:int[32];
+		for k in 0..4{ all[seat][GA_ORDER+k]=commands[seat][k]; }
+	}
+	for turn in 0..assetPlayers{
+		player:=assetPlayers sub 1 sub turn; // the job that is begun last is the first to be done
 		if plays(w[0],player)&&w[0][recordOf(player)+PL_LIFE]=2{
-			if isNetgame(w[0]){ (w,all)=returned(w,all,player); }else{ action=ACT_LOADLEVEL:int[32]; }
+			if isNetgame(w[0]){
+				// G_DoReborn.
+				w[4]=jobBegun(w[4],J_RETURN,player as int[32],0:int[32],0:int[32],0:int[32]);
+				for seat in 0..assetPlayers{
+					if seated(w[0],seat)&&playerAt(w[0],seat)=player{
+						all[seat]=barStarted(all[seat],recordInLevel(w[0],player as int[32]));
+						all[seat][GA_OWNER]=player as int[32];
+					}
+				}
+			}else{
+				action=ACT_LOADLEVEL:int[32];
+			}
 		}
 	}
-	return ((w,all):DoomState,action);
+	all[0][GA_DOING]=action;
+	all[0][GA_PHASE]=PHASE_ACTION;
+	return (w,all);
 }
-// G_Ticker: one tic of the game with the commands of all players.
-def gameTicked(const state:DoomState,const commands:Commands,const copy:DoomState,const loads:𝔹)lifted:DoomState{
-	((w,all),action):=ticBegun(state);
-	if action≠0{ (w,all)=acted(w,all,action,copy,loads); }
+def working(const w:World)lifted:𝔹{ return w[4][JB_COUNT]≠0||w[4][JB_WAITS]≠0; }
+// The second part: what is to be done with the game, the commands, and what else than a level can be on the screen.  A saved
+// game comes back when its level has started, and that needs one more turn.
+def ticActed(const state:DoomState,const copy:DoomState,const loads:𝔹)lifted:DoomState{
+	(w,all):=dup(state);
+	(phase,action):=(all[0][GA_PHASE],all[0][GA_DOING]);
+	if phase>=PHASE_LEVEL||working(w)&&(phase=PHASE_RESTORE||action≠0){ return (w,all); }
+	if phase=PHASE_RESTORE{ w=unarchived(w,copy[0]); }
+	if phase=PHASE_ACTION&&action≠0{
+		all[0][GA_DOING]=0:int[32];
+		(w,all)=acted(w,all,action,copy,loads);
+		if action=ACT_LOADGAME&&loads{
+			all[0][GA_PHASE]=PHASE_RESTORE;
+			return (w,all);
+		}
+	}
 	(pl,th,se,li,od,bl):=w;
-	orders:=dup(commands);
+	orders:=noCommands();
+	for player in 0..assetPlayers{ for k in 0..4{ orders[player][k]=all[player][GA_ORDER+k]; } }
 	if all[0][GA_DEMO]≠0{ (pl,all,orders)=demoRead(pl,all,orders); }
 	pl=withCommands(pl,orders);
 	pressed:=false:𝔹;
@@ -635,11 +620,11 @@ def gameTicked(const state:DoomState,const commands:Commands,const copy:DoomStat
 	}
 	// The intermission can lead to a text, which starts with the next tic.
 	what:=all[0][GA_STATE];
-	if what=ON_LEVEL{ return levelTicked(((pl,th,se,li,od,bl):World,all):DoomState); }
+	all[0][GA_PHASE]=if what=ON_LEVEL then PHASE_LEVEL else PHASE_OTHER;
 	hurry:=false:𝔹;
 	if what=ON_INTERMISSION||assetBoom=1&&what=ON_ENDING{ (pl,hurry)=hurried(pl); }
 	for seat in 0..assetPlayers{
-		if seated(pl,seat){
+		if seated(pl,seat)&&what≠ON_LEVEL{
 			(p,n):=(dup(pl),dup(all[seat]));
 			if what=ON_INTERMISSION{ (p,n)=betweenTicked(p,seat,n,hurry); }
 			if what=ON_ENDING{ (p,n)=endingTicked(p,seat,n,if assetBoom=1 then hurry else pressed); }
@@ -652,8 +637,65 @@ def gameTicked(const state:DoomState,const commands:Commands,const copy:DoomStat
 			all[seat]=n;
 		}
 	}
+	// A menu stops the player's own game, but not before its first tic.
+	waits:=all[0][GA_MENU]≠0&&all[0][GA_DEMO]=0&&!isNetgame(pl)&&pl[recordOf(0)+PL_VIEWZ]≠1;
+	runs:=what=ON_LEVEL&&all[0][GA_PAUSED]=0&&!waits;
+	all[0][GA_RUNS]=runs as int[32];
+	if runs{
+		// As a rule, only Doom II has something that goes by the time since the program has started.  Without it a level depends on
+		// nothing else.
+		if assetEveryAction=1{ pl[LV_GAMETIC]=all[0][GA_TIC]; }
+		od[JB_WAITS]=1:int[32];
+		for seat in 0..assetPlayers{ all[seat][GA_ALIVE]=(pl[LV_SIZE+PLAYER*playerAt(pl,seat)+PL_LIFE]≠1) as int[32]; }
+	}
 	return ((pl,th,se,li,od,bl):World,all);
 }
+// The last part, after the jobs: what the level's part of a tic does to the seats, which are P_Ticker, ST_Ticker, AM_Ticker and
+// HU_Ticker, and what D_DoomLoop does then, but for showing it.
+def ticEnded(const state:DoomState)lifted:DoomState{
+	((pl,th,se,li,od,bl),all):=dup(state);
+	level:=all[0][GA_PHASE]=PHASE_LEVEL;
+	if all[0][GA_RUNS]≠0{
+		for seat in 0..assetPlayers{
+			if pl[LV_EXIT]≠0{
+				all[seat][GA_ACTION]=ACT_COMPLETED:int[32];
+				all[seat][GA_SECRETEXIT]=if assetHasSecretMaps=1 then pl[LV_EXIT]-1 else 0:int[32];
+			}
+			// P_KillMobj has closed the automap of whoever has died.
+			if all[seat][GA_ALIVE]≠0&&pl[LV_SIZE+PLAYER*playerAt(pl,seat)+PL_LIFE]=1{ all[seat][AM_ON]=0:int[32]; }
+		}
+		pl[LV_EXIT]=0:int[32];
+	}
+	written:=vector(assetPlayers,0:int[32]);
+	if assetPlayers>1{ for player in 0..assetPlayers{ if isNetgame(pl)&&all[0][GA_DEMO]=0{ written[player]=all[player][GA_CHATCHAR]; } } }
+	for seat in 0..assetPlayers{
+		if level&&seated(pl,seat){
+			owner:=all[seat][GA_OWNER];
+			own:=recordFor(pl,owner);
+			(n,read):=barTicked(mapTicked(pl[LV_MAP],own,th,all[seat]),own,th);
+			if read{ pl=toldTo(pl,owner,0:int[32]); }
+			if assetPlayers>1{
+				(p,m):=chatTicked(pl,seat,n,written);
+				pl=p;
+				n=m;
+			}
+			all[seat]=n;
+		}
+	}
+	pl=soundsMoved(pl,th);
+	for seat in 0..assetPlayers{ all[seat][GA_TIC]+=1; }
+	all[0][GA_PHASE]=PHASE_OVER;
+	all[0][GA_RUNS]=0:int[32];
+	return ((pl,th,se,li,od,bl):World,all);
+}
+// The jobs that have been begun, and the end of the tic if none is left.
+def ticWorked(const state:DoomState)lifted:DoomState{
+	(w,all):=dup(state);
+	n:=(jobsDone(w),all):DoomState;
+	return if unfinished(n)&&(working(n[0])||all[0][GA_PHASE]<PHASE_LEVEL) then n else ticEnded(n);
+}
+// Whether there is something left to be done of a tic, so that it is not over yet.
+def unfinished(const state:DoomState)lifted:𝔹{ return state[1][0][GA_PHASE]≠PHASE_OVER; }
 
 // PlayerQuitGame: the others go on without somebody, and are told so.
 def without(const pl:Players,const player:!ℕ)lifted:Players{
@@ -676,17 +718,15 @@ def freshTic(const state:DoomState)lifted:DoomState{
 	return ((pl,th,se,li,od,bl):World,all);
 }
 
-// What D_DoomLoop does after a tic, but for showing it.
-def ticOver(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),all):=dup(state);
-	pl=soundsMoved(pl,th);
-	for seat in 0..assetPlayers{ all[seat][GA_TIC]+=1; }
-	return ((pl,th,se,li,od,bl):World,all);
-}
-
-// One tic with a command for each player, as in a demo.
+// One tic with a command for each player, as in a demo, or as much of it as can be done at once, and the rest.
 def playGame(const state:DoomState,const commands:Commands)lifted:DoomState{
-	return ticOver(gameTicked(freshTic(state),commands,state,false));
+	return ticWorked(ticActed(ticBegun(freshTic(state),commands),state,false));
+}
+// A tic that is not over goes on.  If it is one that loads a game, that is the copy.
+def goOn(const state:DoomState,const copy:DoomState)lifted:DoomState{
+	n:=dup(state);
+	if unfinished(state){ n=ticWorked(ticActed(state,copy,false)); }
+	return n;
 }
 
 // What happens in a tic with the keys that are held at each seat before the game itself gets
@@ -699,7 +739,7 @@ def keysHeard(const state:DoomState,const inputs:Inputs)lifted:DoomState×Comman
 			(p,n):=responded(pl,seat,th,all[seat],inputs[seat]);
 			pl=p;
 			(command,m):=commandFrom(menuTicked(n));
-			if assetBoom=1&&(command[3]&BT_SPECIAL)=0{ command[3]=buttonsByBoom(pl,recordOf(seat),command[3]); }
+			if assetBoom=1&&(command[3]&BT_SPECIAL)=0{ command[3]=buttonsByBoom(pl,recordAt(seat as int[32]),command[3]); }
 			all[seat]=m;
 			commands[seat]=command;
 		}
@@ -713,19 +753,21 @@ def keysHeard(const state:DoomState,const inputs:Inputs)lifted:DoomState×Comman
 	}
 	return (((pl,th,se,li,od,bl):World,all):DoomState,commands);
 }
-// One tic with these keys.
-def playKeys(const state:DoomState,const inputs:Inputs)lifted:DoomState{
-	(s,commands):=keysHeard(state,inputs);
-	return ticOver(gameTicked(s,commands,state,false));
+def ticAfter(const state:DoomState,const inputs:Inputs)lifted:DoomState{
+	(heard,commands):=keysHeard(state,inputs);
+	return ticBegun(heard,commands);
 }
-// The same if it is to load a game, given that one.
-def playKeysFrom(const state:DoomState,const copy:DoomState,const inputs:Inputs)lifted:DoomState{
-	(s,commands):=keysHeard(state,inputs);
-	return ticOver(gameTicked(s,commands,copy,true));
+// One tic with these keys, or if there is one that is not over, what is left of that.  If it is to load a game, that is the copy.
+def ticWith(const state:DoomState,const copy:DoomState,const inputs:Inputs,const loads:!𝔹)lifted:DoomState{
+	return ticWorked(ticActed(if unfinished(state) then dup(state) else ticAfter(state,inputs),copy,loads));
 }
+def playKeys(const state:DoomState,const inputs:Inputs)lifted:DoomState{ return ticWith(state,state,inputs,false); }
+// A saved game comes back when its level has started, which takes a second turn.
+def playKeysFrom(const state:DoomState,const copy:DoomState,const inputs:Inputs)lifted:DoomState{ return goOn(ticWith(state,copy,inputs,true),copy); }
 // The game that such a tic saves: everything as it is before the level goes on, with the names of
 // the saved games as they are then.
 def gameSaved(const state:DoomState,const inputs:Inputs)lifted:DoomState{
-	((w,all),action):=ticBegun(keysHeard(state,inputs)[0]);
-	return (w,acted(w,all,action,state,false)[1]);
+	(s,commands):=keysHeard(state,inputs);
+	(w,all):=ticBegun(s,commands);
+	return (settled(w),acted(w,all,all[0][GA_DOING],state,false)[1]);
 }

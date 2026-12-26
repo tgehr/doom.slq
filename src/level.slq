@@ -11,30 +11,74 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
-import src.sounds;
 import src.map;
+import src.search;
 import src.sectors;
+import src.specials;
 import src.currents;
-import src.monsters;
-import src.weapons;
 
-// --- Coming back in a network game, while the others go on.
+// --- Entering a level.
 
-// P_SpawnPlayer: the player gets a new body at a start, which is one of the generated list.
-def embodiedAt(const w:World,const player:!ℕ,const start:int[32])lifted:World{
-	me:=recordOf(player);
-	(n,slot):=spawn(w,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER);
-	(pl,th,se,li,od,bl):=n;
-	pl=embodied(pl,me,slot);
-	t:=THING*slot;
-	th[t+MO_ANGLE]=spawnAngle(start);
-	body:=vector(THING,0:int[32]);
-	for k in 0..THING{ body[k]=th[t+k]; }
-	body=bodyFor(pl,body,player);
-	for k in 0..THING{ th[t+k]=body[k]; }
-	return drawWeapon((pl,th,se,li,od,bl):World,me);
+// P_SetupLevel: the players' map at tic 0, but for what is left to be done by a job: where the players of a deathmatch
+// start, what is special about sectors (P_SpawnSpecials), and the weapons (P_SetupPsprites).
+def enterLevel(const players:Players)lifted:World{
+	(pl,th,se,li,od,bl):=furnishedLevel(players);
+	return (pl,th,se,li,jobBegun(od,J_START,NOBODY,0:int[32],0:int[32],0:int[32]),bl);
 }
+SR_NEXT:=JO_A; // the next player, or sector of the level
+START_PLAYERS:=0:!int[32];
+START_SEARCHES:=1:!int[32];
+START_SECTORS:=2:!int[32];
+def startOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,next):=(od[j+JO_STAGE],od[j+SR_NEXT]);
+	against:=assetPlayers>1&&pl[LV_DEATHMATCH]≠0;
+	if stage=START_PLAYERS{
+		if against&&next<assetPlayers{
+			od[j+SR_NEXT]=next+1;
+			here:=pl[recordAt(next)+PL_HERE]≠0;
+			return (pl,th,se,li,if here then jobBegun(od,J_RETURN,next,1:int[32],0:int[32],0:int[32]) else od,bl);
+		}
+		(next,stage)=(0:int[32],START_SEARCHES);
+	}
+	if stage=START_SEARCHES{
+		od[j+JO_STAGE]=START_SECTORS;
+		return (pl,th,se,li,jobBegun(od,J_TAGGED,NOBODY,0:int[32],next,1:int[32]),bl);
+	}
+	if od[JB_RESULT]≠0{
+		sector:=od[JB_FOUND];
+		od[j+SR_NEXT]=sector-assetMapSectorFirst[pl[LV_MAP]]+1;
+		od[j+JO_STAGE]=START_SEARCHES;
+		special:=se[sectorRecord(sector)+SE_SPECIAL];
+		bits:=assetBoom=1&&special>=32;
+		if (if bits then (special&SECRETBIT)≠0 else special=9){ pl[LV_TOTALSECRETS]+=1; }
+		// The rest of a special of Boom stays, and counts as well.
+		kind:=if bits then special&LIGHTBITS else special;
+		runs:=kind>=1&&kind<=4||kind=8||kind=10||kind>=12&&kind<=14||kind=17;
+		return (pl,th,se,li,if runs then sectorAsked(od,sector,EFFECT_BEGINS,kind,0:int[32],0:int[32],0:int[32]) else od,bl);
+	}
+	od=jobOver(od);
+	if !against{
+		who:=0:int[32];
+		for player in 0..assetPlayers{ if plays(pl,player){ who+=(2^player) as int[32]; } }
+		od=jobBegun(od,J_DRAW,NOBODY,who,0:int[32],0:int[32]);
+	}
+	if assetBoom=1{
+		// P_SpawnBrainTargets.
+		pl[LV_BRAINTARGET]=0:int[32];
+		pl[LV_BRAINEASY]=0:int[32];
+		return startCurrents((pl,th,se,li,od,bl):World);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// --- Coming back in a network game, while the others go on: G_DoReborn, G_DeathMatchSpawnPlayer, G_CheckSpot and
+// P_SpawnPlayer.  The player comes back at his start, or at that of another one if something is in the way there, or in a
+// deathmatch at any of the places that a map has for that.  There are no old bodies when a level starts, and only those
+// who have come before him are in the way.
 
 // 20 times this far from a start fog appears, by the eighth of a circle that it faces.  For
 // the last four the original looks into the wrong table, that of the tangents.  So
@@ -42,94 +86,96 @@ def embodiedAt(const w:World,const player:!ℕ,const start:int[32])lifted:World{
 fogAsideX:=([65535,46323,-25,-46358,25,65586,25,46358]:!int[32][]);
 fogAsideY:=([25,46358,65535,46323,-170910304,-65485,25,65586]:!int[32][]);
 
-// G_CheckSpot: whether there is room for the player at a start, as far as his old body can
-// tell.  Then that stays where it is, but only 32 of them do, and there is fog.
-def hasRoom(const w:World,const body:int[32],const start:int[32])lifted:World×𝔹{
+RE_FIRST:=JO_A; // whether a level starts
+RE_TRY:=JO_B;
+RE_START:=JO_C; // one of the generated list
+RE_BODY:=JO_D;  // his old one, and its flags
+RE_FLAGS:=JO_E;
+RETURN_BEGINS:=0:!int[32];
+RETURN_TRIES:=1:!int[32];
+RETURN_LOOKED:=2:!int[32];
+RETURN_FOG:=3:!int[32];
+RETURN_PLACED:=4:!int[32];
+def returnOn(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
-	(x,y):=(spawnX(start),spawnY(start));
-	// By the rules of Boom, only what is solid can bump into something.
-	flags:=th[THING*body+MO_FLAGS];
-	if assetBoom=1{ th[THING*body+MO_FLAGS]=flags|MF_SOLID; }
-	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,body,x,y);
-	if assetBoom=1{ th[THING*body+MO_FLAGS]=flags&~MF_SOLID; }
-	found[FO_FLOATS]=pl[LV_LASTFLOATS];
-	pl=noted(pl,body,found);
-	if !free{ return ((pl,th,se,li,od,bl):World,false); }
-	count:=pl[LV_BODYCOUNT];
-	place:=LV_BODIES+count%BODIES;
-	oldest:=if count>=BODIES then slotOf(th,pl[place]) else -(1:int[32]);
-	pl[place]=referenceTo(th,body);
-	pl[LV_BODYCOUNT]=count+1;
-	n:=(pl,th,se,li,od,bl):World;
-	if oldest>=0{ n=removed(n,oldest); }
-	way:=spawnEighth(start);
-	floor:=se[sectorRecord(sectorAt(n[0][LV_MAP],x,y))+SE_FLOOR];
-	(m,fog):=spawn(n,x+20*fogAsideX[way],y+20*fogAsideY[way],floor,MT_TFOG);
-	m[0]=heardFrom(m[0],SFX_TELEPT,m[1],fog);
-	return (m,true);
-}
-
-// G_DeathMatchSpawnPlayer: the player starts at any of the places that a map has for that.  There
-// are no old bodies when a level starts, and only those who have come before him are in the way.
-def startedAnywhere[first:!𝔹](const w:World,const player:!ℕ)lifted:World{
-	n:=dup(w);
-	body:=n[0][recordOf(player)+PL_THING];
-	starts:=assetMapStartFirst[n[0][LV_MAP]];
-	for try in 0..20{
-		(position,chance):=random(diceFor(n[0],PR_DMSPAWN));
-		n[0][cellOf(position)]=position[0];
-		start:=starts+4+chance%assetMapArenas[n[0][LV_MAP]];
+	j:=jobRecord(od);
+	(stage,player,first,try):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+RE_FIRST]≠0,od[j+RE_TRY]);
+	me:=recordAt(player);
+	against:=pl[LV_DEATHMATCH]≠0;
+	starts:=assetMapStartFirst[pl[LV_MAP]];
+	if stage=RETURN_BEGINS{
+		body:=pl[me+PL_THING];
+		od[j+RE_BODY]=body;
+		if !first{ th[THING*body+MO_PLAYER]=0:int[32]; }
+		stage=RETURN_TRIES;
+	}
+	body:=od[j+RE_BODY];
+	b:=THING*body;
+	if stage=RETURN_LOOKED{
+		if assetBoom=1{ th[b+MO_FLAGS]=od[j+RE_FLAGS]&~MF_SOLID; }
+		stage=if od[JB_RESULT]≠0 then RETURN_FOG else RETURN_TRIES;
+	}else if stage=RETURN_FOG{
+		od=soundAsked(od,SFX_TELEPT,od[JB_FOUND]);
+		od[j+JO_STAGE]=RETURN_PLACED;
+		start:=od[j+RE_START];
+		return (pl,th,se,li,spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER),bl);
+	}
+	if stage=RETURN_TRIES{
+		last:=try=(if against then 20:int[32] else 5:int[32]);
+		start:=if last||try=0 then starts+player else starts+try-1;
 		free:=true:𝔹;
-		if first{
-			for other in 0..player{
-				t:=THING*n[0][recordOf(other)+PL_THING];
-				if plays(n[0],other)&&n[1][t+MO_X]=spawnX(start)&&n[1][t+MO_Y]=spawnY(start){ free=false; }
+		if against&&!last{
+			(position,chance):=random(diceFor(pl,PR_DMSPAWN));
+			pl[cellOf(position)]=position[0];
+			start=starts+4+chance%assetMapArenas[pl[LV_MAP]];
+			for other in 0..assetPlayers{
+				t:=THING*pl[recordOf(other)+PL_THING];
+				if other<player&&plays(pl,other)&&th[t+MO_X]=spawnX(start)&&th[t+MO_Y]=spawnY(start){ free=false; }
 			}
-		}else{
-			(n,free)=hasRoom(n,body,start);
 		}
-		if free{ return embodiedAt(n,player,start); }
-	}
-	return embodiedAt(n,player,starts+player);
-}
-
-// G_DoReborn: the player comes back at his start, or at that of another one if something is in
-// the way there.
-def startedAgain(const w:World,const player:!ℕ)lifted:World{
-	n:=dup(w);
-	body:=n[0][recordOf(player)+PL_THING];
-	n[1][THING*body+MO_PLAYER]=0:int[32];
-	if n[0][LV_DEATHMATCH]≠0{ return startedAnywhere[false](n,player); }
-	first:=assetMapStartFirst[n[0][LV_MAP]];
-	for try in 0..5{
-		start:=first+(if try=0 then player else try sub 1);
-		(m,free):=hasRoom(n,body,start);
-		n=m;
-		if free{ return embodiedAt(n,player,start); }
-	}
-	return embodiedAt(n,player,first+player);
-}
-
-// --- Entering a level.
-
-// P_SetupLevel: the players' map at tic 0.
-def enterLevel(const players:Players)lifted:World{
-	w:=furnishedLevel(players);
-	map:=players[LV_MAP];
-	against:=assetPlayers>1&&players[LV_DEATHMATCH]≠0;
-	if against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=startedAnywhere[true](w,player); } } }
-	for i in 0..assetSectorLimit{
-		if i<assetMapSectors[map]{
-			sector:=assetMapSectorFirst[map]+i;
-			if w[2][sectorRecord(sector)+SE_SPECIAL]≠0{ w=startSector(w,sector); }
+		od[j+RE_TRY]=try+1;
+		od[j+RE_START]=start;
+		if !last&&!first{
+			od[j+JO_STAGE]=RETURN_LOOKED;
+			if assetBoom=1{
+				// By the rules of Boom, only what is solid can bump into something.
+				od[j+RE_FLAGS]=th[b+MO_FLAGS];
+				th[b+MO_FLAGS]=th[b+MO_FLAGS]|MF_SOLID;
+			}
+			return (pl,th,se,li,roomAsked(od,body,spawnX(start),spawnY(start)),bl);
 		}
+		od[j+JO_STAGE]=if last||free then RETURN_PLACED else RETURN_TRIES;
+		return (pl,th,se,li,if last||free then spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER) else od,bl);
 	}
-	if assetBoom=1{
-		w=startCurrents(w);
-		// P_SpawnBrainTargets.
-		w[0][LV_BRAINTARGET]=0:int[32];
-		w[0][LV_BRAINEASY]=0:int[32];
+	start:=od[j+RE_START];
+	if stage=RETURN_FOG{
+		// His old body stays where it is, but only 32 of them do, and there is fog.
+		count:=pl[LV_BODYCOUNT];
+		place:=LV_BODIES+count%BODIES;
+		oldest:=if count>=BODIES then slotOf(th,pl[place]) else -(1:int[32]);
+		pl[place]=referenceTo(th,body);
+		pl[LV_BODYCOUNT]=count+1;
+		if oldest>=0{ od=removalAsked(od,oldest); }
+		way:=spawnEighth(start);
+		(x,y):=(spawnX(start),spawnY(start));
+		floor:=se[sectorRecord(spawnSector(start))+SE_FLOOR];
+		od[j+JO_STAGE]=RETURN_FOG;
+		return (pl,th,se,li,spawnAsked(od,x+20*fogAsideX[way],y+20*fogAsideY[way],floor,MT_TFOG),bl);
 	}
-	if !against{ for player in 0..assetPlayers{ if plays(w[0],player){ w=drawWeapon(w,recordOf(player)); } } }
-	return w;
+	// He has a new body, and does what he has been told to do in this tic.
+	slot:=od[JB_FOUND];
+	t:=THING*slot;
+	order:=(pl[me+PL_FORWARD],pl[me+PL_SIDE],pl[me+PL_TURN],pl[me+PL_BUTTONS]);
+	pl=embodied(pl,me,slot);
+	(forward,side,turn,buttons):=order;
+	pl[me+PL_FORWARD]=forward;
+	pl[me+PL_SIDE]=side;
+	pl[me+PL_TURN]=turn;
+	pl[me+PL_BUTTONS]=buttons;
+	th[t+MO_ANGLE]=spawnAngle(start);
+	th[t+MO_PLAYER]=player+1;
+	th[t+MO_FLAGS]=th[t+MO_FLAGS]|67108864*player; // MF_TRANSSHIFT is 26
+	th[t+MO_HEALTH]=pl[me+PL_HEALTH];
+	who:=if player=0 then 1:int[32] else if player=1 then 2:int[32] else if player=2 then 4:int[32] else 8:int[32];
+	return (pl,th,se,li,jobBecome(od,J_DRAW,NOBODY,who,0:int[32],0:int[32]),bl);
 }

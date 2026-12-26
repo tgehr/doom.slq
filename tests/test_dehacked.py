@@ -159,19 +159,16 @@ class TableTests(unittest.TestCase):
                 return dict(doom_info.depths(actions, {*weapons}, commercial, boom))
 
         number = doom_info.STATE_NUMBER
-        usual = {"assetDepth": 1, "assetLoud": 1, "assetEveryAction": 0, "assetStateRound": 0, "assetStateChain": 8, "assetGunChain": 12, "assetFlashDepth": 0}
+        usual = {"assetDepth": 1, "assetEveryAction": 0, "assetStateRound": 0, "assetStateChain": 8, "assetGunChain": 12}
         self.assertEqual(constants(), usual)
-        self.assertEqual(constants(commercial=True), {**usual, "assetDepth": 22, "assetLoud": 22, "assetEveryAction": 1})
-        # Numbers and texts do not matter.  Barrels that explode at once do, a zombie that spits lost souls, and a flash that fires.
+        self.assertEqual(constants(commercial=True), {**usual, "assetDepth": 22, "assetEveryAction": 1})
+        # Numbers and texts do not matter.  Barrels that explode at once do, and a zombie that spits lost souls.
         self.assertEqual(constants("Thing 2\nHit points = 9\nSpeed = 99\n\nText 3 3\noofpow\n"), usual)
         chain = {**usual, "assetDepth": doom_info.NESTED}
         self.assertEqual(constants(f"Pointer 1 (Frame {number['BEXP']})\nCodep Frame = {number['BEXP4']}\n"), chain)
         self.assertEqual(
             constants(f"Pointer 1 (Frame {number['POSS_ATK2']})\nCodep Frame = {number['PAIN_ATK4']}\n"),
-            {**usual, "assetDepth": 22, "assetLoud": 22, "assetEveryAction": 1},
-        )
-        self.assertEqual(
-            constants(f"Pointer 1 (Frame {number['LIGHTDONE']})\nCodep Frame = {number['PISTOL2']}\n"), {**usual, "assetFlashDepth": doom_info.NESTED},
+            {**usual, "assetDepth": 22, "assetEveryAction": 1},
         )
         # Three states that take no time, one after the other.
         self.assertEqual(

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// How much a step of the game has room for.
+//
+// In a circuit nothing is left out because of a value that is only known when it runs.  So every step has the same
+// size, whatever happens in it: its loops run as often as it says here, or as there are places in a table.  None of
+// them is inside another one that has to wait for something, and each does what is next, wherever that is.
+//
+// What a tic has not come to when its rounds are over, the next step goes on with (src/tic.slq), so these only
+// decide how many steps some tics need.
+
+// --- A tic: rounds of a job each, and in every round so many searches.
+ROUNDS:=512;
+SEARCHES:=8;

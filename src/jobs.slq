@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What is being done in a tic: jobs on a stack.
+//
+// The functions of the original that run a level call each other, to any depth.  A step can lead over a line
+// that teleports, what stands on the other side dies of that, and when it dies it can do something, too.
+// In a circuit, nothing is left out because of a value that is only known when it runs: whatever a function
+// may call is there, for each place where it calls that, and so on for what that calls.  Written as in the
+// original, one tic would be larger than anything that can be built.
+//
+// So every function that needs another one of that kind, or that does something again and again, is a job
+// here.  A job is a record on a stack.  Only the one on top is worked on.  It does what it can, notes how far
+// it has come (its stage), and puts another job on top of itself if it has to wait for that, or takes itself
+// from the stack.  src/tic.slq has the loop that does this, with each job in one place, for so many rounds in
+// a step of the game, whatever happens in it.
+//
+// Jobs give their results in a few places that all of them share.  Many of these are global variables of the
+// original, where others can find what somebody has left there, and do.
+
+import generated.doom1_assets;
+
+// --- What there is to be done.  Names of the original are in the files that do it.
+J_ENTER:=1:!int[32];       // src/actions.slq
+J_DAMAGE:=2:!int[32];
+J_KILL:=3:!int[32];
+J_TOUCH:=4:!int[32];       // src/steps.slq
+J_HIT:=5:!int[32];
+J_TRY:=6:!int[32];
+J_CROSS:=7:!int[32];
+J_TELEPORT:=8:!int[32];
+J_PUTAT:=9:!int[32];
+J_STEP:=10:!int[32];
+J_TURN:=11:!int[32];
+J_LOOK:=12:!int[32];       // src/monsters.slq
+J_NOTICE:=13:!int[32];
+J_CHASE:=14:!int[32];
+J_RAISE:=15:!int[32];
+J_REFIRE:=16:!int[32];
+J_BURN:=17:!int[32];
+J_BOSSDEATH:=18:!int[32];
+J_AIM:=19:!int[32];        // src/shots.slq
+J_SHOOT:=20:!int[32];
+J_SPLASH:=21:!int[32];
+J_LAUNCH:=22:!int[32];
+J_BURST:=23:!int[32];
+J_ATTACK:=24:!int[32];     // src/attacks.slq
+J_SPECIAL:=25:!int[32];
+J_SPRAY:=26:!int[32];
+J_SOUL:=27:!int[32];
+J_FLAME:=28:!int[32];
+J_OBJECT:=29:!int[32];     // src/objects.slq
+J_COMEBACK:=30:!int[32];
+J_GLIDE:=31:!int[32];      // src/things.slq
+J_SLIDE:=32:!int[32];
+J_CORNER:=33:!int[32];
+J_MOVER:=34:!int[32];      // src/movers.slq
+J_PLANE:=35:!int[32];
+J_SETTLE:=36:!int[32];
+J_USE:=37:!int[32];        // src/specials.slq
+J_SHOTLINE:=38:!int[32];
+J_AFFECT:=39:!int[32];
+J_SECTOR:=40:!int[32];     // src/sectors.slq
+J_STAIRS:=41:!int[32];
+J_PLAYER:=42:!int[32];     // src/player.slq
+J_AHEAD:=43:!int[32];
+J_DRAW:=44:!int[32];       // src/weapons.slq
+J_GUN:=45:!int[32];
+J_FIRE:=46:!int[32];
+J_SEEK:=47:!int[32];
+J_START:=48:!int[32];      // src/level.slq
+J_RETURN:=49:!int[32];
+J_TIC:=50:!int[32];        // src/tic.slq
+// The rest goes through a list, or through the lists of several blocks of the map, with one entry in a round.
+J_SEARCHES:=64:!int[32];
+J_RUN:=64:!int[32];        // src/tic.slq
+J_CURRENT:=65:!int[32];    // src/currents.slq
+J_CHECK:=66:!int[32];      // src/search.slq
+J_WALL:=67:!int[32];
+J_SEE:=68:!int[32];
+J_PATH:=69:!int[32];
+J_NOISE:=70:!int[32];
+J_FIND:=71:!int[32];
+J_TAGGED:=72:!int[32];
+J_LINES:=73:!int[32];
+J_STOMP:=74:!int[32];
+J_BODIES:=75:!int[32];
+J_BLAST:=76:!int[32];
+J_HEIGHTS:=77:!int[32];
+
+NOBODY:=(-1):!int[32]; // no slot
+SAME:=(-1):!int[32];   // no other state is wanted
+
+// --- The records.
+JOB:=16;
+JO_WHAT:=0;
+JO_STAGE:=1;
+JO_SLOT:=2;  // whom it is about, as a rule
+JO_A:=3;     // what else that takes; the names are where the jobs are
+JO_B:=4;
+JO_C:=5;
+JO_D:=6;
+JO_E:=7;
+JO_F:=8;
+JO_G:=9;
+JO_H:=10;
+JO_I:=11;
+JO_J:=12;
+JO_K:=13;
+JO_L:=14;
+JOBS:=8*(assetDepth+5);
+
+// --- Results, at the beginning of the table that also has the running order (OD_ in src/world.slq).
+JB_COUNT:=0;   // jobs on the stack
+JB_WAITS:=1;   // whether a tic of the level is to begin when nothing else is left
+JB_RESULT:=2;  // whether the last one that is over has had success, whatever that means for it
+JB_FOUND:=3;   // somebody whom it has found or made, by slot, or NOBODY
+JB_NUMBER:=4;  // how many it has found
+JB_WANTED:=5;  // the state that an action wants next, or SAME
+JB_STAMP:=6;   // validcount: a line with this number has been looked at (LI_STAMP)
+// What a job asks for, which is done at the end of its round, in this order: a sound, that something is removed,
+// and what has to do with a place.  Many jobs need that.
+RQ_SOUND:=7;   // which one, and where it comes from (soundMade in src/sounds.slq)
+RQ_FROM:=8;
+RQ_GONE:=9;    // slot+1, or 0
+RQ_X:=10;      // the place
+RQ_Y:=11;
+RQ_KIND:=12;   // the type of something new there, plus 1, or 0, and how high it is to be; its slot is in JB_FOUND then
+RQ_Z:=13;
+RQ_MOVED:=14;  // who goes there, by slot, plus 1, or 0
+RQ_BEGINS:=15; // whether the heights there are to be those that P_CheckPosition begins with
+// The global variables of p_map.c.
+TM_SLOT:=16;   // tmthing: who has tried last to be somewhere, plus 1
+TM_X:=17;
+TM_Y:=18;
+TM_LEFT:=19;   // tmbbox
+TM_RIGHT:=20;
+TM_BOTTOM:=21;
+TM_TOP:=22;
+TM_FLOOR:=23;  // tmfloorz: the highest floor there
+TM_CEILING:=24; // tmceilingz: the lowest ceiling
+TM_DROPOFF:=25; // tmdropoffz: the lowest floor
+TM_LINE:=26;   // ceilingline: the line that has lowered the ceiling last, plus 1
+TM_FLOATS:=27; // floatok: whether only the height was wrong
+TM_COUNT:=28;  // numspechit: special lines that have been touched (TM_LINES)
+AI_SLOPE:=29;  // aimslope: at which one hits what is in JB_FOUND
+AI_ANGLE:=30;  // and in which direction
+// Those of p_sight.c: from where, by how much farther than that, and between which slopes one still sees something.
+LO_X:=31;
+LO_Y:=32;
+LO_Z:=33;
+LO_DX:=34;
+LO_DY:=35;
+LO_TOP:=36;
+LO_BOTTOM:=37;
+LO_DEPTH:=38;  // nodes on a stack of their own (LO_NODES)
+LO_SEG:=39;    // the next seg of a subsector, and how many are left
+LO_SEGS:=40;
+// Those of p_maputl.c: where a path begins and how far it goes, and what it crosses (PA_FRACTIONS and PA_WHATS).
+PA_X:=41;
+PA_Y:=42;
+PA_DX:=43;
+PA_DY:=44;
+PA_COUNT:=45;
+PA_ALL:=46;    // with what is beyond its end
+PA_OVER:=47;   // what the original writes over its bulletslope, plus 1, or 0 for nothing
+PA_AT:=48;     // where in the list something new is on its way to its place, or -1, and what that is
+PA_FRACTION:=49;
+PA_WHAT:=50;
+PA_VISITED:=51; // blocks
+PA_ENDX:=52;
+PA_ENDY:=53;
+PA_STEPX:=54;
+PA_STEPY:=55;
+PA_RISE:=56;
+PA_RUN:=57;
+PA_CROSSX:=58;
+PA_CROSSY:=59;
+// A noise: where the queue of sectors ends that it has reached (NO_QUEUE), which one it is at, and who has made it.
+NO_COUNT:=60;
+NO_AT:=61;
+NO_WHO:=62;
+// What there is around a sector: AR_ in src/sectors.slq.
+AR_FIRST:=63;
+registerCount:=78;
+
+CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
+PATHLIMIT:=assetPathLimit;
+TM_LINES:=registerCount;     // spechit
+LO_NODES:=TM_LINES+CROSSLIMIT;
+PA_FRACTIONS:=LO_NODES+assetNodeDepth+2;
+PA_WHATS:=PA_FRACTIONS+PATHLIMIT+1; // lines are kept as they are and slots as -(slot+1)
+NO_LEVEL:=PA_WHATS+PATHLIMIT+1;
+NO_QUEUE:=NO_LEVEL+assetSectorLimit+17;
+jobStack:=NO_QUEUE+2*assetSectorLimit+17;
+jobEntries:=jobStack+JOB*JOBS;

@@ -19,6 +19,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 
 // --- The players, and what there is once.  Both are in one table, which begins with the
 // latter.
@@ -34,28 +35,18 @@ LV_EXIT:=8;        // how the level has ended: 1 by an exit, 2 by a secret one
 LV_GAMETIC:=9;     // gametic: tics since the program has started, in Doom II
 LV_NETGAME:=10;    // netgame: whoever dies starts again while the others go on
 LV_DEATHMATCH:=11; // deathmatch: 1 the players are after each other, 2 and items come back
-// Some of the original's global variables show through: who tried last to move
-// (tmthing), as slot+1, the line that lowered the ceiling there (ceilingline),
-// plus 1, the floor and the ceiling (tmfloorz, tmceilingz), and whether only the
-// height was wrong (floatok).  See flyInto and flownInto in src/actions.slq,
-// and blocked in src/objects.slq.
-LV_LASTTRY:=12;
-LV_LASTLINE:=13;
-LV_LASTFLOOR:=14;
-LV_LASTCEILING:=15;
-LV_LASTFLOATS:=16;
-LV_ONGROUND:=17;   // onground: whether the player who has moved last stands on the floor
+LV_ONGROUND:=12;   // onground: whether the player who has moved last stands on the floor
 // Three more, which nothing resets when a level starts.
-LV_BRAINTARGET:=18; // braintargeton: where the brain at the end of Doom II sends its next monster
-LV_BRAINEASY:=19;  // whether it lets this chance pass in an easy game
-LV_PUNCHED:=20;    // whether attackrange is that of a punch, which decides what smoke looks like
-LV_OPTIONS:=21;    // respawnmonsters, fastparm and nomonsters: the bits below
-LV_TIMER:=22;      // timelimit: a deathmatch goes on to the next level after so many minutes, unless it is 0
-LV_EVENTS:=23;     // number of sounds started in this tic
-LV_EVENTLIST:=24;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
+LV_BRAINTARGET:=13; // braintargeton: where the brain at the end of Doom II sends its next monster
+LV_BRAINEASY:=14;  // whether it lets this chance pass in an easy game
+LV_PUNCHED:=15;    // whether attackrange is that of a punch, which decides what smoke looks like
+LV_OPTIONS:=16;    // respawnmonsters, fastparm and nomonsters: the bits below
+LV_TIMER:=17;      // timelimit: a deathmatch goes on to the next level after so many minutes, unless it is 0
+LV_EVENTS:=18;     // number of sounds started in this tic
+LV_EVENTLIST:=19;  // sound, x and y of each; what is heard at only one of several seats has 256*(seat+1) added to it
 EVENTLIMIT:=assetEventLimit; // 64, and more with many monsters, or if a patch can make more of them
 // In network games, the bodies of those who have died and started again.
-LV_BODYCOUNT:=24+3*EVENTLIMIT; // bodyqueslot: how many there have been
+LV_BODYCOUNT:=19+3*EVENTLIMIT; // bodyqueslot: how many there have been
 LV_BODIES:=LV_BODYCOUNT+1; // bodyque: references to the last of them
 BODIES:=32;
 // The slope of all shots of a shotgun (bulletslope).
@@ -92,6 +83,8 @@ OPTION_EAGER:=8:!int[32];   // ... and all of them shoot whenever they can, but 
 PLAYER:=144;       // entries per record
 Players:=int[32]^(LV_SIZE+PLAYER*assetPlayers);
 def recordOf(player:!ℕ):!ℕ ⇒ LV_SIZE+PLAYER*player;
+// The same for a player whose number is only known when this runs.
+def recordAt(const player:int[32])lifted:int[32]{ return if assetPlayers=1 then LV_SIZE as int[32] else LV_SIZE+PLAYER*player; }
 Record:=int[32]^PLAYER; // one of them by itself
 PL_HERE:=0;        // playeringame
 PL_KILLS:=1;
@@ -260,10 +253,11 @@ SE_NEXTSTAIR:=12;
 SE_PREVSTAIR:=13;
 
 // --- Lines.
-LINE:=2;
+LINE:=3;
 LI_SPECIAL:=0;
 LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face (see keeperOf)
                    // 8: the player has seen the line (ML_MAPPED)
+LI_STAMP:=2;       // validcount: the number of the last search that has come to it (JB_STAMP)
 // After the lines come the buttons: switches that will pop back.
 BUTTON:=4;
 BUTTONS:=16;
@@ -275,14 +269,14 @@ buttonStart:=LINE*assetLinePlaces;
 // By the rules of Boom, that is followed by how far walls, floors and ceilings have been moved: x and y.
 scrollStart:=buttonStart+BUTTON*BUTTONS;
 
-// --- Order: the slots of the things in the order in which they run (the
-// original's thinker list), then a queue of the slots that are not in use.
-OD_COUNT:=0;       // things in the list
-OD_NEXTFREE:=1;    // head of the queue
-OD_FREE:=2;        // its length
-OD_ITEMHEAD:=3;    // iquehead and iquetail: the ends of another queue, of the items that will come back
-OD_ITEMTAIL:=4;
-OD_LIST:=8;
+// --- Order: what is being done (src/jobs.slq), then the slots of the things in the order in
+// which they run (the original's thinker list), and a queue of the slots that are not in use.
+OD_COUNT:=jobEntries;    // things in the list
+OD_NEXTFREE:=jobEntries+1; // head of the queue
+OD_FREE:=jobEntries+2;   // its length
+OD_ITEMHEAD:=jobEntries+3; // iquehead and iquetail: the ends of another queue, of the items that will come back
+OD_ITEMTAIL:=jobEntries+4;
+OD_LIST:=jobEntries+8;
 queueStart:=OD_LIST+2*assetThingLimit;
 itemStart:=OD_LIST+3*assetThingLimit; // itemrespawnque and itemrespawntime: entry of the generated list plus 1, and the time, of each
 
@@ -311,6 +305,83 @@ blockEntries:=assetBlockLimit+assetBoom*NODE*(NODES+1);
 // players, things, sectors, lines, order, blocks
 World:=Players×int[32]^thingEntries×int[32]^sectorEntries×
 	int[32]^lineEntries×int[32]^orderEntries×int[32]^blockEntries;
+
+// --- The jobs of a tic (src/jobs.slq).
+Order:=int[32]^orderEntries;
+// Where the record of the one on top starts.
+def jobRecord(const od:Order)lifted:int[32]{ return jobStack+JOB*(od[JB_COUNT]-1); }
+// The table with another one on top of it, which has to be over before that goes on.  What a, b and c are
+// depends on the job.  What else it has in its record, it has to begin with itself: that is what
+// another one has left there.  Where there is no room for one more, it is left out.
+def jobBegun(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
+	o:=dup(od);
+	j:=jobStack+JOB*o[JB_COUNT];
+	if o[JB_COUNT]<JOBS{
+		o[JB_COUNT]+=1;
+		o[j+JO_WHAT]=what;
+		o[j+JO_STAGE]=0:int[32];
+		o[j+JO_SLOT]=slot;
+		o[j+JO_A]=a;
+		o[j+JO_B]=b;
+		o[j+JO_C]=c;
+	}
+	return o;
+}
+// The one on top has come to a stage.
+def jobAt(const od:Order,const stage:int[32])lifted:Order{
+	o:=dup(od);
+	j:=jobRecord(o);
+	o[j+JO_STAGE]=stage;
+	return o;
+}
+// It is over, or it is, and this has come of it, or another one that it has begun with is all that is left of it.
+def jobOver(const od:Order)lifted:Order{
+	o:=dup(od);
+	o[JB_COUNT]-=1;
+	return o;
+}
+def jobDone(const od:Order,const result:𝔹)lifted:Order{
+	o:=dup(od);
+	o[JB_COUNT]-=1;
+	o[JB_RESULT]=result as int[32];
+	return o;
+}
+def jobBecome(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
+	return jobBegun(jobOver(od),what,slot,a,b,c);
+}
+
+// What a job asks for at the end of its round: a sound, from a thing (by slot), from a sector (as -(number+1)), from
+// somebody who picks something up (PICKING+slot), for one player or from everywhere; that something is removed; and
+// that something new appears, or goes somewhere else at once.  Only the last two have to do with a place, for which its
+// sector is looked for, and so has P_CheckPosition (boxBegun in src/search.slq).  A job can ask for one of these in a round.
+FORPLAYER:=131072:!int[32]; // plus the number of the player
+EVERYWHERE:=262144:!int[32];
+def soundAsked(const od:Order,const sound:int[32],const from:int[32])lifted:Order{
+	o:=dup(od);
+	o[RQ_SOUND]=sound;
+	o[RQ_FROM]=from;
+	return o;
+}
+def removalAsked(const od:Order,const slot:int[32])lifted:Order{
+	o:=dup(od);
+	o[RQ_GONE]=slot+1;
+	return o;
+}
+def spawnAsked(const od:Order,const x:int[32],const y:int[32],const z:int[32],const kind:int[32])lifted:Order{
+	o:=dup(od);
+	o[RQ_KIND]=kind+1;
+	o[RQ_X]=x;
+	o[RQ_Y]=y;
+	o[RQ_Z]=z;
+	return o;
+}
+def moveAsked(const od:Order,const slot:int[32],const x:int[32],const y:int[32])lifted:Order{
+	o:=dup(od);
+	o[RQ_MOVED]=slot+1;
+	o[RQ_X]=x;
+	o[RQ_Y]=y;
+	return o;
+}
 
 // Whether a player is in the game.
 def plays(const pl:Players,const player:!ℕ)lifted:𝔹{ return assetPlayers=1||pl[recordOf(player)+PL_HERE]≠0; }
@@ -362,10 +433,10 @@ def ticsOf(const pace:int[32],const state:int[32])lifted:int[32]{
 		return if pace=1024 then quick else 2*quick;
 	}
 	(halved,most):=(((pace+16)&31)-16,(pace div 32)&31);
-	for k in 0..15{ if k<most{ tics=tics div 2; } }
-	for k in 0..30{ if k<most-halved{ tics=2*tics; } }
-	return tics;
+	return tics div powers[smaller(most,15:int[32])]*powers[larger(smaller(most-halved,30:int[32]),0:int[32])];
 }
+powers:=([1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,
+	16777216,33554432,67108864,134217728,268435456,536870912,1073741824]:!int[32][]);
 def speedOf(const pace:int[32],const kind:int[32])lifted:int[32]{
 	if pace>=1024&&(kind=MT_BRUISERSHOT||kind=MT_HEADSHOT||kind=MT_TROOPSHOT){
 		units:=if pace<2048 then 20:int[32] else if kind=MT_BRUISERSHOT then 15:int[32] else 10:int[32];
@@ -375,7 +446,7 @@ def speedOf(const pace:int[32],const kind:int[32])lifted:int[32]{
 }
 
 // G_PlayerReborn: what a player starts a game with, or starts again with.
-def reborn(const pl:Players,const me:!ℕ)lifted:Players{
+def reborn(const pl:Players,const me:int[32])lifted:Players{
 	p:=dup(pl);
 	for k in PL_THING..PL_EARS{ p[me+k]=0:int[32]; }
 	p[me+PL_HEALTH]=INITIALHEALTH;
@@ -402,7 +473,7 @@ def newPlayers(const map:int[32])lifted:Players{
 	pl[recordOf(0)+PL_HERE]=1:int[32];
 	pl[recordOf(0)+PL_EARS]=1:int[32];
 	for player in 0..assetPlayers{
-		pl=reborn(pl,recordOf(player));
+		pl=reborn(pl,recordAt(player as int[32]));
 		pl[recordOf(player)+PL_LIFE]=2:int[32];
 	}
 	return pl;
@@ -469,8 +540,9 @@ def sideOf(const x:int[32],const y:int[32],const line:Divline)lifted:int[32]{
 }
 
 // P_PointOnLineSide: 0 in front of the line, 1 behind it.
-def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{
-	(lx,ly,ldx,ldy):=lineDivline(line);
+def lineSide(const x:int[32],const y:int[32],const line:int[32])lifted:int[32]{ return besideLine(x,y,lineDivline(line)); }
+def besideLine(const x:int[32],const y:int[32],const line:Divline)lifted:int[32]{
+	(lx,ly,ldx,ldy):=line;
 	if ldx=0{
 		if x<=lx{ return (ldy>0) as int[32]; }
 		return (ldy<0) as int[32];
@@ -491,8 +563,8 @@ def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const 
 	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
 	if dx=0{ return (right<x)≠(left<x); }
 	if dy=0{ return (top>y)≠(bottom>y); }
-	if (dx<0)=(dy<0){ return lineSide(left,top,line)≠lineSide(right,bottom,line); }
-	return lineSide(right,top,line)≠lineSide(left,bottom,line);
+	falls:=(dx<0)=(dy<0);
+	return besideLine(if falls then left else right,top,(x,y,dx,dy))≠besideLine(if falls then right else left,bottom,(x,y,dx,dy));
 }
 
 BLOCKSIZE:=8388608;            // 128 units
@@ -590,6 +662,12 @@ def random(const dice:Dice)lifted:Dice×int[32]{
 	}
 	return ((state*1664525+221297+2*class,class,shuffle):Dice,(state div 1048576+shuffle)&255);
 }
+// P_Random()-P_Random().
+def randomDifference(const dice:Dice)lifted:Dice×int[32]{
+	(next,a):=random(dice);
+	(last,b):=random(next);
+	return (last,a-b);
+}
 // M_ClearRandom: the seeds of a game follow from one number.
 def seeded(const pl:Players,const number:int[32])lifted:Players{
 	p:=dup(pl);
@@ -645,18 +723,18 @@ def allSilenced(const pl:Players)lifted:Players{
 }
 
 // The marks of a player's body: whose it is, the colour of its clothes, and its health.
-def bodyFor(const pl:Players,const body:int[32]^THING,const player:!ℕ)lifted:int[32]^THING{
+def bodyFor(const pl:Players,const body:int[32]^THING,const player:int[32])lifted:int[32]^THING{
 	r:=dup(body);
-	r[MO_PLAYER]=(player+1) as int[32];
-	r[MO_FLAGS]=r[MO_FLAGS]|((67108864*player) as int[32]); // MF_TRANSSHIFT is 26
-	r[MO_HEALTH]=pl[recordOf(player)+PL_HEALTH];
+	r[MO_PLAYER]=player+1;
+	r[MO_FLAGS]=r[MO_FLAGS]|67108864*player; // MF_TRANSSHIFT is 26
+	r[MO_HEALTH]=pl[recordAt(player)+PL_HEALTH];
 	return r;
 }
 
 // P_SpawnMobj without the tables that it changes: the record of a new object, which is
 // not in a block yet.  Two bits of a random number say who it looks for first.
 def newObject(
-	const pl:Players,const se:int[32]^sectorEntries,const x:int[32],const y:int[32],const z:int[32],
+	const pl:Players,const se:int[32]^sectorEntries,const x:int[32],const y:int[32],const sector:int[32],const z:int[32],
 	const kind:int[32],const stamp:int[32],const look:int[32]
 )lifted:int[32]^THING{
 	r:=vector(THING,0:int[32]);
@@ -677,7 +755,6 @@ def newObject(
 	r[MO_TICS]=ticsOf(pl[LV_PACE],state);
 	if assetBoom=1{ r[MO_FRICTION]=FRICTION; }
 
-	sector:=sectorAt(pl[LV_MAP],x,y);
 	floor:=se[sectorRecord(sector)+SE_FLOOR];
 	ceiling:=se[sectorRecord(sector)+SE_CEILING];
 	r[MO_SECTOR]=sector;
@@ -837,11 +914,11 @@ def nothingTouched(const th:int[32][],const se:int[32]^sectorEntries,const bl:in
 	return (m,b);
 }
 
-// P_SpawnMobj: a new object at the end of the running order, and its slot.
+// P_SpawnMobj: a new object at the end of the running order, in a sector, and its slot.
 //
 // The original allocates without limit.  Here, when every slot is in use, the
 // object goes to a spare record at the end of the table, which nothing reads.
-def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const kind:int[32])lifted:World×int[32]{
+def spawn(const w:World,const x:int[32],const y:int[32],const sector:int[32],const z:int[32],const kind:int[32])lifted:World×int[32]{
 	(pl,th,se,li,od,bl):=dup(w);
 	slot:=assetThingLimit as int[32];
 	if od[OD_FREE]>0{
@@ -855,13 +932,13 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	t:=THING*slot;
 	(position,look):=random(diceFor(pl,PR_LASTLOOK));
 	pl[cellOf(position)]=position[0];
-	r:=newObject(pl,se,x,y,z,kind,(th[t+TH_STAMP]+1)&32767,look);
+	r:=newObject(pl,se,x,y,sector,z,kind,(th[t+TH_STAMP]+1)&32767,look);
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
 	(th,se)=sectorEntered(th,se,slot);
 	if assetBoom=1&&(r[MO_FLAGS]&MF_NOSECTOR)=0{
 		(th,se,bl)=sectorsTouched[false](pl[LV_MAP],th,se,bl,slot,0:int[32]);
-		pl[LV_LASTTRY]=slot+1; // this takes over tmthing
+		od[TM_SLOT]=slot+1; // this takes over tmthing
 	}
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[LV_MAP],x,y);
@@ -875,11 +952,11 @@ def spawn(const w:World,const x:int[32],const y:int[32],const z:int[32],const ki
 	return ((pl,th,se,li,od,bl):World,slot);
 }
 
-// P_UnsetThingPosition and P_SetThingPosition around a change of place: the
-// tables of things and sectors, and the first things of the blocks afterwards.
+// P_UnsetThingPosition and P_SetThingPosition around a change of place, to one in a sector:
+// the tables of things and sectors, and the first things of the blocks afterwards.
 def relocated(
 	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,
-	const slot:int[32],const x:int[32],const y:int[32]
+	const slot:int[32],const x:int[32],const y:int[32],const sector:int[32]
 )lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
 	(n,m):=sectorLeft(th,se,slot);
 	b:=dup(bl);
@@ -898,7 +975,7 @@ def relocated(
 	}
 	n[t+MO_X]=x;
 	n[t+MO_Y]=y;
-	n[t+MO_SECTOR]=sectorAt(map,x,y);
+	n[t+MO_SECTOR]=sector;
 	(n,m)=sectorEntered(n,m,slot);
 	if assetBoom=1{ (n,m,b)=sectorsTouched[false](map,n,m,b,slot,0:int[32]); }
 	if linked{
@@ -948,7 +1025,7 @@ def removed(const w:World,const slot:int[32])lifted:World{
 
 // P_SpawnPlayer without the body, which is what is in a slot now, and the weapon.  Whoever
 // has been dead has nothing any more.
-def embodied(const pl:Players,const me:!ℕ,const slot:int[32])lifted:Players{
+def embodied(const pl:Players,const me:int[32],const slot:int[32])lifted:Players{
 	p:=if pl[me+PL_LIFE]=2 then reborn(pl,me) else dup(pl);
 	p[me+PL_THING]=slot;
 	p[me+PL_LIFE]=0:int[32];
@@ -965,12 +1042,13 @@ def embodied(const pl:Players,const me:!ℕ,const slot:int[32])lifted:Players{
 }
 
 // P_CalcHeight: the bobbing height of the eyes.
-def viewed(const pl:Players,const me:!ℕ,const body:int[32][])lifted:Players{
+def viewed(const pl:Players,const me:int[32],const th:int[32]^thingEntries)lifted:Players{
 	p:=dup(pl);
-	z:=body[MO_Z];
-	top:=body[MO_CEILINGZ]-4*65536;
-	p[me+PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
-	if assetBoom=1{ if body[MO_FRICTION]>FRICTION{ p[me+PL_BOB]=smaller(p[me+PL_BOB],262144:int[32]); } }
+	t:=THING*p[me+PL_THING];
+	z:=th[t+MO_Z];
+	top:=th[t+MO_CEILINGZ]-4*65536;
+	p[me+PL_BOB]=smaller((fixedMul(th[t+MO_MOMX],th[t+MO_MOMX])+fixedMul(th[t+MO_MOMY],th[t+MO_MOMY])) div 4,1048576:int[32]);
+	if assetBoom=1{ if th[t+MO_FRICTION]>FRICTION{ p[me+PL_BOB]=smaller(p[me+PL_BOB],262144:int[32]); } }
 	if p[LV_ONGROUND]=0{
 		p[me+PL_VIEWZ]=if assetBoom=1 then smaller(z+VIEWHEIGHT,top) else z+p[me+PL_VIEWHEIGHT];
 		return p;
@@ -993,12 +1071,6 @@ def viewed(const pl:Players,const me:!ℕ,const body:int[32][])lifted:Players{
 	}
 	p[me+PL_VIEWZ]=smaller(z+p[me+PL_VIEWHEIGHT]+bob,top);
 	return p;
-}
-
-def bodyOf(const pl:Players,const me:!ℕ,const th:int[32]^thingEntries)lifted:int[32]^THING{
-	body:=vector(THING,0:int[32]);
-	for k in 0..THING{ body[k]=th[THING*pl[me+PL_THING]+k]; }
-	return body;
 }
 
 // Whether an entry of the generated list is in this game (P_SpawnMapThing), of which the
@@ -1027,14 +1099,14 @@ def objectOfMap(const players:Players,const se:int[32]^sectorEntries,const index
 	(position,look):=random(diceFor(pl,PR_LASTLOOK));
 	pl[cellOf(position)]=position[0];
 	z:=if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR;
-	r:=newObject(pl,se,spawnX(index),spawnY(index),z,kind,1:int[32],look);
+	r:=newObject(pl,se,spawnX(index),spawnY(index),spawnSector(index),z,kind,1:int[32],look);
 	r[MO_ANGLE]=spawnAngle(index);
 	r[MO_SPAWN]=index+1;
 	if kind=MT_PLAYER{
 		for player in 0..assetPlayers{
 			if assetPlayers=1||spawnOptions(index) div 16=player{
-				pl=embodied(pl,recordOf(player),slot);
-				r=bodyFor(pl,r,player);
+				pl=embodied(pl,recordAt(player as int[32]),slot);
+				r=bodyFor(pl,r,player as int[32]);
 			}
 		}
 	}else{

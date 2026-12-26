@@ -79,54 +79,43 @@ def listed(const pl:Players,const sound:int[32],const x:int[32],const y:int[32])
 	return p;
 }
 
-// S_StartSound for a sound from nowhere in particular: at one seat, for one player, and
-// for everybody.
+// S_StartSound for a sound from nowhere in particular: at one seat, and for everybody.
 def soundedAt(const pl:Players,const seat:!ℕ,const sound:int[32])lifted:Players{
 	if sound=SFX_NONE||!seated(pl,seat){ return pl; }
 	mark:=if assetPlayers=1 then 0:!int[32] else (256*(seat+1)) as !int[32];
 	return started(listed(pl,sound+mark,0:int[32],0:int[32]),seat,sound,0:int[32],pl[recordOf(seat)+PL_VOLUME],128:int[32]);
 }
-def soundedFor(const pl:Players,const player:!ℕ,const sound:int[32])lifted:Players{
+// The same for what a job has asked for (soundAsked in src/world.slq), which can come from somewhere: from a thing, or
+// from the middle of a sector's bounding box.  What somebody picks up can be heard by others, too, in Boom.
+def soundMade(const pl:Players,const th:int[32][],const sound:int[32],const from:int[32])lifted:Players{
+	if sound=SFX_NONE{ return pl; }
 	p:=dup(pl);
-	for seat in 0..assetPlayers{ if playerAt(pl,seat)=player{ p=soundedAt(p,seat,sound); } }
-	return p;
-}
-def sounded(const pl:Players,const sound:int[32])lifted:Players{
-	if sound=SFX_NONE{ return pl; }
-	p:=listed(pl,sound,0:int[32],0:int[32]);
-	for seat in 0..assetPlayers{
-		if seated(p,seat){ p=started(p,seat,sound,0:int[32],p[recordOf(seat)+PL_VOLUME],128:int[32]); }
+	(origin,x,y):=(0:int[32],0:int[32],0:int[32]);
+	only:=if from>=FORPLAYER&&from<EVERYWHERE then from-FORPLAYER else -(1:int[32]);
+	if from<0{
+		origin=from;
+		if from>NOWHERE{ (x,y)=sectorCentre(-from-1); }
+	}else if from<FORPLAYER{
+		maker:=THING*(from&65535);
+		origin=if assetBoom=1&&sound=SFX_OOF&&from<PICKING then from+1+PICKING else from+1;
+		(x,y)=(th[maker+MO_X],th[maker+MO_Y]);
 	}
-	return p;
-}
-// The same for a sound from somewhere.
-def heard(const pl:Players,const sound:int[32],const th:int[32][],const origin:int[32],const x:int[32],const y:int[32])lifted:Players{
-	if sound=SFX_NONE{ return pl; }
-	p:=listed(pl,sound,x,y);
+	mark:=0:int[32];
+	if assetPlayers>1{ for seat in 0..assetPlayers{ if seated(p,seat)&&playerAt(p,seat)=only{ mark=(256*(seat+1)) as int[32]; } } }
+	if only<0||mark≠0||assetPlayers=1{ p=listed(p,sound+mark,x,y); }
 	for seat in 0..assetPlayers{
-		if seated(p,seat){
+		if seated(p,seat)&&(assetPlayers=1||only<0||playerAt(p,seat)=only){
+			(volume,side):=(p[recordOf(seat)+PL_VOLUME],128:int[32]);
 			ears:=earsOf(p,seat);
-			if origin=ears+1||assetBoom=1&&origin=ears+1+PICKING{
-				p=started(p,seat,sound,origin,p[recordOf(seat)+PL_VOLUME],128:int[32]);
-			}else{
-				(volume,side):=heardAt(p,seat,th,x,y);
-				if volume>0{ p=started(p,seat,sound,origin,volume,if x=th[THING*ears+MO_X]&&y=th[THING*ears+MO_Y] then 128:int[32] else side); }
+			far:=origin≠0&&origin≠ears+1&&(assetBoom=0||origin≠ears+1+PICKING);
+			if far{
+				(volume,side)=heardAt(p,seat,th,x,y);
+				if x=th[THING*ears+MO_X]&&y=th[THING*ears+MO_Y]{ side=128:int[32]; }
 			}
+			if !far||volume>0{ p=started(p,seat,sound,origin,volume,side); }
 		}
 	}
 	return p;
-}
-// From a thing, and from the middle of a sector's bounding box.
-def heardFrom(const pl:Players,const sound:int[32],const th:int[32][],const slot:int[32])lifted:Players{
-	return heard(pl,sound,th,if assetBoom=1&&sound=SFX_OOF then slot+1+PICKING else slot+1,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
-}
-// From somebody who has picked something up, which in Boom others can hear, too.
-def pickupHeard(const pl:Players,const sound:int[32],const th:int[32][],const slot:int[32])lifted:Players{
-	return heard(pl,sound,th,slot+1+PICKING,th[THING*slot+MO_X],th[THING*slot+MO_Y]);
-}
-def heardIn(const pl:Players,const sound:int[32],const th:int[32][],const sector:int[32])lifted:Players{
-	(x,y):=sectorCentre(sector);
-	return heard(pl,sound,th,-(sector+1),x,y);
 }
 
 // S_UpdateSounds, at the end of a tic: sounds that are over leave their channels,

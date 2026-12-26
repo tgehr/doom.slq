@@ -95,7 +95,7 @@ def state_of(project: Path) -> str:
     Builds for which it is the same can go on from each other's saved games, whatever
     else is different.
     """
-    return meaning_of(project / "generated" / ASSETS, *(project / "src" / f"{name}.slq" for name in ("world", "state")))
+    return meaning_of(project / "generated" / ASSETS, *(project / "src" / f"{name}.slq" for name in ("world", "state", "jobs")))
 
 
 def rules_of(project: Path) -> str:

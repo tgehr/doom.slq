@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Searches: what is in the way at some place, what a line of sight or a shot passes, how far a noise is
+// heard, who is near something, and who or what is somewhere in a level.
+//
+// Each of them is a job (src/jobs.slq) that looks at one entry of its lists in a round.  Those that nothing
+// else can happen in the middle of keep what they know among the results of all jobs, like the original, and
+// the others in their records.
+//
+// These follow the checking half of p_map.c and the loops of its other functions, p_maputl.c, p_sight.c, the
+// searches of p_spec.c, and P_NoiseAlert, P_RecursiveSound and PIT_VileCheck of p_enemy.c of the Doom source as
+// distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon
+// Howard).  What is different by the rules of Boom follows the same files of PrBoom+ 2.6.66 (see
+// src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.jobs;
+import src.world;
+import src.map;
+
+// --- Blocks.
+
+// What the records of all searches begin with that go through several blocks of the map: a block, the last column,
+// the first and the last row, and where the search is in the list of that block: the next thing, as slot+1, or the
+// next line and how many are left.
+CK_COLUMN:=JO_A;
+CK_ROW:=JO_B;
+CK_RIGHT:=JO_C;
+CK_FIRST:=JO_D;
+CK_LAST:=JO_E;
+CK_NEXT:=JO_F;
+CK_LEFT:=JO_G;
+// The blocks that touch a box; the search begins with the first one.
+def blocksWithin(const od:Order,const map:int[32],const left:int[32],const right:int[32],const bottom:int[32],const top:int[32])lifted:Order{
+	o:=dup(od);
+	j:=jobRecord(o);
+	o[j+CK_COLUMN]=(left-assetMapBlockX[map]) div BLOCKSIZE;
+	o[j+CK_RIGHT]=(right-assetMapBlockX[map]) div BLOCKSIZE;
+	o[j+CK_FIRST]=(bottom-assetMapBlockY[map]) div BLOCKSIZE;
+	o[j+CK_LAST]=(top-assetMapBlockY[map]) div BLOCKSIZE;
+	o[j+CK_ROW]=o[j+CK_FIRST];
+	return o;
+}
+// The next block, column by column, and whether there is one.
+def blockAfter(const od:Order)lifted:Order×𝔹{
+	o:=dup(od);
+	j:=jobRecord(o);
+	o[j+CK_ROW]+=1;
+	if o[j+CK_ROW]>o[j+CK_LAST]{
+		o[j+CK_ROW]=o[j+CK_FIRST];
+		o[j+CK_COLUMN]+=1;
+	}
+	more:=o[j+CK_COLUMN]<=o[j+CK_RIGHT];
+	return (o,more);
+}
+// The first thing of the block that the search is at.
+def thingsBegun(const od:Order,const map:int[32],const bl:int[32]^blockEntries)lifted:Order{
+	o:=dup(od);
+	j:=jobRecord(o);
+	o[j+CK_NEXT]=blockFirst(map,bl,o[j+CK_COLUMN],o[j+CK_ROW]);
+	return o;
+}
+// The first line there.
+def linesBegun(const od:Order,const map:int[32])lifted:Order{
+	o:=dup(od);
+	j:=jobRecord(o);
+	(place,left):=linesInBlock(map,o[j+CK_COLUMN],o[j+CK_ROW]);
+	o[j+CK_NEXT]=place;
+	o[j+CK_LEFT]=left;
+	return o;
+}
+
+// --- P_CheckPosition: whether somebody could be at (x, y).  What he touches there is in the places whose names
+// begin with TM_.
+
+// A box around a thing where it wants to be, and at the end of the round the heights there (heightsBefore), before anything
+// has been found.
+def boxBegun(const od:Order,const th:int[32]^thingEntries,const slot:int[32],const x:int[32],const y:int[32])lifted:Order{
+	o:=dup(od);
+	radius:=th[THING*slot+MO_RADIUS];
+	o[TM_SLOT]=slot+1;
+	o[TM_X]=x;
+	o[TM_Y]=y;
+	o[TM_LEFT]=x-radius;
+	o[TM_RIGHT]=x+radius;
+	o[TM_BOTTOM]=y-radius;
+	o[TM_TOP]=y+radius;
+	o[TM_LINE]=0:int[32];
+	o[TM_COUNT]=0:int[32];
+	o[RQ_X]=x;
+	o[RQ_Y]=y;
+	o[RQ_BEGINS]=1:int[32];
+	return o;
+}
+def heightsBefore(const od:Order,const se:int[32]^sectorEntries,const sector:int[32])lifted:Order{
+	o:=dup(od);
+	s:=sectorRecord(sector);
+	o[TM_FLOOR]=se[s+SE_FLOOR];
+	o[TM_DROPOFF]=se[s+SE_FLOOR];
+	o[TM_CEILING]=se[s+SE_CEILING];
+	return o;
+}
+def checkBegun(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	map:=pl[LV_MAP];
+	od=boxBegun(od,th,slot,x,y);
+	od[JB_STAMP]+=1;
+	if (th[THING*slot+MO_FLAGS]&MF_NOCLIP)≠0{
+		od[JB_RESULT]=1:int[32];
+		return (pl,th,se,li,od,bl);
+	}
+	od=jobBegun(od,J_CHECK,slot,0:int[32],0:int[32],0:int[32]);
+	// The things that are in the way can be in other blocks than the box: that is about their middle.
+	od=blocksWithin(od,map,od[TM_LEFT]-MAXRADIUS,od[TM_RIGHT]+MAXRADIUS,od[TM_BOTTOM]-MAXRADIUS,od[TM_TOP]+MAXRADIUS);
+	return (pl,th,se,li,thingsBegun(od,map,bl),bl);
+}
+
+// Going somewhere is a job for src/steps.slq, which begins with that search.  It can also be no more than that.
+TR_X:=JO_A;
+TR_Y:=JO_B;
+TR_WAY:=JO_C;
+TRY_WALKS:=0:!int[32];
+TRY_CARRIED:=1:!int[32]; // by the rules of Boom, what has momentum can fall from any height, unlike what walks there by itself
+TRY_ASKS:=2:!int[32];    // it does not go there
+def roomAsked(const od:Order,const slot:int[32],const x:int[32],const y:int[32])lifted:Order{ return jobBegun(od,J_TRY,slot,x,y,TRY_ASKS); }
+
+// PIT_CheckThing: what it means that somebody else is near.
+PASSES:=0:!int[32];  // nothing
+STOPS:=1:!int[32];   // there is no room
+HITS:=2:!int[32];    // a missile or a lost soul hits that one
+TOUCHES:=3:!int[32]; // it can be picked up
+TAKES:=4:!int[32];   // the same, but it is in the way as well
+def bump(const th:int[32]^thingEntries,const od:Order,const other:int[32])lifted:int[32]{
+	(t,o):=(THING*(od[TM_SLOT]-1),THING*other);
+	(flags,what):=(th[t+MO_FLAGS],th[o+MO_FLAGS]);
+	reach:=th[o+MO_RADIUS]+th[t+MO_RADIUS];
+	if (what&(MF_SOLID|MF_SPECIAL|MF_SHOOTABLE))=0||absolute(th[o+MO_X]-od[TM_X])>=reach||absolute(th[o+MO_Y]-od[TM_Y])>=reach||o=t{ return PASSES; }
+	if (flags&MF_SKULLFLY)≠0{ return HITS; }
+	if (flags&MF_MISSILE)≠0{
+		// It can fly over and under things, and never hits its shooter.
+		if th[t+MO_Z]>th[o+MO_Z]+th[o+MO_HEIGHT]||th[t+MO_Z]+th[t+MO_HEIGHT]<th[o+MO_Z]{ return PASSES; }
+		shooter:=slotOf(th,th[t+MO_TARGET]);
+		if other=shooter{ return PASSES; }
+		if shooter>=0&&sameKind(th[THING*larger(shooter,0:int[32])+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER&&MONSTERSINFIGHT=0{ return STOPS; } // it explodes without harm
+		if (what&MF_SHOOTABLE)≠0{ return HITS; }
+		return if (what&MF_SOLID)≠0 then STOPS else PASSES;
+	}
+	// By the rules of Boom, what is not solid itself passes through others.
+	through:=assetBoom=1&&(what&MF_SPECIAL)=0&&((what&MF_NOCLIP)≠0||(flags&MF_SOLID)=0);
+	solid:=(what&MF_SOLID)≠0&&!through;
+	if (what&MF_SPECIAL)≠0&&(flags&MF_PICKUP)≠0{ return if solid then TAKES else TOUCHES; }
+	return if solid then STOPS else PASSES;
+}
+
+// The original has room for 8 special lines there, and writes the next ones over other variables,
+// unless a level is not made for that (assetOverruns).
+// Those are known (SpechitOverrun), and so is what gets there: where the line was in the memory of
+// doom2.exe.  The first four are the sides of the box, which decides about all lines that are left.
+// After that it is hardly more than a point, so it takes a line through this very point for a 13th.
+SPECIALADDRESS:=29400216:!int[32]; // and 62 bytes for each line
+
+// One round: a thing, or in the second stage a line (PIT_CheckLine), and then the next block, if that was the last one.
+def checkOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	stage:=od[j+JO_STAGE];
+	if stage=2{
+		// It has been picked up, but that had been in the way.
+		return (pl,th,se,li,jobDone(od,false),bl);
+	}
+	more:=true:𝔹;
+	if stage=0{
+		(next,way):=(od[j+CK_NEXT],PASSES:int[32]);
+		if next≠0{
+			od[j+CK_NEXT]=th[THING*(next-1)+MO_BNEXT];
+			way=bump(th,od,next-1);
+			if way=STOPS{ return (pl,th,se,li,jobDone(od,false),bl); }
+			if way=HITS{ return (pl,th,se,li,jobBecome(od,J_HIT,od[TM_SLOT]-1,next-1,0:int[32],0:int[32]),bl); }
+			if way=TAKES{ od[j+JO_STAGE]=2:int[32]; }
+		}
+		if od[j+CK_NEXT]=0{
+			(od,more)=blockAfter(od);
+			if more{
+				od=thingsBegun(od,map,bl);
+			}else{
+				od=linesBegun(blocksWithin(od,map,od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP]),map);
+				if od[j+JO_STAGE]=0{ od[j+JO_STAGE]=1:int[32]; }
+			}
+		}
+		if way=TOUCHES||way=TAKES{ od=jobBegun(od,J_TOUCH,next-1,od[TM_SLOT]-1,0:int[32],0:int[32]); }
+		return (pl,th,se,li,od,bl);
+	}
+	if od[j+CK_LEFT]≠0{
+		line:=listedLine(od[j+CK_NEXT]);
+		l:=lineRecord(line);
+		od[j+CK_NEXT]+=1;
+		od[j+CK_LEFT]-=1;
+		new:=li[l+LI_STAMP]≠od[JB_STAMP];
+		li[l+LI_STAMP]=od[JB_STAMP];
+		if new&&boxOnLine(od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP],line){
+			t:=THING*(od[TM_SLOT]-1);
+			// Missiles only mind walls.
+			stops:=(th[t+MO_FLAGS]&MF_MISSILE)=0&&((lineFlags(line)&BLOCKING)≠0||th[t+MO_PLAYER]=0&&(lineFlags(line)&BLOCKMONSTERS)≠0);
+			if backSector(line)=NONE||stops{ return (pl,th,se,li,jobDone(od,false),bl); }
+			(top,bottom,low):=lineOpening(se,line);
+			if top<od[TM_CEILING]{
+				od[TM_CEILING]=top;
+				od[TM_LINE]=line+1;
+			}
+			if bottom>od[TM_FLOOR]{ od[TM_FLOOR]=bottom; }
+			if low<od[TM_DROPOFF]{ od[TM_DROPOFF]=low; }
+			if li[l+LI_SPECIAL]≠0&&od[TM_COUNT]<CROSSLIMIT{
+				number:=od[TM_COUNT]+1;
+				od[TM_LINES+number-1]=line;
+				od[TM_COUNT]=number;
+				if assetOverruns≠0&&number>8{
+					address:=SPECIALADDRESS+62*line;
+					if number=9{ od[TM_TOP]=address; }
+					if number=10{ od[TM_BOTTOM]=address; }
+					if number=11{ od[TM_LEFT]=address; }
+					if number=12{ od[TM_RIGHT]=address; }
+				}
+			}
+		}
+	}
+	if od[j+CK_LEFT]=0{
+		(od,more)=blockAfter(od);
+		if !more{ return (pl,th,se,li,jobDone(od,true),bl); }
+		od=linesBegun(od,map);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// Monsters whose missiles do not hurt each other.
+def sameKind(const a:int[32],const b:int[32])lifted:𝔹{
+	return a=b||(a=MT_KNIGHT&&b=MT_BRUISER)||(a=MT_BRUISER&&b=MT_KNIGHT);
+}
+
+// Check_Sides of Boom: whether there is a wall, or a line that is in the way of monsters, between two places near each
+// other.
+WA_X:=JO_H;
+WA_Y:=JO_I;
+WA_TOX:=JO_J;
+WA_TOY:=JO_K;
+def wallBegun(const w:World,const x0:int[32],const y0:int[32],const x1:int[32],const y1:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	od=jobBegun(od,J_WALL,0:int[32],0:int[32],0:int[32],0:int[32]);
+	od=linesBegun(blocksWithin(od,pl[LV_MAP],smaller(x0,x1),larger(x0,x1),smaller(y0,y1),larger(y0,y1)),pl[LV_MAP]);
+	j:=jobRecord(od);
+	od[j+WA_X]=x0;
+	od[j+WA_Y]=y0;
+	od[j+WA_TOX]=x1;
+	od[j+WA_TOY]=y1;
+	return (pl,th,se,li,od,bl);
+}
+def wallOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	if od[j+CK_LEFT]≠0{
+		line:=listedLine(od[j+CK_NEXT]);
+		od[j+CK_NEXT]+=1;
+		od[j+CK_LEFT]-=1;
+		(x0,y0,x1,y1):=(od[j+WA_X],od[j+WA_Y],od[j+WA_TOX],od[j+WA_TOY]);
+		(x,y,dx,dy):=lineDivline(line);
+		near:=smaller(x0,x1)<=larger(x,x+dx)&&larger(x0,x1)>=smaller(x,x+dx)&&smaller(y0,y1)<=larger(y,y+dy)&&larger(y0,y1)>=smaller(y,y+dy);
+		if near&&(lineFlags(line)&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED&&lineSide(x0,y0,line)≠lineSide(x1,y1,line){
+			return (pl,th,se,li,jobDone(od,true),bl);
+		}
+	}
+	if od[j+CK_LEFT]=0{
+		more:=true:𝔹;
+		(od,more)=blockAfter(od);
+		if !more{ return (pl,th,se,li,jobDone(od,false),bl); }
+		od=linesBegun(od,pl[LV_MAP]);
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// --- P_CheckSight: whether one thing can see any part of another one.
+
+// P_DivlineSide: 0 in front, 1 behind, 2 on the line.  It compares x with the
+// height of a horizontal line, like the original.
+def sightSide(const x:int[32],const y:int[32],const lx:int[32],const ly:int[32],const ldx:int[32],const ldy:int[32])lifted:int[32]{
+	if ldx=0{
+		if x=lx{ return 2:int[32]; }
+		if x<=lx{ return (ldy>0) as int[32]; }
+		return (ldy<0) as int[32];
+	}
+	if ldy=0{
+		if x=ly{ return 2:int[32]; }
+		if y<=ly{ return (ldx<0) as int[32]; }
+		return (ldx>0) as int[32];
+	}
+	left:=(ldy div 65536)*((x-lx) div 65536);
+	right:=((y-ly) div 65536)*(ldx div 65536);
+	if right<left{ return 0:int[32]; }
+	if left=right{ return 2:int[32]; }
+	return 1:int[32];
+}
+def beside(const a:int[32],const da:int[32],const b:int[32],const db:int[32])lifted:𝔹{
+	return smaller(b,b+db)>larger(a,a+da)||larger(b,b+db)<smaller(a,a+da);
+}
+
+// By the rules of Boom, nobody can see through the surface of water and the like.
+def behindSurface(const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
+	for turn in 0..2{
+		(a,b):=if turn=0 then (THING*looker,THING*target) else (THING*target,THING*looker);
+		surface:=heightSector(th[a+MO_SECTOR]);
+		if surface≠NONE{
+			(floor,ceiling):=(se[sectorRecord(surface)+SE_FLOOR],se[sectorRecord(surface)+SE_CEILING]);
+			(z,height,other):=(th[a+MO_Z],th[a+MO_HEIGHT],th[b+MO_Z]);
+			if z+height<=floor&&other>=floor||z>=ceiling&&other+height<=ceiling{ return true; }
+		}
+	}
+	return false;
+}
+
+def lookBegun(const w:World,const looker:int[32],const target:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(a,b,map):=(THING*looker,THING*target,pl[LV_MAP]);
+	od[JB_RESULT]=0:int[32];
+	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return (pl,th,se,li,od,bl); }
+	if assetBoom=1{ if behindSurface(th,se,looker,target){ return (pl,th,se,li,od,bl); } }
+	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
+	od[LO_X]=th[a+MO_X];
+	od[LO_Y]=th[a+MO_Y];
+	od[LO_Z]=z;
+	od[LO_DX]=th[b+MO_X]-th[a+MO_X];
+	od[LO_DY]=th[b+MO_Y]-th[a+MO_Y];
+	od[LO_TOP]=th[b+MO_Z]+th[b+MO_HEIGHT]-z;
+	od[LO_BOTTOM]=th[b+MO_Z]-z;
+	od[LO_NODES]=assetMapRoot[map]:int[32];
+	od[LO_DEPTH]=1:int[32];
+	od[LO_SEGS]=0:int[32];
+	return (pl,th,se,li,jobBegun(od,J_SEE,looker,target,0:int[32],0:int[32]),bl);
+}
+// One round of P_CrossBSPNode, or of P_CrossSubsector, which has what the lines leave of the slopes between which
+// the target can be seen.
+def lookOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(x,y,z,dx,dy):=(od[LO_X],od[LO_Y],od[LO_Z],od[LO_DX],od[LO_DY]);
+	if od[LO_SEGS]≠0{
+		line:=segSide(od[LO_SEG]) div 2;
+		od[LO_SEG]+=1;
+		od[LO_SEGS]-=1;
+		(lx,ly,ldx,ldy):=lineDivline(line);
+		// Boom looks first whether it is anywhere near.
+		apart:=assetBoom=1&&(beside(x,dx,lx,ldx)||beside(y,dy,ly,ldy));
+		if !apart&&sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
+			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (pl,th,se,li,jobDone(od,false),bl); }
+			(f,b):=(sectorRecord(frontSector(line)),sectorRecord(backSector(line)));
+			steps:=se[f+SE_FLOOR]≠se[b+SE_FLOOR];
+			drops:=se[f+SE_CEILING]≠se[b+SE_CEILING];
+			if steps||drops{
+				(high,low,lowest):=lineOpening(se,line);
+				if low>=high{ return (pl,th,se,li,jobDone(od,false),bl); }
+				fraction:=pathFraction(x,y,dx,dy,lx,ly,ldx,ldy);
+				if steps{ od[LO_BOTTOM]=larger(od[LO_BOTTOM],fixedDiv(low-z,fraction)); }
+				if drops{ od[LO_TOP]=smaller(od[LO_TOP],fixedDiv(high-z,fraction)); }
+				if od[LO_TOP]<=od[LO_BOTTOM]{ return (pl,th,se,li,jobDone(od,false),bl); }
+			}
+		}
+	}else{
+		depth:=od[LO_DEPTH]-1;
+		node:=od[LO_NODES+larger(depth,0:int[32])];
+		od[LO_DEPTH]=depth;
+		if node<0{
+			(first,count):=segsOf(-1-node);
+			od[LO_SEG]=first;
+			od[LO_SEGS]=count;
+		}else{
+			(nx,ny,ndx,ndy):=nodeDivline(node);
+			side:=sightSide(x,y,nx,ny,ndx,ndy);
+			if side=2{ side=0:int[32]; }
+			if sightSide(x+dx,y+dy,nx,ny,ndx,ndy)≠side{
+				od[LO_NODES+depth]=nodeChild(node,1-side);
+				depth+=1;
+			}
+			od[LO_NODES+depth]=nodeChild(node,side);
+			od[LO_DEPTH]=depth+1;
+		}
+	}
+	if od[LO_SEGS]=0&&od[LO_DEPTH]=0{ od=jobDone(od,true); }
+	return (pl,th,se,li,od,bl);
+}
+
+// --- P_PathTraverse without the visits: everything that the path from (x1, y1) to (x2, y2) meets, sorted by
+// distance and in the order of discovery where that is equal (PA_FRACTIONS and PA_WHATS).
+//
+// The original has room for 128, and has nothing but itself to lose with what comes after them, until the
+// 143rd: then all other shots of the same shotgun go straight ahead (InterceptsOverrun).  From the 144th on it
+// is the places where the players start, and from the 148th on it loses its way on the map; here there is only no
+// room for more than 189, or for as many as a level can have if it is not made for the original.
+OVERSLOPE:=142;
+
+// The record: a block, where the search is in its list of lines, and how many are left, the next one of its things,
+// as slot+1, and whether these count at all.
+PT_COLUMN:=JO_A;
+PT_ROW:=JO_B;
+PT_PLACE:=JO_C;
+PT_LEFT:=JO_D;
+PT_NEXT:=JO_E;
+PT_THINGS:=JO_F;
+
+def pathBegun(const w:World,const fromX:int[32],const fromY:int[32],const toX:int[32],const toY:int[32],const things:𝔹)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	map:=pl[LV_MAP];
+	(left,bottom):=(assetMapBlockX[map]:int[32],assetMapBlockY[map]:int[32]);
+	// The start can be nudged off a block border.
+	x1:=if ((fromX-left)&(BLOCKSIZE-1))=0 then fromX+65536 else dup(fromX);
+	y1:=if ((fromY-bottom)&(BLOCKSIZE-1))=0 then fromY+65536 else dup(fromY);
+	(rx1,ry1,rx2,ry2):=(x1-left,y1-bottom,toX-left,toY-bottom);
+	(bx,by,endX,endY):=(rx1 div BLOCKSIZE,ry1 div BLOCKSIZE,rx2 div BLOCKSIZE,ry2 div BLOCKSIZE);
+	stepX:=if endX>bx then 1:int[32] else if endX<bx then -(1:int[32]) else 0:int[32];
+	stepY:=if endY>by then 1:int[32] else if endY<by then -(1:int[32]) else 0:int[32];
+	partX:=(rx1 div 128)&65535;
+	partY:=(ry1 div 128)&65535;
+	if stepX>0{ partX=65536-partX; }else if stepX=0{ partX=65536:int[32]; }
+	if stepY>0{ partY=65536-partY; }else if stepY=0{ partY=65536:int[32]; }
+	rise:=if stepX=0 then 16777216:int[32] else fixedDiv(ry2-ry1,absolute(rx2-rx1));
+	run:=if stepY=0 then 16777216:int[32] else fixedDiv(rx2-rx1,absolute(ry2-ry1));
+	od[JB_STAMP]+=1;
+	od[PA_X]=x1;
+	od[PA_Y]=y1;
+	od[PA_DX]=toX-x1;
+	od[PA_DY]=toY-y1;
+	od[PA_COUNT]=0:int[32];
+	od[PA_ALL]=0:int[32];
+	od[PA_OVER]=0:int[32];
+	od[PA_AT]=-(1:int[32]);
+	od[PA_VISITED]=0:int[32];
+	od[PA_ENDX]=endX;
+	od[PA_ENDY]=endY;
+	od[PA_STEPX]=stepX;
+	od[PA_STEPY]=stepY;
+	od[PA_RISE]=rise;
+	od[PA_RUN]=run;
+	od[PA_CROSSY]=ry1 div 128+fixedMul(partX,rise);
+	od[PA_CROSSX]=rx1 div 128+fixedMul(partY,run);
+	od=jobBegun(od,J_PATH,0:int[32],bx,by,0:int[32]);
+	j:=jobRecord(od);
+	od[j+PT_THINGS]=things as int[32];
+	(place,count):=linesInBlock(map,bx,by);
+	od[j+PT_PLACE]=place;
+	od[j+PT_LEFT]=count;
+	od[j+PT_NEXT]=if things then blockFirst(map,bl,bx,by) else 0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+def pathOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(fraction,found,of,new):=(-(1:int[32]),0:int[32],(0:int[32],0:int[32],0:int[32],0:int[32]),false:𝔹);
+	at:=od[PA_AT];
+	if at<0{
+		if od[j+PT_LEFT]≠0{
+			line:=listedLine(od[j+PT_PLACE]);
+			l:=lineRecord(line);
+			od[j+PT_PLACE]+=1;
+			od[j+PT_LEFT]-=1;
+			new=li[l+LI_STAMP]≠od[JB_STAMP];
+			li[l+LI_STAMP]=od[JB_STAMP];
+			(found,of)=(line,lineDivline(line));
+		}else if od[j+PT_NEXT]≠0{
+			next:=od[j+PT_NEXT];
+			new=true;
+			(found,of)=(-next,diagonalOf(th,next-1,od[PA_DX],od[PA_DY]));
+			od[j+PT_NEXT]=th[THING*(next-1)+MO_BNEXT];
+		}
+		if new{ fraction=crossing(od[PA_X],od[PA_Y],od[PA_DX],od[PA_DY],of,found<0); }
+		if fraction>=0&&od[PA_ALL]<PATHLIMIT{
+			if assetOverruns≠0&&od[PA_ALL]=OVERSLOPE{ od[PA_OVER]=if found<0 then 1:int[32] else 2:int[32]; }
+			od[PA_ALL]+=1;
+			if fraction<=65536{
+				at=od[PA_COUNT];
+				od[PA_FRACTION]=fraction;
+				od[PA_WHAT]=found;
+				od[PA_COUNT]+=1;
+			}
+		}
+		if od[j+PT_LEFT]=0&&od[j+PT_NEXT]=0{
+			(bx,by):=(od[j+PT_COLUMN],od[j+PT_ROW]);
+			ends:=(bx=od[PA_ENDX]&&by=od[PA_ENDY])||od[PA_VISITED]=63;
+			if ends&&at<0{ return (pl,th,se,li,jobDone(od,true),bl); }
+			if !ends{
+				od[PA_VISITED]+=1;
+				if od[PA_CROSSY] div 65536=by{
+					od[PA_CROSSY]+=od[PA_RISE];
+					bx+=od[PA_STEPX];
+				}else if od[PA_CROSSX] div 65536=bx{
+					od[PA_CROSSX]+=od[PA_RUN];
+					by+=od[PA_STEPY];
+				}
+				od[j+PT_COLUMN]=bx;
+				od[j+PT_ROW]=by;
+				(place,left):=linesInBlock(map,bx,by);
+				od[j+PT_PLACE]=place;
+				od[j+PT_LEFT]=left;
+				od[j+PT_NEXT]=if od[j+PT_THINGS]≠0 then blockFirst(map,bl,bx,by) else 0:int[32];
+			}
+		}
+	}
+	if at>=0{
+		// It goes behind those that are as near, one place in a round.
+		before:=larger(at-1,0:int[32]);
+		if at=0||od[PA_FRACTIONS+before]<=od[PA_FRACTION]{
+			od[PA_FRACTIONS+at]=od[PA_FRACTION];
+			od[PA_WHATS+at]=od[PA_WHAT];
+			at=-(1:int[32]);
+		}else{
+			od[PA_FRACTIONS+at]=od[PA_FRACTIONS+before];
+			od[PA_WHATS+at]=od[PA_WHATS+before];
+			at=before;
+		}
+	}
+	od[PA_AT]=at;
+	return (pl,th,se,li,od,bl);
+}
+
+// --- P_NoiseAlert: everyone in a sector that the noise reaches will know who has made it.  It passes one line that
+// blocks sound, but not two.
+SOUNDBLOCK:=64:!int[32]; // ML_SOUNDBLOCK
+
+// The record: where the search is in the list of lines around a sector, and how many are left.  How a sector has been
+// reached is 1 without passing such a line and 2 behind one, together with the number of this search (JB_STAMP).
+NS_PLACE:=JO_A;
+NS_LEFT:=JO_B;
+
+def noiseBegun(const w:World,const maker:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	sector:=th[THING*maker+MO_SECTOR];
+	here:=sector-assetMapSectorFirst[pl[LV_MAP]];
+	od[JB_STAMP]+=1;
+	od[NO_WHO]=referenceTo(th,maker);
+	od[NO_LEVEL+here]=4*od[JB_STAMP]+1;
+	od[NO_QUEUE]=here;
+	od[NO_COUNT]=1:int[32];
+	od[NO_AT]=0:int[32];
+	se[sectorRecord(sector)+SE_HEARD]=od[NO_WHO];
+	(place,left):=linesAround(sector);
+	return (pl,th,se,li,jobBegun(od,J_NOISE,maker,place,left,0:int[32]),bl);
+}
+def noiseOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(j,base):=(jobRecord(od),assetMapSectorFirst[pl[LV_MAP]]:int[32]);
+	here:=od[NO_QUEUE+od[NO_AT]];
+	if od[j+NS_LEFT]≠0{
+		line:=listedLine(od[j+NS_PLACE]);
+		od[j+NS_PLACE]+=1;
+		od[j+NS_LEFT]-=1;
+		if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
+			(top,bottom,low):=lineOpening(se,line);
+			other:=(if frontSector(line)=base+here then backSector(line) else frontSector(line))-base;
+			next:=if (lineFlags(line)&SOUNDBLOCK)≠0 then od[NO_LEVEL+here]+1 else od[NO_LEVEL+here];
+			before:=od[NO_LEVEL+other];
+			if top>bottom&&(next&3)≠3&&(before div 4≠od[JB_STAMP]||before>next){
+				od[NO_LEVEL+other]=next;
+				count:=od[NO_COUNT];
+				od[NO_QUEUE+count]=other;
+				od[NO_COUNT]=count+1;
+			}
+		}
+	}
+	if od[j+NS_LEFT]=0{
+		od[NO_AT]+=1;
+		if od[NO_AT]>=od[NO_COUNT]{ return (pl,th,se,li,jobDone(od,true),bl); }
+		sector:=base+od[NO_QUEUE+od[NO_AT]];
+		se[sectorRecord(sector)+SE_HEARD]=od[NO_WHO];
+		(place,left):=linesAround(sector);
+		od[j+NS_PLACE]=place;
+		od[j+NS_LEFT]=left;
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// --- Things of a kind in the running order.
+FI_WHAT:=JO_A;   // what is wanted ...
+FI_ABOUT:=JO_B;  // ... and what decides
+FI_AT:=JO_C;     // where the search is
+FI_WITHIN:=JO_D; // the first sector that has one
+FI_KIND:=JO_E;
+FIND_SURVIVOR:=0:!int[32];    // somebody else of the kind of whoever this is about, who is alive
+FIND_DESTINATION:=1:!int[32]; // the teleport man who marks where lines with a tag lead: the first one in the first sector with that tag
+FIND_GOAL:=2:!int[32];        // the goal with a number of the brain at the end of Doom II, and how many there are
+FIND_SKULLS:=3:!int[32];      // how many lost souls there are
+// Start again what had been stopped of all with a tag (P_ActivateInStasis and P_ActivateInStasisCeiling), or stop it
+// (EV_StopPlat, EV_CeilingCrushStop), and whether there has been any.
+FIND_STOPPED:=4:!int[32];
+FIND_RUNNING:=5:!int[32];
+def findBegun(const od:Order,const what:int[32],const slot:int[32],const about:int[32],const kind:int[32])lifted:Order{
+	o:=jobBegun(od,J_FIND,slot,what,about,0:int[32]);
+	j:=jobRecord(o);
+	o[j+FI_WITHIN]=HIGHEST;
+	o[j+FI_KIND]=kind;
+	o[JB_FOUND]=NOBODY:int[32];
+	o[JB_NUMBER]=0:int[32];
+	return o;
+}
+def findOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(what,about,at):=(od[j+FI_WHAT],od[j+FI_ABOUT],od[j+FI_AT]);
+	if at>=od[OD_COUNT]{ return (pl,th,se,li,jobDone(od,od[JB_FOUND]>=0||od[JB_NUMBER]≠0),bl); }
+	od[j+FI_AT]=at+1;
+	slot:=od[OD_LIST+at];
+	t:=THING*slot;
+	(kind,type):=(th[t+TH_KIND],th[t+MO_TYPE]);
+	if what>=FIND_STOPPED{
+		stops:=what=FIND_RUNNING;
+		wanted:=od[j+FI_KIND];
+		// By the rules of Boom, a platform that goes to the other end each time turns round.
+		toggles:=assetBoom=1&&wanted=KIND_PLATFORM;
+		stands:=kind<0||toggles&&th[t+MV_DIRECTION]=PLAT_RESTING;
+		if absolute(kind)=wanted&&th[t+MV_TAG]=about&&stops≠stands{
+			od[JB_NUMBER]+=1;
+			if stops{
+				th[t+TH_KIND]=-wanted;
+				th[t+MV_OLD]=th[t+MV_DIRECTION];
+			}else{
+				th[t+TH_KIND]=wanted;
+				th[t+MV_DIRECTION]=if !toggles||th[t+MV_TYPE]≠PLATFORM_TOGGLE then th[t+MV_OLD] else if th[t+MV_OLD]=PLAT_UP then PLAT_DOWN else PLAT_UP;
+			}
+		}
+	}else if kind=KIND_OBJECT{
+		if what=FIND_SURVIVOR{
+			who:=od[j+JO_SLOT];
+			if slot≠who&&type=th[THING*who+MO_TYPE]&&th[t+MO_HEALTH]>0{
+				od[JB_FOUND]=slot;
+				return (pl,th,se,li,jobDone(od,true),bl);
+			}
+		}else if what=FIND_DESTINATION{
+			sector:=th[t+MO_SECTOR];
+			if type=MT_TELEPORTMAN&&sectorTag(sector)=about&&sector<od[j+FI_WITHIN]{
+				od[JB_FOUND]=slot;
+				od[j+FI_WITHIN]=sector;
+			}
+		}else if what=FIND_GOAL{
+			if type=MT_BOSSTARGET{
+				if od[JB_NUMBER]=about{ od[JB_FOUND]=slot; }
+				od[JB_NUMBER]+=1;
+			}
+		}else if type=MT_SKULL{
+			od[JB_NUMBER]+=1;
+		}
+	}
+	return (pl,th,se,li,od,bl);
+}
+
+// P_FindSectorFromLineTag: the next sector with a tag, from one of the level on, which are counted from 0; or the next
+// one with something special.
+TG_TAG:=JO_A;
+TG_AT:=JO_B;
+TG_SPECIAL:=JO_C;
+def taggedOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	at:=od[j+TG_AT];
+	if at>=assetMapSectors[map]{
+		od[JB_FOUND]=NOBODY:int[32];
+		return (pl,th,se,li,jobDone(od,false),bl);
+	}
+	od[j+TG_AT]=at+1;
+	sector:=assetMapSectorFirst[map]+at;
+	if (if od[j+TG_SPECIAL]≠0 then se[sectorRecord(sector)+SE_SPECIAL]≠0 else sectorTag(sector)=od[j+TG_TAG]){
+		od[JB_FOUND]=sector;
+		od=jobDone(od,true);
+	}
+	return (pl,th,se,li,od,bl);
+}

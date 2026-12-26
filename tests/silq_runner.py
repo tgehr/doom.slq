@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -56,6 +57,16 @@ class Project:
     def use(self, assets: str) -> None:
         """Make ``assets`` the generated module that the sources import."""
         (self.path / "generated" / "doom1_assets.slq").write_text(assets, encoding="utf-8")
+
+    def bound(self, **bounds: int) -> None:
+        """Give constants of src/bounds.slq other values."""
+        path = self.path / "src" / "bounds.slq"
+        text = path.read_text(encoding="utf-8")
+        for name, value in bounds.items():
+            text, count = re.subn(rf"^{name}:=[^;]*;", f"{name}:={value};", text, flags=re.M)
+            if count != 1:
+                raise ValueError(f"there is no bound {name}")
+        path.write_text(text, encoding="utf-8")
 
     def evaluate(self, expressions: list[str], sources: str | list[str], timeout: int = 1800) -> list:
         """The values of the expressions, evaluated where the source files are imported.

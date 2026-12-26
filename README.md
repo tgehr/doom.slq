@@ -20,25 +20,29 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/between.slq` — between two levels: what the players have achieved, and the way to the next one.
 - `src/ending.slq` — the end of an episode; in Doom II, the texts between its parts, and everyone who has appeared in it.
 - `src/melt.slq` — the melting screen.
-- `src/tic.slq` — one tic of a level: the players, then everything that runs, in order.
+- `src/bounds.slq` — [how much a step has room for](#the-size-of-a-step).
+- `src/tic.slq` — one tic of a level: the players, then everything that runs, in order, and the loop that does all jobs.
+- `src/jobs.slq` — which jobs there are, and their records on the stack.
 - `src/player.slq` — input, walking, the height of the view, using, floors that hurt, power-ups.
 - `src/weapons.slq` — the weapon in hand: raising, firing, running out of ammunition.
 - `src/movers.slq` — doors, floors, ceilings, platforms and lights on the move, and what they do to things.
 - `src/currents.slq` — in levels for Boom, what moves textures or things all the time: scrolling, ice and mud, wind.
 - `src/objects.slq` — what every object does each tic: momentum, gravity, states.
-- `src/actions.slq` — states and their actions, and everything that these lead to: steps, shots, missiles, explosions, damage, death, teleports. How many of them can happen in the middle of each other is `assetDepth`: 1 in Doom, 22 in Doom II, and 128 with a patch that lets monsters attack at any time.
+- `src/actions.slq` — the states of things, and which job does what begins with one.
+- `src/steps.slq` — going somewhere: steps, what they lead over, teleports.
+- `src/search.slq` — searches, a line, a thing or a sector at a time: what is in the way, what a line of sight or a shot passes, how far noise carries.
 - `src/monsters.slq` — what monsters notice and decide.
-- `src/shots.slq` — where shots go and what they hit.
-- `src/sight.slq` — lines of sight, and how far noise carries.
+- `src/attacks.slq` — their attacks, and what else only monsters of Doom II do.
+- `src/shots.slq` — shots, missiles and explosions.
 - `src/things.slq` — moving a thing with its momentum: sliding along walls, friction.
 - `src/specials.slq` — lines that do something when crossed, used or shot; switches.
 - `src/general.slq` — in levels for Boom, lines whose numbers say bit by bit what they do.
 - `src/sectors.slq` — starting doors, floors, ceilings, platforms, stairs and lights.
-- `src/harm.slq` — what damage, death and pickups change about somebody.
+- `src/harm.slq` — damage, death and pickups.
 - `src/level.slq` — entering a level, and coming back to one in which others have gone on.
 - `src/sounds.slq` — which sounds play, how loud and from which side, and mixing them.
 - `src/music.slq` — the music: the driver of the sound card, and the synthesizer on it.
-- `src/map.slq` — questions about places: sides of lines, openings, what is in the way, what a path crosses.
+- `src/map.slq` — questions about places: sides of lines, openings, where a path crosses something.
 - `src/world.slq` — the state of a level, and putting things into it.
 - `src/tables.slq` — reading the generated tables of the maps.
 - `src/state.slq` — the whole state: a level, and what there is around it.
@@ -78,7 +82,7 @@ def netStep[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹
 
 The first three differ only in what they say about sound. `gameStep` gives the numbers (`SFX_`) of the sounds that the tic starts, up to 16, then zeros, for a caller that plays them itself. `soundStep` gives what is heard while the frame shows, in 16 bits, left and right by turns. `musicStep` adds the music, for which the sound card has a state of its own that starts as `newMusic()`. `DoomState` is the same for all of them, so a caller can change from one to another at any time. `netStep` is for [several players](#several-players), but also for whoever plays alone and wants to see in the [holes of a level](#rendering) what the original shows there: that is still on its screen from the frame before, so this step is given the last screen and returns the next one. The first time that is `noScreens[width,height]()`.
 
-One call is one 35-Hz tic and one frame. No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
+One call is one 35-Hz tic and one frame, unless the tic is [too much for one step](#the-size-of-a-step). No host pointer, file, clock or handle crosses this boundary: timing, collecting input, showing frames and playing sounds are the caller's business, and all randomness is Doom's own table, whose position is part of the state. The step is not reversible, so it leaves the old state alone and returns a new one; what becomes of the old one is up to the caller.
 
 `DoomState` has two parts. The `World` of `src/world.slq` is a level: six flat `int[32]` tables for the players, the things, the sectors, the lines, the running order of the things, and the blocks of the blockmap. The `Game` of `src/state.slq` is one table of 448 numbers for everything that a level does not depend on, such as menus, options, the automap, the intermission and the face in the status bar; where several can play, each of them has one, with 160 more for what they write to each other. Doors, lifts and lights that are active are records among the things, because the original runs all of them in one order. The tables have fixed sizes, which come from the embedded maps. Names such as `MO_X` and `SE_FLOOR` say what is where.
 
@@ -108,7 +112,7 @@ Some choices in the menus are the caller's business; after each step `requestOf(
 
 - `REQUEST_QUIT` (1) — end the program.
 - `REQUEST_SAVE+n` (16 to 21) — keep `savedGame(before,single(input))` as saved game n, where `before` is the state that the step has begun with, and `input` its word. That is a state, too.
-- `REQUEST_LOAD+n` (32 to 37) — do the step once more, but with saved game n: `gameStepFrom(state,copy,input)` instead of `gameStep(state,input)`, or `netStepFrom(state,copy,music,screens,inputs,seat)` instead of `netStep(state,music,screens,inputs,seat)`. The screen melts then, and until that is over, every step asks for the same.
+- `REQUEST_LOAD+n` (32 to 37) — do the step once more, but with saved game n: `gameStepFrom(state,copy,input)` instead of `gameStep(state,input)`, or `netStepFrom(state,copy,music,screens,inputs,seat)` instead of `netStep(state,music,screens,inputs,seat)`. `copy` stays the same for `ticOn` if [the tic goes on](#the-size-of-a-step) after that. The screen melts then, and until that is over, every step asks for the same.
 
 A saved game could go on as if nothing had happened, since all of the state is there. But that is not what happens in the original, which leaves out some of it in its files: whom the monsters are after, for example, and the lights that flicker like fire. `src/saved.slq` has the list, and leaves out the same.
 
@@ -133,6 +137,17 @@ With `TOGETHER` the rules are those of cooperative play. Whoever dies starts aga
 Players can write to each other with the keys that are typed: T begins a text for all, and G, I, B and R, if there are more than two, one for the green, the indigo, the brown or the red one; Enter sends it. The numbers 1 to 10 for a typed key are the digits from 0 to 9 together with Alt, which send texts that are always the same.
 
 Other rules are three numbers. The first one is the kind of deathmatch, or 0. In both kinds the players are after each other. They start at any of the places that a map has for that, with all keys, and where the status bar otherwise shows which weapons they have, it shows how often they have killed somebody. In the first kind weapons stay where they are, as in cooperative play, and everything else is gone when somebody has taken it. In the second one weapons go, too, but after half a minute everything comes back except invulnerability and partial invisibility. The second number is the sum of some options, which also go with a cooperative game: with 1, dead monsters come back; with 2, demons and some shots are faster, and monsters shoot more often, as on the highest skill level; with 4, there are no monsters. The third number says after how many minutes a level of a deathmatch ends, or is 0.
+
+### The size of a step
+
+The state of the game is quantum data, so in a circuit nothing can be left out because of what is in it. Both branches of a condition are there, a loop runs to its bound although a `return` has been reached, and a function that calls itself does so until something classical ends that. slq2d runs only what one state needs, so there a program that is far too large for a circuit can be fast. This one is written so that a step has the same size whatever happens in it:
+
+- **A tic is done by jobs on a stack**, which is in the table of the running order (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind, and lets searches look at eight lines, things or sectors in every round.
+- **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
+
+`src/bounds.slq` has these numbers.
+
+`isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
 ## Rendering
 
@@ -283,7 +298,7 @@ Some of them come with a patch for [DeHackEd](https://doomwiki.org/wiki/DeHackEd
 make play WAD=/path/to/doom2.wad PWAD=levels.wad DEH=levels.deh
 ```
 
-Everything counts that counts in Chocolate Doom. From the format BEX, which came with Boom, there are also texts and actions by their names, par times, and names for the bits of things, and a patch can begin with one of its sections, without the line that says what it is. Where several patches change the same, the last one counts. The build lists what it does not understand. A patch can also be in a WAD, as the lump `DEHACKED`; that of Freedoom and those in WADs that are added count without `DEH`, unless `tools/play.py` gets the option `--nodeh`. The tables in the generated module are what a patch leaves of them, so a build is for one set of patches, and whatever they do not touch is as fast as without them. Actions that begin in the middle of others, such as those of barrels that explode at once when another one does, do so to a depth of 128, and 1,024 states can follow each other without any time in between; the original goes on until it crashes.
+Everything counts that counts in Chocolate Doom. From the format BEX, which came with Boom, there are also texts and actions by their names, par times, and names for the bits of things, and a patch can begin with one of its sections, without the line that says what it is. Where several patches change the same, the last one counts. The build lists what it does not understand. A patch can also be in a WAD, as the lump `DEHACKED`; that of Freedoom and those in WADs that are added count without `DEH`, unless `tools/play.py` gets the option `--nodeh`. The tables in the generated module are what a patch leaves of them, so a build is for one set of patches, and whatever they do not touch is as fast as without them. Actions that begin in the middle of others, such as those of barrels that explode at once when another one does, do so to a depth of 128 or more, for which there is room for 1,064 [jobs](#the-size-of-a-step) at a time, and 1,024 states can follow each other without any time in between; the original goes on until it crashes.
 
 Some levels only need an engine without the limits of the original. That ends when more than 128 different floors and ceilings are in sight, leaves out what is more than 256 parts of walls or 128 things, and goes astray when a step touches more than 8 lines with a special, or a shot crosses more than 128 lines and things. `LIMITS=none` takes these limits away:
 
@@ -456,6 +471,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_dehacked.py` checks how patches for DeHackEd are read, what is left of the tables, and where the tools take them from, and compares the names of texts with the source of the original.
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
+- `test_bounds.py` checks that a tic can take several steps, and that it ends in the same way then.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
@@ -522,7 +538,7 @@ Once, and not as part of the tests, the same was done with levels that others ha
 Known differences:
 
 - With a patch in which something disappears in the middle of its own action, Boom goes on with states of what is gone. Here it does not.
-- PrBoom+ ends when a patch makes actions begin in the middle of others without end, and when a level leads to one that has nothing in it. Here actions stop at a depth of 128, and a level that is not there is passed over.
+- PrBoom+ ends when a patch makes actions begin in the middle of others without end, and when a level leads to one that has nothing in it. Here there is an end to that, and a level that is not there is passed over.
 
 ## Licence
 

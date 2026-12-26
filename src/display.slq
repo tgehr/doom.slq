@@ -215,7 +215,8 @@ def screenPalette(const pl:Players,const g:Game)lifted:int[32]{
 // If the screen has to melt from the old one to the new one, that takes more than
 // one frame.  Until the last of them, which can come later at some seats, the old state
 // stays, and the tic is done again for every frame, so that no picture has to be kept.
-// Sounds go on meanwhile.  Who keeps pictures nevertheless gives those of the last step.
+// Sounds go on meanwhile.  Who keeps pictures nevertheless gives those of the last step.  A state in the
+// middle of a tic has no picture to begin with.
 def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,keeping:!𝔹](
 	const state:DoomState,const played:DoomState,const inputs:Inputs,const seat:!ℕ,const screens:Screens(width,height)
 )lifted:Screens(width,height)×int[32]×DoomState×𝔹{
@@ -224,7 +225,7 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,keeping:!𝔹](
 	(screen,(w,all)):=screenOver[width,height,shading]((played[0],displayed(played)):DoomState,seat,before);
 	palette:=screenPalette(w[0],all[seat]);
 	over:=true:𝔹;
-	if melting&&changes{
+	if melting&&changes&&state[1][0][GA_PHASE]=PHASE_OVER{
 		tics:=state[1][0][GA_MELT]+1;
 		if !keeping{
 			// What has been shown last is drawn once more.

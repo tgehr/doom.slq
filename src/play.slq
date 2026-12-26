@@ -55,6 +55,16 @@ def playStepFrom(
 )lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
 	return netStepFrom[WIDTH,HEIGHT,SAMPLES,true,true](state,copy,music,screens,inputs,seatOf(seat));
 }
+// If the state of a step is one in the middle of a tic, that goes on with this until it is over, given the
+// saved game that is being loaded or, if there is none, any other state, and then the step after that tic has
+// everything else.
+def playUnfinished(const state:DoomState)lifted:𝔹{ return isUnfinished(state); }
+def playOn(const between:DoomState,const copy:DoomState)lifted:DoomState{ return ticOn(between,copy); }
+def playStepAfter(
+	const state:DoomState,const played:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
+)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
+	return netStepAfter[WIDTH,HEIGHT,SAMPLES,true,true](state,played,music,screens,inputs,seatOf(seat));
+}
 def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }
 def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }
 def playNetRestored(const copy:DoomState)lifted:DoomState{ return netGameRestored(copy); }

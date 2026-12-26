@@ -410,6 +410,37 @@ class Level:
                 for a, b in ((left, right), (bottom, top))
             ))
 
+    def exits(self) -> list[int]:
+        """The line that each one can lead to silently, counted from 1, or 0: the first other one with its tag and two sides (EV_SilentLineTeleport)."""
+        if not self.boom:
+            return [0] * len(self.lines)
+        tagged: dict[int, list[int]] = {}
+        for number, line in enumerate(self.lines):
+            if line.sides[1] != NONE:
+                tagged.setdefault(line.tag, []).append(number)
+        return [next((other + 1 for other in tagged.get(line.tag, ()) if other != number), 0) for number, line in enumerate(self.lines)]
+
+    def sector_at(self, x: int, y: int) -> int:
+        """R_PointInSubsector: the sector of a point."""
+        def half(number: int) -> int:
+            """What is left of a product or a distance, 16.16, in 32 bits."""
+            return (number + (1 << 31) & 0xFFFFFFFF) - (1 << 31)
+
+        child = len(self.nodes) - 1 if self.nodes else SUBSECTOR
+        while not child & SUBSECTOR:
+            nx, ny, ndx, ndy = self.nodes[child][:4]
+            dx, dy = half((x - nx) * FIXED), half((y - ny) * FIXED)
+            if ndx == 0:
+                left = ndy > 0 if x <= nx else ndy < 0
+            elif ndy == 0:
+                left = ndx < 0 if y <= ny else ndx > 0
+            elif ((ndy < 0) != (ndx < 0)) != ((dx < 0) != (dy < 0)):
+                left = (ndy < 0) != (dx < 0)
+            else:
+                left = half(dy * ndx >> 16) >= half(ndy * dx >> 16)
+            child = self.nodes[child][12 + left]
+        return self.side_sector(*self.segs[self.subsectors[child & ~SUBSECTOR][1]][3:5])
+
     def has_donut_at_wall(self) -> bool:
         """Whether some donut has no floor outside, for which the original then takes flat number 22 (DonutOverrun)."""
         tags = {line.tag for line in self.lines if line.special == DONUT}
@@ -706,6 +737,7 @@ def level_tables(
             line_dx=[wrapped(b[0] - a[0]) for a, b in ends], line_dy=[wrapped(b[1] - a[1]) for a, b in ends],
             line_filter=[1 + filters.index(level.filters[number]) if number in level.filters else 0 for number in range(len(lines))],
             line_flags=[line.flags for line in lines], line_special=[line.special for line in lines], line_tag=[line.tag for line in lines],
+            line_exit=level.exits(),
             offset_x0=[0 if side is None else side.x_offset for side in sides[0]],
             offset_y0=[0 if side is None else side.y_offset for side in sides[0]],
             offset_x1=[0 if side is None else side.x_offset for side in sides[1]],
@@ -787,7 +819,7 @@ def level_tables(
         add(
             spawn_x=[spawn.x for spawn in spawns], spawn_y=[spawn.y for spawn in spawns],
             spawn_type=[spawn.kind for spawn in spawns], spawn_options=[spawn.options for spawn in spawns],
-            spawn_octant=[spawn.angle // ANG45 for spawn in spawns],
+            spawn_octant=[spawn.angle // ANG45 for spawn in spawns], spawn_sector=[sector_base + level.sector_at(spawn.x, spawn.y) for spawn in spawns],
         )
 
     def records(name: str, *fields: tuple[str, str]) -> Table:
@@ -809,7 +841,7 @@ def level_tables(
             for name, values in columns.items() if name.startswith("map_")
         ),
         records("assetLinePlace", (i16, "line_x"), (i16, "line_y"), (i16, "line_dx"), (i16, "line_dy")),
-        records("assetLineKind", (u16, "line_flags"), (u16, "line_special"), (i16, "line_tag")),
+        records("assetLineKind", (u16, "line_flags"), (u16, "line_special"), (i16, "line_tag"), (u16, "line_exit")),
         records("assetLineOffsets", (i16, "offset_x0"), (i16, "offset_y0"), (i16, "offset_x1"), (i16, "offset_y1")),
         records("assetSide", (u16, "side_sector"), (u16, "side_upper"), (u16, "side_lower"), (u16, "side_middle")),
         ("assetSideKeeper", i32, columns["side_keeper"] if shared else []),
@@ -841,6 +873,7 @@ def level_tables(
         records("assetBlock", (u32, "block_first"), (u32, "block_lines")),
         packed_list("assetListedLines", u32, columns["listed"]),
         records("assetSpawn", (i16, "spawn_x"), (i16, "spawn_y"), (u16, "spawn_type"), ("uint[8]", "spawn_options"), ("uint[8]", "spawn_octant")),
+        ("assetSpawnSector", u16, columns["spawn_sector"]),
         ("assetSwitchOrder", i32, order),
         ("assetSwitchOther", u16, other),
     ]

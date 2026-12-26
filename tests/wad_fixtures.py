@@ -42,7 +42,7 @@ def build_wad(lumps: list[tuple[str, bytes]]) -> bytes:
 # bits on: how many bits, fewer than 0 for numbers with a sign, and what to call them.
 PARTS = {
     "assetLinePlace": ((-16, "lineX"), (-16, "lineY"), (-16, "lineDX"), (-16, "lineDY")),
-    "assetLineKind": ((16, "lineFlags"), (-16, "lineSpecial"), (-16, "lineTag")),
+    "assetLineKind": ((16, "lineFlags"), (-16, "lineSpecial"), (-16, "lineTag"), (16, "lineExit")),
     "assetLineOffsets": ((-16, "rightX"), (-16, "rightY"), (-16, "leftX"), (-16, "leftY")),
     "assetSide": ((16, "sideSector"), (16, "sideUpper"), (16, "sideLower"), (16, "sideMiddle")),
     "assetSectorPlace": ((-16, "sectorFloor"), (-16, "sectorCeiling"), (16, "sectorFloorFlat"), (16, "sectorCeilingFlat")),

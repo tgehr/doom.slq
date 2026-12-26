@@ -103,7 +103,8 @@ def unarchived(const fresh:World,const saved:World)lifted:World{
 	}
 	od[OD_COUNT]=count;
 	od[OD_NEXTFREE]=0:int[32];
-	od[OD_FREE]=assetThingLimit-count;
-	for k in 0..assetThingLimit{ if k<od[OD_FREE]{ od[queueStart+k]=count+k; } }
+	free:=assetThingLimit-count;
+	od[OD_FREE]=free;
+	for k in 0..assetThingLimit{ if k<free{ od[queueStart+k]=count+k; } }
 	return (pl,th,se,li,od,bl);
 }

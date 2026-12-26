@@ -1,386 +1,359 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Sectors on the move: doors, floors, ceilings, platforms and lights, and what
-// they do to the things in them.
+// Sectors on the move: doors, floors, ceilings, platforms and lights, and what they do to the things in them.
 //
-// These follow the running halves of p_doors.c, p_floor.c, p_ceilng.c,
-// p_plats.c and p_lights.c, and P_ChangeSector of p_map.c, of the Doom source
-// as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
-// Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of Boom
-// follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+// These follow the running halves of p_doors.c, p_floor.c, p_ceilng.c, p_plats.c and p_lights.c, and
+// P_ChangeSector of p_map.c, of the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id
+// Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of Boom follows the same
+// files of PrBoom+ 2.6.66 (see src/general.slq).
 
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
-import src.sounds;
 import src.map;
+import src.search;
 import src.harm;
 import src.sectors;
 import src.general;
-import src.specials;
-import src.monsters;
-import src.actions;
-import src.objects;
 
 // --- Everything near a sector whose height has changed.
 
 // P_ThingHeightClip and PIT_ChangeSector for one thing: whether it does not fit.
-def settle(const w:World,const slot:int[32],const crush:𝔹)lifted:World×𝔹{
+SQ_CRUSH:=JO_A;
+SQ_ONFLOOR:=JO_B; // whether it has stood on the floor
+def settleOn(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
-	onFloor:=th[t+MO_Z]=th[t+MO_FLOORZ];
-	(free,found):=checkPosition(pl[LV_MAP],th,se,li,bl,slot,th[t+MO_X],th[t+MO_Y]);
-	if found[FO_TOUCHED]>0{ (pl,th,se,li,od,bl)=touchAll((pl,th,se,li,od,bl):World,slot,th[t+MO_X],th[t+MO_Y],found); }
-	if found[FO_HIT]≠0{
-		// Whoever moves because of this leaves other heights behind.
-		(pl,th,se,li,od,bl)=flyInto[DEPTH]((noted(pl,slot,found),th,se,li,od,bl):World,slot,found[FO_HIT]-1);
-		found[FO_FLOOR]=pl[LV_LASTFLOOR];
-		found[FO_CEILING]=pl[LV_LASTCEILING];
+	od[j+JO_STAGE]=stage+1;
+	if stage=0{
+		od[j+SQ_ONFLOOR]=(th[t+MO_Z]=th[t+MO_FLOORZ]) as int[32];
+		od=roomAsked(od,slot,th[t+MO_X],th[t+MO_Y]);
+		return (pl,th,se,li,od,bl);
 	}
-	th[t+MO_FLOORZ]=found[FO_FLOOR];
-	th[t+MO_CEILINGZ]=found[FO_CEILING];
-	if onFloor{
-		th[t+MO_Z]=found[FO_FLOOR];
-	}else if th[t+MO_Z]+th[t+MO_HEIGHT]>found[FO_CEILING]{
-		th[t+MO_Z]=found[FO_CEILING]-th[t+MO_HEIGHT];
+	if stage=1{
+		(floor,ceiling):=(od[TM_FLOOR],od[TM_CEILING]);
+		th[t+MO_FLOORZ]=floor;
+		th[t+MO_CEILINGZ]=ceiling;
+		if od[j+SQ_ONFLOOR]≠0{
+			th[t+MO_Z]=floor;
+		}else if th[t+MO_Z]+th[t+MO_HEIGHT]>ceiling{
+			th[t+MO_Z]=ceiling-th[t+MO_HEIGHT];
+		}
+		if ceiling-floor>=th[t+MO_HEIGHT]{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if th[t+MO_HEALTH]<=0{
+			// Bodies are crushed to a pool of blood.
+			return (pl,th,se,li,jobBegun(od,J_ENTER,slot,S_GIBS,0:int[32],0:int[32]),bl);
+		}
+		if (th[t+MO_FLAGS]&MF_DROPPED)≠0{ return (pl,th,se,li,removalAsked(jobDone(od,false),slot),bl); }
+		if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if od[j+SQ_CRUSH]=0||(pl[LV_TIC]&3)≠0{ return (pl,th,se,li,jobDone(od,true),bl); }
+		od[j+JO_STAGE]=3:int[32];
+		return (pl,th,se,li,damageBegun(od,slot,NOBODY,NOBODY,10:int[32]),bl);
 	}
-	if found[FO_CEILING]-found[FO_FLOOR]>=th[t+MO_HEIGHT]{ return ((pl,th,se,li,od,bl):World,false); }
-	if th[t+MO_HEALTH]<=0{
-		// Bodies are crushed to a pool of blood.
-		(pl,th,se,li,od,bl)=enter[DEPTH]((pl,th,se,li,od,bl):World,slot,S_GIBS);
+	if stage=2{
 		th[t+MO_FLAGS]&=~MF_SOLID;
 		th[t+MO_HEIGHT]=0:int[32];
 		th[t+MO_RADIUS]=0:int[32];
-		return ((pl,th,se,li,od,bl):World,false);
+		return (pl,th,se,li,jobDone(od,false),bl);
 	}
-	if (th[t+MO_FLAGS]&MF_DROPPED)≠0{ return (removed((pl,th,se,li,od,bl):World,slot),false); }
-	if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0{ return ((pl,th,se,li,od,bl):World,false); }
-	if crush&&(pl[LV_TIC]&3)=0{
-		n:=damage[DEPTH]((pl,th,se,li,od,bl):World,slot,NOBODY,NOBODY,10:int[32]);
-		(m,blood):=spawn(n,n[1][t+MO_X],n[1][t+MO_Y],n[1][t+MO_Z]+quotient(n[1][t+MO_HEIGHT],2:int[32]),MT_BLOOD);
-		(pl,th,se,li,od,bl)=m;
-		(first,a):=random(diceFor(pl,PR_CRUSH));
-		(second,b):=random(first);
-		(third,c):=random(second);
-		(fourth,d):=random(third);
-		pl[cellOf(fourth)]=fourth[0];
-		th[THING*blood+MO_MOMX]=(a-b)*4096;
-		th[THING*blood+MO_MOMY]=(c-d)*4096;
-	}
-	return ((pl,th,se,li,od,bl):World,true);
+	if stage=3{ od=spawnAsked(od,th[t+MO_X],th[t+MO_Y],th[t+MO_Z]+quotient(th[t+MO_HEIGHT],2:int[32]),MT_BLOOD); return (pl,th,se,li,od,bl); }
+	blood:=THING*od[JB_FOUND];
+	(first,a):=randomDifference(diceFor(pl,PR_CRUSH));
+	(second,b):=randomDifference(first);
+	pl[cellOf(second)]=second[0];
+	th[blood+MO_MOMX]=a*4096;
+	th[blood+MO_MOMY]=b*4096;
+	return (pl,th,se,li,jobDone(od,true),bl);
 }
 
-// P_CheckSector: the same for all things that touch a sector, by the rules of Boom.  What comes to it while this
-// goes on is at the head of the list, and has its turn next.
-def touchersMoved(const w:World,const sector:int[32],const crush:𝔹)lifted:World×𝔹{
-	n:=dup(w);
-	s:=sectorRecord(sector)+SE_TOUCHING;
-	stuck:=false:𝔹;
-	node:=n[2][s];
-	for k in 0..assetThingLimit{
-		if node≠0{
-			n[5][nodeRecord(node)+ND_VISITED]=0:int[32];
-			node=n[5][nodeRecord(node)+ND_SNEXT];
-		}
+// P_ChangeSector, and P_CheckSector of Boom, which goes through all things that touch a sector.  What comes to it while
+// this goes on is at the head of the list, and has its turn next.  The result is whether something does not fit.
+HE_CRUSH:=JO_H;
+HE_STUCK:=JO_I;
+HE_HEAD:=JO_J;
+HE_NEXT:=JO_K;
+def heightsBegun(const w:World,const sector:int[32],const crush:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	od=jobBegun(od,J_HEIGHTS,sector,0:int[32],0:int[32],0:int[32]);
+	j:=jobRecord(od);
+	od[j+HE_CRUSH]=crush;
+	od[j+HE_STUCK]=0:int[32];
+	if assetBoom=1{
+		od[j+CK_NEXT]=se[sectorRecord(sector)+SE_TOUCHING];
+		return (pl,th,se,li,od,bl);
 	}
-	node=n[2][s];
-	for k in 0..2*assetThingLimit{
-		if node≠0{
-			r:=nodeRecord(node);
-			(first,next,slot):=(n[2][s],n[5][r+ND_SNEXT],n[5][r+ND_THING]-1);
-			if n[5][r+ND_VISITED]=0{
-				n[5][r+ND_VISITED]=1:int[32];
-				if (n[1][THING*slot+MO_FLAGS]&MF_NOBLOCKMAP)=0{
-					(m,jams):=settle(n,slot,crush);
-					n=m;
-					stuck=stuck||jams;
-					if n[2][s]≠first{ next=n[2][s]; }
-				}
-			}
-			node=next;
-		}
-	}
-	return (n,stuck);
-}
-
-// P_ChangeSector: whether something does not fit.
-def heightsChanged(const w:World,const sector:int[32],const crush:𝔹)lifted:World×𝔹{
-	if assetBoom=1{ return touchersMoved(w,sector,crush); }
-	n:=dup(w);
-	map:=w[0][LV_MAP];
-	stuck:=false:𝔹;
 	(bx,right,bottom,top):=sectorBlocks(sector);
-	by:=dup(bottom);
-	next:=if bx<=right&&by<=top then blockFirst(map,n[5],bx,by) else 0:int[32];
-	for step in 0..assetThingLimit+assetBlockLimit{
-		if next=0{
-			by+=1;
-			if by>top{ by=dup(bottom); bx+=1; }
-			if bx>right{ return (n,stuck); }
-			next=blockFirst(map,n[5],bx,by);
-		}else{
-			slot:=next-1;
-			(m,jams):=settle(n,slot,crush);
-			n=m;
-			stuck=stuck||jams;
-			next=n[1][THING*slot+MO_BNEXT];
+	od[j+CK_COLUMN]=bx;
+	od[j+CK_RIGHT]=right;
+	od[j+CK_ROW]=bottom;
+	od[j+CK_FIRST]=bottom;
+	od[j+CK_LAST]=top;
+	od[j+CK_NEXT]=if bx<=right&&bottom<=top then blockFirst(pl[LV_MAP],bl,bx,bottom) else 0:int[32];
+	return (pl,th,se,li,od,bl);
+}
+def heightsOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,next,crush):=(od[j+JO_STAGE],od[j+CK_NEXT],od[j+HE_CRUSH]);
+	if assetBoom=1{
+		s:=sectorRecord(od[j+JO_SLOT])+SE_TOUCHING;
+		r:=nodeRecord(next);
+		if stage=0{
+			// None of them has had its turn.
+			if next≠0{
+				bl[r+ND_VISITED]=0:int[32];
+				od[j+CK_NEXT]=bl[r+ND_SNEXT];
+			}else{
+				od[j+CK_NEXT]=se[s];
+				od[j+JO_STAGE]=1:int[32];
+			}
+			return (pl,th,se,li,od,bl);
 		}
+		if stage=2{
+			od[j+HE_STUCK]=od[j+HE_STUCK]|od[JB_RESULT];
+			od[j+CK_NEXT]=if se[s]≠od[j+HE_HEAD] then se[s] else od[j+HE_NEXT];
+			od[j+JO_STAGE]=1:int[32];
+			return (pl,th,se,li,od,bl);
+		}
+		if next=0{ return (pl,th,se,li,jobDone(od,od[j+HE_STUCK]≠0),bl); }
+		slot:=bl[r+ND_THING]-1;
+		fresh:=bl[r+ND_VISITED]=0;
+		bl[r+ND_VISITED]=1:int[32];
+		od[j+HE_HEAD]=se[s];
+		od[j+HE_NEXT]=bl[r+ND_SNEXT];
+		if fresh&&(th[THING*slot+MO_FLAGS]&MF_NOBLOCKMAP)=0{
+			od[j+JO_STAGE]=2:int[32];
+			return (pl,th,se,li,jobBegun(od,J_SETTLE,slot,crush,0:int[32],0:int[32]),bl);
+		}
+		od[j+CK_NEXT]=bl[r+ND_SNEXT];
+		return (pl,th,se,li,od,bl);
 	}
-	return (n,stuck);
+	if stage=1{
+		od[j+HE_STUCK]=od[j+HE_STUCK]|od[JB_RESULT];
+		od[j+CK_NEXT]=th[THING*(next-1)+MO_BNEXT];
+		od[j+JO_STAGE]=0:int[32];
+		return (pl,th,se,li,od,bl);
+	}
+	if next≠0{
+		od[j+JO_STAGE]=1:int[32];
+		return (pl,th,se,li,jobBegun(od,J_SETTLE,next-1,crush,0:int[32],0:int[32]),bl);
+	}
+	more:=true:𝔹;
+	(od,more)=blockAfter(od);
+	if !more{ return (pl,th,se,li,jobDone(od,od[j+HE_STUCK]≠0),bl); }
+	od=thingsBegun(od,pl[LV_MAP],bl);
+	return (pl,th,se,li,od,bl);
 }
 
-// T_MovePlane: move a floor or a ceiling towards its goal.
+// T_MovePlane: move a floor or a ceiling towards its goal.  JB_NUMBER is what comes of it.
 MOVE_OK:=0:!int[32];
 MOVE_CRUSHED:=1:!int[32];
 MOVE_ARRIVED:=2:!int[32];
-def movePlane(
-	const w:World,const sector:int[32],const ceiling:𝔹,const direction:int[32],const speed:int[32],const goal:int[32],const crush:int[32]
-)lifted:World×int[32]{
+PN_CEILING:=JO_A;
+PN_DIRECTION:=JO_B;
+PN_SPEED:=JO_C;
+PN_GOAL:=JO_D;
+PN_CRUSH:=JO_E;
+PN_BEFORE:=JO_F; // how high it was
+PN_RESULT:=JO_G;
+def planeBegun(const od:Order,const sector:int[32],const ceiling:𝔹,const direction:int[32],const speed:int[32],const goal:int[32],const crush:int[32])lifted:Order{
+	o:=jobBegun(od,J_PLANE,sector,ceiling as int[32],direction,speed);
+	j:=jobRecord(o);
+	o[j+PN_GOAL]=goal;
+	o[j+PN_CRUSH]=crush;
+	return o;
+}
+def planeOn(const w:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,sector,ceiling,direction,crush):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+PN_CEILING]≠0,od[j+PN_DIRECTION],od[j+PN_CRUSH]);
 	s:=sectorRecord(sector);
 	place:=if ceiling then s+SE_CEILING else s+SE_FLOOR;
-	before:=se[place];
-	aim:=dup(goal);
-	if assetBoom=1{
-		// By the rules of Boom, floor and ceiling do not pass each other.
-		if ceiling&&direction<0{ aim=larger(goal,se[s+SE_FLOOR]); }
-		if !ceiling&&direction>0{ aim=smaller(goal,se[s+SE_CEILING]); }
-	}
-	arrives:=if direction<0 then before-speed<aim else before+speed>aim;
-	se[place]=if arrives then aim else before+direction*speed;
-	(n,stuck):=heightsChanged((pl,th,se,li,od,bl):World,sector,crush≠0);
-	// What goes away from the things there does not stop, but floors of the original do.
-	if !stuck||!arrives&&(if ceiling then direction>0 else direction<0&&assetBoom=1){ return (n,if arrives then MOVE_ARRIVED else MOVE_OK); }
-	// A floor that rises, or a ceiling that sinks, can go on if it is to crush; in Boom only a ceiling.
-	if !arrives&&crush=1&&(ceiling||direction>0&&assetBoom=0){ return (n,MOVE_CRUSHED); }
-	(pl,th,se,li,od,bl)=n;
-	se[place]=before;
-	return (heightsChanged((pl,th,se,li,od,bl):World,sector,crush≠0)[0],if arrives then MOVE_ARRIVED else MOVE_CRUSHED);
-}
-
-// --- Running movers.
-
-// The end of a mover: its sector can be moved by others again.
-def stopped(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	s:=sectorRecord(th[THING*slot+MV_SECTOR]);
-	kind:=th[THING*slot+TH_KIND];
-	if movesFloor(kind){ se[s+SE_MOVER]=0:int[32]; }
-	if movesCeiling(kind){ se[s+SE_CEILINGMOVER]=0:int[32]; }
-	th[THING*slot+TH_KIND]=0:int[32];
-	return (pl,th,se,li,od,bl);
-}
-
-// T_VerticalDoor.  Directions: 1 up, -1 down, 0 waiting at the top, 2 waiting
-// for the first time.
-def runDoor(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	sector:=th[t+MV_SECTOR];
-	type:=th[t+MV_TYPE];
-	direction:=th[t+MV_DIRECTION];
-	if direction=0||direction=2{
-		th[t+MV_COUNT]=th[t+MV_COUNT]-1;
-		if th[t+MV_COUNT]=0{
-			if direction=2{
-				if type=DOOR_RAISEIN5{
-					th[t+MV_DIRECTION]=1:int[32];
-					th[t+MV_TYPE]=DOOR_NORMAL;
-					pl=heardIn(pl,SFX_DOROPN,th,sector);
-				}
-			}else if type=DOOR_BLAZERAISE||type=DOOR_NORMAL{
-				th[t+MV_DIRECTION]=-(1:int[32]);
-				pl=heardIn(pl,if type=DOOR_NORMAL then SFX_DORCLS else SFX_BDCLS,th,sector);
-			}else if type=DOOR_CLOSE30{
-				th[t+MV_DIRECTION]=1:int[32];
-				pl=heardIn(pl,SFX_DOROPN,th,sector);
-			}else if type=DOOR_GENBLAZERAISE||type=DOOR_GENRAISE{
-				th[t+MV_DIRECTION]=-(1:int[32]);
-				pl=heardIn(pl,if type=DOOR_GENRAISE then SFX_DORCLS else SFX_BDCLS,th,sector);
-			}else if type=DOOR_GENCDO||type=DOOR_GENBLAZECDO{
-				th[t+MV_DIRECTION]=1:int[32];
-				pl=heardIn(pl,if type=DOOR_GENCDO then SFX_DOROPN else SFX_BDOPN,th,sector);
-			}
-		}
-		return (pl,th,se,li,od,bl);
-	}
-	goal:=if direction<0 then se[sectorRecord(sector)+SE_FLOOR] else th[t+MV_HIGH];
-	(n,result):=movePlane((pl,th,se,li,od,bl):World,sector,true,direction,th[t+MV_SPEED],goal,0:int[32]);
-	(pl,th,se,li,od,bl)=n;
-	if assetBoom=1{
-		// Those that bring light do so when they have opened, and take it away again.
-		lights:=result=MOVE_ARRIVED&&th[t+MV_LINE]≠0&&th[t+MV_HIGH]≠se[sectorRecord(sector)+SE_FLOOR];
-		tag:=if lights then lineTag(th[t+MV_LINE]-1) else 0:int[32];
-		m:=doorByBoom((pl,th,se,li,od,bl):World,slot,sector,type,direction,result);
-		return if lights then setLights(m,tag,direction<0,0:int[32]) else m;
-	}
-	if result=MOVE_ARRIVED{
-		if direction<0{
-			if type=DOOR_CLOSE30{
-				th[t+MV_DIRECTION]=0:int[32];
-				th[t+MV_COUNT]=1050:int[32];
-			}else if type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE{
-				(pl,th,se,li,od,bl)=stopped((pl,th,se,li,od,bl):World,slot);
-				pl=heardIn(pl,SFX_BDCLS,th,sector);
-			}else if type=DOOR_NORMAL||type=DOOR_CLOSE{
-				return stopped((pl,th,se,li,od,bl):World,slot);
-			}
-		}else{
-			if type=DOOR_NORMAL||type=DOOR_BLAZERAISE{
-				th[t+MV_DIRECTION]=0:int[32];
-				th[t+MV_COUNT]=th[t+MV_WAIT];
-			}else if type=DOOR_CLOSE30||type=DOOR_OPEN||type=DOOR_BLAZEOPEN{
-				return stopped((pl,th,se,li,od,bl):World,slot);
-			}
-		}
-	}else if result=MOVE_CRUSHED&&direction<0&&type≠DOOR_CLOSE&&type≠DOOR_BLAZECLOSE{
-		th[t+MV_DIRECTION]=1:int[32];
-		pl=heardIn(pl,SFX_DOROPN,th,sector);
-	}
-	return (pl,th,se,li,od,bl);
-}
-
-// What it does after a move by the rules of Boom.
-def doorByBoom(const w:World,const slot:int[32],const sector:int[32],const type:int[32],const direction:int[32],const result:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	raises:=type=DOOR_NORMAL||type=DOOR_BLAZERAISE||type=DOOR_GENRAISE||type=DOOR_GENBLAZERAISE;
-	reopens:=type=DOOR_CLOSE30||type=DOOR_GENCDO||type=DOOR_GENBLAZECDO;
-	if result=MOVE_ARRIVED{
-		if (if direction<0 then reopens else raises){
-			th[t+MV_DIRECTION]=0:int[32];
-			th[t+MV_COUNT]=if type=DOOR_CLOSE30 then 1050:int[32] else th[t+MV_WAIT];
-			return (pl,th,se,li,od,bl);
-		}
-		return stopped((pl,th,se,li,od,bl):World,slot);
-	}
-	if result=MOVE_CRUSHED&&direction<0&&(raises||reopens){
-		th[t+MV_DIRECTION]=1:int[32];
-		pl=heardIn(pl,if type=DOOR_BLAZERAISE||type=DOOR_GENBLAZERAISE then SFX_BDOPN else SFX_DOROPN,th,sector);
-	}
-	return (pl,th,se,li,od,bl);
-}
-
-// T_MoveFloor.
-def runFloor(const w:World,const slot:int[32])lifted:World{
-	t:=THING*slot;
-	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
-	((pl,th,se,li,od,bl),result):=movePlane(w,sector,false,direction,w[1][t+MV_SPEED],w[1][t+MV_HIGH],w[1][t+MV_CRUSH]);
-	if (pl[LV_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
-	if result=MOVE_ARRIVED{
-		if (direction=1&&type=FLOOR_DONUT)||(direction=-1&&type=FLOOR_LOWERANDCHANGE){
-			se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL];
-			se[sectorRecord(sector)+SE_FLOORFLAT]=th[t+MV_NEWFLAT];
-		}
+	result:=od[j+PN_RESULT];
+	arrives:=result=MOVE_ARRIVED;
+	if stage=0{
+		(before,speed,aim):=(se[place],od[j+PN_SPEED],od[j+PN_GOAL]);
 		if assetBoom=1{
-			if type=FLOOR_GENCHANGE0||type=FLOOR_GENCHANGET{ se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL]; }
-			if type≥FLOOR_GENCHANGE&&type≤FLOOR_GENCHANGET{ se[sectorRecord(sector)+SE_FLOORFLAT]=th[t+MV_NEWFLAT]; }
-			se=stairsUnlocked(se,sector);
+			// By the rules of Boom, floor and ceiling do not pass each other.
+			if ceiling&&direction<0{ aim=larger(aim,se[s+SE_FLOOR]); }
+			if !ceiling&&direction>0{ aim=smaller(aim,se[s+SE_CEILING]); }
 		}
-		pl=heardIn(pl,SFX_PSTOP,th,sector);
-		return stopped((pl,th,se,li,od,bl):World,slot);
+		arrives=if direction<0 then before-speed<aim else before+speed>aim;
+		se[place]=if arrives then aim else before+direction*speed;
+		od[j+PN_BEFORE]=before;
+		od[j+PN_RESULT]=if arrives then MOVE_ARRIVED else MOVE_OK;
+	}else if stage=1&&od[JB_RESULT]≠0&&(arrives||(if ceiling then direction<0 else direction>0||assetBoom=0)){
+		// What goes away from the things there does not stop, but floors of the original do.
+		if !arrives{ od[j+PN_RESULT]=MOVE_CRUSHED; }
+		// A floor that rises, or a ceiling that sinks, can go on if it is to crush; in Boom only a ceiling.
+		if !arrives&&crush=1&&(ceiling||direction>0&&assetBoom=0){
+			od[JB_NUMBER]=MOVE_CRUSHED:int[32];
+			return (pl,th,se,li,jobOver(od),bl);
+		}
+		se[place]=od[j+PN_BEFORE];
+	}else{
+		od[JB_NUMBER]=result;
+		return (pl,th,se,li,jobOver(od),bl);
 	}
-	return (pl,th,se,li,od,bl);
+	od[j+JO_STAGE]=stage+1;
+	return heightsBegun((pl,th,se,li,od,bl):World,sector,(crush≠0) as int[32]);
 }
 
-// T_MoveCeiling.
-def runCeiling(const w:World,const slot:int[32])lifted:World{
+// --- Running movers: T_VerticalDoor, T_MoveFloor, T_MoveCeiling, T_PlatRaise and T_MoveElevator.  Doors that wait
+// at the top have the direction 0, those that wait for the first time 2, and platforms the original's status.
+MOVER_BEGINS:=0:!int[32];
+MOVER_MOVED:=1:!int[32];
+MOVER_BOTH:=2:!int[32]; // both floor and ceiling of an elevator
+MOVER_GRINDS:=3:!int[32]; // it has been heard
+ML_RESULT:=JO_A;     // what has come of it, for an elevator of what goes first there: if that is stopped, the other does not move either
+def moverOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
-	(sector,direction,type):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_TYPE]);
-	up:=direction=1;
-	((pl,th,se,li,od,bl),result):=movePlane(
-		w,sector,true,direction,w[1][t+MV_SPEED],if up then w[1][t+MV_HIGH] else w[1][t+MV_LOW],if up then 0:int[32] else w[1][t+MV_CRUSH]
-	);
-	if (pl[LV_TIC]&7)=0&&type≠CEILING_SILENTCRUSH&&type≠CEILING_GENSILENTCRUSHER{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
-	if assetBoom=1&&(type=CEILING_GENCRUSHER||type=CEILING_GENSILENTCRUSHER){
-		// The slow ones get stuck.
-		slow:=th[t+MV_OLDSPEED]<3*UNIT;
-		if result=MOVE_ARRIVED{
-			if !up&&slow{ th[t+MV_SPEED]=th[t+MV_OLDSPEED]; }
-			th[t+MV_DIRECTION]=-direction;
-		}else if result=MOVE_CRUSHED&&!up&&slow{
+	(kind,sector,type,direction,speed):=(th[t+TH_KIND],th[t+MV_SECTOR],th[t+MV_TYPE],th[t+MV_DIRECTION],th[t+MV_SPEED]);
+	(low,high,crush):=(th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_CRUSH]);
+	s:=sectorRecord(sector);
+	(door,platform):=(kind=KIND_DOOR,kind=KIND_PLATFORM);
+	up:=if platform then direction=PLAT_UP else direction>0;
+	elevator:=assetBoom=1&&kind=KIND_ELEVATOR;
+	here:=-(sector+1);
+	sound:=SFX_NONE:int[32];
+	stops:=false:𝔹;
+	if stage=MOVER_BEGINS{
+		if door&&(direction=0||direction=2)||platform&&direction=PLAT_WAITING{
+			// It waits.
+			od=jobOver(od);
+			th[t+MV_COUNT]=th[t+MV_COUNT]-1;
+			if th[t+MV_COUNT]=0{
+				if platform{
+					th[t+MV_DIRECTION]=if se[s+SE_FLOOR]=low then PLAT_UP else PLAT_DOWN;
+					sound=SFX_PSTART;
+				}else if direction=2{
+					if type=DOOR_RAISEIN5{
+						th[t+MV_DIRECTION]=1:int[32];
+						th[t+MV_TYPE]=DOOR_NORMAL;
+						sound=SFX_DOROPN;
+					}
+				}else if type=DOOR_CLOSE30||type=DOOR_GENCDO||type=DOOR_GENBLAZECDO{
+					th[t+MV_DIRECTION]=1:int[32];
+					sound=if type=DOOR_GENBLAZECDO then SFX_BDOPN else SFX_DOROPN;
+				}else if type=DOOR_NORMAL||type=DOOR_BLAZERAISE||type=DOOR_GENRAISE||type=DOOR_GENBLAZERAISE{
+					th[t+MV_DIRECTION]=-(1:int[32]);
+					sound=if type=DOOR_NORMAL||type=DOOR_GENRAISE then SFX_DORCLS else SFX_BDCLS;
+				}
+			}
+			return (pl,th,se,li,if sound=SFX_NONE then od else soundAsked(od,sound,here),bl);
+		}
+		if platform&&direction=PLAT_RESTING{ return (pl,th,se,li,jobOver(od),bl); }
+		ceiling:=door||kind=KIND_CEILING||elevator&&!up;
+		goal:=if door then (if up then high else se[s+SE_FLOOR]) else if kind=KIND_FLOOR||up then high else low;
+		crushes:=if door||elevator then 0:int[32] else if kind=KIND_FLOOR then crush else if platform=up then crush else 0:int[32];
+		od[j+JO_STAGE]=MOVER_MOVED;
+		return (pl,th,se,li,planeBegun(od,sector,ceiling,if platform then (if up then 1:int[32] else -(1:int[32])) else direction,speed,goal,crushes),bl);
+	}
+	result:=if stage>=MOVER_BOTH then od[j+ML_RESULT] else od[JB_NUMBER];
+	if elevator&&stage=MOVER_MOVED&&result≠MOVE_CRUSHED{
+		od[j+JO_STAGE]=MOVER_BOTH;
+		od[j+ML_RESULT]=result;
+		return (pl,th,se,li,planeBegun(od,sector,up,direction,speed,if up then low else high,0:int[32]),bl);
+	}
+	// It grinds while it moves.
+	changes:=platform&&(type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST);
+	silent:=kind=KIND_CEILING&&(type=CEILING_SILENTCRUSH||type=CEILING_GENSILENTCRUSHER);
+	if stage≠MOVER_GRINDS&&(pl[LV_TIC]&7)=0&&!door&&!silent&&(!platform||up&&changes){
+		od[j+JO_STAGE]=MOVER_GRINDS;
+		od[j+ML_RESULT]=result;
+		return (pl,th,se,li,soundAsked(od,SFX_STNMOV,here),bl);
+	}
+	od=jobOver(od);
+	arrives:=result=MOVE_ARRIVED;
+	if door{
+		raises:=type=DOOR_NORMAL||type=DOOR_BLAZERAISE||type=DOOR_GENRAISE||type=DOOR_GENBLAZERAISE;
+		reopens:=type=DOOR_CLOSE30||type=DOOR_GENCDO||type=DOOR_GENBLAZECDO;
+		if assetBoom=1&&arrives&&th[t+MV_LINE]≠0&&high≠se[s+SE_FLOOR]{
+			// Those that bring light do so when they have opened, and take it away again.
+			od=affectBegun(od,lineTag(th[t+MV_LINE]-1),if up then EFFECT_LIGHT else EFFECT_LIGHTSOFF,0:int[32],0:int[32],0:int[32]);
+		}
+		if arrives{
+			if (if up then raises else reopens){
+				th[t+MV_DIRECTION]=0:int[32];
+				th[t+MV_COUNT]=if type=DOOR_CLOSE30 then 1050:int[32] else th[t+MV_WAIT];
+			}else{
+				stops=assetBoom=1||(if up then type=DOOR_CLOSE30||type=DOOR_OPEN||type=DOOR_BLAZEOPEN else type≠DOOR_RAISEIN5&&type≠DOOR_OPEN&&type≠DOOR_BLAZEOPEN);
+				if assetBoom=0&&!up&&(type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE){ sound=SFX_BDCLS; }
+			}
+		}else if result=MOVE_CRUSHED&&!up&&(if assetBoom=1 then raises||reopens else type≠DOOR_CLOSE&&type≠DOOR_BLAZECLOSE){
+			th[t+MV_DIRECTION]=1:int[32];
+			sound=if assetBoom=1&&(type=DOOR_BLAZERAISE||type=DOOR_GENBLAZERAISE) then SFX_BDOPN else SFX_DOROPN;
+		}
+	}else if kind=KIND_FLOOR{
+		if arrives{
+			if up&&type=FLOOR_DONUT||!up&&type=FLOOR_LOWERANDCHANGE||assetBoom=1&&(type=FLOOR_GENCHANGE0||type=FLOOR_GENCHANGET){ se[s+SE_SPECIAL]=th[t+MV_NEWSPECIAL]; }
+			if up&&type=FLOOR_DONUT||!up&&type=FLOOR_LOWERANDCHANGE||assetBoom=1&&type>=FLOOR_GENCHANGE&&type<=FLOOR_GENCHANGET{ se[s+SE_FLOORFLAT]=th[t+MV_NEWFLAT]; }
+			if assetBoom=1{ se=stairsUnlocked(se,sector); }
+			(sound,stops)=(SFX_PSTOP,true);
+		}
+	}else if kind=KIND_CEILING{
+		if assetBoom=1&&(type=CEILING_GENCRUSHER||type=CEILING_GENSILENTCRUSHER){
+			// The slow ones get stuck.
+			slow:=th[t+MV_OLDSPEED]<3*UNIT;
+			if arrives{
+				if !up&&slow{ th[t+MV_SPEED]=th[t+MV_OLDSPEED]; }
+				th[t+MV_DIRECTION]=-direction;
+			}else if result=MOVE_CRUSHED&&!up&&slow{
+				th[t+MV_SPEED]=8192:int[32];
+			}
+		}else if assetBoom=1&&type>=CEILING_LOWERTOLOWEST{
+			if arrives{
+				if type=CEILING_GENCHANGE0||type=CEILING_GENCHANGET{ se[s+SE_SPECIAL]=th[t+MV_NEWSPECIAL]; }
+				if type>=CEILING_GENCHANGE&&type<=CEILING_GENCHANGET{ se[s+SE_CEILINGFLAT]=th[t+MV_NEWFLAT]; }
+				stops=true;
+			}
+		}else if arrives{
+			if type=CEILING_SILENTCRUSH{ sound=SFX_PSTOP; }
+			stops=type=CEILING_RAISETOHIGHEST||type=CEILING_LOWERANDCRUSH||type=CEILING_LOWERTOFLOOR;
+			if !stops{
+				if !up&&type≠CEILING_FASTCRUSH{ th[t+MV_SPEED]=65536:int[32]; }
+				th[t+MV_DIRECTION]=-direction;
+			}
+		}else if result=MOVE_CRUSHED&&!up&&type≠CEILING_FASTCRUSH&&type≠CEILING_LOWERTOFLOOR{
 			th[t+MV_SPEED]=8192:int[32];
 		}
-		return (pl,th,se,li,od,bl);
-	}
-	if assetBoom=1&&type>=CEILING_LOWERTOLOWEST{
-		if result≠MOVE_ARRIVED{ return (pl,th,se,li,od,bl); }
-		if type=CEILING_GENCHANGE0||type=CEILING_GENCHANGET{ se[sectorRecord(sector)+SE_SPECIAL]=th[t+MV_NEWSPECIAL]; }
-		if type≥CEILING_GENCHANGE&&type≤CEILING_GENCHANGET{ se[sectorRecord(sector)+SE_CEILINGFLAT]=th[t+MV_NEWFLAT]; }
-		return stopped((pl,th,se,li,od,bl):World,slot);
-	}
-	if result=MOVE_ARRIVED{
-		if type=CEILING_SILENTCRUSH{ pl=heardIn(pl,SFX_PSTOP,th,sector); }
-		if type=CEILING_RAISETOHIGHEST||type=CEILING_LOWERANDCRUSH||type=CEILING_LOWERTOFLOOR{
-			return stopped((pl,th,se,li,od,bl):World,slot);
+	}else if platform{
+		if assetBoom=1&&type=PLATFORM_TOGGLE{
+			if arrives{
+				th[t+MV_OLD]=direction;
+				th[t+MV_DIRECTION]=PLAT_RESTING:int[32];
+			}
+		}else if up&&result=MOVE_CRUSHED{
+			th[t+MV_COUNT]=th[t+MV_WAIT];
+			th[t+MV_DIRECTION]=PLAT_DOWN;
+			sound=SFX_PSTART;
+		}else if arrives{
+			th[t+MV_COUNT]=th[t+MV_WAIT];
+			th[t+MV_DIRECTION]=PLAT_WAITING;
+			sound=SFX_PSTOP;
+			stops=up&&type≠PLATFORM_PERPETUAL&&type≠PLATFORM_GENPERPETUAL||assetBoom=1&&changes;
 		}
-		if !up&&type≠CEILING_FASTCRUSH{ th[t+MV_SPEED]=65536:int[32]; }
-		th[t+MV_DIRECTION]=-direction;
-	}else if result=MOVE_CRUSHED&&!up&&type≠CEILING_FASTCRUSH&&type≠CEILING_LOWERTOFLOOR{
-		th[t+MV_SPEED]=8192:int[32];
+	}else if elevator&&arrives{
+		(sound,stops)=(SFX_PSTOP,true);
+	}
+	if sound≠SFX_NONE{ od=soundAsked(od,sound,here); }
+	if stops{
+		// Its sector can be moved by others again.
+		if movesFloor(kind){ se[s+SE_MOVER]=0:int[32]; }
+		if movesCeiling(kind){ se[s+SE_CEILINGMOVER]=0:int[32]; }
+		th[t+TH_KIND]=0:int[32];
 	}
 	return (pl,th,se,li,od,bl);
 }
 
-// T_PlatRaise.  The direction is the original's status.
-def runPlatform(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	t:=THING*slot;
-	sector:=th[t+MV_SECTOR];
-	type:=th[t+MV_TYPE];
-	status:=th[t+MV_DIRECTION];
-	if status=PLAT_WAITING{
-		th[t+MV_COUNT]=th[t+MV_COUNT]-1;
-		if th[t+MV_COUNT]=0{
-			th[t+MV_DIRECTION]=if se[sectorRecord(sector)+SE_FLOOR]=th[t+MV_LOW] then PLAT_UP else PLAT_DOWN;
-			pl=heardIn(pl,SFX_PSTART,th,sector);
-		}
-		return (pl,th,se,li,od,bl);
-	}
-	if status=PLAT_RESTING{ return (pl,th,se,li,od,bl); }
-	up:=status=PLAT_UP;
-	(n,result):=movePlane(
-		(pl,th,se,li,od,bl):World,sector,false,if up then 1:int[32] else -(1:int[32]),th[t+MV_SPEED],
-		if up then th[t+MV_HIGH] else th[t+MV_LOW],if up then th[t+MV_CRUSH] else 0:int[32]
-	);
-	(pl,th,se,li,od,bl)=n;
-	if assetBoom=1&&type=PLATFORM_TOGGLE{
-		if result=MOVE_ARRIVED{
-			th[t+MV_OLD]=status;
-			th[t+MV_DIRECTION]=PLAT_RESTING:int[32];
-		}
-		return (pl,th,se,li,od,bl);
-	}
-	changes:=type=PLATFORM_RAISEANDCHANGE||type=PLATFORM_RAISETONEAREST;
-	if up&&changes&&(pl[LV_TIC]&7)=0{ pl=heardIn(pl,SFX_STNMOV,th,sector); }
-	if up&&result=MOVE_CRUSHED{
-		th[t+MV_COUNT]=th[t+MV_WAIT];
-		th[t+MV_DIRECTION]=PLAT_DOWN;
-		pl=heardIn(pl,SFX_PSTART,th,sector);
-	}else if result=MOVE_ARRIVED{
-		th[t+MV_COUNT]=th[t+MV_WAIT];
-		th[t+MV_DIRECTION]=PLAT_WAITING;
-		pl=heardIn(pl,SFX_PSTOP,th,sector);
-		if up&&type≠PLATFORM_PERPETUAL&&type≠PLATFORM_GENPERPETUAL||assetBoom=1&&changes{ return stopped((pl,th,se,li,od,bl):World,slot); }
-	}
-	return (pl,th,se,li,od,bl);
-}
-
-// T_MoveElevator: what goes first can be stopped, and then the other does not move either.
-def runElevator(const w:World,const slot:int[32])lifted:World{
-	t:=THING*slot;
-	(sector,direction,speed):=(w[1][t+MV_SECTOR],w[1][t+MV_DIRECTION],w[1][t+MV_SPEED]);
-	up:=direction>0;
-	(n,result):=movePlane(w,sector,!up,direction,speed,if up then w[1][t+MV_HIGH] else w[1][t+MV_LOW],0:int[32]);
-	if result≠MOVE_CRUSHED{ n=movePlane(n,sector,up,direction,speed,if up then w[1][t+MV_LOW] else w[1][t+MV_HIGH],0:int[32])[0]; }
-	if (n[0][LV_TIC]&7)=0{ n[0]=heardIn(n[0],SFX_STNMOV,n[1],sector); }
-	if result=MOVE_ARRIVED{
-		n[0]=heardIn(n[0],SFX_PSTOP,n[1],sector);
-		return stopped(n,slot);
-	}
-	return n;
-}
+// --- Lights.
 
 // T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow: what becomes of a light and of
 // the brightness that it has made.  The result is that brightness, the light's direction
@@ -406,14 +379,4 @@ def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const d
 	}
 	if light=bright{ return ((dark,direction,(number&7)+1),after); }
 	return ((bright,direction,(number&64)+1),after);
-}
-
-// Everything else that moves sectors.
-def runMover(const w:World,const slot:int[32])lifted:World{
-	kind:=w[1][THING*slot+TH_KIND];
-	if kind=KIND_DOOR{ return runDoor(w,slot); }
-	if kind=KIND_FLOOR{ return runFloor(w,slot); }
-	if kind=KIND_CEILING{ return runCeiling(w,slot); }
-	if assetBoom=1&&kind=KIND_ELEVATOR{ return runElevator(w,slot); }
-	return runPlatform(w,slot);
 }

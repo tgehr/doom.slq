@@ -97,29 +97,19 @@ def cosine(const angle:int[32])lifted:int[32]{ return assetFineSine[fineStep(ang
 
 // tantoangle[SlopeDiv(num, den)] for num and den that are not negative.
 def slopeAngle(const num:int[32],const den:int[32])lifted:int[32]{
-	if den<512{ return assetSlopeAngle[2048]; }
+	if den<512{ return ANG45; }
 	slope:=(unsigned(num)*8) div (unsigned(den) div 256);
-	if slope>2048{ return assetSlopeAngle[2048]; }
-	return assetSlopeAngle[slope];
+	return if slope>2048 then ANG45 else assetSlopeAngle[slope];
 }
 
-// The direction from the origin to (x, y), by octants.
+// The direction from the origin to (x, y), by octants: forward from one of the four axes, or back from it.
 def angleOf(const x:int[32],const y:int[32])lifted:int[32]{
 	if x=0&&y=0{ return 0:int[32]; }
-	ax:=absolute(x);
-	ay:=absolute(y);
-	if x>=0{
-		if y>=0{
-			if ax>ay{ return slopeAngle(ay,ax); }
-			return ANG90-1-slopeAngle(ax,ay);
-		}
-		if ax>ay{ return -slopeAngle(ay,ax); }
-		return ANG270+slopeAngle(ax,ay);
-	}
-	if y>=0{
-		if ax>ay{ return ANG180-1-slopeAngle(ay,ax); }
-		return ANG90+slopeAngle(ax,ay);
-	}
-	if ax>ay{ return ANG180+slopeAngle(ay,ax); }
-	return ANG270-1-slopeAngle(ax,ay);
+	(ax,ay):=(absolute(x),absolute(y));
+	flat:=ax>ay;
+	(near,far):=if flat then (ay,ax) else (ax,ay);
+	aside:=slopeAngle(near,far);
+	axis:=if flat then (if x>=0 then 0:int[32] else ANG180) else (if y>=0 then ANG90 else ANG270);
+	if ((x<0)≠(y<0))=flat{ return axis-aside-(if flat&&x>=0 then 0:int[32] else 1:int[32]); }
+	return axis+aside;
 }

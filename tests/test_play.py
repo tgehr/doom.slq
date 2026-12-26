@@ -434,7 +434,7 @@ class StateTests(unittest.TestCase):
             (project / "src").mkdir()
             source, _ = emit_assets(Wad(game_wad([courtyard(peopled=peopled)]), wad), "E1M1")
             (project / "generated" / play.ASSETS).write_text(source, encoding="utf-8")
-            for name in ("world.slq", "state.slq"):
+            for name in ("world.slq", "state.slq", "jobs.slq"):
                 (project / "src" / name).write_text((ROOT / "src" / name).read_text(encoding="utf-8") + more, encoding="utf-8")
             return play.state_of(project)
 

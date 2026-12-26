@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The attacks of monsters, and what else only monsters of Doom II do.
+//
+// These follow p_enemy.c, and A_BFGSpray of p_pspr.c, of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the
+// rules of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.tables;
+import src.jobs;
+import src.world;
+import src.map;
+import src.search;
+import src.harm;
+import src.monsters;
+import src.shots;
+
+// The actions that attack, and those of Doom II.
+def attacks(const action:int[32])lifted:𝔹{
+	return action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK||action=A_TROOPATTACK||action=A_SARGATTACK||action=A_HEADATTACK
+		||action=A_BRUISATTACK||action=A_SKULLATTACK||action=A_CYBERATTACK||action=A_BSPIATTACK||action=A_SKELFIST;
+}
+def attacksInDoom2(const action:int[32])lifted:𝔹{
+	return action=A_TRACER||action=A_FATATTACK1||action=A_FATATTACK2||action=A_FATATTACK3||action=A_PAINDIE||action=A_PAINATTACK
+		||action=A_SKELMISSILE||action=A_VILETARGET||action=A_VILEATTACK||action=A_BRAINSPIT||action=A_SPAWNSOUND||action=A_SPAWNFLY;
+}
+
+// A_SkullAttack: fly at the target.
+def flownAt(const w:World,const slot:int[32])lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	t:=THING*slot;
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if target<0{ return (pl,th,se,li,od,bl); }
+	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_SKULLFLY;
+	od=soundAsked(od,assetTypeAttackSound[th[t+MO_TYPE]],slot);
+	(pl,th)=faced(pl,th,slot);
+	o:=THING*target;
+	angle:=th[t+MO_ANGLE];
+	th[t+MO_MOMX]=fixedMul(20*UNIT,cosine(angle));
+	th[t+MO_MOMY]=fixedMul(20*UNIT,sine(angle));
+	tics:=larger(quotient(distanceEstimate(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]),20*UNIT),1:int[32]);
+	th[t+MO_MOMZ]=quotient(th[o+MO_Z]+th[o+MO_HEIGHT] div 2-th[t+MO_Z],tics);
+	return (pl,th,se,li,od,bl);
+}
+
+// A_PosAttack, A_SPosAttack, A_CPosAttack, A_TroopAttack, A_SargAttack, A_HeadAttack, A_BruisAttack, A_SkullAttack,
+// A_CyberAttack, A_BspiAttack and A_SkelFist.
+AT_ACTION:=JO_A;
+AT_ANGLE:=JO_B;
+AT_SLOPE:=JO_C;
+AT_PELLETS:=JO_D; // how many bullets are left
+def attackOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot,action):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+AT_ACTION]);
+	t:=THING*slot;
+	target:=slotOf(th,th[t+MO_TARGET]);
+	if target<0&&stage=0{ return (pl,th,se,li,jobOver(od),bl); }
+	near:=stage=3&&od[JB_RESULT]≠0;
+	if stage=0{
+		if action=A_SKULLATTACK{ return flownAt((pl,th,se,li,jobOver(od),bl):World,slot); }
+		if action=A_SPOSATTACK||action=A_CPOSATTACK{ od=soundAsked(od,SFX_SHOTGN,slot); }
+		if action≠A_BRUISATTACK{ (pl,th)=faced(pl,th,slot); } // barons do not turn to their target
+		if action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK{
+			angle:=th[t+MO_ANGLE];
+			od[j+JO_STAGE]=1:int[32];
+			od[j+AT_ANGLE]=angle;
+			od[j+AT_PELLETS]=if action=A_SPOSATTACK then 3:int[32] else 1:int[32];
+			return (pl,th,se,li,jobBegun(od,J_AIM,slot,angle,MISSILERANGE,0:int[32]),bl);
+		}
+		if action≠A_CYBERATTACK&&action≠A_BSPIATTACK{
+			if nearEnough(th,slot,target){
+				od[j+JO_STAGE]=3:int[32];
+				return lookBegun((pl,th,se,li,od,bl):World,slot,target);
+			}
+		}
+	}
+	if stage=1{
+		od[j+AT_SLOPE]=od[AI_SLOPE];
+		if action=A_POSATTACK{ od=soundAsked(od,SFX_PISTOL,slot); }
+	}
+	if stage=1||stage=2{
+		left:=od[j+AT_PELLETS];
+		if left=0{ return (pl,th,se,li,jobOver(od),bl); }
+		// One bullet, a little off.
+		purpose:=if action=A_POSATTACK then PR_POSATTACK else if action=A_SPOSATTACK then PR_SPOSATTACK else PR_CPOSATTACK;
+		(position,difference):=randomDifference(diceFor(pl,purpose));
+		(next,strength):=random(position);
+		pl[cellOf(next)]=next[0];
+		od[j+JO_STAGE]=2:int[32];
+		od[j+AT_PELLETS]=left-1;
+		(angle,slope):=(od[j+AT_ANGLE]+difference*1048576,od[j+AT_SLOPE]);
+		return (pl,th,se,li,shootBegun(od,slot,angle,MISSILERANGE,slope,(strength%5+1)*3),bl);
+	}
+	od=jobOver(od);
+	if near{
+		// A bite or a scratch, of so many times some harm.
+		(sides,each,sound,purpose):=(8:int[32],10:int[32],SFX_NONE:int[32],PR_BRUISATTACK:int[32]);
+		if action=A_TROOPATTACK{ (each,sound,purpose)=(3:int[32],SFX_CLAW,PR_TROOPATTACK); }
+		else if action=A_SARGATTACK{ (sides,each,purpose)=(10:int[32],4:int[32],PR_SARGATTACK); }
+		else if action=A_HEADATTACK{ (sides,purpose)=(6:int[32],PR_HEADATTACK); }
+		else if action=A_SKELFIST{ (sides,each,sound,purpose)=(10:int[32],6:int[32],SFX_SKEPCH,PR_SKELFIST); }
+		else{ sound=SFX_CLAW; }
+		(position,times):=random(diceFor(pl,purpose));
+		pl[cellOf(position)]=position[0];
+		return (pl,th,se,li,damageBegun(soundAsked(od,sound,slot),target,slot,slot,(times%sides+1)*each),bl);
+	}
+	kind:=if action=A_TROOPATTACK then MT_TROOPSHOT else if action=A_HEADATTACK then MT_HEADSHOT else if action=A_BRUISATTACK then MT_BRUISERSHOT
+		else if action=A_CYBERATTACK then MT_ROCKET else if action=A_BSPIATTACK then MT_ARACHPLAZ else -(1:int[32]);
+	return (pl,th,se,li,if kind>=0 then throwBegun(od,slot,target,kind) else od,bl);
+}
+
+// A_BFGSpray: forty rays from whoever fired, in the direction of the ball.
+SY_RAY:=JO_B;
+SY_TARGET:=JO_C;
+def sprayOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot,ray):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SY_RAY]);
+	t:=THING*slot;
+	source:=slotOf(th,th[t+MO_TARGET]);
+	if stage=1&&od[JB_FOUND]>=0{
+		target:=od[JB_FOUND];
+		o:=THING*target;
+		od[j+JO_STAGE]=2:int[32];
+		od[j+SY_TARGET]=target;
+		od=spawnAsked(od,th[o+MO_X],th[o+MO_Y],th[o+MO_Z]+th[o+MO_HEIGHT] div 4,MT_EXTRABFG);
+		return (pl,th,se,li,od,bl);
+	}
+	if stage=2{
+		harm:=0:int[32];
+		for k in 0..15{
+			(position,part):=random(diceFor(pl,PR_BFG));
+			pl[cellOf(position)]=position[0];
+			harm+=(part&7)+1;
+		}
+		od[j+JO_STAGE]=0:int[32];
+		target:=od[j+SY_TARGET];
+		return (pl,th,se,li,damageBegun(od,target,source,source,harm),bl);
+	}
+	if source<0||ray=40{ return (pl,th,se,li,jobOver(od),bl); }
+	od[j+JO_STAGE]=1:int[32];
+	od[j+SY_RAY]=ray+1;
+	od=jobBegun(od,J_AIM,source,th[t+MO_ANGLE]-ANG90 div 2+(ANG90 div 40)*ray,AIMRANGE,0:int[32]);
+	return (pl,th,se,li,od,bl);
+}
+
+// --- What only monsters of Doom II do.
+
+FATSPREAD:=134217728:!int[32]; // ANG90/8
+
+// Everything but the lost souls and the explosions around the brain, which follow below.
+SC_ACTION:=JO_A;
+SC_WHO:=JO_B; // somebody whom this is about
+def specialOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot,action):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SC_ACTION]);
+	t:=THING*slot;
+	target:=slotOf(th,th[t+MO_TARGET]);
+	o:=THING*larger(target,0:int[32]);
+	made:=od[JB_FOUND];
+	m:=THING*larger(made,0:int[32]);
+	angle:=th[t+MO_ANGLE];
+	over:=true:𝔹;
+	od[j+JO_STAGE]=stage+1;
+	if stage=0&&action≠A_TRACER&&action≠A_PAINDIE&&action≠A_BRAINSPIT&&action≠A_SPAWNSOUND&&action≠A_SPAWNFLY{
+		// Without a target only fat ones go on, and not in Boom.
+		if target<0&&(assetBoom=1||action≠A_FATATTACK1&&action≠A_FATATTACK2&&action≠A_FATATTACK3){ return (pl,th,se,li,jobOver(od),bl); }
+		(pl,th)=faced(pl,th,slot);
+		angle=th[t+MO_ANGLE];
+	}
+	if action=A_TRACER{
+		// Every fourth tic it leaves smoke and turns to its target.
+		if stage=0{
+			over=((if assetBoom=1 then pl[LV_TIC] else pl[LV_GAMETIC])&3)≠0;
+			if !over{ od=splashBegun(od,th[t+MO_X],th[t+MO_Y],th[t+MO_Z],false,0:int[32]); }
+		}else if stage=1{
+			od=spawnAsked(od,th[t+MO_X]-th[t+MO_MOMX],th[t+MO_Y]-th[t+MO_MOMY],th[t+MO_Z],MT_SMOKE);
+			over=false;
+		}else{
+			(position,early):=random(diceFor(pl,PR_TRACER));
+			pl[cellOf(position)]=position[0];
+			th[m+MO_MOMZ]=65536:int[32];
+			th[m+MO_TICS]=larger(th[m+MO_TICS]-(early&3),1:int[32]);
+			th=guided(pl[LV_PACE],th,slot);
+		}
+	}else if action=A_FATATTACK1||action=A_FATATTACK2||action=A_FATATTACK3{
+		// Two missiles, of which one or both are turned a little after their start.
+		both:=action=A_FATATTACK3;
+		aside:=if both then (if stage=1 then -(FATSPREAD div 2) else FATSPREAD div 2) else if action=A_FATATTACK1 then FATSPREAD:int[32] else -2*FATSPREAD;
+		if stage=0&&!both{ th[t+MO_ANGLE]+=if action=A_FATATTACK1 then FATSPREAD else -FATSPREAD; }
+		if stage=2||stage=1&&both{
+			direction:=th[m+MO_ANGLE]+aside;
+			speed:=assetTypeSpeed[MT_FATSHOT];
+			th[m+MO_ANGLE]=direction;
+			th[m+MO_MOMX]=fixedMul(speed,cosine(direction));
+			th[m+MO_MOMY]=fixedMul(speed,sine(direction));
+		}
+		if stage<2{
+			od=throwBegun(od,slot,target,MT_FATSHOT);
+			over=false;
+		}
+	}else if action=A_SKELMISSILE{
+		// From a little higher, and it starts with a whole tic's move more, without looking at what is in the way.
+		if stage=0{
+			th[t+MO_Z]+=16*UNIT;
+			od=throwBegun(od,slot,target,MT_TRACER);
+			over=false;
+		}else{
+			th[t+MO_Z]-=16*UNIT;
+			th[m+MO_X]+=th[m+MO_MOMX];
+			th[m+MO_Y]+=th[m+MO_MOMY];
+			th[m+MO_TRACER]=th[t+MO_TARGET];
+		}
+	}else if action=A_VILETARGET{
+		// The fire starts in the wrong place, with the original's slip.
+		if stage=0{
+			od=spawnAsked(od,th[o+MO_X],th[o+MO_X],th[o+MO_Z],MT_FIRE);
+			over=false;
+		}else if stage=1{
+			th[t+MO_TRACER]=referenceTo(th,made);
+			th[m+MO_TARGET]=referenceTo(th,slot);
+			th[m+MO_TRACER]=th[t+MO_TARGET];
+			od=jobBegun(od,J_BURN,made,A_FIRE,0:int[32],0:int[32]);
+			over=false;
+		}
+	}else if action=A_VILEATTACK{
+		// Harm and lift the target, and let the fire explode.
+		if stage=0{
+			(pl,th,se,li,od,bl)=lookBegun((pl,th,se,li,od,bl):World,slot,target);
+			over=false;
+		}else if stage=1{
+			over=od[JB_RESULT]=0;
+			if !over{ od=damageBegun(soundAsked(od,SFX_BAREXP,slot),target,slot,slot,20:int[32]); }
+		}else if stage=2{
+			th[o+MO_MOMZ]=quotient(1000*UNIT,assetTypeMass[th[o+MO_TYPE]]); // whoever that is now
+			fire:=slotOf(th,th[t+MO_TRACER]);
+			over=fire<0;
+			if !over{
+				th[THING*fire+MO_X]=th[o+MO_X]-fixedMul(24*UNIT,cosine(angle));
+				th[THING*fire+MO_Y]=th[o+MO_Y]-fixedMul(24*UNIT,sine(angle));
+				(pl,th,se,li,od,bl)=blastBegun((pl,th,se,li,od,bl):World,fire,slot,70:int[32]);
+			}
+		}
+	}else if action=A_PAINATTACK{
+		if stage=0{
+			od=jobBegun(od,J_SOUL,slot,angle,0:int[32],0:int[32]);
+			over=false;
+		}
+	}else if action=A_PAINDIE{
+		if stage=0{ th[t+MO_FLAGS]&=~MF_SOLID; }
+		if stage<3{
+			od=jobBegun(od,J_SOUL,slot,angle+(stage+1)*ANG90,0:int[32],0:int[32]);
+			over=false;
+		}
+	}else if action=A_BRAINSPIT{
+		// A cube with a monster on its way to the next place.
+		if stage=0{
+			od=findBegun(od,FIND_GOAL,slot,pl[LV_BRAINTARGET],0:int[32]);
+			over=false;
+		}else if stage=1{
+			(goal,count):=(od[JB_FOUND],od[JB_NUMBER]);
+			if assetBoom=0||goal>=0{
+				pl[LV_BRAINEASY]=1-pl[LV_BRAINEASY];
+				over=pl[LV_SKILL]<=2&&pl[LV_BRAINEASY]=0||goal<0;
+			}
+			if !over{
+				pl[LV_BRAINTARGET]=(pl[LV_BRAINTARGET]+1)%count;
+				od[j+SC_WHO]=goal;
+				od=throwBegun(od,slot,goal,MT_SPAWNSHOT);
+			}
+		}else{
+			goal:=od[j+SC_WHO];
+			th[m+MO_TARGET]=referenceTo(th,goal);
+			// So many states later it arrives.
+			step:=th[m+MO_MOMY];
+			if step≠0{
+				th[m+MO_REACTION]=quotient(quotient(th[THING*goal+MO_Y]-th[t+MO_Y],step),ticsOf(pl[LV_PACE],th[m+MO_STATE]));
+				if assetBoom=1{ th[m+MO_REACTION]=signed((th[m+MO_REACTION] as 𝔹^32)[0..16]); }
+			}
+			od=soundAsked(od,SFX_BOSPIT,EVERYWHERE);
+		}
+	}else{
+		// A_SpawnSound and A_SpawnFly: the cube flies on, or it has arrived and becomes a monster, which kills whatever is
+		// there on the last map.
+		(x,y,z):=if target<0 then (0:int[32],0:int[32],0:int[32]) else (th[o+MO_X],th[o+MO_Y],th[o+MO_Z]);
+		over=false;
+		if stage=0{
+			if action=A_SPAWNSOUND{ od=soundAsked(od,SFX_BOSCUB,slot); }
+			th[t+MO_REACTION]-=1;
+			over=th[t+MO_REACTION]≠0;
+			if !over{ od=spawnAsked(od,x,y,z,MT_SPAWNFIRE); }
+		}else if stage=1{
+			od=soundAsked(od,SFX_TELEPT,made);
+			(position,which):=random(diceFor(pl,PR_SPAWNFLY));
+			pl[cellOf(position)]=position[0];
+			kind:=if which<50 then MT_TROOP else if which<90 then MT_SERGEANT else if which<120 then MT_SHADOWS else if which<130 then MT_PAIN
+				else if which<160 then MT_HEAD else if which<162 then MT_VILE else if which<172 then MT_UNDEAD else if which<192 then MT_BABY
+				else if which<222 then MT_FATSO else if which<246 then MT_KNIGHT else MT_BRUISER;
+			od=spawnAsked(od,x,y,z,kind);
+		}else if stage=2{
+			od[j+SC_WHO]=made;
+			od=jobBegun(od,J_NOTICE,made,1:int[32],0:int[32],0:int[32]);
+		}else if stage=3{
+			if od[JB_RESULT]≠0{
+				who:=od[j+SC_WHO];
+				od=jobBegun(od,J_ENTER,who,assetTypeSeeState[th[THING*who+MO_TYPE]],0:int[32],0:int[32]);
+			}
+		}else if stage=4{
+			who:=od[j+SC_WHO];
+			od=jobBegun(od,J_PUTAT,who,th[THING*who+MO_X],th[THING*who+MO_Y],0:int[32]);
+		}else{
+			od=removalAsked(od,slot);
+			over=true;
+		}
+	}
+	if over{ od=jobOver(od); }
+	return (pl,th,se,li,od,bl);
+}
+
+// A_PainShootSkull: another lost soul, unless there are more than 20.  Where it has no room, it dies at once.  In Boom
+// there can be any number, but none beyond a wall.
+SO_ANGLE:=JO_A;
+SO_X:=JO_B;
+SO_Y:=JO_C;
+SO_SOUL:=JO_D;
+def soulOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
+	t:=THING*slot;
+	od[j+JO_STAGE]=stage+1;
+	if stage=0{
+		angle:=od[j+SO_ANGLE];
+		away:=4*UNIT+quotient(3*(assetTypeRadius[th[t+MO_TYPE]]+assetTypeRadius[MT_SKULL]),2:int[32]);
+		(x,y):=(th[t+MO_X]+fixedMul(away,cosine(angle)),th[t+MO_Y]+fixedMul(away,sine(angle)));
+		od[j+SO_X]=x;
+		od[j+SO_Y]=y;
+		if assetBoom=1{ return wallBegun((pl,th,se,li,od,bl):World,th[t+MO_X],th[t+MO_Y],x,y); }
+		return (pl,th,se,li,findBegun(od,FIND_SKULLS,slot,0:int[32],0:int[32]),bl);
+	}
+	(x,y):=(od[j+SO_X],od[j+SO_Y]);
+	if stage=1{
+		if (if assetBoom=1 then od[JB_RESULT]≠0 else od[JB_NUMBER]>20){ return (pl,th,se,li,jobOver(od),bl); }
+		od=spawnAsked(od,x,y,th[t+MO_Z]+8*UNIT,MT_SKULL);
+		return (pl,th,se,li,od,bl);
+	}
+	soul:=if stage=2 then od[JB_FOUND] else od[j+SO_SOUL];
+	s:=THING*soul;
+	if stage=2{
+		od[j+SO_SOUL]=soul;
+		if assetBoom=0||th[s+MO_Z]<=th[s+MO_CEILINGZ]-th[s+MO_HEIGHT]&&th[s+MO_Z]>=th[s+MO_FLOORZ]{
+			return (pl,th,se,li,jobBegun(od,J_TRY,soul,x,y,TRY_WALKS),bl);
+		}
+		od[JB_RESULT]=0:int[32];
+	}
+	od=jobOver(od);
+	if od[JB_RESULT]=0{ return (pl,th,se,li,damageBegun(od,soul,slot,slot,10000:int[32]),bl); }
+	th[s+MO_TARGET]=th[t+MO_TARGET];
+	return flownAt((pl,th,se,li,od,bl):World,soul);
+}
+
+// A_BrainScream and A_BrainExplode: explosions around the brain at the end of Doom II, which are rockets that go up,
+// 65 in a row or one more in its place.
+FL_NUMBER:=JO_B; // how many there have been
+FL_MADE:=JO_C;
+def flameOn(const w:World)lifted:World{
+	(pl,th,se,li,od,bl):=dup(w);
+	j:=jobRecord(od);
+	(stage,slot,number):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+FL_NUMBER]);
+	t:=THING*slot;
+	screams:=od[j+SC_ACTION]=A_BRAINSCREAM;
+	purpose:=if screams then PR_BRAINSCREAM else PR_BRAINEXP;
+	made:=if stage=1 then od[JB_FOUND] else od[j+FL_MADE];
+	m:=THING*larger(made,0:int[32]);
+	od[j+JO_STAGE]=stage+1;
+	if stage=2{
+		(third,early):=random(diceFor(pl,purpose));
+		pl[cellOf(third)]=third[0];
+		th[m+MO_TICS]=larger(th[m+MO_TICS]-(early&7),1:int[32]);
+		od[j+JO_STAGE]=0:int[32];
+		od[j+FL_NUMBER]=number+1;
+		if !screams||number=64{
+			if screams{ od=soundAsked(od,SFX_BOSDTH,EVERYWHERE); }
+			od=jobOver(od);
+		}
+		return (pl,th,se,li,od,bl);
+	}
+	if stage=1{
+		od[j+FL_MADE]=made;
+		(second,rise):=random(diceFor(pl,purpose));
+		pl[cellOf(second)]=second[0];
+		th[m+MO_MOMZ]=rise*512;
+		return (pl,th,se,li,jobBegun(od,J_ENTER,made,S_BRAINEXPLODE1,0:int[32],0:int[32]),bl);
+	}
+	(x,y):=(th[t+MO_X]+8*number*65536-196*65536,th[t+MO_Y]-320*65536);
+	if !screams{
+		(position,aside):=randomDifference(diceFor(pl,purpose));
+		pl[cellOf(position)]=position[0];
+		(x,y)=(th[t+MO_X]+aside*2048,th[t+MO_Y]);
+	}
+	(first,height):=random(diceFor(pl,purpose));
+	pl[cellOf(first)]=first[0];
+	return (pl,th,se,li,spawnAsked(od,x,y,128+height*2*65536,MT_ROCKET),bl);
+}
