@@ -14,7 +14,6 @@ from tests.silq_runner import Project
 from tools import doom_info, doom_screens
 from tools.embed_wad import Wad, emit_assets
 
-ENTRY = 5  # numbers per picture in a list (PICTURE in src/pictures.slq)
 SIZES = [(320, 200), (640, 400), (200, 133), (37, 29), (330, 50)]
 MELTING = [(position, tics) for position in (0, 77, 250) for tics in (1, 5, 13, 24, 40)]
 MAPS = [(320, 200), (640, 400), (130, 70)]
@@ -55,6 +54,16 @@ def melted(width: int, height: int, old: list[int], new: int, position: int, tic
     return pixels
 
 
+def filled(size: tuple[int, int], color: int) -> str:
+    """A frame in one colour, in Silq."""
+    return f"frameOf[{size[0]},{size[1]}](vector({size[0] * size[1]},{color}:uint[8]))"
+
+
+def pixels(size: tuple[int, int], frame: str) -> str:
+    """What is in a frame, with a number for each pixel."""
+    return f"measure(pixelsOf[{size[0]},{size[1]}]({frame}))"
+
+
 class ScreenTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -64,26 +73,29 @@ class ScreenTests(unittest.TestCase):
         # A card and the shotgun, a message that is too long for a line, and part of a picture.
         state = "furnished(initialDoomState())"
         pictures = f"partPlaced(overBackground({state}[0][0],{state}[1][0]),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
-        title = "painted[96,64](vector(96*64,0:uint[8]),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]),0:int[32],vector(96,0:int[32]))[0]"
+        title = "painted[96,64](blackFrame[96,64](),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]),0:int[32],vector(96,0:int[32]))[0]"
         # The lines of the first view have been seen when the map is opened.
         opened = "playKeys(screenOf[320,200,true](initialDoomState(),0)[1],single(8192:uint[64]))"
         looked = f"{opened}[0],recordFor({opened}[0][0],0:int[32]),{opened}[1][0]"
         expressions = {
-            "pictures": f"measure({pictures})", "title": f"measure({title})",
-            **{("pictures", size): f"measure(painted[{size[0]},{size[1]}](vector({size[0]}*{size[1]},77:uint[8]),{pictures},0:int[32],vector({size[0]},0:int[32]))[0])" for size in SIZES},
+            "pictures": f"measure({pictures})", "title": pixels((96, 64), title),
             **{
-                ("melt", *case): f"measure(melted[96,64]({title},vector(96*64,250:uint[8]),{case[0]}:int[32],{case[1]}:int[32])[0])"
+                ("pictures", size): pixels(size, f"painted[{size[0]},{size[1]}]({filled(size, 77)},{pictures},0:int[32],vector({size[0]},0:int[32]))[0]")
+                for size in SIZES
+            },
+            **{
+                ("melt", *case): pixels((96, 64), f"melted[96,64]({title},{filled((96, 64), 250)},{case[0]}:int[32],{case[1]}:int[32])[0]")
                 for case in MELTING
             },
             **{
-                ("map", size): f"measure(mapView[{size[0]},{size[1]},viewRows({size[1]})]({looked})[0])"
+                ("map", size): pixels(size, f"mapView[{size[0]},{size[1]},viewRows({size[1]})]({looked})[0]")
                 for size in MAPS
             },
         }
         project = Project(emit_assets(Wad(wad, "screens.wad"), "E1M1")[0])
         try:
             values = project.evaluate(list(expressions.values()), [
-                "generated/doom1_assets.slq", "src/world.slq", "src/pictures.slq", "src/melt.slq", "src/automap.slq", "src/game.slq",
+                "generated/doom1_assets.slq", "src/world.slq", "src/frames.slq", "src/pictures.slq", "src/melt.slq", "src/automap.slq", "src/game.slq",
                 "src/display.slq", "src/doom.slq", "src/trace.slq",
             ])
         finally:
@@ -91,8 +103,13 @@ class ScreenTests(unittest.TestCase):
         cls.got = dict(zip(expressions, values))
 
     def test_pictures(self):
-        listed = self.got["pictures"]
-        entries = [listed[1 + ENTRY * number:1 + ENTRY * (number + 1)] for number in range(listed[0])]
+        # In a list are two words with four numbers for each picture (Pictures in src/pictures.slq).
+        words, count = self.got["pictures"]
+        numbers = [[(word >> 16 * k) % (1 << 16) for word in words[2 * number:2 * number + 2] for k in range(4)] for number in range(count)]
+        entries = [
+            [picture, *(each - (each >> 15 << 16) for each in (x, y)), left * 256 + top, width * 256 + height]
+            for picture, x, y, _, left, top, width, height in numbers
+        ]
         self.assertGreater(len(entries), 50)
         self.assertEqual(entries[-1][1:], [20, 3, 100 * 256 + 5, 33 * 256 + 20])
         pictures = [(self.art[number], place) for number, *place in entries]

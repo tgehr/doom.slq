@@ -55,6 +55,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/figures.slq` — things, textures with holes and the weapon in hand, column by column.
 - `src/strips.slq` — the picture of a view, and drawing strips of walls and things into it.
 - `src/lists.slq` — lists that a loop fills or goes through, a block at a time.
+- `src/frames.slq` — frames, with eight pixels in a number, and what gets to the screen of them.
 - `src/status.slq` — the status bar with the player's face, messages, tints.
 - `src/pictures.slq` — painting pictures and texts over a frame of any size.
 - `src/images.slq` — texels of textures, flats, sprites and pictures; animated pictures; palettes.
@@ -154,7 +155,7 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 - **A tic is done by jobs on a stack**, which is in the table of the running order (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind, and lets searches look at eight lines, things or sectors in every round.
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
 - **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
-- **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that makes a list fills a block and then puts it at the end (`src/lists.slq`). In the same way, only four columns of the view are drawn on at a time.
+- **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that makes a list fills a block and then puts it at the end (`src/lists.slq`). In the same way, only four columns of the view are drawn on at a time, or a tile of 16×16 pixels of the automap, and frames have eight pixels in a number.
 - **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. Around a look into a table that can be empty, such as those that only Boom has, such a part is a condition of its own: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
 
 `src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a fifth longer; if something has been missing nevertheless, it says at its end in how many frames.
@@ -165,11 +166,11 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 501 million | 25 million | 1.9 · 10^11 | 1.1 · 10^12 |
-| `renderView`, one view | 160 million | 5.2 million | 3.4 · 10^10 | 6.1 · 10^10 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 591 million | 30 million | 1.2 · 10^11 | 4.9 · 10^11 |
+| `renderView`, one view | 159 million | 5.2 million | 3.4 · 10^10 | 6.1 · 10^10 |
 | `ticOf`, the rules of the game | 113 million | 11 million | 1.5 · 10^10 | 1.8 · 10^11 |
 
-More than a third of the gates of a step are for the pixels of the automap, which can be anywhere in a frame, and an eighth for those of pictures. More than half of what a view takes is for looking into constant tables, most of them of texels.
+More than half of what a view takes is for looking into constant tables, most of them of texels. The rules look into the records of things, lines and jobs nearly all the time.
 
 ## Rendering
 
@@ -190,7 +191,7 @@ Here all of this is a number of loops, one after the other, none of which is ins
 - **Smaller views and low detail** are numbers at run time, since the player can change them in the options. The arrays keep the size of the frame.
 - **Frames of another size** than 320×200 are what the original draws when other numbers for the size of its screen are compiled into it, with two exceptions: how bright something is at a distance, and how much of the screen the weapon takes, do not depend on the number of columns. Pictures show what lies under the middle of a pixel, and the automap draws the same lines at any size, one pixel wide.
 
-`renderView[width,height,shading,keeping](world,eye,window,player,blur,before)` returns one palette index per pixel, the lines with their marks, where the blur goes on, and whether there has been room for all of the view. With `keeping`, what has been there before shows where nothing is drawn, and without that it is black there. The eye is given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map, and the window says which part of the frame the view takes. `presentFrame[colorEnabled]` turns palette indices into bytes, given the number of a palette and that of a gamma correction. `screenOf[width,height,shading](state,seat)` is the whole screen, with the state after drawing it, and `screenOver`, which has one argument more, the same over another one.
+`renderView[width,height,shading,keeping](world,eye,window,player,blur,before)` returns the frame, the lines with their marks, where the blur goes on, and whether there has been room for all of the view. A frame has one palette index per pixel, row by row, and eight of them in a number; `pixelsOf[width,height]` in `src/frames.slq` gives each a number of its own. With `keeping`, what has been there before shows where nothing is drawn, and without that it is black there. The eye is given as x, y, z (16.16), angle (32-bit binary angle), tic, extra light and a fixed colour map, and the window says which part of the frame the view takes. `presentFrame[width,height,colorEnabled]` turns palette indices into bytes, given the number of a palette and that of a gamma correction. `screenOf[width,height,shading](state,seat)` is the whole screen, with the state after drawing it, and `screenOver`, which has one argument more, the same over another one.
 
 ## Sound
 

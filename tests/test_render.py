@@ -17,7 +17,8 @@ from tests.test_original import runs
 from tests.wad_fixtures import brightness, make_palette, shown_colors
 from tools.embed_wad import Wad, emit_assets
 
-FRAME = [0, 1, 37, 96, 128, 200, 254, 255]
+FRAME = [0, 1, 37, 96, 128, 200, 254, 255, 3, 60, 90, 17, 41, 199, 2, 100, 250, 249, 9, 11, 222, 121]
+SIZE = "11,2"
 GAMMAS = ((0, 1), (2, 0.75), (4, 0.5))  # settings, and the exponents that they stand for
 
 
@@ -37,11 +38,12 @@ class RenderTests(unittest.TestCase):
         cls.project = Project(source)
         cls.addClassCleanup(cls.project.close)
         presented = {
-            (kind, gamma): f"measure(presentFrame[{enabled}]({FRAME}:uint[8]^{len(FRAME)},9:int[32],{gamma}:int[32]))"
-            for kind, enabled in (("color", "true"), ("gray", "false")) for gamma, _ in GAMMAS
+            (kind, gamma): f"measure({call}(frameOf[{SIZE}]({FRAME}:uint[8]^{len(FRAME)}),9:int[32],{gamma}:int[32]))"
+            for kind, call in (("color", f"presentFrame[{SIZE},true]"), ("gray", f"presentFrame[{SIZE},false]"), ("words", f"presentWords[{SIZE}]"))
+            for gamma, _ in GAMMAS
         }
         asked = {name: call(*each) for name, each in scenarios.VIEWS.items()} | presented
-        cls.got = dict(zip(asked, cls.project.evaluate(list(asked.values()), ["src/trace.slq", "src/images.slq"])))
+        cls.got = dict(zip(asked, cls.project.evaluate(list(asked.values()), ["src/trace.slq", "src/frames.slq"])))
 
     def test_views_of_other_sizes(self):
         golden = scenarios.read_golden()
@@ -85,6 +87,9 @@ class RenderTests(unittest.TestCase):
             colors = shown_colors(make_palette(9), exponent)
             self.assertEqual(self.got["color", gamma], [part for index in FRAME for part in colors[index]])
             self.assertEqual(self.got["gray", gamma], [brightness(colors[index]) for index in FRAME])
+            # Here are eight bytes in a number, and zeros at the end of a row that does not fill the last one.
+            padded = [index for row in range(0, 22, 11) for index in [*FRAME[row:row + 11], *[0] * 5]]
+            self.assertEqual(b"".join((word % (1 << 64)).to_bytes(8, "little") for word in self.got["words", gamma]), bytes(part for index in padded for part in colors[index]))
 
 
 if __name__ == "__main__":

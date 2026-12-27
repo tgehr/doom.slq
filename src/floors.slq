@@ -14,6 +14,7 @@ import generated.doom1_assets;
 import src.fixed;
 import src.lists;
 import src.images;
+import src.frames;
 import src.tables;
 import src.world;
 import src.bounds;
@@ -381,9 +382,9 @@ def rowsColored[words:!ℕ](
 	return (result,placed,looked,next,(source,moves,tall),code);
 }
 // 64 rows of a column.  Where nothing is drawn, there is still what has been there before: in one column of the frame, or in two if every one is drawn twice.
-def colored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,keeping:!𝔹](
+def colored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,across:!ℕ,keeping:!𝔹](
 	x:!int[32],part:!int[32],const sight:Sight,const li:int[32][],const texture:uint[16],const angle:int[32],const planes:Planes,const which:int[32]^PLANELIMIT,
-	const texels:uint[64]^SKYWORDS,const rows:int[32][],const before:uint[8]^(width*height),const coloring:Coloring(groups,words)
+	const texels:uint[64]^SKYWORDS,const rows:int[32][],const before:Frame(width,height),const coloring:Coloring(groups,words)
 )lifted:Coloring(groups,words){
 	(picture,window,next,block,last,places,looks,sky,shown):=dup(coloring);
 	column:=smaller(sight[SI_LEFT]+x*(1+sight[SI_LOW]),(width sub 1) as int[32]);
@@ -401,7 +402,7 @@ def colored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,keeping:!𝔹](
 			for word in 0..4{
 				(this,gone):=(now[word],0:uint[64]);
 				walls:=(this&(18374966859414961920:!uint[64]))=0;
-				if keeping{ if !walls&&seen{ gone=fourBefore[width,height](inColumn+(word as !int[32]),this,before,column,other); } }
+				if keeping{ if !walls&&seen{ gone=fourBefore[width,height,across](inColumn+(word as !int[32]),this,before,column,other); } }
 				behind[word]=gone;
 				new[word]=if walls then 257*this else gone;
 				plain=plain&&(walls||this=EMPTY);
@@ -417,13 +418,17 @@ def colored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,keeping:!𝔹](
 	return (picture,window,next,block,last,places,looks,sky,shown);
 }
 // What has been there before in four rows, if there is nothing now in any of them.
-def fourBefore[width:!ℕ,height:!ℕ](
-	part:!int[32],const now:uint[64],const frame:uint[8]^(width*height),const column:int[32],const other:int[32]
+def fourBefore[width:!ℕ,height:!ℕ,across:!ℕ](
+	part:!int[32],const now:uint[64],const frame:Frame(width,height),const column:int[32],const other:int[32]
 )lifted:uint[64]{
 	(old,four):=(dup(now),0:uint[64]);
 	for k in 0..4{
-		(row,pixel):=((width as !int[32])*(4*part+(k as !int[32])),0:uint[16]);
-		if 4*part+k<height{ if lowestPixel(old)=NOTHING{ pixel=twoPixels(frame[row+column],frame[row+other]); } }
+		(row,pixel):=((across as !int[32])*(4*part+(k as !int[32])),0:uint[16]);
+		if 4*part+k<height{
+			if lowestPixel(old)=NOTHING{
+				pixel=twoPixels(packedByte(frame[row+column div 8],wide(column&7)),packedByte(frame[row+other div 8],wide(other&7)));
+			}
+		}
 		four=pushed(four,pixel);
 		old=pushed(old,0:uint[16]);
 	}
@@ -431,9 +436,9 @@ def fourBefore[width:!ℕ,height:!ℕ](
 }
 def floorsColored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,blocks:!ℕ,keeping:!𝔹](
 	const sight:Sight,const li:int[32]^lineEntries,const sky:uint[16],const angles:int[32][],const planes:Planes,const looks:int[32]^PLANELIMIT,
-	const picture:Picture(groups,words),const list:RunLooks(blocks),const before:uint[8]^(width*height)
+	const picture:Picture(groups,words),const list:RunLooks(blocks),const before:Frame(width,height)
 )lifted:Picture(groups,words){
-	parts:=(height+BLOCK sub 1) div BLOCK;
+	(parts,across):=((height+BLOCK sub 1) div BLOCK,rowWords(width));
 	window:=vector(2*RUN*BLOCK,0:uint[64]);
 	for k in 0..2*RUN*BLOCK{ if k<RUN*BLOCK*blocks{ window[k]=list[k]; } }
 	none:=(0:int[32],0:int[32],0:int[32]):Sky;
@@ -447,7 +452,7 @@ def floorsColored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,blocks:!ℕ,keep
 		state[8]=0:uint[16];
 		texels:=skyTexels(state[7]);
 		for part in 0..parts{
-			state=colored[width,height,groups,words,keeping](
+			state=colored[width,height,groups,words,across,keeping](
 				x as !int[32],part as !int[32],sight,li,sky,angles[x],planes,looks,texels,rows,before,looksMoved[groups,words,blocks](list,state)
 			);
 		}

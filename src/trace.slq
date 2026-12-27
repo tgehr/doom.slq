@@ -20,6 +20,7 @@ import src.state;
 import src.player;
 import src.tic;
 import src.sight;
+import src.frames;
 import src.render;
 import src.menu;
 import src.display;
@@ -364,15 +365,15 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 	state:=dup(start):!DoomState;
 	trace:=noTrace();
 	samples:=0:!uint[32];
-	there:=vector(320*200,0:!uint[8]):!uint[8]^(320*200);
+	there:=measure(blackFrame[320,200]()):!Frame(320,200);
 	for tic in 0..tics+1{
 		wanted:=first<=tic&&tic<=last;
 		screen:=[]:!uint[8][];
 		digest:=0:!uint[32];
 		if tic>0{
-			(drawn,after):=measure(screenOver[320,200,true,true](state,seat,there)):!uint[8]^(320*200)×!DoomState;
+			(drawn,after):=measure(screenOver[320,200,true,true](state,seat,there)):!Frame(320,200)×!DoomState;
 			there=drawn;
-			screen=drawn;
+			screen=measure(pixelsOf[320,200](drawn)):!uint[8][];
 			state=after;
 			digest=digestMore(0:!uint[32],digestScreen(screen,screenPalette(state[0][0],state[1][seat])));
 		}
@@ -417,12 +418,13 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 		w:=(pl,th,se,li,od,bl):!World;
 		all=measure(displayed(w[0],all)):!Games;
 		own:=recordFor(pl,all[0][GA_WATCHED]);
-		(view,lines,fuzz,whole):=measure(renderView[width,height,true,false](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],vector(width*height,0:uint[8])))
-			:!uint[8][]×!int[32]^lineEntries×!int[32]×!𝔹;
+		(view,lines,fuzz,whole):=measure(renderView[width,height,true,false](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],blackFrame[width,height]()))
+			:!Frame(width,height)×!int[32]^lineEntries×!int[32]×!𝔹;
+		pixels:=measure(pixelsOf[width,height](view)):!uint[8][];
 		all[0][GA_FUZZ]=fuzz;
 		state=((pl,th,se,lines,od,bl):!World,all):!DoomState;
-		digests~=[digestMore(0:!uint[32],digestScreen(view,0:!int[32]))];
-		if first<=tic&&tic<=last{ pictures~=[view]; }
+		digests~=[digestMore(0:!uint[32],digestScreen(pixels,0:!int[32]))];
+		if first<=tic&&tic<=last{ pictures~=[pixels]; }
 	}
 	return (digests,pictures);
 }
@@ -442,9 +444,9 @@ def viewsFrom(map:!int[32],skill:!int[32],const eyes:!int[32][]):!uint[8][][]{
 		th[t+MO_SECTOR]=sector;
 		own[PL_VIEWZ]=se[sectorRecord(sector)+SE_FLOOR]+VIEWHEIGHT+eyes[4*k+2];
 		w:=(dup(pl),dup(th),dup(se),dup(li),dup(od),dup(bl)):!World;
-		(view,lines,fuzz,whole):=measure(renderView[320,200,true,false](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],vector(320*200,0:uint[8])))
-			:!uint[8][]×!int[32]^lineEntries×!int[32]×!𝔹;
-		pictures~=[view];
+		(view,lines,fuzz,whole):=measure(renderView[320,200,true,false](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],blackFrame[320,200]()))
+			:!Frame(320,200)×!int[32]^lineEntries×!int[32]×!𝔹;
+		pictures~=[measure(pixelsOf[320,200](view)):!uint[8][]];
 	}
 	return pictures;
 }
@@ -485,11 +487,12 @@ def traceInputs(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!Input[
 			if !over{
 				(kept,palette,next,done):=measure(shown[320,200,true,true,true](state,played,inputs,seat,screens));
 				screens=kept;
-				digest=digestMore(digest,digestScreen(screens[0],palette));
+				pixels:=measure(pixelsOf[320,200](screens[0])):!uint[8][];
+				digest=digestMore(digest,digestScreen(pixels,palette));
 				samples=digestMore(samples,digestSamples(measure(mixed[315](played[0][0],seat,state[1][0][GA_MELT],vector(315,0:!int[32])))));
 				state=next;
 				over=done;
-				picture=screens[0];
+				picture=pixels;
 			}
 		}
 		trace=tracedTic(trace,state,seat,samples,digest,picture,first<=tic&&tic<=last,most);

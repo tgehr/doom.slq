@@ -545,9 +545,10 @@ def packed_images(kind: str, images: Sequence[Picture]) -> tuple[list[Table], di
         (f"asset{kind}Width", "int[32]", [image.width for image in images]),
         (f"asset{kind}Height", "int[32]", [image.height for image in images]),
         (f"asset{kind}First", "int[32]", starts(map(len, pixels))),
-        (f"asset{kind}Pixels", "uint[64]", [word for each in pixels for word in each]),
+        # Who takes an entry of these two can take the next ones, too.
+        (f"asset{kind}Pixels", "uint[64]", [word for each in [*pixels, [0] * 4] for word in each]),
         (f"asset{kind}MaskFirst", "int[32]", [first if mask else -1 for first, mask in zip(starts(map(len, masks)), masks)]),
-        (f"asset{kind}Masks", "uint[64]", [word for each in masks for word in each]),
+        (f"asset{kind}Masks", "uint[64]", [word for each in [*masks, [0]] for word in each]),
     ], {
         "pixels": sum(len(image.pixels) for image in images),
         "words": sum(map(len, pixels)) + sum(map(len, masks)),

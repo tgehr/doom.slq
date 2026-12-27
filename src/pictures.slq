@@ -14,35 +14,33 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.lists;
 import src.tables;
 import src.images;
+import src.frames;
 import src.bounds;
 import src.state;
 
-// How many pictures there are, then for each its number, where its upper left
-// corner goes, and which part of it shows: the first column and row times 256,
-// and the size in the same form.
+// Two words for each picture, and how many there are.  Each word has four numbers: that of the picture, and where its upper left corner goes, and
+// which part of it shows: the first column and row, and how many of both.
 PICTURELIMIT:=700;
-PICTURE:=5;
-Pictures:=int[32]^(PICTURE*PICTURELIMIT+1);
-def noPictures()lifted:Pictures{ return vector(PICTURE*PICTURELIMIT+1,0:int[32]); }
+Pictures:=uint[64]^(2*PICTURELIMIT)×int[32];
+def noPictures()lifted:Pictures{ return (vector(2*PICTURELIMIT,0:uint[64]),0:int[32]); }
+def signed(const number:int[32])lifted:int[32]{ return if number>=32768 then number-65536 else dup(number); }
+def cornerOf(const word:uint[64])lifted:int[32]×int[32]{ return (signed(secondOfFour(word)),signed(thirdOfFour(word))); }
 
 // Another picture, or a part of one, with the picture's origin at (x, y).
 def partPlaced(
 	const list:Pictures,const picture:int[32],const x:int[32],const y:int[32],
 	const left:int[32],const top:int[32],const width:int[32],const height:int[32]
 )lifted:Pictures{
-	more:=dup(list);
-	n:=more[0];
+	(more,n):=dup(list);
 	if n<PICTURELIMIT{
-		more[PICTURE*n+1]=picture;
-		more[PICTURE*n+2]=x-assetPictureLeftOffset[picture];
-		more[PICTURE*n+3]=y-assetPictureTopOffset[picture];
-		more[PICTURE*n+4]=left*256+top;
-		more[PICTURE*n+5]=width*256+height;
-		more[0]=n+1;
+		more[2*n]=fourIn(picture,x-assetPictureLeftOffset[picture],y-assetPictureTopOffset[picture],0:int[32]);
+		more[2*n+1]=fourIn(left,top,width,height);
+		n+=1;
 	}
-	return more;
+	return (more,n);
 }
 def placed(const list:Pictures,const picture:int[32],const x:int[32],const y:int[32])lifted:Pictures{
 	return partPlaced(list,picture,x,y,0:int[32],0:int[32],assetPictureWidth[picture],assetPictureHeight[picture]);
@@ -66,26 +64,23 @@ def numbered(const list:Pictures,const zero:int[32],const x:int[32],const y:int[
 // Further pictures, as far as they lie in a part of the screen: its left and upper edge, and
 // how wide and high it is.
 def withPart(const list:Pictures,const others:Pictures,const part:int[32]^4)lifted:Pictures{
-	more:=dup(list);
+	(more,count):=dup(list);
 	(left,top,width,height):=part;
 	for n in 0..100{
-		if n<others[0]{
-			(x,y):=(others[PICTURE*n+2],others[PICTURE*n+3]);
-			(first,size):=(others[PICTURE*n+4],others[PICTURE*n+5]);
-			(column,row):=(larger(first div 256,left-x),larger(first&255,top-y));
-			(columns,rows):=(smaller(first div 256+size div 256,left+width-x)-column,smaller((first&255)+(size&255),top+height-y)-row);
-			if columns>0&&rows>0&&more[0]<PICTURELIMIT{
-				m:=more[0];
-				more[PICTURE*m+1]=others[PICTURE*n+1];
-				more[PICTURE*m+2]=x;
-				more[PICTURE*m+3]=y;
-				more[PICTURE*m+4]=column*256+row;
-				more[PICTURE*m+5]=columns*256+rows;
-				more[0]=m+1;
+		(what,shows):=(others[0][2*n],others[0][2*n+1]);
+		if n<others[1]{
+			(x,y):=cornerOf(what);
+			(column,row):=(larger(firstOfFour(shows),left-x),larger(secondOfFour(shows),top-y));
+			columns:=smaller(firstOfFour(shows)+thirdOfFour(shows),left+width-x)-column;
+			rows:=smaller(secondOfFour(shows)+lastOfFour(shows),top+height-y)-row;
+			if columns>0&&rows>0&&count<PICTURELIMIT{
+				more[2*count]=what;
+				more[2*count+1]=fourIn(column,row,columns,rows);
+				count+=1;
 			}
 		}
 	}
-	return more;
+	return (more,count);
 }
 
 // A line of at most 80 characters: how many there are, and for each its place in the font,
@@ -172,42 +167,68 @@ def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
 	return (2*pixels*place+(units-1)) div (2*units);
 }
 
-// The frame with the pictures of a list painted over it, in their order, and whether there has been time for all of them.  So
-// many of them are only there above some row in each column, for a screen that melts.  In a round come some pixels of a
-// row of one of them.
-def painted[width:!ℕ,height:!ℕ](
-	const frame:uint[8]^(width*height),const list:Pictures,const behind:int[32],const ends:int[32]^width
-)lifted:uint[8]^(width*height)×𝔹{
-	pixels:=dup(frame);
-	(next,melts):=(0:int[32],false:𝔹);
-	(x,y,left,right,bottom,row,column):=(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]);
-	(first,masks,wide):=(0:int[32],0:int[32],0:int[32]); // where its pixels are, and what says which of them are there, and how many are in a row
-	for round in 0..PICTURELIMIT+pictureRounds(width,height){
-		if row>=bottom&&next<list[0]{
-			picture:=list[PICTURE*next+1];
-			x=list[PICTURE*next+2];
-			y=list[PICTURE*next+3];
-			(from,size):=(list[PICTURE*next+4],list[PICTURE*next+5]);
-			left=firstPixel(x+from div 256,width,320);
-			right=smaller(firstPixel(x+from div 256+size div 256,width,320),width as int[32]);
-			row=firstPixel(y+(from&255),height,200);
-			bottom=if left<right then smaller(firstPixel(y+(from&255)+(size&255),height,200),height as int[32]) else dup(row);
+// What a picture needs while it is painted: its place on that screen, the columns and the row after the last one of the frame, where its texels and the bits that
+// say which of them are there start in their tables, and how many are in a row, and whether it is only there above those rows.
+Painting:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×𝔹;
+AT_ONCE:=4;  // words of the frame in a round
+TEXELS:=5;   // ... and words of texels, which are enough for them if a pixel is not more than one texel
+// Eight pixels of the frame, those from a column on that belong to a picture, and the column after them: the texels, and which ones are there, from one place each on,
+// whether all of them are there, and whether that does not depend on the row.
+def eightPainted[width:!ℕ,across:!ℕ](
+	const eight:uint[64],const part:int[32],const column:int[32],const right:int[32],const line:int[32],const word:int[32],const bits:int[32],const all:𝔹,
+	const stays:𝔹,const row:int[32],const texels:uint[64]^TEXELS,const theirs:uint[64]^2,const ends:int[32]^width,const columns:int[32]^(8*(across+AT_ONCE))
+)lifted:uint[64]×int[32]{
+	(old,new,next):=(dup(eight),0:uint[64],dup(column));
+	for turn in 0..8{
+		(pixel,at):=(firstOfEight(old),8*part+(turn as !int[32]));
+		if at=next&&at<right{
+			texel:=line+columns[at];
+			if texel div 8-word<TEXELS{
+				if (all||theirs[texel div 64-bits][texel&63])&&(stays||row<ends[at]){ pixel=packedByte(texels[texel div 8-word],wide(texel&7)); }
+				next+=1;
+			}
+		}
+		new=followed(new,pixel);
+		old=followed(old,0:uint[8]);
+	}
+	return (new,next);
+}
+// 64 rounds.  In each come some pixels of a row of a picture, as far as they are in so many words.  The columns of that screen are given for those of the frame.
+def roundsPainted[width:!ℕ,height:!ℕ,across:!ℕ](
+	const list:Pictures,const behind:int[32],const ends:int[32]^width,const columns:int[32]^(8*(across+AT_ONCE)),
+	const state:Frame(width,height)×int[32]×int[32]×int[32]×Painting
+)lifted:Frame(width,height)×int[32]×int[32]×int[32]×Painting{
+	(frame,next,row,column,(x,y,left,right,bottom,first,masks,wide,melts)):=dup(state);
+	(texels,theirs):=(vector(TEXELS,0:uint[64]),vector(2,0:uint[64]));
+	for round in 0..64{
+		if row>=bottom&&next<list[1]{
+			(what,shows):=(list[0][2*next],list[0][2*next+1]);
+			picture:=firstOfFour(what);
+			(x,y)=cornerOf(what);
+			(fromX,fromY):=(x+firstOfFour(shows),y+secondOfFour(shows));
+			left=larger(firstPixel(fromX,width,320),0:int[32]);
+			right=smaller(firstPixel(fromX+thirdOfFour(shows),width,320),width as int[32]);
+			row=larger(firstPixel(fromY,height,200),0:int[32]);
+			bottom=if left<right then smaller(firstPixel(fromY+lastOfFour(shows),height,200),height as int[32]) else dup(row);
 			column=dup(left);
-			(first,masks,wide)=(assetPictureFirst[picture],assetPictureMaskFirst[picture],assetPictureWidth[picture]);
+			first=assetPictureFirst[picture];
+			masks=assetPictureMaskFirst[picture];
+			wide=assetPictureWidth[picture];
 			melts=next<behind;
 			next+=1;
 		}
 		if row<bottom{
 			line:=(((2*row+1)*100) div height-y)*wide-x;
-			for turn in 0..8{
-				if column<right{
-					texel:=line+((2*column+1)*160) div width;
-					if row>=0&&column>=0{
-						there:=!melts||row<ends[column];
-						if masks>=0{ if !assetPictureMasks[masks+texel div 64][texel&63]{ there=false; } }
-						if there{ pixels[row*width+column]=packedByte(assetPicturePixels[first+texel div 8],((texel as 𝔹^32)[0..3]~vector(61,0:𝔹)) as int[64]); }
-					}
-					column+=1;
+			start:=AT_ONCE*(column div (8*AT_ONCE));
+			from:=line+columns[column];
+			(word,bits):=(from div 8,from div 64);
+			for k in 0..TEXELS{ texels[k]=assetPicturePixels[first+word+k]; }
+			if masks>=0{ for k in 0..2{ theirs[k]=assetPictureMasks[masks+bits+k]; } }
+			for k in 0..AT_ONCE{
+				part:=start+(k as !int[32]);
+				if 8*part<right&&8*part+8>column{
+					place:=(across as !int[32])*row+part;
+					(frame[place],column)=eightPainted[width,across](frame[place],part,column,right,line,word,bits,masks<0,!melts,row,texels,theirs,ends,columns);
 				}
 			}
 			if column>=right{
@@ -216,12 +237,29 @@ def painted[width:!ℕ,height:!ℕ](
 			}
 		}
 	}
-	return (pixels,row>=bottom&&next>=list[0]);
+	return (frame,next,row,column,(x,y,left,right,bottom,first,masks,wide,melts));
+}
+// The frame with the pictures of a list painted over it, in their order, and whether there has been time for all of them.  So
+// many of them are only there above some row in each column, for a screen that melts.
+def painted[width:!ℕ,height:!ℕ](
+	const frame:Frame(width,height),const list:Pictures,const behind:int[32],const ends:int[32]^width
+)lifted:Frame(width,height)×𝔹{
+	across:=rowWords(width);
+	columns:=vector(8*(across+AT_ONCE),0:int[32]);
+	for column in 0..8*(across+AT_ONCE){ columns[column]=((2*(column as !int[32])+1)*160) div (width as !int[32]); }
+	state:=(
+		dup(frame),0:int[32],0:int[32],0:int[32],
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Painting
+	):Frame(width,height)×int[32]×int[32]×int[32]×Painting;
+	for block in 0..(PICTURELIMIT+pictureRounds(width,height)+63) div 64{
+		if state[2]<state[4][4]||state[1]<list[1]{ state=roundsPainted[width,height,across](list,behind,ends,columns,state); }
+	}
+	return (state[0],state[2]>=state[4][4]&&state[1]>=list[1]);
 }
 // The frame with what a thing in some state looks like from in front, its origin at
 // (x, y) on that screen (V_DrawPatch and V_DrawPatchFlipped), and whether there has been time for that.  In a round come
 // some pixels of a post.
-def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),const state:int[32],const x:int[32],const y:int[32])lifted:uint[8]^(width*height)×𝔹{
+def figurePainted[width:!ℕ,height:!ℕ](const frame:Frame(width,height),const state:int[32],const x:int[32],const y:int[32])lifted:Frame(width,height)×𝔹{
 	pixels:=dup(frame);
 	look:=int16(assetStateFrame[state]);
 	if look=NONE{ return (pixels,true); }
@@ -249,7 +287,8 @@ def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),con
 		}
 		for turn in 0..8{
 			if row<bottom{
-				pixels[row*width+column-1]=drawnByte(source+((2*row+1)*100) div height);
+				place:=rowWords(width)*row+(column-1) div 8;
+				pixels[place]=withPixel(pixels[place],(column-1)&7,drawnByte(source+((2*row+1)*100) div height));
 				row+=1;
 			}
 		}

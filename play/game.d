@@ -8,7 +8,7 @@ module game;
 
 import slqmain;
 import keys: For;
-import std.array: array;
+import std.array: array, join;
 import std.algorithm: any, map;
 import std.conv: to;
 import std.format: format;
@@ -33,7 +33,7 @@ struct Game{
 	private typeof(slq_playMusic()) heard; // ditto
 	private typeof(slq_playScreens()) seen; // ditto
 	private Parameters!slq_playStep[3] given; // ditto
-	ubyte[] frame; // three bytes for each pixel, row by row
+	const(ubyte)[] frame; // three bytes for each pixel, row by row
 	short[] sound; // left and right by turns
 
 	static Game start(){
@@ -82,7 +82,10 @@ struct Game{
 		state=next.f0;
 		music=next.f1;
 		screens=next.f2;
-		frame=next.f3.map!(each=>cast(ubyte)each).array;
+		// There are eight bytes in a number, and in the last one of a row some may only fill it up.
+		const bytes=cast(const(ubyte)[])next.f3;
+		const filled=bytes.length/height;
+		frame=filled==3*width?bytes:iota(height).map!(row=>bytes[filled*row..filled*row+3*width]).join;
 		sound=next.f4.map!(each=>cast(short)each).array;
 	}
 	int request(){ return slq_playRequest(state,seat).to!int; }

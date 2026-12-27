@@ -95,16 +95,3 @@ def shownColors[colorEnabled:!𝔹](const palette:int[32],const gamma:int[32])li
 	}
 	return colors;
 }
-
-// Palette indices to display bytes: RGB triples, or one luminance byte each.
-def presentFrame[colorEnabled:!𝔹](const indexed:uint[8][],const palette:int[32],const gamma:int[32])lifted:uint[8][]{
-	colors:=shownColors[colorEnabled](palette,gamma);
-	parts:=if colorEnabled then 3 else 1;
-	pixels:=indexed.length;
-	frame:=array(pixels*parts,0:uint[8]);
-	for i in 0..pixels{
-		first:=3*int8(indexed[i]);
-		for k in 0..parts{ frame[parts*i+k]=colors[first+k]; }
-	}
-	return frame;
-}

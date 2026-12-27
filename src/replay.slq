@@ -144,7 +144,7 @@ def netSaved(const start:!DoomState,const words:!Input[]){
 	for index in 0..words.length div assetPlayers{
 		inputs:=measure(single(0:!uint[64])):!Inputs;
 		for player in 0..assetPlayers{ inputs[player]=words[assetPlayers*index+player]; }
-		(next,rest):=measure(framed[16,10,true,true,false](state,playedTic(state,inputs),inputs,0,noScreens[16,10]()))[0..2];
+		(next,rest):=measure(framed[16,10,true,false](state,playedTic(state,inputs),inputs,0,noScreens[16,10]()))[0..2];
 		if (measure(requestOf(next,0)) as !ℕ)>=REQUEST_SAVE{ return measure(netGameRestored(savedGame(state,inputs))); }
 		state=next;
 	}

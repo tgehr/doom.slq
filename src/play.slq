@@ -8,6 +8,7 @@
 
 import generated.doom1_assets;
 import src.world;
+import src.frames;
 import src.state;
 import src.music;
 import src.game;
@@ -43,18 +44,18 @@ def playScreens()lifted:Screens(WIDTH,HEIGHT){ return noScreens[WIDTH,HEIGHT]();
 // What the original leaves on the screen of the computer when it ends, in 25 rows of 80: each
 // character of the PC, followed by its colours. If the WAD has nothing like that, these are 0.
 def playTextScreen()lifted:uint[8][]{ return assetTextScreen; }
+// What a step gives: the next state, what plays the music, what is on the screen, the frame, with three words for eight pixels of a row
+// (presentWords in src/frames.slq), and the samples.
+Shown:=uint[64]^(3*rowWords(WIDTH)*HEIGHT);
+Step:=DoomState×Music×Screens(WIDTH,HEIGHT)×Shown×int[16][];
 // With an input word for each seat.
 def playStep(
 	const state:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
-)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
-	return netStep[WIDTH,HEIGHT,SAMPLES,true,true](state,music,screens,inputs,seatOf(seat));
-}
+)lifted:Step{ return playStepAfter(state,ticOf(state,inputs),music,screens,inputs,seat); }
 // The same for a step that loads a saved game, and what a step that saves one has the program keep.
 def playStepFrom(
 	const state:DoomState,const copy:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
-)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
-	return netStepFrom[WIDTH,HEIGHT,SAMPLES,true,true](state,copy,music,screens,inputs,seatOf(seat));
-}
+)lifted:Step{ return playStepAfter(state,ticFrom(state,copy,inputs),music,screens,inputs,seat); }
 // If the state of a step is one in the middle of a tic, that goes on with this until it is over, given the
 // saved game that is being loaded or, if there is none, any other state, and then the step after that tic has
 // everything else.
@@ -62,8 +63,9 @@ def playUnfinished(const state:DoomState)lifted:𝔹{ return isUnfinished(state)
 def playOn(const between:DoomState,const copy:DoomState)lifted:DoomState{ return ticOn(between,copy); }
 def playStepAfter(
 	const state:DoomState,const played:DoomState,const music:Music,const screens:Screens(WIDTH,HEIGHT),const inputs:Inputs,const seat:!int[32]
-)lifted:DoomState×Music×Screens(WIDTH,HEIGHT)×uint[8][]×int[16][]{
-	return netStepAfter[WIDTH,HEIGHT,SAMPLES,true,true](state,played,music,screens,inputs,seatOf(seat));
+)lifted:Step{
+	(next,card,kept,(palette,gamma),track):=netStepOnScreen[WIDTH,HEIGHT,SAMPLES,true](state,played,music,screens,inputs,seatOf(seat));
+	return (next,card,kept,presentWords[WIDTH,HEIGHT](kept[0],palette,gamma),track);
 }
 def playCut(const state:DoomState,const seat:!int[32])lifted:𝔹{ return isCut(state,seatOf(seat)); }
 def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }

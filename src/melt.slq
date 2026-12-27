@@ -9,6 +9,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.frames;
 import src.pictures;
 
 // wipe_initMelt: when each strip starts, as tics before 0, for a position in the
@@ -44,8 +45,9 @@ def meltOver(const position:int[32],const tics:int[32])lifted:𝔹{
 
 // The screen after so many tics, and up to which row each column shows the new one.
 def melted[width:!ℕ,height:!ℕ](
-	const old:uint[8]^(width*height),const new:uint[8]^(width*height),const position:int[32],const tics:int[32]
-)lifted:uint[8]^(width*height)×int[32]^width{
+	const before:Frame(width,height),const after:Frame(width,height),const position:int[32],const tics:int[32]
+)lifted:Frame(width,height)×int[32]^width{
+	(old,new):=(pixelsOf[width,height](before),pixelsOf[width,height](after));
 	(frame,ends):=(vector(width*height,0:uint[8]),vector(width,0:int[32]));
 	starts:=meltStarts(position);
 	for column in 0..width{ ends[column]=firstPixel(meltDepth(tics+starts[(2*column+1)*160 div width div 2]),height,200); }
@@ -55,5 +57,5 @@ def melted[width:!ℕ,height:!ℕ](
 			frame[row*width+column]=if row<end then fresh else old[(row-end)*width+column];
 		}
 	}
-	return (frame,ends);
+	return (frameOf[width,height](frame),ends);
 }

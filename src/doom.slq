@@ -10,6 +10,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
+import src.frames;
 import src.world;
 import src.sounds;
 import src.music;
@@ -180,26 +181,26 @@ def ticFrom(const state:DoomState,const copy:DoomState,const inputs:Inputs)lifte
 }
 def ticOn(const between:DoomState,const copy:DoomState)lifted:DoomState{ return goOn(between,copy); }
 
-// What a tic shows at a seat: the next state, the frame, for the sounds the players and what is
-// around the level at that seat after the tic, and what is on the screen.  While the screen
+// What a tic shows at a seat: the next state, the palette of the frame and its gamma correction, for the sounds the players and what is
+// around the level at that seat after the tic, and what is on the screen, of which the first is the frame.  While the screen
 // melts from one picture to another, time stands still.
 //
 // The step is not reversible, so it leaves the previous state alone and makes
 // a new one; the caller decides what becomes of the old.
-def framed[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹,keeping:!𝔹](
+def framed[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	const state:DoomState,const played:DoomState,const inputs:Inputs,const seat:!ℕ,const screens:Screens(width,height)
-)lifted:DoomState×uint[8][]×(Players×Game)×Screens(width,height){
+)lifted:DoomState×(int[32]×int[32])×(Players×Game)×Screens(width,height){
 	at:=(played[0][0],played[1][seat]);
 	(kept,palette,next,over):=if unfinished(played) then (dup(screens),0:int[32],dup(played),false:𝔹)
 		else shown[width,height,shading,true,keeping](state,played,countingInputs(state,inputs),seat,screens);
-	return (next,presentFrame[colorEnabled](kept[0],palette,at[1][GA_GAMMA]),at,kept);
+	return (next,(palette,at[1][GA_GAMMA]),at,kept);
 }
 // For whoever plays alone and keeps no screens.
 def framedAlone[width:!ℕ,height:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
 	const state:DoomState,const played:DoomState,const input:Input
 )lifted:DoomState×uint[8][]×(Players×Game){
-	(next,frame,at,screens):=framed[width,height,shading,colorEnabled,false](state,played,single(input),0,noScreens[width,height]());
-	return (next,frame,at);
+	(next,(palette,gamma),at,screens):=framed[width,height,shading,false](state,played,single(input),0,noScreens[width,height]());
+	return (next,presentFrame[width,height,colorEnabled](screens[0],palette,gamma),at);
 }
 
 // One 35-Hz tic plus one frame, with the numbers of the sounds that start.
@@ -268,7 +269,14 @@ def netStepFrom[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!
 def netStepAfter[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹,colorEnabled:!𝔹](
 	const state:DoomState,const played:DoomState,const music:Music,const screens:Screens(width,height),const inputs:Inputs,const seat:!ℕ
 )lifted:DoomState×Music×Screens(width,height)×uint[8][]×int[16][]{
+	(next,card,kept,(palette,gamma),track):=netStepOnScreen[width,height,samples,shading](state,played,music,screens,inputs,seat);
+	return (next,card,kept,presentFrame[width,height,colorEnabled](kept[0],palette,gamma),track);
+}
+// Instead of the frame, which is the first of the screens, this gives its palette and the gamma correction.
+def netStepOnScreen[width:!ℕ,height:!ℕ,samples:!ℕ,shading:!𝔹](
+	const state:DoomState,const played:DoomState,const music:Music,const screens:Screens(width,height),const inputs:Inputs,const seat:!ℕ
+)lifted:DoomState×Music×Screens(width,height)×(int[32]×int[32])×int[16][]{
 	(card,song):=heardMusic[samples](played,music,seat);
-	(next,frame,(pl,g),kept):=framed[width,height,shading,colorEnabled,true](state,played,inputs,seat,screens);
-	return (next,card,kept,frame,mixed[samples](pl,seat,state[1][0][GA_MELT],song));
+	(next,colors,(pl,g),kept):=framed[width,height,shading,true](state,played,inputs,seat,screens);
+	return (next,card,kept,colors,mixed[samples](pl,seat,state[1][0][GA_MELT],song));
 }

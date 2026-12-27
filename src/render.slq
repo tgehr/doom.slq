@@ -25,7 +25,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
-import src.lists;
+import src.frames;
 import src.tables;
 import src.world;
 import src.bounds;
@@ -38,25 +38,38 @@ import src.columns;
 import src.floors;
 import src.figures;
 
-// The view in its place in the frame, a column of it (R_InitBuffer).
-def columnPlaced[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ](
-	x:!int[32],const sight:Sight,const picture:Picture(groups,words),const frame:uint[8]^(width*height)
-)lifted:uint[8]^(width*height){
+// Eight columns of the view in their place in the frame, which is a word of each of its rows (R_InitBuffer).
+def columnsPlaced[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,across:!ℕ](
+	part:!int[32],const sight:Sight,const picture:Picture(groups,words),const frame:Frame(width,height)
+)lifted:Frame(width,height){
 	result:=dup(frame);
-	at:=x-sight[SI_LEFT];
-	(inside,low):=(at>=0&&at<sight[SI_SIZE],sight[SI_LOW]≠0);
-	here:=if inside then words*(if low then at div 2 else dup(at)) else 0:int[32];
-	other:=low&&(at&1)≠0;
-	(top,bottom,wide):=(sight[SI_TOP],sight[SI_TOP]+sight[SI_ROWS],width as !int[32]);
-	for part in 0..(height+3) div 4{
-		four:=picture[here+part];
-		if other{ four=four div 256; }
+	(top,bottom,low,many):=(sight[SI_TOP],sight[SI_TOP]+sight[SI_ROWS],sight[SI_LOW]≠0,words as !int[32]);
+	(columns,odd,mask):=(vector(8,0:int[32]),vector(8,false:𝔹),0:uint[64]);
+	for k in 0..8{
+		x:=8*part+(k as !int[32]);
+		at:=x-sight[SI_LEFT];
+		inside:=x<(width as !int[32])&&at>=0&&at<sight[SI_SIZE];
+		if inside{ mask+=BYTES[k]; }
+		columns[k]=if !inside then 0:int[32] else if low then at div 2 else dup(at);
+		odd[k]=low&&(at&1)≠0;
+	}
+	for quarter in 0..(height+3) div 4{
+		(a,b,c,d):=(0:uint[64],0:uint[64],0:uint[64],0:uint[64]);
+		for k in 0..8{
+			four:=picture[many*columns[k]+quarter];
+			if odd[k]{ four=four div 256; }
+			bits:=four as 𝔹^64;
+			a=followed(a,bits[0..8] as uint[8]);
+			b=followed(b,bits[16..24] as uint[8]);
+			c=followed(c,bits[32..40] as uint[8]);
+			d=followed(d,bits[48..56] as uint[8]);
+		}
 		for k in 0..4{
-			y:=4*(part as !int[32])+(k as !int[32]);
+			y:=4*(quarter as !int[32])+(k as !int[32]);
 			if y<height{
-				before:=result[wide*y+x];
-				result[wide*y+x]=if inside&&y>=top&&y<bottom then onePixel(lowestPixel(four)) else before;
-				four=pushed(four,0:uint[16]);
+				before:=result[(across as !int[32])*y+part];
+				new:=if k=0 then a else if k=1 then b else if k=2 then c else d;
+				result[(across as !int[32])*y+part]=if y>=top&&y<bottom then (new&mask)|(before&~mask) else before;
 			}
 		}
 	}
@@ -69,8 +82,8 @@ def columnPlaced[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ](
 // lines, in which those are marked that have been seen, where the next blur goes on in its pattern, and whether there has
 // been room for all of the view.
 def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
-	const w:World,const eye:Eye,const window:Window,const own:Record,const fuzz:int[32],const before:uint[8]^(width*height)
-)lifted:uint[8]^(width*height)×int[32]^lineEntries×int[32]×𝔹{
+	const w:World,const eye:Eye,const window:Window,const own:Record,const fuzz:int[32],const before:Frame(width,height)
+)lifted:Frame(width,height)×int[32]^lineEntries×int[32]×𝔹{
 	(th,se):=(w[1],w[2]);
 	sight:=sightOf[width](eye,window);
 	angles:=anglesOf[width](sight[SI_COLUMNS],sight[SI_FOCAL]);
@@ -107,6 +120,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	(posts,position,all8):=stripsHung[width,shading](se,sight,walls,count,sprites,things,sets,clips,firsts,fuzz);
 	(whole,all9):=stripsDrawn[groups,words,height,false,postBlocks(width),pixelRounds(width,height)](picture,posts,256*ofView(sight,6:int[32]));
 	frame:=dup(before);
-	for x in 0..width{ frame=columnPlaced[width,height,groups,words](x as !int[32],sight,whole,frame); }
+	across:=rowWords(width);
+	for part in 0..across{ frame=columnsPlaced[width,height,groups,words,across](part as !int[32],sight,whole,frame); }
 	return (frame,lines,position,all0&&all1&&all2&&all3&&all4&&all5&&all6&&all7&&all8&&all9);
 }

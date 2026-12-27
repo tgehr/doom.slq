@@ -13,11 +13,13 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.lists;
 import src.tables;
 import src.world;
 import src.bounds;
 import src.state;
 import src.menu;
+import src.frames;
 import src.pictures;
 
 UNIT16:=65536:!int[32];
@@ -337,53 +339,56 @@ def thingLine(const th:int[32]^thingEntries,n:!ℕ)lifted:int[32]^4×int[32]{
 }
 
 // AM_Drawer without the marks: one palette index per pixel of a screen of the
-// given size, of which the map takes so many rows, and whether there has been time for all of it.  First comes a list of lines ...
-LINE5:=5;
+// given size, of which the map takes so many rows, and whether there has been time for all of it.  First comes a list of lines, with both ends in two numbers
+// each, and the colour, ...
 LINELIST:=mapLines+3*assetThingLimit;
-MapLines:=int[32]^(LINE5*LINELIST);
-def linesOnMap(const w:World,const own:Record,const g:Game)lifted:MapLines×int[32]{
-	(list,count):=(vector(LINE5*LINELIST,0:int[32]),0:int[32]);
-	for n in 0..LINELIST{
-		(line,color):=if n<mapLines then mapLine(w,own,g,n) else if g[AM_CHEATING]=2 then thingLine(w[1],n sub mapLines)
-			else (vector(4,0:int[32]),-(1:int[32]));
-		if color>=0&&isNear(g,line){
-			for k in 0..4{ list[LINE5*count+k]=line[k]; }
-			list[LINE5*count+4]=color;
-			count+=1;
+lineBlocks:=(LINELIST+BLOCK sub 1) div BLOCK;
+Lines:=List(lineBlocks);
+def linesOnMap(const w:World,const own:Record,const g:Game)lifted:Lines{
+	(list,rest,count,full):=(noList[lineBlocks](),vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32],0:int[32]);
+	for block in 0..lineBlocks{
+		for k in 0..BLOCK{
+			n:=BLOCK*block+k;
+			(line,color):=if n<mapLines then mapLine(w,own,g,n) else if n<LINELIST&&g[AM_CHEATING]=2 then thingLine(w[1],n sub mapLines)
+				else (vector(4,0:int[32]),-(1:int[32]));
+			if color>=0&&isNear(g,line){
+				rest=withEntry(rest,count,(twoIn(line[0],line[1]),twoIn(line[2],line[3]),twoIn(color,0:int[32])));
+				count+=1;
+			}
 		}
+		(list,full)=withBlock[lineBlocks](list,full,rest,count,false);
 	}
-	return (list,count);
+	(list,full)=withBlock[lineBlocks](list,full,rest,count,true);
+	return list;
 }
-// ... then what is left of them within its borders (the rest of AM_clipMline), in pixels, ...
-def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:MapLines,const number:int[32])lifted:MapLines×int[32]×𝔹{
-	(list,count):=(vector(LINE5*LINELIST,0:int[32]),0:int[32]);
-	(next,turns):=(0:int[32],0:int[32]);
-	(x0,y0,x1,y1):=(0:int[64],0:int[64],0:int[64],0:int[64]);
-	(code0,code1):=(0:int[32],0:int[32]);
-	for round in 0..LINELIST+clipRounds{
-		if turns=0&&next<number{
-			l:=LINE5*next;
-			x0=mapColumn[width](g,lines[l]);
-			y0=mapRow[height,rows](g,lines[l+1]);
-			x1=mapColumn[width](g,lines[l+2]);
-			y1=mapRow[height,rows](g,lines[l+3]);
+// ... then what is left of them within its borders (the rest of AM_clipMline), in pixels.  A round takes a line, and cuts one twice.  The ends of a line, on which side
+// of the borders they are, its colour, and how many cuts are left; ...
+Cutting:=int[64]×int[64]×int[64]×int[64]×int[32]×int[32]×int[32]×int[32];
+def linesCut[width:!ℕ,height:!ℕ,rows:!ℕ](
+	const g:Game,const state:Reading×Cutting×Rest×int[32]
+)lifted:Reading×Cutting×Rest×int[32]{
+	((window,left,later,block,entry,has),(x0,y0,x1,y1,code0,code1,color,turns),rest,count):=dup(state);
+	for round in 0..BLOCK{
+		if turns=0&&has{
+			(from,to,look):=entry;
+			x0=mapColumn[width](g,firstOfTwo(from));
+			y0=mapRow[height,rows](g,lastOfTwo(from));
+			x1=mapColumn[width](g,firstOfTwo(to));
+			y1=mapRow[height,rows](g,lastOfTwo(to));
+			color=firstOfTwo(look);
 			code0=outside[width,rows](x0,y0);
 			code1=outside[width,rows](x1,y1);
-			next+=1;
 			turns=8:int[32];
+			has=false;
 		}
+		if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
 		for turn in 0..2{
 			if turns≠0{
 				turns-=1;
 				if (code0&code1)≠0{
 					turns=0:int[32];
 				}else if code0=0&&code1=0{
-					l:=LINE5*count;
-					list[l]=narrow(x0);
-					list[l+1]=narrow(y0);
-					list[l+2]=narrow(x1);
-					list[l+3]=narrow(y1);
-					list[l+4]=lines[LINE5*(next-1)+4];
+					rest=withEntry(rest,count,(fourIn(narrow(x0),narrow(y0),narrow(x1),narrow(y1)),twoIn(color,0:int[32]),0:uint[64]));
 					count+=1;
 					turns=0:int[32];
 				}else{
@@ -410,47 +415,93 @@ def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:MapL
 			}
 		}
 	}
-	return (list,count,turns=0&&next>=number);
+	return ((window,left,later,block,entry,has),(x0,y0,x1,y1,code0,code1,color,turns),rest,count);
 }
-// ... and then their pixels (AM_drawFline).
-def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:uint[8]^(width*height)×𝔹{
-	pixels:=vector(width*height,0:uint[8]);
-	(near,number):=linesOnMap(w,own,g);
-	(lines,count,all):=linesClipped[width,height,rows](g,near,number);
-	(next,steps,shade):=(0:int[32],-(1:int[32]),0:uint[8]);
-	(x,y,sx,sy,dx,dy,d):=(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]);
-	whole:=false:𝔹;
-	for round in 0..LINELIST+lineRounds(width,rows){
-		if steps<0{
-			if next<count{
-				l:=LINE5*next;
-				(x,y)=(lines[l],lines[l+1]);
-				(dx,dy)=(absolute(lines[l+2]-x),absolute(lines[l+3]-y));
-				sx=if lines[l+2]<x then -(1:int[32]) else 1:int[32];
-				sy=if lines[l+3]<y then -(1:int[32]) else 1:int[32];
-				d=if dx>dy then 2*dy-dx else 2*dx-dy;
-				steps=larger(dx,dy);
-				shade=narrow8(lines[l+4]);
-				next+=1;
-			}else{
-				whole=dup(all);
-			}
-		}
-		for turn in 0..8{
-			if steps>=0{
-				pixels[y*width+x]=shade;
-				flat:=dx>dy;
-				if d>=0{
-					if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
-				}
-				if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
-				steps-=1;
-			}
+def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:Lines)lifted:Lines×𝔹{
+	(list,full):=(noList[lineBlocks](),0:int[32]);
+	next:=onward[lineBlocks](lines[1]);
+	state:=(
+		begunWith[lineBlocks](lines,next),(0:int[64],0:int[64],0:int[64],0:int[64],0:int[32],0:int[32],0:int[32],0:int[32]):Cutting,
+		vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32]
+	):Reading×Cutting×Rest×int[32];
+	for block in 0..lineBlocks+clipRounds div BLOCK{
+		if state[1][7]≠0||goesOn[lineBlocks](next,state[0]){
+			state[0]=windowMoved[lineBlocks](lines,next,state[0]);
+			state=linesCut[width,height,rows](g,state);
+			(list,full)=withBlock[lineBlocks](list,full,state[2],state[3],false);
 		}
 	}
+	(list,full)=withBlock[lineBlocks](list,full,state[2],state[3],true);
+	return (list,state[1][7]=0&&!goesOn[lineBlocks](next,state[0]));
+}
+// ... and then their pixels (AM_drawFline).  A round goes on with a line as far as it is in one tile of 16 by 16 pixels, which it takes from the map and puts back:
+// two words for each of its rows.
+TILE:=32;
+def tilesAcross(width:!ℕ):!ℕ ⇒ (width+15) div 16;
+def Tiles(tiles:!ℕ) ⇒ uint[64]^(TILE*tiles);
+// Where a line is, which way it goes, how far it has to go across and down, what says when to go the shorter way, too, how many steps are left, and its colour.
+Pen:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×uint[8];
+def linesDrawn[across:!ℕ,tiles:!ℕ](const state:Tiles(tiles)×Reading×Pen)lifted:Tiles(tiles)×Reading×Pen{
+	(map,(window,left,later,block,entry,has),(x,y,sx,sy,dx,dy,d,steps,shade)):=dup(state);
+	tile:=vector(TILE,0:uint[64]);
+	for round in 0..BLOCK{
+		if steps<0&&has{
+			(ends,look,none):=entry;
+			(x,y)=(firstOfFour(ends),secondOfFour(ends));
+			(toX,toY):=(thirdOfFour(ends),lastOfFour(ends));
+			(dx,dy)=(absolute(toX-x),absolute(toY-y));
+			sx=if toX<x then -(1:int[32]) else 1:int[32];
+			sy=if toY<y then -(1:int[32]) else 1:int[32];
+			d=if dx>dy then 2*dy-dx else 2*dx-dy;
+			steps=larger(dx,dy);
+			shade=narrow8(firstOfTwo(look));
+			has=false;
+		}
+		if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
+		if steps>=0{
+			(column,row):=(x div 16,y div 16);
+			at:=TILE*(across*row+column);
+			for k in 0..TILE{ tile[k]=map[at+k]; }
+			for turn in 0..16{
+				if steps>=0&&x div 16=column&&y div 16=row{
+					place:=2*(y&15)+((x&15) div 8);
+					tile[place]=withPixel(tile[place],x&7,shade);
+					flat:=dx>dy;
+					if d>=0{
+						if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
+					}
+					if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
+					steps-=1;
+				}
+			}
+			for k in 0..TILE{ map[at+k]=tile[k]; }
+		}
+	}
+	return (map,(window,left,later,block,entry,has),(x,y,sx,sy,dx,dy,d,steps,shade));
+}
+def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:Frame(width,height)×𝔹{
+	(lines,all):=linesClipped[width,height,rows](g,linesOnMap(w,own,g));
+	next:=onward[lineBlocks](lines[1]);
+	(across,wide):=(tilesAcross(width),rowWords(width));
+	tiles:=across*((rows+15) div 16);
+	state:=(
+		vector(TILE*tiles,0:uint[64]):Tiles(tiles),begunWith[lineBlocks](lines,next),
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],-(1:int[32]),0:uint[8]):Pen
+	):Tiles(tiles)×Reading×Pen;
+	for block in 0..lineBlocks+(lineRounds(width,rows)+BLOCK sub 1) div BLOCK{
+		if state[2][7]>=0||goesOn[lineBlocks](next,state[1]){
+			state[1]=windowMoved[lineBlocks](lines,next,state[1]);
+			state=linesDrawn[across,tiles](state);
+		}
+	}
+	frame:=blackFrame[width,height]();
+	for row in 0..rows{
+		for part in 0..wide{ frame[wide*row+part]=state[0][TILE*(across*(row div 16)+part div 2)+2*(row%16)+part%2]; }
+	}
 	// AM_drawCrosshair.
-	pixels[rows div 2*width+width div 2]=96:uint[8];
-	return (pixels,whole);
+	middle:=wide*(rows div 2)+(width div 2) div 8;
+	frame[middle]=withPixel(frame[middle],((width div 2)%8) as int[32],96:uint[8]);
+	return (frame,all&&state[2][7]<0&&!goesOn[lineBlocks](next,state[1]));
 }
 
 // AM_drawMarks, and the name of the level.

@@ -353,6 +353,9 @@ void printDigests(ref Game game,ref Slots slots,ref Words words){
 	times.report();
 }
 
+/// What is not used any more goes less often if there may be four times as much memory as what is in use needs, instead of twice.
+extern(C) __gshared string[] rt_options=["gcopt=heapSizeFactor:4"];
+
 int main(string[] arguments){
 	Options options;
 	try{
