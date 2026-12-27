@@ -181,6 +181,8 @@ slq2d/build/slq2d src/play.slq --compile=playStep --output=step.hqir
 
 For the shareware version that is 77 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes two minutes and 5 GB of memory. For this, Silq's frontend makes a function of every loop and looks several times at what is in it, and so at what is in a loop within another one several times as often. That is why loops with a lot in them are not in other loops here, but in functions of their own.
 
+`hqir`, which optimizes HQIR, makes OpenQASM of it, and slq2d runs that, too. For single functions this works: `tests/test_circuits.py` does it with eight of them, and what comes out is what the functions give directly. The estimate above is a low one, compared with these circuits. They have between 1.4 times (`highestBit`) and 15 times (`distanceEstimate`) as many gates with two controls, and nearly 40 times for `fixedDiv`, because a sum or a comparison takes several for each bit, and because all that is only needed on the way has to be uncomputed. A whole step is out of reach for now: `hqir` puts all functions into one, takes four times as much memory for a look into a table that is twice as long, and keeps a copy of the whole array for each write at a place that depends on the state.
+
 ## Rendering
 
 The view is what the original draws, pixel by pixel. That walks through the BSP tree of the level from front to back and leaves out what is behind the viewer or behind something solid. It draws each line on the way column by column, and keeps for each column how much of it is still open above and below. Then come the floors and ceilings, row by row, and then things, textures with holes and the weapon from back to front, each cut off by the walls before it. What the original computes in 16.16 bits is computed in 16.16 bits here, with the same tables, so textures swim and slip by a texel in the same places.
@@ -512,6 +514,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_bounds.py` checks that a tic can take several steps, that a view says when something is missing, that a step stays as small as it is, and that `tools/count.py` counts right.
+- `test_circuits.py` writes eight functions as HQIR, has `hqir` make OpenQASM of them and slq2d run that, and compares this with what they give directly, if `HQIR` names `hqir`.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
