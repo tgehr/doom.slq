@@ -226,6 +226,8 @@ make slq2d
 make test
 ```
 
+When the submodule has moved, `make slq2d` builds it again; until then, `make` says that the program is older than its source.
+
 The tests need no WAD. With one:
 
 ```sh

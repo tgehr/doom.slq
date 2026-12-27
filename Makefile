@@ -53,6 +53,10 @@ generate-raw:
 
 require-slq2d:
 	@command -v "$(SLQ2D)" >/dev/null 2>&1 || { printf 'slq2d not found: %s\nRun `make slq2d` or set SLQ2D=/path/to/slq2d.\n' "$(SLQ2D)"; exit 2; }
+ifeq ($(SLQ2D),slq2d/build/slq2d)
+	@for source in slq2d/*.d; do if test "$$source" -nt "$(SLQ2D)"; then \
+		printf 'Note: %s is newer than %s; `make slq2d` builds that again.\n' "$$source" "$(SLQ2D)" >&2; break; fi; done
+endif
 
 # Type-check and translate without running anything.
 check: require-slq2d generate
