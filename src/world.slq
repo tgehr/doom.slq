@@ -947,9 +947,11 @@ def spawn(const w:World,const x:int[32],const y:int[32],const sector:int[32],con
 	if slot=assetThingLimit{ r[TH_KIND]=0:int[32]; r[MO_FLAGS]=r[MO_FLAGS]|MF_NOBLOCKMAP|MF_NOSECTOR; }
 	for k in 0..THING{ th[t+k]=r[k]; }
 	(th,se)=sectorEntered(th,se,slot);
-	if assetBoom=1&&(r[MO_FLAGS]&MF_NOSECTOR)=0{
-		(th,se,bl)=sectorsTouched(pl[LV_MAP],th,se,bl,slot);
-		od[TM_SLOT]=slot+1; // this takes over tmthing
+	if assetBoom=1{
+		if (r[MO_FLAGS]&MF_NOSECTOR)=0{
+			(th,se,bl)=sectorsTouched(pl[LV_MAP],th,se,bl,slot);
+			od[TM_SLOT]=slot+1; // this takes over tmthing
+		}
 	}
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[LV_MAP],x,y);
@@ -1011,13 +1013,15 @@ def removed(const w:World,const slot:int[32])lifted:World{
 	t:=THING*slot;
 	(th,se)=sectorLeft(th,se,slot);
 	if assetBoom=1{ (se,bl)=nothingTouched(th,se,bl,slot); }
-	if assetPlayers>1&&pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
-		// It will come back.  Only so many are remembered.
-		head:=od[OD_ITEMHEAD];
-		od[itemStart+2*head]=th[t+MO_SPAWN];
-		od[itemStart+2*head+1]=pl[LV_TIC];
-		od[OD_ITEMHEAD]=(head+1)&(assetItemPlaces-1);
-		if od[OD_ITEMHEAD]=od[OD_ITEMTAIL]{ od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1); }
+	if assetPlayers>1{
+		if pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
+			// It will come back.  Only so many are remembered.
+			head:=od[OD_ITEMHEAD];
+			od[itemStart+2*head]=th[t+MO_SPAWN];
+			od[itemStart+2*head+1]=pl[LV_TIC];
+			od[OD_ITEMHEAD]=(head+1)&(assetItemPlaces-1);
+			if od[OD_ITEMHEAD]=od[OD_ITEMTAIL]{ od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1); }
+		}
 	}
 	if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		next:=th[t+MO_BNEXT];
@@ -1048,7 +1052,7 @@ def embodied(const pl:Players,const me:int[32],const slot:int[32])lifted:Players
 	p[me+PL_COLORMAP]=0:int[32];
 	p[me+PL_VIEWHEIGHT]=VIEWHEIGHT;
 	// All cards, if the players are after each other.
-	if assetPlayers>1&&p[LV_DEATHMATCH]≠0{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } }
+	if assetPlayers>1{ if p[LV_DEATHMATCH]≠0{ for k in 0..6{ p[me+PL_CARDS+k]=1:int[32]; } } }
 	return p;
 }
 

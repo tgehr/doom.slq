@@ -158,7 +158,7 @@ def chosen(const pl:Players,const me:int[32])lifted:Players{
 	// The fist's key takes the chain saw, unless both are wanted.
 	if weapon=FIST&&p[me+PL_OWNED+7]≠0&&!(p[me+PL_READY]=CHAINSAW&&p[me+PL_POWERS+1]≠0){ weapon=CHAINSAW; }
 	// And the shotgun's key takes the bigger one first.
-	if assetCommercial=1&&weapon=SHOTGUN&&p[me+PL_OWNED+8]≠0&&p[me+PL_READY]≠SUPERSHOTGUN{ weapon=SUPERSHOTGUN; }
+	if assetCommercial=1{ if weapon=SHOTGUN&&p[me+PL_OWNED+8]≠0&&p[me+PL_READY]≠SUPERSHOTGUN{ weapon=SUPERSHOTGUN; } }
 	if p[me+PL_OWNED+weapon]≠0&&weapon≠p[me+PL_READY]&&(assetShareware=0||(weapon≠PLASMA&&weapon≠BFG)){ p[me+PL_PENDING]=weapon; }
 	return p;
 }
@@ -259,10 +259,12 @@ def playerOn(const w:World)lifted:World{
 	}
 	if stage=PLAY_HURT{
 		special:=od[j+PY_FLOOR];
-		if assetBoom=1&&special>=32&&(se[s+SE_SPECIAL]&SECRETBIT)≠0{
-			pl[me+PL_SECRETS]+=1;
-			rest:=se[s+SE_SPECIAL]&~SECRETBIT;
-			se[s+SE_SPECIAL]=if rest<32 then 0:int[32] else rest;
+		if assetBoom=1{
+			if special>=32&&(se[s+SE_SPECIAL]&SECRETBIT)≠0{
+				pl[me+PL_SECRETS]+=1;
+				rest:=se[s+SE_SPECIAL]&~SECRETBIT;
+				se[s+SE_SPECIAL]=if rest<32 then 0:int[32] else rest;
+			}
 		}
 		// The end of the first episode.
 		if special=11&&pl[me+PL_HEALTH]<=10{ pl[LV_EXIT]=1:int[32]; }

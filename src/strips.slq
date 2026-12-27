@@ -64,11 +64,10 @@ def fuzzBelow(const position:int[32])lifted:𝔹{
 
 // What is drawn now: which column of the group, the next row, how many are left, the first texel, the place, the step, the colour map and the paint.
 Strip:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32];
-// Eight rows of a blur, from the word on where the first two of these are: how many are left, and the place in the pattern.
-def blurDrawn[words:!ℕ](
-	const group:Group(words),const at:int[32],const start:int[32],const many:int[32],const first:int[32],const blur:int[32]
-)lifted:Group(words)×int[32]×int[32]{
-	(result,left,place):=(dup(group),dup(many),dup(first));
+// Eight rows of a blur: the pixels that are there become darker.
+def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const blur:int[32])lifted:Group(words)×Strip{
+	(result,(column,row,left,source,place,step,level,paint)):=(dup(group),dup(strip));
+	(at,start):=(words*column+2*(row div 8),row&7);
 	// The pixel above them, and those below.
 	before:=(((result[larger(at-1,0:int[32])] as 𝔹^64)[48..64]) as uint[16]);
 	below:=result[smaller(at+2,((GROUP*words) as int[32])-1)];
@@ -88,7 +87,7 @@ def blurDrawn[words:!ℕ](
 		before=pixel;
 	}
 	result[at+1]=new;
-	return (result,left,place);
+	return (result,(column,8*(row div 8)+8,left,source,place,step,level,paint));
 }
 // What becomes of a pixel by one of a strip, or of two of them if it is not of a wall.
 def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:int[32],const behind:uint[16])lifted:uint[16]{
@@ -105,39 +104,34 @@ def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:i
 	}
 	return twoPixels(color,color);
 }
-// Eight rows of a strip, as far as they come from a word of texels and the next one.
-def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Strip,const blur:int[32])lifted:Group(words)×Strip{
+// Eight rows of a strip that is no blur, as far as they come from a word of texels and the next one.
+def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Strip)lifted:Group(words)×Strip{
 	(result,(column,row,left,source,place,step,level,paint)):=(dup(group),dup(strip));
 	(at,start):=(words*column+2*(row div 8),row&7);
-	if !solid&&level<0{
-		(result,left,place)=blurDrawn[words](result,at,start,left,place,blur);
-		row=8*(row div 8)+8;
-	}else{
-		(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
-		texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
-		first:=texel div 8;
-		// The word that comes after it, which is the first one if the texture begins again.
-		second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
-		(one,other):=(assetDrawn[first],assetDrawn[second]);
-		(old,new):=(result[at],0:uint[64]);
-		for k in 0..8{
-			(pixel,word):=(lowestPixel(old),texel div 8);
-			old=pushed(old,0:uint[16]);
-			if k>=start&&left>0&&(word=first||word=second){
-				pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
-				row+=1;
-				left-=1;
-				place+=step;
-				texel=source+(if repeats then rowIn(place,tall) else place div 65536);
-			}
-			new=pushed(new,pixel);
-			if k=3{
-				old=result[at+1];
-				result[at]=new;
-			}
+	(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
+	texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
+	first:=texel div 8;
+	// The word that comes after it, which is the first one if the texture begins again.
+	second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
+	(one,other):=(assetDrawn[first],assetDrawn[second]);
+	(old,new):=(result[at],0:uint[64]);
+	for k in 0..8{
+		(pixel,word):=(lowestPixel(old),texel div 8);
+		old=pushed(old,0:uint[16]);
+		if k>=start&&left>0&&(word=first||word=second){
+			pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
+			row+=1;
+			left-=1;
+			place+=step;
+			texel=source+(if repeats then rowIn(place,tall) else place div 65536);
 		}
-		result[at+1]=new;
+		new=pushed(new,pixel);
+		if k=3{
+			old=result[at+1];
+			result[at]=new;
+		}
 	}
+	result[at+1]=new;
 	return (result,(column,row,left,source,place,step,level,paint));
 }
 // The strip that an entry of the list stands for.
@@ -158,7 +152,15 @@ def roundsDrawn[words:!ℕ,solid:!𝔹](
 			has=false;
 		}
 		if !has{ (entry,these,later,has)=entryTaken(window,these,later); }
-		if now[2]>0{ (result,now)=eightDrawn[words,solid](result,now,blur); }
+		if now[2]>0{
+			if solid{
+				(result,now)=eightDrawn[words,true](result,now);
+			}else if now[6]<0{
+				(result,now)=eightBlurred[words](result,now,blur);
+			}else{
+				(result,now)=eightDrawn[words,false](result,now);
+			}
+		}
 	}
 	return (result,now,(window,these,later,block,entry,has));
 }

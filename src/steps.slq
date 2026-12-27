@@ -173,10 +173,12 @@ def teleportOn(const w:World)lifted:World{
 		if (th[t+MO_FLAGS]&MF_MISSILE)≠0||od[j+TE_SIDE]=1{ return (pl,th,se,li,jobDone(od,false),bl); }
 		od[j+JO_STAGE]=1:int[32];
 		od[j+TE_FLOOR]=NONE:int[32];
-		if assetBoom=1&&effect=EFFECT_SILENTLINE{
-			od[JB_FOUND]=assetMapLineFirst[pl[LV_MAP]]+lineExit(line)-1;
-			if lineExit(line)=0{ od[JB_FOUND]=NOBODY:int[32]; }
-			return (pl,th,se,li,od,bl);
+		if assetBoom=1{
+			if effect=EFFECT_SILENTLINE{
+				od[JB_FOUND]=assetMapLineFirst[pl[LV_MAP]]+lineExit(line)-1;
+				if lineExit(line)=0{ od[JB_FOUND]=NOBODY:int[32]; }
+				return (pl,th,se,li,od,bl);
+			}
 		}
 		return (pl,th,se,li,findBegun(od,FIND_DESTINATION,slot,lineTag(line),0:int[32]),bl);
 	}
@@ -364,11 +366,13 @@ def stepOn(const w:World)lifted:World{
 		return (pl,th,se,li,jobBegun(od,J_USE,slot,od[TM_LINES+od[TM_COUNT]],0:int[32],0:int[32]),bl);
 	}
 	good:=od[j+ST_GOOD]≠0;
-	if assetBoom=1&&good{
-		// Now and then it does not wait for the door.
-		(position,chance):=random(diceFor(pl,PR_TRYWALK));
-		pl[cellOf(position)]=position[0];
-		good=(chance&3)≠0;
+	if assetBoom=1{
+		if good{
+			// Now and then it does not wait for the door.
+			(position,chance):=random(diceFor(pl,PR_TRYWALK));
+			pl[cellOf(position)]=position[0];
+			good=(chance&3)≠0;
+		}
 	}
 	return (pl,th,se,li,jobDone(od,good),bl);
 }

@@ -156,7 +156,7 @@ def taken(const pl:Players,const me:int[32],const sprite:uint[8],const dropped:�
 	}
 	if useful{ p[me+PL_MESSAGE]=assetPickupMessage[sprite]; }
 	// The original has that message, too, but asks for it when there are at least 25 points again.
-	if assetBoom=1&&useful&&p[me+PL_MESSAGE]=MSG_GOTMEDIKIT&&p[me+PL_HEALTH]<50{ p[me+PL_MESSAGE]=MSG_GOTMEDINEED; }
+	if assetBoom=1{ if useful&&p[me+PL_MESSAGE]=MSG_GOTMEDIKIT&&p[me+PL_HEALTH]<50{ p[me+PL_MESSAGE]=MSG_GOTMEDINEED; } }
 	return (p,useful);
 }
 
@@ -214,12 +214,14 @@ def killCounted(const pl:Players,const th:int[32][],const target:int[32],const s
 	}
 	if assetPlayers=1{ return p; }
 	(killer,victim):=(if source<0 then 0:int[32] else th[THING*source+MO_PLAYER],th[THING*target+MO_PLAYER]);
-	if assetBoom=1&&monster&&p[LV_NETGAME]≠0&&p[LV_DEATHMATCH]=0&&killer=0{
-		before:=slotOf(th,th[THING*target+MO_LASTENEMY]);
-		by:=0:int[32];
-		if before>=0{ if th[THING*before+MO_HEALTH]>0{ by=th[THING*before+MO_PLAYER]; } }
-		for player in 0..assetPlayers{ if by=0&&plays(p,player){ by=(player+1) as int[32]; } }
-		p[recordAt(larger(by-1,0:int[32]))+PL_KILLS]+=1;
+	if assetBoom=1{
+		if monster&&p[LV_NETGAME]≠0&&p[LV_DEATHMATCH]=0&&killer=0{
+			before:=slotOf(th,th[THING*target+MO_LASTENEMY]);
+			by:=0:int[32];
+			if before>=0{ if th[THING*before+MO_HEALTH]>0{ by=th[THING*before+MO_PLAYER]; } }
+			for player in 0..assetPlayers{ if by=0&&plays(p,player){ by=(player+1) as int[32]; } }
+			p[recordAt(larger(by-1,0:int[32]))+PL_KILLS]+=1;
+		}
 	}
 	if killer≠0{
 		me:=recordAt(killer-1);

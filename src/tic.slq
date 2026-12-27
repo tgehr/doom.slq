@@ -134,10 +134,12 @@ def ticOn(const w:World)lifted:World{
 			li[e+BU_PART]=0:int[32];
 			return (pl,th,se,li,soundAsked(od,SFX_SWTCHN,NOWHERE-pops),bl);
 		}
-		if assetPlayers>1&&pl[LV_DEATHMATCH]≠0{
-			// The timer of P_UpdateSpecials.
-			if pl[LV_TIMER]≠0&&pl[LV_TIC]+1=2100*pl[LV_TIMER]{ pl[LV_EXIT]=1:int[32]; }
-			stage=TIC_ITEM;
+		if assetPlayers>1{
+			if pl[LV_DEATHMATCH]≠0{
+				// The timer of P_UpdateSpecials.
+				if pl[LV_TIMER]≠0&&pl[LV_TIC]+1=2100*pl[LV_TIMER]{ pl[LV_EXIT]=1:int[32]; }
+				stage=TIC_ITEM;
+			}
 		}
 	}
 	if assetPlayers>1{

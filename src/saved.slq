@@ -32,11 +32,13 @@ def unarchived(const fresh:World,const saved:World)lifted:World{
 	(pl,th,se,li,od,bl):=dup(fresh);
 	map:=pl[LV_MAP];
 	pl[LV_TIC]=saved[0][LV_TIC];
-	if assetPlayers>1&&pl[LV_DEATHMATCH]=2{
-		for i in 0..assetThingLimit{
-			if i<fresh[4][OD_COUNT]{
-				slot:=fresh[4][OD_LIST+i];
-				if th[THING*slot+TH_KIND]=KIND_OBJECT{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,slot); }
+	if assetPlayers>1{
+		if pl[LV_DEATHMATCH]=2{
+			for i in 0..assetThingLimit{
+				if i<fresh[4][OD_COUNT]{
+					slot:=fresh[4][OD_LIST+i];
+					if th[THING*slot+TH_KIND]=KIND_OBJECT{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,slot); }
+				}
 			}
 		}
 	}

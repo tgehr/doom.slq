@@ -167,10 +167,12 @@ def background[width:!ℕ,height:!ℕ](const view:Frame(width,height),const w:Wo
 		}
 	}
 	if g[GA_STATE]=ON_LEVEL&&g[AM_ON]≠0{ (base,whole)=mapView[width,height,viewRows(height)](w,recordFor(w[0],g[GA_OWNER]),g); }
-	if assetCommercial=1&&g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_CASTING{
-		(stage,all0):=painted[width,height](base,castPictures(g),0:int[32],vector(width,0:int[32]));
-		(cast,all1):=figurePainted[width,height](stage,g[CA_STATE],160:int[32],170:int[32]);
-		(base,whole)=(cast,all0&&all1);
+	if assetCommercial=1{
+		if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_CASTING{
+			(stage,all0):=painted[width,height](base,castPictures(g),0:int[32],vector(width,0:int[32]));
+			(cast,all1):=figurePainted[width,height](stage,g[CA_STATE],160:int[32],170:int[32]);
+			(base,whole)=(cast,all0&&all1);
+		}
 	}
 	return (base,whole);
 }

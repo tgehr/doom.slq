@@ -80,7 +80,7 @@ def aroundAsked(const od:Order,const se:int[32][],const sector:int[32])lifted:Or
 // getNextSector: the sector beyond a line, or NONE.
 // Boom does not go by the flag of the line, and nothing is beyond a line in the middle of a sector.
 def beyond(const line:int[32],const sector:int[32])lifted:int[32]{
-	if assetBoom=0&&(lineFlags(line)&TWOSIDED)=0{ return NONE; }
+	if assetBoom=0{ if (lineFlags(line)&TWOSIDED)=0{ return NONE; } }
 	if frontSector(line)=sector{ return if assetBoom=1&&backSector(line)=sector then NONE else backSector(line); }
 	return frontSector(line);
 }
@@ -116,7 +116,7 @@ def linesOn(const w:World)lifted:World{
 				if floor>od[AR_HIGHFLOOR]{ od[AR_HIGHFLOOR]=floor; }
 				if floor>od[AR_THAN]{
 					if floor<od[AR_NEXTFLOOR]{ od[AR_NEXTFLOOR]=floor; }
-					if assetOverruns≠0&&od[AR_HIGHER]=MOSTHIGHER{ od[AR_THAN]=floor; }
+					if assetOverruns≠0{ if od[AR_HIGHER]=MOSTHIGHER{ od[AR_THAN]=floor; } }
 					od[AR_HIGHER]+=1;
 				}
 				if ceiling<od[AR_LOWCEILING]{ od[AR_LOWCEILING]=ceiling; }

@@ -131,9 +131,11 @@ def travelling(const g:Game,const map:int[32])lifted:Game{
 	if assetCommercial=1{ return leaving(g); }
 	// WI_initShowNextLoc.
 	n:=dup(g);
-	if assetBoom=1&&assetMapNumber[map]=8{
-		n[GA_ACTION]=ACT_VICTORY:int[32];
-		return n;
+	if assetBoom=1{
+		if assetMapNumber[map]=8{
+			n[GA_ACTION]=ACT_VICTORY:int[32];
+			return n;
+		}
 	}
 	n[WI_STAGE]=WI_TRAVELLING:int[32];
 	n[WI_HURRY]=0:int[32];
@@ -223,7 +225,7 @@ def countsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×G
 
 // WI_updateStats: one number after the other goes up.
 def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Game{
-	if isNetgame(pl){ return countsTicked(pl,seat,g); }
+	if assetPlayers>1{ if isNetgame(pl){ return countsTicked(pl,seat,g); } }
 	p:=dup(pl);
 	episode:=assetMapEpisode[pl[LV_MAP]];
 	n:=motionsTicked(g,episode);
@@ -315,7 +317,7 @@ def betweenTicked(const pl:Players,const seat:!ℕ,const g:Game,const hurry:𝔹
 		n[GA_ACTION]=ACT_WORLDDONE:int[32];
 		if n[GA_SECRETEXIT]≠0{ p[LV_SIZE+PLAYER*playerAt(pl,seat)+PL_DIDSECRET]=1:int[32]; }
 		last:=n[WI_LAST];
-		if assetCommercial=1&&assetLevelEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); }
+		if assetCommercial=1{ if assetLevelEnding[last]>=0&&(n[GA_SECRETEXIT]≠0||(last≠15&&last≠31)){ n=endingStarted(n,last); } }
 	}
 	return (p,n);
 }
@@ -447,7 +449,7 @@ def betweenPictures(const g:Game,const pl:Players,const looker:int[32])lifted:Pi
 		// WI_drawLF and WI_drawStats.
 		name:=assetLevelPicture[g[WI_LAST]];
 		l=centred(centred(l,name,2:int[32]),PIC_WIF,2+5*assetPictureHeight[name] div 4);
-		if isNetgame(pl){ return if pl[LV_DEATHMATCH]≠0 then withFrags(l,g,pl,looker) else withCounts(l,g,pl,looker); }
+		if assetPlayers>1{ if isNetgame(pl){ return if pl[LV_DEATHMATCH]≠0 then withFrags(l,g,pl,looker) else withCounts(l,g,pl,looker); } }
 		step:=3*assetPictureHeight[PIC_WINUM0] div 2;
 		l=withPercent(placed(l,PIC_WIOSTK,50:int[32],50:int[32]),270:int[32],50:int[32],g[WI_COUNTS]);
 		l=withPercent(placed(l,PIC_WIOSTI,50:int[32],50+step),270:int[32],50+step,g[WI_COUNTS+4]);
@@ -458,7 +460,7 @@ def betweenPictures(const g:Game,const pl:Players,const looker:int[32])lifted:Pi
 	}
 	// WI_drawShowNextLoc.
 	next:=g[WI_NEXT];
-	if assetCommercial=1&&next=31{ return l; } // after the last level
+	if assetCommercial=1{ if next=31{ return l; } } // after the last level
 	if episode<4&&assetCommercial=0{
 		before:=9*(episode-1); // levels before this episode
 		done:=if g[WI_LAST]=before+9 then next-1 else g[WI_LAST];

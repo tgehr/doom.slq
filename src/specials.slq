@@ -96,7 +96,7 @@ def sectorOn(const w:World)lifted:World{
 		blaze:=kind=DOOR_BLAZERAISE||kind=DOOR_BLAZEOPEN;
 		m=moverOf(KIND_DOOR,kind,1:int[32],if blaze then DOORSPEED*4 else DOORSPEED,0:int[32],od[AR_LOWCEILING]-4*65536,DOORWAIT,0:int[32]);
 		// It brings light to the sectors with its tag.
-		if assetBoom=1&&lineTag(line)≠0{ m[MV_LINE]=line+1; }
+		if assetBoom=1{ if lineTag(line)≠0{ m[MV_LINE]=line+1; } }
 	}else if effect=EFFECT_FLOOR{
 		m=floorOf(od,floor,ceiling,kind);
 		if kind=FLOOR_RAISE24ANDCHANGE{
@@ -337,7 +337,7 @@ def affectOn(const w:World)lifted:World{
 			// Not every ring can rise.
 			if assetBoom=0||effect≠EFFECT_DONUT||od[OD_COUNT]≠od[j+AF_COUNT]{ od[j+AF_ANY]=1:int[32]; }
 			// After stairs of the original, the search goes on behind the last step.
-			if assetBoom=0&&effect=EFFECT_STAIRS{ od[j+AF_AT]=od[JB_NUMBER]-assetMapSectorFirst[pl[LV_MAP]]+1; }
+			if assetBoom=0{ if effect=EFFECT_STAIRS{ od[j+AF_AT]=od[JB_NUMBER]-assetMapSectorFirst[pl[LV_MAP]]+1; } }
 		}
 	}
 	od[j+JO_STAGE]=4:int[32];
@@ -498,7 +498,7 @@ def useOn(const w:World)lifted:World{
 	message:=0:int[32];                  // of who has not got a key
 	later:=THEN_IFANY:int[32];
 	trigger:=assetSpecialTrigger[number];
-	if assetBoom=1&&special>=assetSpecialCount&&!general{ trigger=0:int[32]; }
+	if assetBoom=1{ if special>=assetSpecialCount&&!general{ trigger=0:int[32]; } }
 	if shot{
 		if assetBoom=1{
 			refuses=!worksShot(line,special,!player);
@@ -560,7 +560,7 @@ def useOn(const w:World)lifted:World{
 	sector:=backSector(line);
 	if sector=NONE{
 		// Boom lets a player know that he is on the wrong side.
-		if assetBoom=1&&player{ od=soundAsked(od,SFX_OOF,slot); }
+		if assetBoom=1{ if player{ od=soundAsked(od,SFX_OOF,slot); } }
 		return (pl,th,se,li,od,bl);
 	}
 	s:=sectorRecord(sector);

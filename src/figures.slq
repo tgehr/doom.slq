@@ -367,7 +367,7 @@ def gratingHung[width:!ℕ,shading:!𝔹](
 	return columnHung(
 		sight,if holes≠DRAWN then gratingColumn(narrow16(walls[w+WA_GRATING]),holes) else 0:int[32],above,below,
 		walls[w+WA_GRATINGPLACE],scale,narrow(4294967295 div wideUnsigned(scale)),scaledLevel[width,shading](sight,walls[w+WA_GRATINGLIGHT],scale),
-		if assetBoom=1&&walls[w+WA_FILTER]≠0 then 3+walls[w+WA_FILTER] else 0:int[32],-(1:int[32])
+		if assetBoom=1 then (if walls[w+WA_FILTER]≠0 then 3+walls[w+WA_FILTER] else 0:int[32]) else 0:int[32],-(1:int[32])
 	);
 }
 def thingHung(

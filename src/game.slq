@@ -497,8 +497,10 @@ def acted(const w:World,const games:Games,const action:int[32],const copy:DoomSt
 	(pl,th,se,li,od,bl):=dup(w);
 	all:=dup(games);
 	if action=ACT_COMPLETED{ (pl,all)=completed(pl,all); }
-	if assetBoom=1&&action=ACT_VICTORY{
-		for seat in 0..assetPlayers{ if seated(pl,seat){ all[seat]=endingStarted(all[seat],all[seat][WI_LAST]); } }
+	if assetBoom=1{
+		if action=ACT_VICTORY{
+			for seat in 0..assetPlayers{ if seated(pl,seat){ all[seat]=endingStarted(all[seat],all[seat][WI_LAST]); } }
+		}
 	}
 	if action=ACT_SAVEGAME{
 		for seat in 0..assetPlayers{
@@ -739,7 +741,7 @@ def keysHeard(const state:DoomState,const inputs:Inputs)lifted:DoomState×Comman
 			(p,n):=responded(pl,seat,th,all[seat],inputs[seat]);
 			pl=p;
 			(command,m):=commandFrom(menuTicked(n));
-			if assetBoom=1&&(command[3]&BT_SPECIAL)=0{ command[3]=buttonsByBoom(pl,recordAt(seat as int[32]),command[3]); }
+			if assetBoom=1{ if (command[3]&BT_SPECIAL)=0{ command[3]=buttonsByBoom(pl,recordAt(seat as int[32]),command[3]); } }
 			all[seat]=m;
 			commands[seat]=command;
 		}

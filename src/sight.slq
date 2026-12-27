@@ -250,7 +250,7 @@ def sectorBehind(const side:int[32])lifted:int[32]{
 SKYLINES:=1048576:!int[32];
 def isSky(const flat:int[32])lifted:𝔹{
 	if assetHasSky=0||flat<0{ return false; }
-	if assetBoom=1&&flat>=SKYLINES{ return true; }
+	if assetBoom=1{ if flat>=SKYLINES{ return true; } }
 	return assetFlatIsSky[flat]≠0;
 }
 

@@ -91,7 +91,7 @@ def enterOn(const w:World)lifted:World{
 	if over||assetStateRound=1{
 		// The original only notes this after all of these states.
 		if (od[j+EN_FLAGS]&SHOOTING)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTATTACKED; }
-		if assetBoom=1&&(od[j+EN_FLAGS]&BITING)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; }
+		if assetBoom=1{ if (od[j+EN_FLAGS]&BITING)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; } }
 		if assetStateRound=1{ od[j+EN_FLAGS]=0:int[32]; }
 	}
 	if over{ return (pl,th,se,li,jobOver(od),bl); }

@@ -275,9 +275,11 @@ def moverOn(const w:World)lifted:World{
 	if door{
 		raises:=type=DOOR_NORMAL||type=DOOR_BLAZERAISE||type=DOOR_GENRAISE||type=DOOR_GENBLAZERAISE;
 		reopens:=type=DOOR_CLOSE30||type=DOOR_GENCDO||type=DOOR_GENBLAZECDO;
-		if assetBoom=1&&arrives&&th[t+MV_LINE]≠0&&high≠se[s+SE_FLOOR]{
-			// Those that bring light do so when they have opened, and take it away again.
-			od=affectBegun(od,lineTag(th[t+MV_LINE]-1),if up then EFFECT_LIGHT else EFFECT_LIGHTSOFF,0:int[32],0:int[32],0:int[32]);
+		if assetBoom=1{
+			if arrives&&th[t+MV_LINE]≠0&&high≠se[s+SE_FLOOR]{
+				// Those that bring light do so when they have opened, and take it away again.
+				od=affectBegun(od,lineTag(th[t+MV_LINE]-1),if up then EFFECT_LIGHT else EFFECT_LIGHTSOFF,0:int[32],0:int[32],0:int[32]);
+			}
 		}
 		if arrives{
 			if (if up then raises else reopens){
@@ -285,7 +287,7 @@ def moverOn(const w:World)lifted:World{
 				th[t+MV_COUNT]=if type=DOOR_CLOSE30 then 1050:int[32] else th[t+MV_WAIT];
 			}else{
 				stops=assetBoom=1||(if up then type=DOOR_CLOSE30||type=DOOR_OPEN||type=DOOR_BLAZEOPEN else type≠DOOR_RAISEIN5&&type≠DOOR_OPEN&&type≠DOOR_BLAZEOPEN);
-				if assetBoom=0&&!up&&(type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE){ sound=SFX_BDCLS; }
+				if assetBoom=0{ if !up&&(type=DOOR_BLAZERAISE||type=DOOR_BLAZECLOSE){ sound=SFX_BDCLS; } }
 			}
 		}else if result=MOVE_CRUSHED&&!up&&(if assetBoom=1 then raises||reopens else type≠DOOR_CLOSE&&type≠DOOR_BLAZECLOSE){
 			th[t+MV_DIRECTION]=1:int[32];

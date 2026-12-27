@@ -156,7 +156,7 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
 - **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
 - **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that makes a list fills a block and then puts it at the end (`src/lists.slq`). In the same way, only four columns of the view are drawn on at a time, or a tile of 16×16 pixels of the automap, and frames have eight pixels in a number.
-- **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. Around a look into a table that can be empty, such as those that only Boom has, such a part is a condition of its own: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
+- **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. So such a part is a condition of its own, around the other one. It has to be around a look into a table that can be empty, such as those that only Boom has: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
 
 `src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a fifth longer; if something has been missing nevertheless, it says at its end in how many frames.
 
@@ -166,9 +166,9 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 589 million | 30 million | 1.2 · 10^11 | 4.9 · 10^11 |
-| `renderView`, one view | 157 million | 5.1 million | 3.4 · 10^10 | 6.1 · 10^10 |
-| `ticOf`, the rules of the game | 114 million | 11 million | 1.5 · 10^10 | 1.8 · 10^11 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 438 million | 20 million | 7.6 · 10^10 | 2.9 · 10^11 |
+| `renderView`, one view | 140 million | 4.4 million | 3.1 · 10^10 | 5.6 · 10^10 |
+| `ticOf`, the rules of the game | 45 million | 4.8 million | 6.0 · 10^9 | 1.2 · 10^11 |
 
 More than half of what a view takes is for looking into constant tables, most of them of texels. The rules look into the records of things, lines and jobs nearly all the time.
 

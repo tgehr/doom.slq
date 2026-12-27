@@ -98,37 +98,43 @@ def noticeOn(const w:World)lifted:World{
 			th[t+MO_LASTLOOK]=(th[t+MO_LASTLOOK]+1)&3;
 		}
 	}
-	if assetPlayers=1&&stage=0{
-		place:=th[t+MO_LASTLOOK];
-		th[t+MO_LASTLOOK]=0:int[32];
-		if place≠1&&pl[whom+PL_HEALTH]>0{
-			od[j+JO_STAGE]=2:int[32];
-			return lookBegun((pl,th,se,li,od,bl):World,slot,pl[whom+PL_THING]);
+	if assetPlayers=1{
+		if stage=0{
+			place:=th[t+MO_LASTLOOK];
+			th[t+MO_LASTLOOK]=0:int[32];
+			if place≠1&&pl[whom+PL_HEALTH]>0{
+				od[j+JO_STAGE]=2:int[32];
+				return lookBegun((pl,th,se,li,od,bl):World,slot,pl[whom+PL_THING]);
+			}
 		}
 	}
-	if assetPlayers>1&&!over{
-		for k in 0..3{ if !here(pl,th[t+MO_LASTLOOK]){ th[t+MO_LASTLOOK]=(th[t+MO_LASTLOOK]+1)&3; } }
-		place:=th[t+MO_LASTLOOK];
-		if od[j+LK_TRIED]=2+2*assetBoom||place=od[j+LK_LAST]{
-			over=true;
-		}else{
-			od[j+LK_TRIED]+=1;
-			od[j+JO_STAGE]=1:int[32];
-			me:=recordAt(place);
-			if pl[me+PL_HEALTH]>0{
-				od[j+JO_STAGE]=2:int[32];
-				return lookBegun((pl,th,se,li,od,bl):World,slot,pl[me+PL_THING]);
+	if assetPlayers>1{
+		if !over{
+			for k in 0..3{ if !here(pl,th[t+MO_LASTLOOK]){ th[t+MO_LASTLOOK]=(th[t+MO_LASTLOOK]+1)&3; } }
+			place:=th[t+MO_LASTLOOK];
+			if od[j+LK_TRIED]=2+2*assetBoom||place=od[j+LK_LAST]{
+				over=true;
+			}else{
+				od[j+LK_TRIED]+=1;
+				od[j+JO_STAGE]=1:int[32];
+				me:=recordAt(place);
+				if pl[me+PL_HEALTH]>0{
+					od[j+JO_STAGE]=2:int[32];
+					return lookBegun((pl,th,se,li,od,bl):World,slot,pl[me+PL_THING]);
+				}
+				th[t+MO_LASTLOOK]=(place+1)&3;
 			}
-			th[t+MO_LASTLOOK]=(place+1)&3;
 		}
 	}
 	if over{
-		if assetBoom=1&&found<0{
-			before:=slotOf(th,th[t+MO_LASTENEMY]);
-			if before>=0{
-				if th[THING*before+MO_HEALTH]>0{
-					found=before;
-					th[t+MO_LASTENEMY]=0:int[32];
+		if assetBoom=1{
+			if found<0{
+				before:=slotOf(th,th[t+MO_LASTENEMY]);
+				if before>=0{
+					if th[THING*before+MO_HEALTH]>0{
+						found=before;
+						th[t+MO_LASTENEMY]=0:int[32];
+					}
 				}
 			}
 		}
@@ -556,8 +562,10 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 	}else if assetEveryAction=1&&action=A_BRAINAWAKE{
 		if assetBoom=0{ pl[LV_BRAINTARGET]=0:int[32]; }
 		(sound,from)=(SFX_BOSSIT,EVERYWHERE);
-	}else if assetEveryAction=1&&action=A_BRAINDIE{
-		pl[LV_EXIT]=1:int[32];
+	}else if assetEveryAction=1{
+		if action=A_BRAINDIE{
+			pl[LV_EXIT]=1:int[32];
+		}
 	}
 	if sound≠SFX_NONE{ od=soundAsked(od,sound,from); }
 	return (pl,th,se,li,od,bl);

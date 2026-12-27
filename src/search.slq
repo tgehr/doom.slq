@@ -215,12 +215,14 @@ def checkOn(const w:World)lifted:World{
 				number:=od[TM_COUNT]+1;
 				od[TM_LINES+number-1]=line;
 				od[TM_COUNT]=number;
-				if assetOverruns≠0&&number>8{
-					address:=SPECIALADDRESS+62*line;
-					if number=9{ od[TM_TOP]=address; }
-					if number=10{ od[TM_BOTTOM]=address; }
-					if number=11{ od[TM_LEFT]=address; }
-					if number=12{ od[TM_RIGHT]=address; }
+				if assetOverruns≠0{
+					if number>8{
+						address:=SPECIALADDRESS+62*line;
+						if number=9{ od[TM_TOP]=address; }
+						if number=10{ od[TM_BOTTOM]=address; }
+						if number=11{ od[TM_LEFT]=address; }
+						if number=12{ od[TM_RIGHT]=address; }
+					}
 				}
 			}
 		}
@@ -470,7 +472,7 @@ def pathOn(const w:World)lifted:World{
 		}
 		if new{ fraction=crossing(od[PA_X],od[PA_Y],od[PA_DX],od[PA_DY],of,found<0); }
 		if fraction>=0&&od[PA_ALL]<PATHLIMIT{
-			if assetOverruns≠0&&od[PA_ALL]=OVERSLOPE{ od[PA_OVER]=if found<0 then 1:int[32] else 2:int[32]; }
+			if assetOverruns≠0{ if od[PA_ALL]=OVERSLOPE{ od[PA_OVER]=if found<0 then 1:int[32] else 2:int[32]; } }
 			od[PA_ALL]+=1;
 			if fraction<=65536{
 				at=od[PA_COUNT];
