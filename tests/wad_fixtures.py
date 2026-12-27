@@ -59,6 +59,7 @@ PARTS = {
     "assetListedLines": ((32, "listedLines"), (32, "listedLines")),
     "assetSpawn": ((-16, "spawnX"), (-16, "spawnY"), (16, "spawnType"), (8, "spawnOptions"), (8, "spawnOctant")),
     "assetTextureColumns": ((32, "textureColumns"), (32, "textureColumns")),
+    "assetSpriteColumns": ((32, "spriteColumns"), (32, "spriteColumns")),
     "assetSongEvents": ((-32, "songEvents"), (-32, "songEvents")),
     "assetPalettes": ((8, "palettes"),) * 3,
 }

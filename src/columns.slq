@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What there is in each column of the view: walls as strips, and which rows are left for floors, ceilings and the sky.
+//
+// The original goes from wall to wall, and through the columns of each.  Here it is the other way round: a round takes the
+// next wall that is in a column, from front to back, and when there is no other, it goes on to the next column.  So everything
+// that belongs to a column is together, and what a round finds out has its place in the lists by the number of the round.
+//
+// This follows R_RenderSegLoop of r_segs.c, and R_CheckPlane of r_plane.c, of the Doom source as distributed with doomgeneric
+// (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the
+// rules of Boom follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.lists;
+import src.images;
+import src.tables;
+import src.world;
+import src.bounds;
+import src.sight;
+import src.walk;
+import src.planes;
+import src.strips;
+import src.walls;
+
+// --- Which walls are in each column: a bit for each of them, the first one being the lowest.
+WALLWORDS:=(WALLLIMIT+63) div 64;
+def WallsIn(width:!ℕ) ⇒ uint[64]^(WALLWORDS*width);
+def wallsIn[width:!ℕ](const walls:Walls,const count:int[32])lifted:WallsIn(width){
+	(starts,ends):=(vector(WALLWORDS*(width+1),0:uint[64]),vector(WALLWORDS*(width+1),0:uint[64]));
+	for p in 0..WALLLIMIT{
+		(from,next,bit):=(WALLWORDS*walls[WALL*p+WA_LEFT]+p div 64,WALLWORDS*(walls[WALL*p+WA_RIGHT]+1)+p div 64,LOWBITS[p%64]+1);
+		if p<count{
+			starts[from]=starts[from]|bit;
+			ends[next]=ends[next]|bit;
+		}
+	}
+	sets:=vector(WALLWORDS*width,0:uint[64]);
+	now:=vector(WALLWORDS,0:uint[64]);
+	for k in 0..WALLWORDS*width{
+		now[k%WALLWORDS]=(now[k%WALLWORDS]|starts[k])&~ends[k];
+		sets[k]=now[k%WALLWORDS];
+	}
+	return sets;
+}
+// The first one of a set, or -1.
+def firstWall(const set:uint[64]^WALLWORDS)lifted:int[32]{
+	(at,bits):=(-(1:int[32]),0:uint[64]);
+	for k in 0..WALLWORDS{
+		(word,some):=((WALLWORDS sub 1 sub k) as !int[32],set[WALLWORDS sub 1 sub k]);
+		if some≠0{ (at,bits)=(word,some); }
+	}
+	return if at<0 then dup(at) else 64*at+highestBit(bits&(~bits+1));
+}
+
+// --- What a round finds out: a wall in a column.
+def columnRounds(width:!ℕ):!ℕ ⇒ (columnsLimit(width)+width+63) div 64*64;
+// It can have two strips: the texture in the middle or above, and the one below.
+def stripBlocks(width:!ℕ):!ℕ ⇒ (stripsLimit(width)+BLOCK sub 1) div BLOCK;
+// The rows that a floor and a ceiling can have there.  In the first word are the column of the view and the wall, and in the second one four rows, each
+// plus 1: those of the ceiling go from one below the first number to the second one, and those of the floor from the third one to one above
+// the fourth.
+def gapBlocks(width:!ℕ):!ℕ ⇒ columnRounds(width) div BLOCK;
+// How far down it hides what is behind it, plus 1, and from where on (ceilingclip and floorclip after it), and which column of its texture with holes it
+// shows (maskedtexturecol), in 16 bits each.
+def Clips(width:!ℕ) ⇒ uint[64]^columnRounds(width);
+DRAWN:=32767:!int[32]; // MAXSHORT: in place of a column of a texture, that there is nothing to draw
+// In which columns the ceiling and then the floor of a wall shows: a set of columns for each, with room for a power of two of words.
+def setRoom(width:!ℕ):!ℕ ⇒ if width<=512 then 8 else if width<=1024 then 16 else if width<=2048 then 32 else 64;
+def Shown(width:!ℕ) ⇒ uint[64]^(2*setRoom(width)*WALLLIMIT);
+
+// What is still open in a column of a wall, with the rows on either side of that, and what the wall leaves of it: its own first row
+// and its last one, the last row of the ceiling and the first one of the floor.
+def rowsAround(const walls:Walls,const w:int[32],const i:int[32],const above:int[32],const under:int[32])lifted:int[32]^4{
+	(top,bottom):=(walls[w+WA_TOP]+i*walls[w+WA_TOPSTEP],walls[w+WA_BOTTOM]+i*walls[w+WA_BOTTOMSTEP]);
+	(first,last):=(larger((top+4095) div 4096,above+1),smaller(bottom div 4096,under-1));
+	return (first,last,smaller(first,under)-1,larger(last,above)+1);
+}
+// The last row of its texture in the middle or the one above, and the first one of that below, and then what is still open.
+def rowsWithin(
+	const walls:Walls,const w:int[32],const i:int[32],const around:int[32]^4,const floorShows:𝔹,const above:int[32],const under:int[32],const rows:int[32]
+)lifted:int[32]^4{
+	(first,last,floorFrom):=(around[0],around[1],around[3]);
+	(middle,upper,lower):=(walls[w+WA_MIDDLE]≠NONE,walls[w+WA_UPPER]≠NONE,walls[w+WA_LOWER]≠NONE);
+	end:=if middle then dup(last) else smaller((walls[w+WA_HIGH]+i*walls[w+WA_HIGHSTEP]) div 4096,under-1);
+	// A floor comes before what reaches into it.
+	stop:=if floorShows then smaller(end,floorFrom-1) else dup(end);
+	if middle{ return (stop,rows,rows,-(1:int[32])); }
+	hides:=if upper then larger(end,first-1) else if walls[w+WA_MARKSCEILING]≠0 then first-1 else dup(above);
+	from:=if lower then larger((walls[w+WA_LOW]+i*walls[w+WA_LOWSTEP]+4095) div 4096,hides+1) else dup(rows);
+	return (stop,from,hides,if lower||walls[w+WA_MARKSFLOOR]≠0 then smaller(from,last+1) else dup(under));
+}
+
+// Where it is: the column, which walls are still to come in it, and the rows on either side of what is open there.  Then the first round of each column and
+// of the one after the last, and in which columns floors and ceilings show.  What the rounds of a block have found is on its own: some strips, and how many
+// there have been in all, two words for each gap, and which ones there are, and how far the walls hide what is behind them.
+def Passed(width:!ℕ) ⇒ (int[32]×uint[64]^WALLWORDS×int[32]×int[32])×int[32]^(width+1)×Shown(width)×Rest×int[32]×uint[64]^(2*BLOCK)×uint[64]×uint[64]^BLOCK;
+
+// A wall in a column: the gap, and whether something shows of it, the ceiling and the floor on their own; two strips; how far it hides what is behind it; and the
+// rows on either side of what is open after it.
+Found:=uint[64]×uint[64]×𝔹×𝔹×(Entry×𝔹)×(Entry×𝔹)×uint[64]×int[32]×int[32];
+def wallPassed[width:!ℕ,shading:!𝔹](
+	const sight:Sight,const angles:int[32][],const walls:Walls,const p:int[32],const x:int[32],const above:int[32],const under:int[32]
+)lifted:Found{
+	w:=WALL*p;
+	i:=x-walls[w+WA_LEFT];
+	around:=rowsAround(walls,w,i,above,under);
+	(ceilingShows,floorShows):=(walls[w+WA_MARKSCEILING]≠0&&around[2]>above,walls[w+WA_MARKSFLOOR]≠0&&around[3]<under);
+	(stop,from,hidden,free):=rowsWithin(walls,w,i,around,floorShows,above,under,sight[SI_ROWS]);
+	// The columns of textures and light are the same for all of them.
+	holes:=0:int[32];
+	nothing:=(0:uint[64],0:uint[64],0:uint[64]):Entry;
+	(one,other):=((dup(nothing),false:𝔹),(dup(nothing),false:𝔹));
+	if walls[w+WA_TEXTURED]≠0{
+		scale:=walls[w+WA_SCALE]+i*walls[w+WA_STEP];
+		holes=(walls[w+WA_OFFSET]-fixedMul(wallTangent(fineStep(walls[w+WA_CENTRE]+angles[x])),walls[w+WA_DISTANCE])) div 65536;
+		step:=narrow(4294967295 div wideUnsigned(scale));
+		level:=scaledLevel[width,shading](sight,walls[w+WA_LIGHT],scale);
+		middle:=walls[w+WA_MIDDLE]≠NONE;
+		one=wallStrip(
+			sight,x,around[0],stop,level,if middle then walls[w+WA_MIDDLE] else walls[w+WA_UPPER],holes,
+			if middle then walls[w+WA_MIDDLEPLACE] else walls[w+WA_UPPERPLACE],step
+		);
+		other=wallStrip(sight,x,from,around[1],level,walls[w+WA_LOWER],holes,walls[w+WA_LOWERPLACE],step);
+	}
+	return (
+		fourIn(x,p,0:int[32],0:int[32]),
+		fourIn(above+1,(if ceilingShows then around[2] else above)+1,(if floorShows then around[3] else under)+1,under+1),
+		ceilingShows,floorShows,one,other,
+		fourIn(smaller(hidden,sight[SI_ROWS])+1,larger(free,0:int[32]),holes,0:int[32]),hidden,free
+	);
+}
+// So many rows of one of its textures, if there is one.
+def wallStrip(
+	const sight:Sight,const x:int[32],const from:int[32],const to:int[32],const level:int[32],const texture:int[32],const column:int[32],const place:int[32],
+	const step:int[32]
+)lifted:Entry×𝔹{
+	if texture=NONE||from>to{ return ((0:uint[64],0:uint[64],0:uint[64]):Entry,false); }
+	return (stripOf(
+		x,from+sight[SI_TOP],to+sight[SI_TOP],level,textureColumn(narrow16(texture),column),place+(from-sight[SI_CENTREY])*step,step,
+		tallnessOf(narrow16(texture))
+	),true);
+}
+// A round: the next wall, in the next column if there is no other in this one.
+def passedOn[width:!ℕ,shading:!𝔹](
+	k:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:WallsIn(width),const passed:Passed(width)
+)lifted:Passed(width){
+	((x,rest,above,under),firsts,shown,strips,count,gaps,showing,clips):=dup(passed);
+	enters:=hasNone[WALLWORDS](rest)&&x+1<sight[SI_COLUMNS];
+	if enters{ (x,above,under)=(x+1,-(1:int[32]),sight[SI_ROWS]); }
+	for word in 0..WALLWORDS{
+		(old,fresh):=(rest[word],sets[WALLWORDS*x+word]);
+		rest[word]=if enters then fresh else old;
+	}
+	p:=firstWall(rest);
+	nothing:=(0:uint[64],0:uint[64],0:uint[64]):Entry;
+	found:=(0:uint[64],0:uint[64],false:𝔹,false:𝔹,(dup(nothing),false:𝔹),(dup(nothing),false:𝔹),0:uint[64],0:int[32],0:int[32]):Found;
+	if enters{ firsts[x]=start+k; }
+	if p>=0{
+		firsts[x+1]=start+k+1;
+		rest[p div 64]=rest[p div 64]&(rest[p div 64]-1);
+		found=wallPassed[width,shading](sight,angles,walls,p,x,above,under);
+		(above,under)=(found[7],found[8]);
+		(bit,room):=(LOWBITS[x&63]+1,setRoom(width));
+		for word in 0..(width+63) div 64{
+			if x div 64=word{
+				(up,down):=(2*room*p+word,2*room*p+room+word);
+				if found[2]{ shown[up]=shown[up]|bit; }
+				if found[3]{ shown[down]=shown[down]|bit; }
+			}
+		}
+	}
+	if found[4][1]{
+		strips=withEntry(strips,count,found[4][0]);
+		count+=1;
+	}
+	if found[5][1]{
+		strips=withEntry(strips,count,found[5][0]);
+		count+=1;
+	}
+	bit:=LOWBITS[k]+1;
+	gaps[2*k]=found[0];
+	gaps[2*k+1]=found[1];
+	if found[2]||found[3]{ showing=showing|bit; }
+	clips[k]=found[6];
+	return ((x,rest,above,under),firsts,shown,strips,count,gaps,showing,clips);
+}
+def hasNone[words:!ℕ](const set:uint[64]^words)lifted:𝔹{
+	none:=true:𝔹;
+	for word in 0..words{ none=none&&set[word]=0; }
+	return none;
+}
+// 32 of them, with which one block of strips can get full.
+def halfPassed[width:!ℕ,shading:!𝔹](
+	half:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:WallsIn(width),const passed:Passed(width)
+)lifted:Passed(width){
+	state:=dup(passed);
+	for k in 32*half..32*half+32{ state=passedOn[width,shading](k,start,sight,angles,walls,sets,state); }
+	return state;
+}
+// Whether not all columns are over.
+def isPassing[width:!ℕ](const sight:Sight,const passed:Passed(width))lifted:𝔹{ return passed[0][0]+1<sight[SI_COLUMNS]||!hasNone[WALLWORDS](passed[0][1]); }
+// All of them: the strips, the gaps, how far they hide what is behind them, the first round of each column, in which columns floors and ceilings show, and whether
+// there has been time for that.
+def columnsPassed[width:!ℕ,shading:!𝔹](
+	const sight:Sight,const angles:int[32][],const walls:Walls,const sets:WallsIn(width)
+)lifted:List(stripBlocks(width))×List(gapBlocks(width))×Clips(width)×int[32]^(width+1)×Shown(width)×𝔹{
+	(strips,full):=(noList[stripBlocks(width)](),0:int[32]);
+	((gaps,showing),clips):=(noList[gapBlocks(width)](),vector(columnRounds(width),0:uint[64]):Clips(width));
+	state:=(
+		(-(1:int[32]),vector(WALLWORDS,0:uint[64]),0:int[32],0:int[32]),vector(width+1,0:int[32]),vector(2*setRoom(width)*WALLLIMIT,0:uint[64]),
+		vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32],vector(2*BLOCK,0:uint[64]),0:uint[64],vector(BLOCK,0:uint[64])
+	):Passed(width);
+	for block in 0..gapBlocks(width){
+		if isPassing[width](sight,state){
+			state[6]=0:uint[64];
+			for half in 0..2{
+				state=halfPassed[width,shading](half,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
+				(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
+			}
+			for k in 0..BLOCK{
+				gaps[ENTRY*(BLOCK*block+k)]=state[5][2*k];
+				gaps[ENTRY*(BLOCK*block+k)+1]=state[5][2*k+1];
+				clips[BLOCK*block+k]=state[7][k];
+			}
+			showing[block]=state[6];
+		}
+	}
+	(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],true);
+	return (strips,(gaps,showing),clips,state[1],state[2],!isPassing[width](sight,state)&&full<=stripBlocks(width));
+}
+
+// --- What of floors and ceilings goes together (R_CheckPlane).
+
+// For each wall the floor and the ceiling that it ends, or -1.
+Ended:=int[32]^(2*WALLLIMIT);
+// In which columns each of them has something, which one of the first it looks like, and when it has been made; how many there are beside
+// the first; and those of the sector that the last wall has been seen from.
+def Parting(width:!ℕ) ⇒ Ended×uint[64]^(setRoom(width)*PLANELIMIT)×int[32]^PLANELIMIT×Ages×int[32]×int[32]^2;
+// The one that a wall gets: another one if this has something in its columns, or none if there is no more room.
+def planeFor[width:!ℕ](
+	const parting:Parting(width),const plane:int[32],const kinds:int[32],const occupied:𝔹,const first:int[32],const next:int[32],const age:int[32]
+)lifted:Parting(width)×int[32]{
+	(ended,filled,looks,ages,made,now):=dup(parting);
+	if plane<0{ return ((ended,filled,looks,ages,made,now),plane); }
+	free:=!occupied;
+	for word in 0..(width+63) div 64{ free=free&&(filled[setRoom(width)*plane+word]&columnsFrom(first,next,word))=0; }
+	if free{ return ((ended,filled,looks,ages,made,now),plane); }
+	other:=PLANELIMIT-1-made;
+	if other<kinds{ return ((ended,filled,looks,ages,made,now),-(1:int[32])); }
+	looks[other]=looks[plane];
+	ages[other]=age;
+	return ((ended,filled,looks,ages,made+1,now),other);
+}
+def wallParted[width:!ℕ](
+	p:!ℕ,const walls:Walls,const shown:Shown(width),const surfaces:Surfaces,const kinds:int[32],const parting:Parting(width)
+)lifted:Parting(width){
+	state:=dup(parting);
+	(floor,ceiling):=(state[5][0],state[5][1]);
+	if walls[WALL*p+WA_FRESH]≠0{ (floor,ceiling)=(surfaces[2*walls[WALL*p+WA_ROOM]],surfaces[2*walls[WALL*p+WA_ROOM]+1]); }
+	(first,next):=(walls[WALL*p+WA_LEFT],walls[WALL*p+WA_RIGHT]+1);
+	(marksFloor,marksCeiling):=(walls[WALL*p+WA_MARKSFLOOR]≠0,walls[WALL*p+WA_MARKSCEILING]≠0);
+	if marksCeiling{ (state,ceiling)=planeFor[width](state,ceiling,kinds,false,first,next,(4*p+1) as int[32]); }
+	// In Boom two skies are never one, so that both have room in a column.
+	if marksFloor{ (state,floor)=planeFor[width](state,floor,kinds,assetBoom=1&&marksCeiling&&floor=ceiling,first,next,(4*p+2) as int[32]); }
+	(ended,filled,looks,ages,made,now):=state;
+	for word in 0..(width+63) div 64{
+		if marksCeiling&&ceiling>=0{ filled[setRoom(width)*ceiling+word]=filled[setRoom(width)*ceiling+word]|shown[2*setRoom(width)*p+word]; }
+	}
+	for word in 0..(width+63) div 64{
+		if marksFloor&&floor>=0{ filled[setRoom(width)*floor+word]=filled[setRoom(width)*floor+word]|shown[2*setRoom(width)*p+setRoom(width)+word]; }
+	}
+	ended[2*p]=if marksFloor then dup(floor) else -(1:int[32]);
+	ended[2*p+1]=if marksCeiling then dup(ceiling) else -(1:int[32]);
+	(now[0],now[1])=(floor,ceiling);
+	return (ended,filled,looks,ages,made,now);
+}
+def wallsParted[width:!ℕ](
+	some:!ℕ,const walls:Walls,const shown:Shown(width),const surfaces:Surfaces,const kinds:int[32],const parting:Parting(width)
+)lifted:Parting(width){
+	state:=dup(parting);
+	for k in 0..16{ state=wallParted[width](16*some+k,walls,shown,surfaces,kinds,state); }
+	return state;
+}
+def planesParted[width:!ℕ](
+	const walls:Walls,const count:int[32],const shown:Shown(width),const surfaces:Surfaces,const kinds:int[32],const older:Ages
+)lifted:Ended×int[32]^PLANELIMIT×Ages{
+	looks:=vector(PLANELIMIT,0:int[32]);
+	for each in 0..PLANELIMIT{ looks[each]=each as int[32]; }
+	state:=(
+		vector(2*WALLLIMIT,-(1:int[32])),vector(setRoom(width)*PLANELIMIT,0:uint[64]),looks,dup(older),0:int[32],vector(2,-(1:int[32]))
+	):Parting(width);
+	// There is nothing of those that do not exist.
+	for some in 0..WALLLIMIT div 16{ if 16*some<count{ state=wallsParted[width](some,walls,shown,surfaces,kinds,state); } }
+	return (state[0],state[2],state[3]);
+}
+
+// --- With that, what the gaps are: pieces of floors, ceilings and the sky.
+
+// What stands for a floor or a ceiling in the picture: its number, or that of the sky, in Boom, where there can be several, with the number of this one.
+def codeOf(const plane:int[32],const flat:int[32])lifted:int[32]{
+	if isSky(flat){ return if assetBoom=0 then dup(SKIES) else SKIES+plane; }
+	return FLOORS+plane;
+}
+// The ceiling and the floor of a gap are given like this, or 0, behind the column of the view.  The first and the last row of the frame of each
+// are in the second word.  If a sector is less than nothing high, they are in the same rows.  Then the one shows that is drawn later, and
+// the other goes on beneath it: that comes last in the first word, and its rows are in the third one.
+def gapFilled(const sight:Sight,const ended:Ended,const planes:Planes,const looks:int[32]^PLANELIMIT,const ages:Ages,const gap:uint[64]×uint[64])lifted:Entry×𝔹{
+	(x,p):=(firstOfFour(gap[0]),secondOfFour(gap[0]));
+	(above,ceilingTo,floorFrom,under):=(firstOfFour(gap[1])-1,secondOfFour(gap[1])-1,thirdOfFour(gap[1])-1,lastOfFour(gap[1])-1);
+	(below,over,top):=(ended[2*p],ended[2*p+1],sight[SI_TOP]);
+	floorShows:=below>=0&&floorFrom<under;
+	// If sky is above and below, both are one, which has room for one of them in a column, unless it is Boom's.
+	ceilingShows:=over>=0&&ceilingTo>above&&(assetBoom=1||!(floorShows&&below=over));
+	(ceilingEnd,floorStart):=(dup(ceilingTo),dup(floorFrom));
+	(upper,lower,hidden):=(0:int[32],0:int[32],0:int[32]);
+	if ceilingShows{ upper=codeOf(over,planes[PLANE*looks[over]+SU_FLAT]); }
+	if floorShows{ lower=codeOf(below,planes[PLANE*looks[below]+SU_FLAT]); }
+	if floorShows&&ceilingShows&&floorFrom<=ceilingTo{
+		if isYounger(ages,over,below){ (floorStart,hidden)=(ceilingTo+1,dup(lower)); }else{ (ceilingEnd,hidden)=(floorFrom-1,dup(upper)); }
+		// It does not matter where the sky starts.
+		if hidden>=SKIES{ hidden=0:int[32]; }
+	}
+	if above>=ceilingEnd{ upper=0:int[32]; }
+	if floorStart>=under{ lower=0:int[32]; }
+	return (
+		(fourIn(x,upper,lower,hidden),fourIn(above+1+top,ceilingEnd+top,floorStart+top,under-1+top),fourIn(floorFrom+top,ceilingTo+top,0:int[32],0:int[32])):Entry,
+		upper≠0||lower≠0||hidden≠0
+	);
+}
+def gapBlock[width:!ℕ](
+	block:!int[32],const sight:Sight,const ended:Ended,const planes:Planes,const looks:int[32]^PLANELIMIT,const ages:Ages,
+	const passed:List(gapBlocks(width))×𝔹
+)lifted:List(gapBlocks(width))×𝔹{
+	((gaps,showing),hides):=dup(passed);
+	(before,shows):=(showing[block],0:uint[64]);
+	for k in 0..64{
+		n:=ENTRY*(64*block+(k as !int[32]));
+		piece:=(gaps[n],gaps[n+1],0:uint[64]):Entry;
+		some:=before[k];
+		if some{
+			(piece,some)=gapFilled(sight,ended,planes,looks,ages,(piece[0],piece[1]));
+			hides=hides||lastOfFour(piece[0])≠0;
+		}
+		gaps[n]=piece[0];
+		gaps[n+1]=piece[1];
+		gaps[n+2]=piece[2];
+		bit:=LOWBITS[k]+1;
+		if some{ shows=shows|bit; }
+	}
+	showing[block]=shows;
+	return ((gaps,showing),hides);
+}
+// All of them, and whether one goes on beneath another one somewhere.
+def gapsFilled[width:!ℕ](
+	const sight:Sight,const ended:Ended,const planes:Planes,const looks:int[32]^PLANELIMIT,const ages:Ages,const list:List(gapBlocks(width))
+)lifted:List(gapBlocks(width))×𝔹{
+	state:=(dup(list),false:𝔹):List(gapBlocks(width))×𝔹;
+	for block in 0..gapBlocks(width){
+		if state[0][1][block]≠0{ state=gapBlock[width](block as !int[32],sight,ended,planes,looks,ages,state); }
+	}
+	return state;
+}

@@ -43,25 +43,34 @@ def drawnByte(const place:int[32])lifted:uint[8]{ return packedByte(assetDrawn[p
 def textureColumn(const texture:uint[16],const column:int[32])lifted:int[32]{
 	return listedColumn(assetTextureFirst[texture]+(column&(assetTextureWidth[texture]-1)));
 }
-// The same for a texture with holes.  Boom makes posts of what it has put together, which come second.
+def listedColumn(const place:int[32])lifted:int[32]{ return oneOf(assetTextureColumns[place div 2],place); }
+def oneOf(const pair:uint[64],const place:int[32])lifted:int[32]{
+	both:=pair as 𝔹^64;
+	return (if (place&1)=0 then both[0..32] else both[32..64]) as int[32];
+}
+// Things, and textures with holes, consist of posts, one below the other.  This is where those of a column of such a texture are in their table, or 0 if
+// there are none, and ...
 def gratingColumn(const texture:uint[16],const column:int[32])lifted:int[32]{
-	if assetBoom=0{ return textureColumn(texture,column); }
 	return listedColumn(assetTextureFirst[texture]+assetTextureWidth[texture]+(column&(assetTextureWidth[texture]-1)));
 }
-def listedColumn(const place:int[32])lifted:int[32]{
-	pair:=assetTextureColumns[place div 2] as 𝔹^64;
-	return (if (place&1)=0 then pair[0..32] else pair[32..64]) as int[32];
-}
-// The same for the patch of a sprite, which says itself where its columns are.
+// ... the same for a sprite.
 def spriteColumn(const sprite:uint[16],const column:int[32])lifted:int[32]{
-	place:=assetSpriteFirst[sprite]+8+4*column;
-	pair:=assetDrawn[place div 8] as 𝔹^64;
-	return assetSpriteFirst[sprite]+3+((if (place&4)=0 then pair[0..32] else pair[32..64]) as int[32]);
+	place:=assetSpriteFirst[sprite]+column;
+	return oneOf(assetSpriteColumns[place div 2],place);
 }
-// Such a column consists of posts, one below the other.  Before the pixels of each come the row where
-// it starts, or 255 if there is none, and how many there are, and after them the next one.
-def postTop(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-3)); }
-def postLength(const post:int[32])lifted:int[32]{ return int8(drawnByte(post-2)); }
+// First comes how many of them can be left out if only rows after a certain one matter, in steps of eight: up to 14, or 15 for all.
+def postsAbove(const all:uint[64],const row:int[32])lifted:int[32]{
+	step:=smaller(larger(row,0:int[32]) div 8,15:int[32]);
+	two:=packedByte(all,wide(step div 2)) as 𝔹^8;
+	return ((if (step&1)=0 then two[0..4] else two[4..8])~vector(28,0:𝔹)) as int[32];
+}
+// Then for each post where its pixels are, the row where it starts, how many there are, whether another one comes after it, and whether all of those start
+// further down.
+def postPixels(const post:uint[64])lifted:int[32]{ return ((post as 𝔹^64)[0..32]) as int[32]; }
+def postTop(const post:uint[64])lifted:int[32]{ return ((post as 𝔹^64)[32..48]~vector(16,0:𝔹)) as int[32]; }
+def postLength(const post:uint[64])lifted:int[32]{ return ((post as 𝔹^64)[48..56]~vector(24,0:𝔹)) as int[32]; }
+def isFollowed(const post:uint[64])lifted:𝔹{ return (post as 𝔹^64)[56]; }
+def isOrdered(const post:uint[64])lifted:𝔹{ return (post as 𝔹^64)[57]; }
 
 // Flats are 64 by 64 and repeat over world coordinates.
 def sampleFlat(const flat:uint[16],const x:int[64],const y:int[64])lifted:uint[8]{

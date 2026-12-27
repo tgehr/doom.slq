@@ -3,13 +3,12 @@
 // The view into a level.
 //
 // This is the original's way of drawing, so what comes out is the same in every pixel, but in another order.  First the
-// BSP tree is walked from front to back (src/walk.slq), which gives a list of parts of walls.  Each column of these says
-// what there is to be seen in its column of the view, and how much of that stays open for what comes behind it
-// (src/walls.slq).  Then it is known where each row of pixels of a floor or ceiling starts, and all pixels are
-// drawn, row by row.  Things and textures with holes come next, from back to front, each cut off by the walls
-// before it, and last the weapon in hand (src/figures.slq).
+// BSP tree is walked from front to back (src/walk.slq), which gives a list of parts of walls.  Then a loop goes through the columns of
+// the view, and in each through the walls from front to back, which gives strips of walls and the sky, and pieces of floors and
+// ceilings (src/columns.slq).  Another one makes strips of things, of textures with holes, and of the weapon in hand, from back to
+// front (src/figures.slq).  Pixels come last: those of walls, of floors and ceilings (src/floors.slq), and of things.
 //
-// All loops are flat, and as long as src/bounds.slq says.  Where the original reads beyond the end of a patch, there
+// All loops are as long as src/bounds.slq says.  Where the original reads beyond the end of a patch, there
 // are zeros, and where it draws nothing, which leaves on its screen what has been there, the view is black, or
 // that.
 //
@@ -26,6 +25,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.images;
+import src.lists;
 import src.tables;
 import src.world;
 import src.bounds;
@@ -33,212 +33,34 @@ import src.sight;
 import src.walk;
 import src.planes;
 import src.walls;
+import src.strips;
+import src.columns;
+import src.floors;
 import src.figures;
 
-
-// --- Rows of floors and ceilings.
-
-// A row of neighbouring pixels of one of them (R_DrawSpan): where it is on the flat, how far that is to the next pixel, where the
-// flat starts, and the colour map.  If this is sky, the third one is -1, or in Boom, if that comes from a line, -2, and then
-// the first one is an angle, the second one is what is to be added to the place in the sky, and the last one is 2 times the
-// texture, plus 1 if one sees it as in a mirror.
-ROW:=4;
-def Rows(height:!ℕ) ⇒ int[32]^(ROW*spansLimit(height));
-RW_PLACE:=0;
-RW_STEP:=1;
-RW_SOURCE:=2;
-RW_LEVEL:=3;
-// Which of them starts at a pixel, from 1 on.
-def Starts(width:!ℕ,height:!ℕ) ⇒ int[32]^(width*height);
-
-// A place on a flat, and how far it is to that of the next column, as R_DrawSpan has them in one number.
-def packedPlace(const x:int[32],const y:int[32])lifted:int[32]{ return ((y as 𝔹^32)[6..22]~(x as 𝔹^32)[6..22]) as int[32]; }
-
-// R_MapPlane: such a row that starts in a column.
-def rowFrom[shading:!𝔹](
-	const sight:Sight,const li:int[32][],const planes:Planes,const plane:int[32],const angles:int[32][],const slopes:int[32][],const x:int[32],const y:int[32]
-)lifted:int[32]^ROW{
-	p:=PLANE*plane;
-	flat:=planes[p+SU_FLAT];
-	if isSky(flat){
-		if assetBoom=1{
-			if flat>=SKYLINES{
-				// How far a sky that is the upper texture in front of a line is to the left turns it slowly.  Of the two types of lines
-				// that show it, 271 does so like in a mirror, as skies used to be (MBF).
-				(side,line):=(2*(flat-SKYLINES),flat-SKYLINES);
-				(aside,down):=wallOffsets(li,side);
-				texture:=animatedTexture(shownTexture(li,side,1:!int[32]),sight[SI_TIC]);
-				return (sight[SI_ANGLE]+aside,down-128*65536,-(2:int[32]),2*int16(texture)+(if lineSpecial(line)=272 then 0:int[32] else 1:int[32]));
-			}
-		}
-		return (0:int[32],0:int[32],-(1:int[32]),0:int[32]);
-	}
-	(aside,down):=(0:int[32],0:int[32]);
-	if assetBoom=1{ (aside,down)=(planes[p+SU_X],planes[p+SU_Y]); }
-	distance:=fixedMul(absolute(planes[p+SU_HEIGHT]-sight[SI_Z]),slopes[y]);
-	length:=fixedMul(distance,fixedDiv(65536:int[32],absolute(cosine(angles[x]))));
-	angle:=sight[SI_ANGLE]+angles[x];
-	return (
-		packedPlace(sight[SI_X]+fixedMul(cosine(angle),length)+aside,-sight[SI_Y]-fixedMul(sine(angle),length)+down),
-		packedPlace(fixedMul(distance,sight[SI_STEPX]),fixedMul(distance,sight[SI_STEPY])),
-		512*int16(animatedFlat(narrow16(flat),sight[SI_TIC])),planeLevel[shading](sight,planes[p+SU_LIGHT],distance)
-	);
-}
-
-// R_MakeSpans, for all floors and ceilings: a row starts at every pixel that has no neighbour of the same one on its left.
-// This gives the floor or ceiling, column and row of each, by the number that its first pixel gets.
-START:=3;
-def Beginnings(height:!ℕ) ⇒ int[32]^(START*spansLimit(height));
-def rowsBegun[width:!ℕ,height:!ℕ](
-	const columns:WallColumns(width),const spans:Spans(width),const marks:Marks(width),const list:int[32][],const places:int[32]
-)lifted:Beginnings(height)×int[32]×Starts(width,height)×𝔹{
-	(found,count,starts):=(vector(START*spansLimit(height),0:int[32]),0:int[32],vector(width*height,0:int[32]));
-	(at,next):=(0:int[32],0:int[32]);
-	for step in 0..columnsLimit(width)+spansLimit(height){
-		if at<places{
-			// What a floor or ceiling has in a column, and in the one to the left of that.
-			each:=list[at];
-			span:=SPAN*(4*(each div 2)+3*(each&1));
-			(plane,end,x):=(spans[span+SN_SOURCE],spans[span+SN_END],columns[COLUMN*(each div 2)+CO_X]);
-			(from,to):=(0:int[32],-(1:int[32]));
-			if x>0{
-				other:=marks[plane*width+x-1]-1;
-				if other>=0{
-					beside:=SPAN*(4*(other div 2)+3*(other&1));
-					(from,to)=(spans[beside+SN_START],spans[beside+SN_END]);
-				}
-			}
-			y:=larger(next,spans[span+SN_START]);
-			if from<=y&&y<=to{ y=to+1; }
-			if y<=end&&count<spansLimit(height){
-				f:=START*count;
-				found[f]=plane;
-				found[f+1]=x;
-				found[f+2]=y;
-				count+=1;
-				starts[y*width+x]=count;
-				y+=1;
-				if from<=y&&y<=to{ y=to+1; }
-			}
-			next=dup(y);
-			if y>end{
-				at+=1;
-				next=0:int[32];
-			}
-		}
-	}
-	return (found,count,starts,at>=places);
-}
-
-// What these look like.  A row can have come from further left, beneath another floor or ceiling, and then it goes on from
-// there.
-def rowsOf[width:!ℕ,height:!ℕ,shading:!𝔹](
-	const sight:Sight,const li:int[32][],const angles:int[32][],const planes:Planes,const looks:int[32][],
-	const spans:Spans(width),const marks:Marks(width),const found:Beginnings(height),const count:int[32]
-)lifted:Rows(height)×𝔹{
-	rows:=vector(ROW*spansLimit(height),0:int[32]);
-	slopes:=vector(height,0:int[32]); // yslope
-	wide:=(sight[SI_COLUMNS]*(1+sight[SI_LOW]) div 2)*65536;
-	for y in 0..height{ slopes[y]=fixedDiv(wide,absolute((y-sight[SI_CENTREY])*65536+32768)); }
-	(at,back):=(0:int[32],0:int[32]); // how far it has come from
-	for step in 0..rowRounds(width,height){
-		if at<count{
-			(plane,x,y):=(found[START*at],found[START*at+1]-back,found[START*at+2]);
-			further:=false:𝔹;
-			if x>0{
-				other:=marks[plane*width+x-1]-1;
-				if other>=0{
-					beside:=SPAN*(4*(other div 2)+3*(other&1));
-					(from,to):=if (other&1)=0 then (spans[beside+SN_START],spans[beside+SN_PLACE]) else (spans[beside+SN_PLACE],spans[beside+SN_END]);
-					further=from<=y&&y<=to;
-				}
-			}
-			if further{
-				back+=1;
-			}else{
-				(place,across,source,level):=rowFrom[shading](sight,li,planes,looks[plane],angles,slopes,x,y);
-				r:=ROW*at;
-				rows[r+RW_PLACE]=if source>=0 then place+back*across else dup(place);
-				rows[r+RW_STEP]=across;
-				rows[r+RW_SOURCE]=source;
-				rows[r+RW_LEVEL]=level;
-				at+=1;
-				back=0:int[32];
-			}
-		}
-	}
-	return (rows,at>=count);
-}
-
-// --- Pixels.
-
-// R_DrawColumn for walls, and R_DrawPlanes: all pixels of the view, over what has been there before.
-def pixelsOf[width:!ℕ,height:!ℕ](
-	const sight:Sight,const angles:int[32][],const sky:uint[16],const columns:WallColumns(width),const spans:Spans(width),const halves:Halves(width),
-	const rows:Rows(height),const starts:Starts(width,height),const before:uint[8]^(width*height)
+// The view in its place in the frame, a column of it (R_InitBuffer).
+def columnPlaced[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ](
+	x:!int[32],const sight:Sight,const picture:Picture(groups,words),const frame:uint[8]^(width*height)
 )lifted:uint[8]^(width*height){
-	pixels:=dup(before);
-	(firsts,lasts,lows):=halves;
-	(twice,centre):=(sight[SI_LOW],sight[SI_CENTREY]);
-	// What each column of the view is at, and the column of the sky behind it: 1024 to a circle.
-	(at,skies):=(vector(width,-(1:int[32])),vector(width,0:int[32]));
-	for x in 0..width{
-		(first,low):=(firsts[x],lows[x]);
-		at[x]=if first>=0 then first else low;
-		if assetHasSky≠0{ skies[x]=textureColumn(sky,fineStep(sight[SI_ANGLE]+angles[x]) div 8); }
-	}
-	skyStep:=(20971520 div sight[SI_COLUMNS]) div (1+twice); // pspriteiscale
-	skyTall:=if assetHasSky=0 then 0:int[32] else tallnessOf(sky);
-	plain:=256*ofView(sight,0:int[32]);
-	for y in 0..height{
-		skyPlace:=100*65536+(y-centre)*skyStep;
-		skyRow:=rowIn(skyPlace,skyTall);
-		(place,step,source,level):=(0:int[32],0:int[32],0:int[32],0:int[32]); // of the row of a floor or ceiling
-		for x in 0..width{
-			(span,last,low,start,behind,angle):=(at[x],lasts[x],lows[x],starts[y*width+x],skies[x],angles[x]);
-			if span>=0{ if spans[SPAN*span+SN_END]<y{ span=if span=last then low else spans[SPAN*span+SN_NEXT]; } }
-			at[x]=span;
-			if span>=0{
-				s:=SPAN*span;
-				if spans[s+SN_START]<=y{
-					color:=0:uint[8];
-					kind:=span&3;
-					if kind=SN_WALL||kind=SN_STEP{
-						c:=COLUMN*(span div 4);
-						row:=rowIn(spans[s+SN_PLACE]+(y-centre)*columns[c+CO_STEP],if assetBoom=1 then spans[s+SN_TALL] else 0:int[32]);
-						color=assetColormap[256*columns[c+CO_LEVEL]+int8(drawnByte(spans[s+SN_SOURCE]+row))];
-					}else{
-						if start≠0{
-							r:=ROW*(start-1);
-							(place,step,source,level)=(rows[r+RW_PLACE],rows[r+RW_STEP],rows[r+RW_SOURCE],rows[r+RW_LEVEL]);
-						}
-						if source>=0{
-							bits:=place as 𝔹^32;
-							word:=source+((bits[29..32]~bits[10..16]~vector(23,0:𝔹)) as int[32]);
-							color=assetColormap[256*level+int8(packedByte(assetFlatPacked[word],(bits[26..29]~vector(61,0:𝔹)) as int[64]))];
-							place+=step;
-						}else if assetBoom=0||source=-1{
-							color=assetColormap[plain+int8(drawnByte(behind+skyRow))];
-						}else{
-							color=assetColormap[plain+int8(skyOfLine(level,place+angle,skyPlace+step))];
-						}
-					}
-					p:=sight[SI_CORNER]+y*width+x+twice*x;
-					pixels[p]=color;
-					if twice≠0{ pixels[p+1]=color; }
-				}
+	result:=dup(frame);
+	at:=x-sight[SI_LEFT];
+	(inside,low):=(at>=0&&at<sight[SI_SIZE],sight[SI_LOW]≠0);
+	here:=if inside then words*(if low then at div 2 else dup(at)) else 0:int[32];
+	other:=low&&(at&1)≠0;
+	(top,bottom,wide):=(sight[SI_TOP],sight[SI_TOP]+sight[SI_ROWS],width as !int[32]);
+	for part in 0..(height+3) div 4{
+		four:=picture[here+part];
+		if other{ four=four div 256; }
+		for k in 0..4{
+			y:=4*(part as !int[32])+(k as !int[32]);
+			if y<height{
+				before:=result[wide*y+x];
+				result[wide*y+x]=if inside&&y>=top&&y<bottom then onePixel(lowestPixel(four)) else before;
+				four=pushed(four,0:uint[16]);
 			}
 		}
 	}
-	return pixels;
-}
-// A pixel of a sky that comes from a line, by twice its texture, plus 1 if one sees it as in a mirror, by an angle, and by where it is
-// in the usual one, 16.16.
-def skyOfLine(const kind:int[32],const angle:int[32],const place:int[32])lifted:uint[8]{
-	texture:=narrow16(kind div 2);
-	if texture=65535{ return 0:uint[8]; }
-	column:=fineStep(if (kind&1)=0 then angle else -1-angle) div 8;
-	return drawnByte(textureColumn(texture,column)+rowIn(place,tallnessOf(texture)));
+	return result;
 }
 
 // --- The view.
@@ -246,7 +68,7 @@ def skyOfLine(const kind:int[32],const angle:int[32],const place:int[32])lifted:
 // R_RenderPlayerView, for the eye of a player: the frame with nothing but the view, over what has been there before, the table of
 // lines, in which those are marked that have been seen, where the next blur goes on in its pattern, and whether there has
 // been room for all of the view.
-def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
+def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	const w:World,const eye:Eye,const window:Window,const own:Record,const fuzz:int[32],const before:uint[8]^(width*height)
 )lifted:uint[8]^(width*height)×int[32]^lineEntries×int[32]×𝔹{
 	(th,se):=(w[1],w[2]);
@@ -265,37 +87,26 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹](
 		}
 	}
 	(parts,number,rooms,found,all0):=levelWalked[width](w[0][LV_MAP],se,w[3],sight);
-	(planes,ages,surfaces,kinds,all1):=planesFound(se,w[3],sight,rooms,found);
-	(walls,lines,count,all2):=wallsOf[width](se,w[3],sight,angles,parts,number,rooms);
-	(columns,spans,halves,covers,(after,looks,marks,list,places),all3):=columnsOf[width,shading](sight,angles,walls,count,surfaces,ages,kinds);
-	(begun,many,starts,all4):=rowsBegun[width,height](columns,spans,marks,list,places);
-	(rows,all5):=rowsOf[width,height,shading](sight,lines,angles,planes,looks,spans,marks,begun,many);
-	pixels:=pixelsOf[width,height](sight,angles,narrow16(w[0][LV_SKY]),columns,spans,halves,rows,starts,before);
+	(planes,older,surfaces,kinds,all1):=planesFound(se,w[3],sight,rooms,found);
+	(walls,lines,count,all2):=wallsOf[width](se,w[3],sight,angles,parts,number,rooms,surfaces);
+	sets:=wallsIn[width](walls,count);
+	(solid,gaps,clips,firsts,shown,all3):=columnsPassed[width,shading](sight,angles,walls,sets);
+	(ended,looks,ages):=planesParted[width](walls,count,shown,surfaces,kinds,older);
+	(groups,words,rows):=(groupsOf(width),columnWords(height),runBlocks(height));
+	(pieces,hides):=gapsFilled[width](sight,ended,planes,looks,ages,gaps);
+	(numbers,all4):=floorsSpread[groups,words,height,false,gapBlocks(width),floorRounds(width)](pieces);
+	(drawn,all5):=stripsDrawn[groups,words,height,true,stripBlocks(width),wallRounds(width,height)](numbers,solid,0:int[32]);
+	(runs,many,all6):=if hides then runsAlso[width,groups,words,height,rows,gapBlocks(width),floorRounds(width)](drawn,pieces)
+		else runsFound[width,groups,words,height,rows](drawn);
+	picture:=floorsColored[width,height,groups,words,rows,keeping](
+		sight,w[3],narrow16(w[0][LV_SKY]),angles,planes,looks,drawn,runsLooked[words,height,rows,shading](sight,planes,looks,angles,runs,many),before
+	);
 	// R_DrawMasked.
-	(sprites,things,all6):=thingsSeen[width,shading](th,se,sight,rooms,found);
-	(figures,last,tops,bottoms,all7):=figuresOf(sprites,things,walls,count);
-	for n in 0..WALLLIMIT{
-		wall:=count-1-n;
-		if wall>=0{
-			if walls[WALL*wall+WA_MASKED]≠0{
-				figures[FIGURE*last]=-1-wall;
-				figures[FIGURE*last+1]=walls[WALL*wall+WA_LEFT];
-				figures[FIGURE*last+2]=walls[WALL*wall+WA_RIGHT];
-				last+=1;
-			}
-		}
-	}
-	for which in 0..2{
-		(more,shows):=weaponSeen[width,shading](sight,se[sectorRecord(here)+SE_LIGHT] div 16,own,which,sprites);
-		sprites=more;
-		if shows{
-			figures[FIGURE*last]=(SPRITELIMIT+which) as int[32];
-			figures[FIGURE*last+1]=sprites[SPRITE*(SPRITELIMIT+which)+SP_LEFT];
-			figures[FIGURE*last+2]=sprites[SPRITE*(SPRITELIMIT+which)+SP_RIGHT];
-			last+=1;
-		}
-	}
-	(strips,first,all8):=stripsOf[width,shading](se,sight,walls,columns,covers,sprites,figures,last,tops,bottoms);
-	(frame,position,all9):=stripsDrawn[width,height](sight,strips,first,pixels,fuzz);
+	(sprites,things,all7):=thingsSeen[width,shading](th,se,sight,rooms,found);
+	for which in 0..2{ sprites=weaponSeen[width,shading](sight,se[sectorRecord(here)+SE_LIGHT] div 16,own,which,sprites); }
+	(posts,position,all8):=stripsHung[width,shading](se,sight,walls,count,sprites,things,sets,clips,firsts,fuzz);
+	(whole,all9):=stripsDrawn[groups,words,height,false,postBlocks(width),pixelRounds(width,height)](picture,posts,256*ofView(sight,6:int[32]));
+	frame:=dup(before);
+	for x in 0..width{ frame=columnPlaced[width,height,groups,words](x as !int[32],sight,whole,frame); }
 	return (frame,lines,position,all0&&all1&&all2&&all3&&all4&&all5&&all6&&all7&&all8&&all9);
 }

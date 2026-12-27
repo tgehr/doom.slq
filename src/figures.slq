@@ -3,9 +3,9 @@
 // What can have holes: things, textures in the middle of lines with two sides, and the weapon in hand.
 //
 // The original draws things from back to front.  Each comes after the textures with holes that are behind it, and is cut
-// off by the walls that are before it, which it finds by going through all of them.  Here that is a list
-// first, of what is to be drawn in which columns, with sets of the walls that cut off each thing.  Another loop
-// makes strips of that, one for each post, as far as it shows, and the last one draws their pixels.
+// off by the walls that are before it, which it finds by going through all of them.  Here that is worked out first,
+// for each thing and each wall.  Then a loop goes through the columns of the view, and in each through what is there, in the
+// order in which the original draws that, and makes strips of it, one for each post, as far as the walls leave it.
 //
 // This follows r_things.c, R_RenderMaskedSegRange of r_segs.c, and r_draw.c, of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is
@@ -13,16 +13,20 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.lists;
 import src.images;
 import src.tables;
 import src.world;
 import src.bounds;
 import src.sight;
 import src.walk;
+import src.strips;
 import src.walls;
+import src.columns;
 
 // --- Things that can be seen (vissprite_t), and after them the weapon and its flash.
-SPRITE:=12+2*assetBoom;
+SPRITE:=16;
+SPRITEUSED:=12+2*assetBoom;
 Sprites:=int[32]^(SPRITE*(SPRITELIMIT+2));
 SP_LEFT:=0;        // x1 and x2
 SP_RIGHT:=1;
@@ -117,13 +121,14 @@ def thingsSeen[width:!ℕ,shading:!𝔹](
 	}
 	return (sprites,count,next=0&&room>=found);
 }
-// R_DrawPSprite: the weapon in the hands of a player, or its flash, and whether it can be seen.
-def weaponSeen[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],const own:Record,which:!ℕ,const sprites:Sprites)lifted:Sprites×𝔹{
+// R_DrawPSprite: the weapon in the hands of a player, or its flash.  If it cannot be seen, it has no columns.
+def weaponSeen[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],const own:Record,which:!ℕ,const sprites:Sprites)lifted:Sprites{
 	more:=dup(sprites);
+	(more[SPRITE*(SPRITELIMIT+which)+SP_LEFT],more[SPRITE*(SPRITELIMIT+which)+SP_RIGHT])=(1:int[32],0:int[32]);
 	part:=if which=0 then PL_GUN else PL_FLASH;
 	state:=own[part];
 	look:=if state=0 then NONE:int[32] else int16(assetStateFrame[state]);
-	if look=NONE{ return (more,false); }
+	if look=NONE{ return more; }
 	(patch,flipped):=(assetFrameSprite[8*look],assetFrameFlip[8*look]≠0);
 	columns:=sight[SI_COLUMNS];
 	(scale,step):=(65536*columns div 320,20971520 div columns); // pspritescale, pspriteiscale
@@ -131,7 +136,7 @@ def weaponSeen[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],c
 	start:=own[part+2]-(160+assetSpriteLeftOffset[patch])*65536;
 	left:=sight[SI_CENTREX]+fixedMul(start,scale) div 65536;
 	right:=sight[SI_CENTREX]+fixedMul(start+size,scale) div 65536-1;
-	if left>columns||right<0{ return (more,false); }
+	if left>columns||right<0{ return more; }
 	forth:=if flipped then -step else dup(step);
 	hidden:=own[PL_POWERS+2]>128||(own[PL_POWERS+2]&8)≠0;
 	s:=SPRITE*(SPRITELIMIT+which);
@@ -145,17 +150,10 @@ def weaponSeen[width:!ℕ,shading:!𝔹](const sight:Sight,const light:int[32],c
 	more[s+SP_LEVEL]=if hidden then -(1:int[32]) else if sight[SI_MAP]=0&&assetStateBright[state]≠0 then ofView(sight,0:int[32])
 		else scaledLevel[width,shading](sight,light,4194304:int[32]);
 	if assetBoom=1{ more[s+SP_SECTOR]=NONE:int[32]; }
-	return (more,true);
+	return more;
 }
 
-// --- What is to be drawn, one after the other: a thing or the weapon, by its number, or the texture with holes of a wall, as
-// -1 less its number; and in which columns.
-FIGURE:=3;
-FIGURELIMIT:=OVERLAPS+SPRITELIMIT+WALLLIMIT+2;
-Figures:=int[32]^(FIGURE*FIGURELIMIT);
-// Which walls hide the upper part of a thing, and which ones the lower part: a bit for each wall.  In a column the last one of
-// them counts that is there.
-Cuts:=uint[64]^(WALLWORDS*(SPRITELIMIT+2));
+// --- Which of them comes first, and what is before or behind it.
 
 // R_SortVisSprites: the numbers of all things by their scales, smallest first; those with the same one stay in order.  Each time
 // two neighbouring lists that are sorted become one.
@@ -183,89 +181,95 @@ def smallestFirst(const sprites:Sprites,const count:int[32])lifted:int[32]^SPRIT
 	return order;
 }
 
-// R_DrawSprite, the part about walls.  First comes a list of things and walls that have columns in common, for each thing from the last
-// wall to the first one, and then -1 for the thing itself.
-MEETING:=2;
-Meetings:=int[32]^(MEETING*(OVERLAPS+SPRITELIMIT));
-def wallsMet(const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32])lifted:Meetings×int[32]×𝔹{
-	(met,places):=(vector(MEETING*(OVERLAPS+SPRITELIMIT),0:int[32]),0:int[32]);
-	order:=smallestFirst(sprites,things);
-	(n,wall):=(0:int[32],count-1);
-	for step in 0..PAIRS{
-		if n<things{
-			thing:=order[n];
-			if wall>=0&&places<OVERLAPS{
-				w:=WALL*wall;
-				if walls[w+WA_LEFT]<=sprites[SPRITE*thing+SP_RIGHT]&&walls[w+WA_RIGHT]>=sprites[SPRITE*thing+SP_LEFT]&&walls[w+WA_HIDES]≠0{
-					met[MEETING*places]=thing;
-					met[MEETING*places+1]=wall;
-					places+=1;
-				}
-			}
-			wall-=1;
-			if wall<0{
-				met[MEETING*places]=thing;
-				met[MEETING*places+1]=-(1:int[32]);
-				places+=1;
-				n+=1;
-				wall=count-1;
+// All of them in that order.
+def inOrder(const sprites:Sprites,const count:int[32])lifted:Sprites{
+	order:=smallestFirst(sprites,count);
+	sorted:=dup(sprites);
+	for some in 0..SPRITELIMIT div 16{
+		if 16*some<count{
+			for n in 16*some..16*(some+1){
+				s:=SPRITE*order[n];
+				for k in 0..SPRITEUSED{ sorted[SPRITE*n+k]=sprites[s+k]; }
 			}
 		}
 	}
-	return (met,places,n>=things);
+	return sorted;
 }
-// Then what follows from that.
-def figuresOf(
-	const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32]
-)lifted:Figures×int[32]×Cuts×Cuts×𝔹{
-	(figures,number):=(vector(FIGURE*FIGURELIMIT,0:int[32]),0:int[32]);
-	(tops,bottoms):=(vector(WALLWORDS*(SPRITELIMIT+2),0:uint[64]),vector(WALLWORDS*(SPRITELIMIT+2),0:uint[64]));
-	(met,places,enough):=wallsMet(sprites,things,walls,count);
-	for each in 0..OVERLAPS+SPRITELIMIT{
-		(thing,wall):=(met[MEETING*each],met[MEETING*each+1]);
-		if each<places{
-			s:=SPRITE*thing;
-			(what,left,right):=(dup(thing),sprites[s+SP_LEFT],sprites[s+SP_RIGHT]);
-			shows:=true:𝔹;
-			if wall>=0{
-				w:=WALL*wall;
-				(scale,x,y):=(sprites[s+SP_SCALE],sprites[s+SP_X],sprites[s+SP_Y]);
-				(near,far):=(larger(walls[w+WA_SCALE],walls[w+WA_SCALE2]),smaller(walls[w+WA_SCALE],walls[w+WA_SCALE2]));
-				(x1,y1,x2,y2):=segEnds(walls[w+WA_SEG]);
-				behind:=near<scale||far<scale&&sideOf(x,y,(x1,y1,x2-x1,y2-y1))=0;
-				// The holes of a wall behind the thing come first.  One before it hides what is above or below.
-				shows=behind&&walls[w+WA_MASKED]≠0;
-				(what,left,right)=(-1-wall,larger(walls[w+WA_LEFT],left),smaller(walls[w+WA_RIGHT],right));
-				if !behind{
-					(place,bit):=(WALLWORDS*thing+wall div 64,LOWBITS[wall&63]+1);
-					if sprites[s+SP_BOTTOM]<walls[w+WA_HIDEBOTTOM]&&(walls[w+WA_HIDES]&1)≠0{ bottoms[place]=bottoms[place]|bit; }
-					if sprites[s+SP_TOP]>walls[w+WA_HIDETOP]&&(walls[w+WA_HIDES]&2)≠0{ tops[place]=tops[place]|bit; }
-				}
+
+// Which walls hide the upper part of a thing, and which ones the lower part, and which ones have holes and are behind it: a bit for each
+// wall.  In a column the last one of them counts that is there.
+SPRITEWORDS:=SPRITELIMIT div 64;
+Cuts:=uint[64]^(WALLWORDS*SPRITELIMIT);
+// R_DrawSprite, the part about walls, for a word of them.
+def wallsAround(n:!ℕ,word:!ℕ,const sprites:Sprites,const walls:Walls,const count:int[32])lifted:uint[64]^3{
+	(tops,bottoms,behind):=(0:uint[64],0:uint[64],0:uint[64]);
+	s:=SPRITE*n;
+	(left,right,scale,x,y,bottom,top):=(
+		sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE],sprites[s+SP_X],sprites[s+SP_Y],sprites[s+SP_BOTTOM],sprites[s+SP_TOP]
+	);
+	for k in 0..64{
+		w:=WALL*(64*word+k);
+		(first,last,hides,masked,bit):=(walls[w+WA_LEFT],walls[w+WA_RIGHT],walls[w+WA_HIDES],walls[w+WA_MASKED],LOWBITS[k]+1);
+		(one,other,seg,hideBottom,hideTop):=(walls[w+WA_SCALE],walls[w+WA_SCALE2],walls[w+WA_SEG],walls[w+WA_HIDEBOTTOM],walls[w+WA_HIDETOP]);
+		if 64*word+k<count&&first<=right&&last>=left&&hides≠0{
+			before:=larger(one,other)>=scale;
+			if before&&smaller(one,other)<scale{
+				(x1,y1,x2,y2):=segEnds(seg);
+				before=sideOf(x,y,(x1,y1,x2-x1,y2-y1))≠0;
 			}
-			if shows{
-				figures[FIGURE*number]=what;
-				figures[FIGURE*number+1]=left;
-				figures[FIGURE*number+2]=right;
-				number+=1;
+			if before{
+				if bottom<hideBottom&&(hides&1)≠0{ bottoms=bottoms|bit; }
+				if top>hideTop&&(hides&2)≠0{ tops=tops|bit; }
+			}else if masked≠0{
+				behind=behind|bit;
 			}
 		}
 	}
-	return (figures,number,tops,bottoms,enough&&places<OVERLAPS);
+	return (tops,bottoms,behind);
+}
+def cutsOf(const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32])lifted:Cuts×Cuts×Cuts{
+	(tops,bottoms,behind):=(vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64]));
+	for some in 0..SPRITELIMIT div 16{
+		if 16*some<things{
+			for each in WALLWORDS*16*some..WALLWORDS*16*(some+1){
+				(over,under,after):=wallsAround(each div WALLWORDS,each%WALLWORDS,sprites,walls,count);
+				(tops[each],bottoms[each],behind[each])=(over,under,after);
+			}
+		}
+	}
+	return (tops,bottoms,behind);
+}
+// Which walls have holes.
+def gratingsOf(const walls:Walls,const count:int[32])lifted:uint[64]^WALLWORDS{
+	set:=vector(WALLWORDS,0:uint[64]);
+	for p in 0..WALLLIMIT{
+		bit:=LOWBITS[p%64]+1;
+		set[p div 64]=set[p div 64]|(if p<count&&walls[WALL*p+WA_MASKED]≠0 then bit else 0:uint[64]);
+	}
+	return set;
+}
+// Which things are in each column.
+def ThingsIn(width:!ℕ) ⇒ uint[64]^(SPRITEWORDS*width);
+def thingsIn[width:!ℕ](const sprites:Sprites,const count:int[32])lifted:ThingsIn(width){
+	(starts,ends):=(vector(SPRITEWORDS*(width+1),0:uint[64]),vector(SPRITEWORDS*(width+1),0:uint[64]));
+	for n in 0..SPRITELIMIT{
+		(left,right,bit):=(sprites[SPRITE*n+SP_LEFT],sprites[SPRITE*n+SP_RIGHT],LOWBITS[n%64]+1);
+		if n<count&&left<=right{
+			(from,next):=(SPRITEWORDS*left+n div 64,SPRITEWORDS*(right+1)+n div 64);
+			starts[from]=starts[from]|bit;
+			ends[next]=ends[next]|bit;
+		}
+	}
+	sets:=vector(SPRITEWORDS*width,0:uint[64]);
+	now:=vector(SPRITEWORDS,0:uint[64]);
+	for k in 0..SPRITEWORDS*width{
+		now[k%SPRITEWORDS]=(now[k%SPRITEWORDS]|starts[k])&~ends[k];
+		sets[k]=now[k%SPRITEWORDS];
+	}
+	return sets;
 }
 
-// --- Pixels with holes between them.
-
-// For a player whose clothes have another colour, green becomes grey, brown or red (R_InitTranslationTables).
-def recolored(const color:uint[8],const clothes:int[32])lifted:uint[8]{
-	if color<112||color>127{ return color; }
-	return color-(if clothes=1 then 16:uint[8] else if clothes=2 then 48:uint[8] else 80:uint[8]);
-}
-// R_DrawFuzzColumn: every pixel becomes a darker one from the row below or above, by turns that go on
-// from one column to the next, and from one frame to the next.  Two columns at low detail do the same.
-def fuzzBelow(const position:int[32])lifted:𝔹{
-	// One bit per entry of the original's table of 50, set for "one row down".
-	return (807151847202229:uint[64])[position];
-}
+// --- Strips of all that.
 
 // By the rules of Boom, for something that is partly below water, or above another surface like that: up to which row nothing shows
 // of it, and from which one on.
@@ -286,265 +290,354 @@ def surfaceLimits(const se:int[32][],const sight:Sight,const sprites:Sprites,con
 	return (above,below);
 }
 
-// The last wall that is in two sets, from a place in each table on, or -1.
-def lastCommon(const one:uint[64][],const first:int[32],const other:uint[64][],const second:int[32])lifted:int[32]{
-	(at,bits):=(-(1:int[32]),0:uint[64]);
-	for word in 0..WALLWORDS{
-		both:=one[first+word]&other[second+word];
-		if both≠0{ (at,bits)=(word as int[32],both); }
-	}
-	return if at<0 then -(1:int[32]) else 64*at+highestBit(bits);
-}
-
-// Which figure each column of a texture with holes comes with, by its number plus 1: the first one that needs it.
-def ownersOf[width:!ℕ](const walls:Walls,const figures:Figures,const number:int[32])lifted:int[32]^columnsLimit(width)×𝔹{
-	owners:=vector(columnsLimit(width),0:int[32]);
-	(next,x,right,first):=(0:int[32],0:int[32],-(1:int[32]),0:int[32]);
-	for round in 0..stripRounds(width){
-		if x>right&&next<number{
-			f:=FIGURE*next;
-			next+=1;
-			if figures[f]<0{
-				w:=WALL*(-1-figures[f]);
-				(x,right,first)=(figures[f+1],figures[f+2],walls[w+WA_FIRST]-walls[w+WA_LEFT]);
-			}
-		}
-		if x<=right{
-			if owners[first+x]=0{ owners[first+x]=next; }
-			x+=1;
-		}
-	}
-	return (owners,x>right&&next>=number);
-}
-
-// R_DrawVisSprite, R_RenderMaskedSegRange and R_DrawMaskedColumn, for all figures: what is left of each post, as so many pixels one
-// below the other.
-//
-// Nobody sees what others hide that are drawn later.  So this goes from the last figure to the first one, and from right to
-// left, and for each column of the view it knows some rows in which nothing has to be drawn any more.  What is not there at all
-// then is not on the list, and what has one of its ends there is shorter.  A blur is made from the pixels around it, and what one
-// can see through from those behind it, so all of these have to be there.  The strips are linked in the order in which they
-// are drawn.  In a round comes the next figure, and the next column, if the last one is over, and then a post or two.
-STRIP:=9;
-def Strips(width:!ℕ) ⇒ int[32]^(STRIP*stripsLimit(width));
-ST_X:=0;           // its column, and its rows
-ST_FROM:=1;
-ST_TO:=2;
-ST_SOURCE:=3;      // the first texel of the post, and where the first pixel is behind that, 16.16, and how far it is to the next one
-ST_PLACE:=4;
-ST_STEP:=5;
-ST_LEVEL:=6;       // the colour map, or -1 for a blur
-ST_PAINT:=7;       // 0 as it is, 1 to 3 for clothes of other colours, or 3 more than the way in which one can see through it
-ST_NEXT:=8;        // the one that is drawn after it, or -1
-DRAWN:=32767:!int[32]; // MAXSHORT: in place of a column of a texture, that there is nothing to draw
-// What the columns of a figure are drawn with.
-DRAWING:=11;
-Drawing:=int[32]^DRAWING;
-DR_WHAT:=0;        // the figure itself, and its columns
-DR_LEFT:=1;
-DR_RIGHT:=2;
-DR_PLACE:=3;       // the height of its top at the eye, its scale, and how far it is from one of its rows to the next
-DR_SCALE:=4;
-DR_DOWN:=5;
-DR_LEVEL:=6;       // as in a strip
-DR_PAINT:=7;
-DR_OVER:=8;        // up to which row nothing shows, and from which one on
-DR_UNDER:=9;
-DR_PATCH:=10;      // of a thing: its picture
-def drawingOf(
-	const se:int[32][],const sight:Sight,const walls:Walls,const sprites:Sprites,const figures:Figures,const figure:int[32]
-)lifted:Drawing{
-	f:=FIGURE*figure;
-	(what,left,right,paint):=(figures[f],figures[f+1],figures[f+2],0:int[32]);
-	(over,under):=(-(1:int[32]),sight[SI_ROWS]);
-	if what<0{
-		w:=WALL*(-1-what);
-		if assetBoom=1{ if walls[w+WA_FILTER]≠0{ paint=3+walls[w+WA_FILTER]; } }
-		return (what,left,right,walls[w+WA_GRATINGPLACE],0:int[32],0:int[32],0:int[32],paint,over,under,0:int[32]);
-	}
-	s:=SPRITE*what;
-	if assetClothes=1{ paint=sprites[s+SP_CLOTHES]; }
-	if assetBoom=1{
-		if paint=0&&sprites[s+SP_FILTER]≠0{ paint=3+sprites[s+SP_FILTER]; }
-		(over,under)=surfaceLimits(se,sight,sprites,s);
-	}
-	return (
-		what,left,right,sprites[s+SP_TOP]-sight[SI_Z],sprites[s+SP_SCALE],absolute(sprites[s+SP_STEP]) div (1+sight[SI_LOW]),
-		sprites[s+SP_LEVEL],paint,over,under,sprites[s+SP_PATCH]
-	);
-}
-// One of them: its first post, or 0, the rows that hide it above and below, and its scale, step and level.
-def columnOf[width:!ℕ,shading:!𝔹](
-	const sight:Sight,const walls:Walls,const columns:WallColumns(width),const covers:Covers(width),const sprites:Sprites,
-	const tops:Cuts,const bottoms:Cuts,const drawing:Drawing,const x:int[32],const owners:int[32][],const number:int[32]
-)lifted:int[32]^6{
-	what:=drawing[DR_WHAT];
-	if what<0{
-		w:=WALL*(-1-what);
-		i:=x-walls[w+WA_LEFT];
-		n:=walls[w+WA_FIRST]+i;
-		c:=COLUMN*n;
-		scale:=walls[w+WA_SCALE]+i*walls[w+WA_STEP];
-		return (
-			if owners[n]=number&&columns[c+CO_HOLES]≠DRAWN then gratingColumn(narrow16(walls[w+WA_GRATING]),columns[c+CO_HOLES]) else 0:int[32],
-			if (walls[w+WA_ALL]&2)≠0 then sight[SI_ROWS] else columns[c+CO_TOP],
-			if (walls[w+WA_ALL]&1)≠0 then -(1:int[32]) else columns[c+CO_BOTTOM],
-			scale,narrow(4294967295 div wideUnsigned(scale)),scaledLevel[width,shading](sight,walls[w+WA_GRATINGLIGHT],scale)
-		);
-	}
-	(s,patch):=(SPRITE*what,narrow16(drawing[DR_PATCH]));
-	column:=(sprites[s+SP_START]+(x-sprites[s+SP_LEFT])*sprites[s+SP_STEP]) div 65536;
-	(above,below):=(drawing[DR_OVER],drawing[DR_UNDER]);
-	before:=lastCommon(covers,WALLWORDS*x,tops,WALLWORDS*what);
-	if before>=0{
-		b:=WALL*before;
-		above=larger(above,if (walls[b+WA_ALL]&2)≠0 then sight[SI_ROWS] else columns[COLUMN*(walls[b+WA_FIRST]+x-walls[b+WA_LEFT])+CO_TOP]);
-	}
-	before=lastCommon(covers,WALLWORDS*x,bottoms,WALLWORDS*what);
-	if before>=0{
-		b:=WALL*before;
-		below=smaller(below,if (walls[b+WA_ALL]&1)≠0 then -(1:int[32]) else columns[COLUMN*(walls[b+WA_FIRST]+x-walls[b+WA_LEFT])+CO_BOTTOM]);
-	}
-	return (
-		if column>=0&&column<assetSpriteWidth[patch] then spriteColumn(patch,column) else 0:int[32],
-		above,below,drawing[DR_SCALE],drawing[DR_DOWN],drawing[DR_LEVEL]
-	);
-}
 // The rows of a post that starts so many of its own rows below the top.  A blur leaves out the first and the last one of the view.
 def rowsOfPost(
-	const sight:Sight,const place:int[32],const scale:int[32],const blurred:𝔹,const top:int[32],const length:int[32],const above:int[32],const below:int[32]
+	const sight:Sight,const edge:int[32],const scale:int[32],const blurred:𝔹,const top:int[32],const length:int[32],const above:int[32],const below:int[32]
 )lifted:int[32]×int[32]{
-	edge:=sight[SI_CENTREY]*65536-fixedMul(place,scale)+scale*top; // sprtopscreen
-	(from,to):=(larger((edge+65535) div 65536,above+1),smaller((edge+scale*length-1) div 65536,below-1));
+	first:=edge+scale*top;
+	(from,to):=(larger((first+65535) div 65536,above+1),smaller((first+scale*length-1) div 65536,below-1));
 	if blurred{
 		if from=0{ from=1:int[32]; }
 		if to=sight[SI_ROWS]-1{ to-=1; }
 	}
 	return (from,to);
 }
+
+// What is drawn in a column of the view: the next post of a thing or a texture, or 0; the rows that hide it above and below; the height of its top
+// at the eye, and where that is on the screen (sprtopscreen); its scale, and how far it is from one of its rows to the next; the colour map, or -1
+// for a blur, and the paint, as in a strip; which of the things that is; and whether rows further down in it are further down on the screen, too.
+Hanging:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×𝔹;
+// All that from the place of its posts.
+def columnHung(
+	const sight:Sight,const column:int[32],const above:int[32],const below:int[32],const height:int[32],const scale:int[32],const down:int[32],
+	const level:int[32],const paint:int[32],const who:int[32]
+)lifted:Hanging{
+	edge:=sight[SI_CENTREY]*65536-fixedMul(height,scale);
+	// Only if the numbers get too large for 32 bits, it is not so.
+	sure:=wide(edge)+wide(scale)*assetPostEnd<=2147483647;
+	number:=if column=0||above+1>=below then 0:int[32] else column+1;
+	if number≠0&&sure{
+		// Posts that end before the first row that is left are not even looked at.
+		hidden:=postsAbove(assetPosts[column],narrow((65536*wide(above+1)-wide(edge)) div wide(scale)));
+		number=if hidden=15 then 0:int[32] else number+hidden;
+	}
+	return (number,above,below,height,edge,scale,down,level,paint,who,sure);
+}
+// What is still to come in this column, in turn: textures with holes that are behind the next thing, that thing, or -1, other things, and other
+// textures; the parts of the weapon, a bit for each; the walls in this column, with how many there are before each word of them, and where the
+// first one is on the list below.
+Coming:=uint[64]^WALLWORDS×int[32]×uint[64]^SPRITEWORDS×uint[64]^WALLWORDS×int[32]×uint[64]^WALLWORDS×int[32]^WALLWORDS×int[32];
+// A part of Clips, which has room for all walls of a column, and the block where it starts, or -1.
+NEAR:=4*(1+3*LARGE);
+Near:=uint[64]^(NEAR*BLOCK)×int[32];
+
+def lastOf(const set:uint[64]^WALLWORDS)lifted:int[32]{
+	(at,bits):=(-(1:int[32]),0:uint[64]);
+	for k in 0..WALLWORDS{
+		(word,some):=(k as !int[32],set[k]);
+		if some≠0{ (at,bits)=(word,some); }
+	}
+	return if at<0 then -(1:int[32]) else 64*at+highestBit(bits);
+}
+// How many bits are set in a word.
+def bitsIn(const word:uint[64])lifted:int[32]{
+	pairs:=word-((word div 2)&(6148914691236517205:!uint[64]));
+	fours:=(pairs&(3689348814741910323:!uint[64]))+((pairs div 4)&(3689348814741910323:!uint[64]));
+	eights:=(fours+fours div 16)&(1085102592571150095:!uint[64]);
+	return (((eights*(72340172838076673:!uint[64])) as 𝔹^64)[56..64]~vector(24,0:𝔹)) as int[32];
+}
+// How far the walls hide what is behind them, for one of those that are in a column (Clips of src/columns.slq).
+def clipAt(const near:Near,const first:int[32],const inside:uint[64]^WALLWORDS,const counts:int[32]^WALLWORDS,const p:int[32])lifted:uint[64]{
+	word:=p div 64;
+	return near[0][first+counts[word]+bitsIn(inside[word]&LOWBITS[p&63])];
+}
+
+// The column of a texture with holes, and that of a thing or of the weapon.
+def gratingHung[width:!ℕ,shading:!𝔹](
+	const sight:Sight,const walls:Walls,const near:Near,const first:int[32],const inside:uint[64]^WALLWORDS,const counts:int[32]^WALLWORDS,const p:int[32],const x:int[32]
+)lifted:Hanging{
+	w:=WALL*p;
+	scale:=walls[w+WA_SCALE]+(x-walls[w+WA_LEFT])*walls[w+WA_STEP];
+	clip:=clipAt(near,first,inside,counts,p);
+	(above,below):=(
+		if (walls[w+WA_ALL]&2)≠0 then sight[SI_ROWS] else firstOfFour(clip)-1,
+		if (walls[w+WA_ALL]&1)≠0 then -(1:int[32]) else secondOfFour(clip)
+	);
+	holes:=signed(((clip as 𝔹^64)[32..48]));
+	return columnHung(
+		sight,if holes≠DRAWN then gratingColumn(narrow16(walls[w+WA_GRATING]),holes) else 0:int[32],above,below,
+		walls[w+WA_GRATINGPLACE],scale,narrow(4294967295 div wideUnsigned(scale)),scaledLevel[width,shading](sight,walls[w+WA_GRATINGLIGHT],scale),
+		if assetBoom=1&&walls[w+WA_FILTER]≠0 then 3+walls[w+WA_FILTER] else 0:int[32],-(1:int[32])
+	);
+}
+def thingHung(
+	const se:int[32][],const sight:Sight,const walls:Walls,const sprites:Sprites,const tops:Cuts,const bottoms:Cuts,const near:Near,
+	const first:int[32],const inside:uint[64]^WALLWORDS,const counts:int[32]^WALLWORDS,const who:int[32],const x:int[32]
+)lifted:Hanging{
+	s:=SPRITE*who;
+	patch:=narrow16(sprites[s+SP_PATCH]);
+	column:=(sprites[s+SP_START]+(x-sprites[s+SP_LEFT])*sprites[s+SP_STEP]) div 65536;
+	(above,below,paint):=(-(1:int[32]),sight[SI_ROWS],0:int[32]);
+	if assetClothes=1{ paint=sprites[s+SP_CLOTHES]; }
+	if assetBoom=1{
+		if paint=0&&sprites[s+SP_FILTER]≠0{ paint=3+sprites[s+SP_FILTER]; }
+		(above,below)=surfaceLimits(se,sight,sprites,s);
+	}
+	if who<SPRITELIMIT{
+		(over,under):=(vector(WALLWORDS,0:uint[64]),vector(WALLWORDS,0:uint[64]));
+		for word in 0..WALLWORDS{
+			over[word]=inside[word]&tops[WALLWORDS*who+word];
+			under[word]=inside[word]&bottoms[WALLWORDS*who+word];
+		}
+		(b,d):=(lastOf(over),lastOf(under));
+		if b>=0{ above=larger(above,if (walls[WALL*b+WA_ALL]&2)≠0 then sight[SI_ROWS] else firstOfFour(clipAt(near,first,inside,counts,b))-1); }
+		if d>=0{ below=smaller(below,if (walls[WALL*d+WA_ALL]&1)≠0 then -(1:int[32]) else secondOfFour(clipAt(near,first,inside,counts,d))); }
+	}
+	return columnHung(
+		sight,if column>=0&&column<assetSpriteWidth[patch] then spriteColumn(patch,column) else 0:int[32],above,below,
+		sprites[s+SP_TOP]-sight[SI_Z],sprites[s+SP_SCALE],absolute(sprites[s+SP_STEP]) div (1+sight[SI_LOW]),sprites[s+SP_LEVEL],paint,who
+	);
+}
+
+// Some strips, and how many there have been in all; how many pixels each thing has had that is a blur; the column, what is still to come in it, what is
+// drawn now, and how far walls hide it.
+def postBlocks(width:!ℕ):!ℕ ⇒ (postsLimit(width)+BLOCK sub 1) div BLOCK;
+Blurs:=int[32]^(SPRITELIMIT+2);
+Hung:=(Rest×int[32])×Blurs×int[32]×Coming×Hanging×Near;
+// The next post of what is drawn now.
+def postHung(const sight:Sight,const x:int[32],const now:Hanging,const blurs:Blurs)lifted:Entry×𝔹×Hanging×Blurs{
+	(number,above,below,height,edge,scale,down,level,paint,who,sure):=dup(now);
+	seen:=dup(blurs);
+	post:=assetPosts[number];
+	top:=postTop(post);
+	(from,to):=rowsOfPost(sight,edge,scale,level<0,top,postLength(post),above,below);
+	shows:=from<=to;
+	place:=height-top*65536+(from-sight[SI_CENTREY])*down;
+	if shows&&level<0{
+		place=seen[who];
+		seen[who]=(place+to-from+1)%50;
+		paint=dup(who);
+	}
+	strip:=stripOf(x,from+sight[SI_TOP],to+sight[SI_TOP],level,postPixels(post),place,down,paint);
+	// If it starts below all rows that are left, those after it do, too.
+	over:=!isFollowed(post)||sure&&isOrdered(post)&&from>=below;
+	return (strip,shows,(if over then 0:int[32] else number+1,above,below,height,edge,scale,down,level,paint,who,sure),seen);
+}
+// All that does not change, beside the walls and in which columns they are: the things in order, what is before and behind them, which walls have holes,
+// how many walls there are before each word of them, which things are in each column, and from each one on the next one that has something.
+def Scene(width:!ℕ) ⇒ Sprites×Cuts×Cuts×Cuts×uint[64]^WALLWORDS×int[32]^(WALLWORDS*width)×ThingsIn(width)×int[32]^(width+1);
+// How many walls there are in a column before each word of them.
+def wallsBefore[width:!ℕ](const sets:WallsIn(width))lifted:int[32]^(WALLWORDS*width){
+	counts:=vector(WALLWORDS*width,0:int[32]);
+	for k in 0..WALLWORDS*width{
+		if k%WALLWORDS≠0{ counts[k]=counts[k sub 1]+bitsIn(sets[k sub 1]); }
+	}
+	return counts;
+}
+// Which parts of the weapon are in a column, a bit for each.
+def partsIn(const sprites:Sprites,const x:int[32])lifted:int[32]{
+	parts:=0:int[32];
+	for which in 0..2{
+		s:=SPRITE*(SPRITELIMIT+which);
+		if sprites[s+SP_LEFT]<=x&&x<=sprites[s+SP_RIGHT]{ parts+=1+which; }
+	}
+	return parts;
+}
+// From each column on the next one in which something hangs, or the number of columns.
+def nextHung[width:!ℕ](
+	const sight:Sight,const sprites:Sprites,const gratings:uint[64]^WALLWORDS,const sets:WallsIn(width),const inside:ThingsIn(width)
+)lifted:int[32]^(width+1){
+	next:=vector(width+1,sight[SI_COLUMNS]);
+	for k in 0..width{
+		x:=width sub 1 sub k;
+		none:=partsIn(sprites,x as int[32])=0;
+		for word in 0..WALLWORDS{ none=none&&(sets[WALLWORDS*x+word]&gratings[word])=0; }
+		for word in 0..SPRITEWORDS{ none=none&&inside[SPRITEWORDS*x+word]=0; }
+		next[x]=if none||x>=sight[SI_COLUMNS] then next[x+1] else x as int[32];
+	}
+	return next;
+}
+// Whether nothing is left in this column, except for the next thing and what is behind it, and whether that is not there either.
+def restIsNone(const coming:Coming)lifted:𝔹{ return coming[4]=0&&hasNone[SPRITEWORDS](coming[2])&&hasNone[WALLWORDS](coming[3]); }
+def isIdle(const coming:Coming,const now:Hanging)lifted:𝔹{ return now[0]=0&&coming[1]<0&&hasNone[WALLWORDS](coming[0]); }
+// A round: the next column if nothing is left in this one, what comes next in it, and a post of that.
+def hungOn[width:!ℕ,shading:!𝔹](
+	const se:int[32][],const sight:Sight,const walls:Walls,const sets:WallsIn(width),const scene:Scene(width),const firsts:int[32]^(width+1),
+	const hung:Hung
+)lifted:Hung{
+	((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near):=dup(hung);
+	idle:=now[0]=0&&thing<0&&hasNone[WALLWORDS](todo);
+	if idle&&parts=0&&hasNone[SPRITEWORDS](things)&&hasNone[WALLWORDS](gratings){
+		next:=scene[7][x+1];
+		if next<sight[SI_COLUMNS]{
+			// It waits for what the walls there hide.
+			if near[1]>=0&&firsts[next+1]<=BLOCK*(near[1]+NEAR){
+				x=dup(next);
+				first=firsts[x]-BLOCK*near[1];
+				for word in 0..WALLWORDS{
+					inside[word]=sets[WALLWORDS*x+word];
+					counts[word]=scene[5][WALLWORDS*x+word];
+					gratings[word]=inside[word]&scene[4][word];
+				}
+				for word in 0..SPRITEWORDS{ things[word]=scene[6][SPRITEWORDS*x+word]; }
+				parts=partsIn(scene[0],x);
+			}
+		}
+	}
+	if idle{
+		if !hasNone[SPRITEWORDS](things){
+			(at,bits):=(0:int[32],0:uint[64]);
+			for back in 0..SPRITEWORDS{
+				(word,some):=((SPRITEWORDS sub 1 sub back) as !int[32],things[SPRITEWORDS sub 1 sub back]);
+				if some≠0{ (at,bits)=(word,some); }
+			}
+			things[at]=bits&(bits-1);
+			thing=64*at+highestBit(bits&(~bits+1));
+			for word in 0..WALLWORDS{
+				todo[word]=gratings[word]&scene[3][WALLWORDS*thing+word];
+				gratings[word]=gratings[word]&~todo[word];
+			}
+		}else if !hasNone[WALLWORDS](gratings){
+			todo=dup(gratings);
+			gratings=vector(WALLWORDS,0:uint[64]);
+		}else if parts≠0{
+			thing=if (parts&1)≠0 then SPRITELIMIT as int[32] else (SPRITELIMIT+1) as int[32];
+			parts=if (parts&1)≠0 then parts-1 else 0:int[32];
+		}
+	}
+	if now[0]=0{
+		p:=lastOf(todo);
+		if p>=0{
+			todo[p div 64]=todo[p div 64]&LOWBITS[p&63];
+			now=gratingHung[width,shading](sight,walls,near,first,inside,counts,p,x);
+		}else if thing>=0{
+			now=thingHung(se,sight,walls,scene[0],scene[1],scene[2],near,first,inside,counts,thing,x);
+			thing=-(1:int[32]);
+		}
+	}
+	(strip,shows):=((0:uint[64],0:uint[64],0:uint[64]):Entry,false:𝔹);
+	if now[0]≠0{ (strip,shows,now,blurs)=postHung(sight,x,now,blurs); }
+	if shows{
+		strips=withEntry(strips,number,strip);
+		number+=1;
+	}
+	return ((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near);
+}
+// The part of Clips that has the walls of this column, or of the next one if nothing is left in this one.
+def nearMoved[width:!ℕ](const next:int[32]^(width+1),const clips:Clips(width),const firsts:int[32]^(width+1),const hung:Hung)lifted:Hung{
+	(list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start)):=dup(hung);
+	over:=isIdle(hung[3],now)&&restIsNone(hung[3]);
+	from:=firsts[if over then next[x+1] else dup(x)] div BLOCK;
+	all:=columnRounds(width);
+	if from≠start{
+		first+=BLOCK*(start-from);
+		start=from;
+		for k in 0..NEAR*BLOCK{ near[k]=if BLOCK*from+k<all then clips[BLOCK*from+k] else 0:uint[64]; }
+	}
+	return (list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start));
+}
+def blockHung[width:!ℕ,shading:!𝔹](
+	const se:int[32][],const sight:Sight,const walls:Walls,const sets:WallsIn(width),const scene:Scene(width),const clips:Clips(width),
+	const firsts:int[32]^(width+1),const hung:Hung
+)lifted:Hung{
+	state:=nearMoved[width](scene[7],clips,firsts,hung);
+	for k in 0..BLOCK{ state=hungOn[width,shading](se,sight,walls,sets,scene,firsts,state); }
+	return state;
+}
+// Whether there is anything left to be drawn.
+def isHanging[width:!ℕ](const sight:Sight,const next:int[32]^(width+1),const hung:Hung)lifted:𝔹{
+	return !isIdle(hung[3],hung[4])||!restIsNone(hung[3])||next[hung[2]+1]<sight[SI_COLUMNS];
+}
+
 // The rows of a column that are covered if some more are, or if what is there has to be drawn before something else.
 def coveredWith(const covered:int[32],const until:int[32],const from:int[32],const to:int[32],const solid:𝔹)lifted:int[32]×int[32]{
 	touches:=covered<=to+1&&until>=from-1;
 	if touches{ return if solid then (smaller(covered,from),larger(until,to)) else (0:int[32],-(1:int[32])); }
 	return if solid&&to-from>until-covered then (dup(from),dup(to)) else (dup(covered),dup(until));
 }
-
-// The strips, the first one that is drawn, and whether there has been room for all of them.
-def stripsOf[width:!ℕ,shading:!𝔹](
-	const se:int[32][],const sight:Sight,const walls:Walls,const columns:WallColumns(width),const covers:Covers(width),
-	const sprites:Sprites,const figures:Figures,const number:int[32],const tops:Cuts,const bottoms:Cuts
-)lifted:Strips(width)×int[32]×𝔹{
-	(owners,enough):=ownersOf[width](walls,figures,number);
-	(strips,count):=(vector(STRIP*stripsLimit(width),0:int[32]),0:int[32]);
-	(froms,tos):=(vector(width,0:int[32]),vector(width,-(1:int[32]))); // the rows that are covered in each column
-	(figure,drawing,x):=(dup(number),vector(DRAWING,0:int[32]):Drawing,-(1:int[32]));
-	(post,above,below,scale,down,level):=(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]); // the next post, or 0
-	(last,hidden,end):=(0:int[32],0:int[32],-(1:int[32])); // where the last post starts, and what covers this column
-	(first,latest,after):=(-(1:int[32]),-(1:int[32]),-(1:int[32])); // the strip that is drawn first, the last one of this column, and what comes after it
-	for round in 0..stripRounds(width){
-		if post=0&&x<drawing[DR_LEFT]&&figure>0{
-			figure-=1;
-			drawing=drawingOf(se,sight,walls,sprites,figures,figure);
-			x=drawing[DR_RIGHT];
-		}
-		if post=0&&x>=drawing[DR_LEFT]{
-			(post,above,below,scale,down,level)=columnOf[width,shading](sight,walls,columns,covers,sprites,tops,bottoms,drawing,x,owners,figure+1);
-			(hidden,end)=(froms[x],tos[x]);
-			if post≠0{ if postTop(post)=255||level>=0&&hidden<=above+1&&end>=below-1{ post=0:int[32]; } }
-			(last,latest,after)=(-(1:int[32]),-(1:int[32]),dup(first));
-			x-=1;
-		}
-		for turn in 0..2{
-			if post≠0{
-				(top,length):=(postTop(post),postLength(post));
-				// Boom can have longer columns, in which that is counted from the last one.
-				if assetBoom=1{
-					if top<=last{ top+=last; }
-					last=dup(top);
-				}
-				(from,to):=rowsOfPost(sight,drawing[DR_PLACE],scale,level<0,top,length,above,below);
-				if from<=to{
-					// What is covered now, before some of this one is left out.
-					solid:=level>=0&&drawing[DR_PAINT]<=3;
-					(covered,until):=coveredWith(froms[x+1],tos[x+1],from,to,solid);
-					froms[x+1]=covered;
-					tos[x+1]=until;
-					if solid&&hidden<=end{
-						if hidden<=from&&from<=end{ from=end+1; }else if hidden<=to&&to<=end{ to=hidden-1; }
-					}
-				}
-				if from<=to{
-					if count<stripsLimit(width){
-						e:=STRIP*count;
-						strips[e+ST_X]=x+1;
-						strips[e+ST_FROM]=from;
-						strips[e+ST_TO]=to;
-						strips[e+ST_SOURCE]=post;
-						strips[e+ST_PLACE]=drawing[DR_PLACE]-top*65536+(from-sight[SI_CENTREY])*down;
-						strips[e+ST_STEP]=down;
-						strips[e+ST_LEVEL]=level;
-						strips[e+ST_PAINT]=drawing[DR_PAINT];
-						strips[e+ST_NEXT]=after;
-						if latest<0{ first=count; }else{ strips[STRIP*latest+ST_NEXT]=count; }
-						latest=count;
-						count+=1;
-					}else{
-						enough=false;
-					}
-				}
-				post+=length+4;
-				if postTop(post)=255{ post=0:int[32]; }
-			}
+// Nobody sees what others hide that are drawn later.  So this goes from the last strip to the first one, and for the column where it is it knows some rows in
+// which nothing has to be drawn any more.  What is not there at all then goes, and what has one of its ends there gets shorter.  A blur is made
+// from the pixels around it, and what one can see through from those behind it, so all of these have to be there.  Here a blur also gets its
+// place in the pattern, which goes on from one thing to the next, in the order in which they are drawn.
+def shortened(
+	const strip:Entry,const starts:Blurs,const column:int[32],const covered:int[32],const until:int[32]
+)lifted:Entry×𝔹×int[32]×int[32]×int[32]{
+	(x,from,to,level):=(firstOfFour(strip[0]),secondOfFour(strip[0]),thirdOfFour(strip[0]),lastOfFour(strip[0])-1);
+	(source,place,step,paint):=(firstOfTwo(strip[1]),lastOfTwo(strip[1]),firstOfTwo(strip[2]),lastOfTwo(strip[2]));
+	(hidden,end):=if x=column then (dup(covered),dup(until)) else (0:int[32],-(1:int[32]));
+	solid:=level>=0&&paint<=3;
+	(first,last):=coveredWith(hidden,end,from,to,solid);
+	if level<0{
+		place=(starts[paint]+place)%50;
+	}else if solid&&hidden<=end{
+		if hidden<=from&&from<=end{
+			place+=(end+1-from)*step;
+			from=end+1;
+		}else if hidden<=to&&to<=end{
+			to=hidden-1;
 		}
 	}
-	return (strips,first,enough&&post=0&&x<drawing[DR_LEFT]&&figure=0);
+	return (stripOf(x,from,to,level,source,place,step,paint),from<=to,x,first,last);
+}
+// All in a block of a list, from the last one to the first one.
+def blockShortened[blocks:!ℕ](
+	block:!int[32],const starts:Blurs,const state:List(blocks)×int[32]×int[32]×int[32]
+)lifted:List(blocks)×int[32]×int[32]×int[32]{
+	((strips,there),column,covered,until):=dup(state);
+	(before,left):=(there[block],0:uint[64]);
+	for k in 0..64{
+		s:=ENTRY*(64*block+63-(k as !int[32]));
+		strip:=(strips[s],strips[s+1],strips[s+2]):Entry;
+		shows:=false:𝔹;
+		if before[63 sub k]{ (strip,shows,column,covered,until)=shortened(strip,starts,column,covered,until); }
+		strips[s]=strip[0];
+		strips[s+1]=strip[1];
+		strips[s+2]=strip[2];
+		bit:=LOWBITS[63 sub k]+1;
+		if shows{ left=left|bit; }
+	}
+	there[block]=left;
+	return ((strips,there),column,covered,until);
 }
 
-// R_DrawColumn and what else draws columns with holes: the frame with all strips, one after the other, and where the next blur goes on.
-def stripsDrawn[width:!ℕ,height:!ℕ](
-	const sight:Sight,const strips:Strips(width),const first:int[32],const frame:uint[8]^(width*height),const fuzz:int[32]
-)lifted:uint[8]^(width*height)×int[32]×𝔹{
-	(pixels,position):=(dup(frame),dup(fuzz));
-	(next,left,at,place):=(dup(first),0:int[32],0:int[32],0:int[32]);
-	(source,step,level,paint):=(0:int[32],0:int[32],0:int[32],0:int[32]);
-	(twice,blur):=(sight[SI_LOW],256*ofView(sight,6:int[32]));
-	for round in 0..pixelRounds(width,height){
-		if left<=0&&next>=0{
-			e:=STRIP*next;
-			left=strips[e+ST_TO]-strips[e+ST_FROM]+1;
-			at=sight[SI_CORNER]+strips[e+ST_FROM]*width+strips[e+ST_X]*(1+twice);
-			(source,place,step)=(strips[e+ST_SOURCE],strips[e+ST_PLACE],strips[e+ST_STEP]);
-			(level,paint)=(strips[e+ST_LEVEL],strips[e+ST_PAINT]);
-			next=strips[e+ST_NEXT];
-		}
-		for turn in 0..STRIPPIXELS{
-			if left>0{
-				if level<0{
-					from:=if fuzzBelow(position) then at+width else at-width;
-					pixels[at]=assetColormap[blur+int8(pixels[from])];
-					if twice≠0{ pixels[at+1]=assetColormap[blur+int8(pixels[from+1])]; }
-					position=if position=49 then 0:int[32] else position+1;
-				}else{
-					color:=drawnByte(source+(if paint≠0 then place div 65536 else rowIn(place,0:int[32])));
-					if assetClothes=1{ if paint>0&&paint<4{ color=recolored(color,paint); } }
-					color=assetColormap[256*level+int8(color)];
-					other:=dup(color);
-					if assetBoom=1{
-						if paint>3{
-							// R_DrawTLColumn: one can see through it what has been there before.
-							tint:=65536*(paint-4)+int8(color);
-							color=assetFilters[tint+256*int8(pixels[at])];
-							if twice≠0{ other=assetFilters[tint+256*int8(pixels[at+1])]; }
-						}
-					}
-					pixels[at]=color;
-					if twice≠0{ pixels[at+1]=other; }
-				}
-				at+=width;
-				place+=step;
-				left-=1;
-			}
+// R_DrawMasked and R_DrawPlayerSprites: the strips of all that can have holes, where the next blur goes on in its pattern, and whether there has been
+// time for all of them.
+def stripsHung[width:!ℕ,shading:!𝔹](
+	const se:int[32][],const sight:Sight,const walls:Walls,const count:int[32],const sprites:Sprites,const things:int[32],const sets:WallsIn(width),
+	const clips:Clips(width),const firsts:int[32]^(width+1),const fuzz:int[32]
+)lifted:List(postBlocks(width))×int[32]×𝔹{
+	sorted:=inOrder(sprites,things);
+	(tops,bottoms,behind):=cutsOf(sorted,things,walls,count);
+	(gratings,inside):=(gratingsOf(walls,count),thingsIn[width](sorted,things));
+	next:=nextHung[width](sight,sorted,gratings,sets,inside);
+	scene:=(sorted,tops,bottoms,behind,gratings,wallsBefore[width](sets),inside,next):Scene(width);
+	none:=-(1:int[32]);
+	state:=(
+		(vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32]),vector(SPRITELIMIT+2,0:int[32]):Blurs,none,
+		(vector(WALLWORDS,0:uint[64]),none,vector(SPRITEWORDS,0:uint[64]),vector(WALLWORDS,0:uint[64]),0:int[32],vector(WALLWORDS,0:uint[64]),
+			vector(WALLWORDS,0:int[32]),0:int[32]):Coming,
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Hanging,(vector(NEAR*BLOCK,0:uint[64]),none):Near
+	):Hung;
+	(list,full):=(noList[postBlocks(width)](),0:int[32]);
+	for block in 0..(hangRounds(width)+BLOCK sub 1) div BLOCK{
+		if isHanging[width](sight,scene[7],state){
+			state=blockHung[width,shading](se,sight,walls,sets,scene,clips,firsts,state);
+			(list,full)=withBlock[postBlocks(width)](list,full,state[0][0],state[0][1],false);
 		}
 	}
-	return (pixels,position,left<=0&&next<0);
+	(list,full)=withBlock[postBlocks(width)](list,full,state[0][0],state[0][1],true);
+	over:=!isHanging[width](sight,scene[7],state)&&full<=postBlocks(width);
+	(last,blurs,x,coming,now,near):=state;
+	position:=dup(fuzz);
+	for n in 0..SPRITELIMIT+2{
+		own:=blurs[n];
+		blurs[n]=dup(position);
+		position=(position+own)%50;
+	}
+	cut:=(list,none,0:int[32],none):List(postBlocks(width))×int[32]×int[32]×int[32];
+	for k in 0..postBlocks(width){
+		block:=(postBlocks(width) sub 1 sub k) as !int[32];
+		if cut[0][1][block]≠0{ cut=blockShortened[postBlocks(width)](block,blurs,cut); }
+	}
+	return (cut[0],position,over);
 }

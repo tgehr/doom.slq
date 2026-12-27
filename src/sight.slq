@@ -22,7 +22,7 @@ Window:=int[32]^4×𝔹;
 Eye:=int[32]^7;
 
 // Both, and what follows from them (R_SetupFrame, R_ExecuteSetViewSize).
-SIGHT:=20+4*assetBoom; // entries
+SIGHT:=21+4*assetBoom; // entries
 Sight:=int[32]^SIGHT;
 SI_X:=0;
 SI_Y:=1;
@@ -41,15 +41,16 @@ SI_CENTREX:=13;    // centerx and centery
 SI_CENTREY:=14;
 SI_CLIP:=15;       // clipangle
 SI_FOCAL:=16;      // focallength of R_InitTextureMapping
-SI_CORNER:=17;     // the place in the frame of the first pixel of the view
+SI_LEFT:=17;       // the column and the row of the frame where the view starts
+SI_TOP:=20;
 SI_STEPX:=18;      // basexscale and baseyscale: how far a column is to the right of the one before it,
 SI_STEPY:=19;      // at a distance of 1
 // By the rules of Boom, there can be sectors in which something has a surface at the heights of another
 // sector: water at that of its floor, or something above that of its ceiling.
-SI_COLORS:=20*assetBoom;     // where the colour maps of this view start (fullcolormap)
-SI_SURFACE:=21*assetBoom;    // whether the eye is in such a sector, and these two heights
-SI_WATER:=22*assetBoom;
-SI_LID:=23*assetBoom;
+SI_COLORS:=21*assetBoom;     // where the colour maps of this view start (fullcolormap)
+SI_SURFACE:=22*assetBoom;    // whether the eye is in such a sector, and these two heights
+SI_WATER:=23*assetBoom;
+SI_LID:=24*assetBoom;
 
 // --- From angles to columns.
 
@@ -96,7 +97,8 @@ def sightOf[width:!ℕ](const eye:Eye,const window:Window)lifted:Sight{
 	sight[SI_CENTREX]=columns div 2;
 	sight[SI_CENTREY]=rows div 2;
 	sight[SI_FOCAL]=fixedDiv((columns div 2)*65536,assetFineTangent[3072]);
-	sight[SI_CORNER]=top*width+left;
+	sight[SI_LEFT]=left;
+	sight[SI_TOP]=top;
 	sight[SI_STEPX]=fixedDiv(cosine(eye[3]-ANG90),(columns div 2)*65536);
 	sight[SI_STEPY]=-fixedDiv(sine(eye[3]-ANG90),(columns div 2)*65536);
 	return sight;
@@ -260,6 +262,8 @@ def rowIn(const frac:int[32],const tall:int[32])lifted:int[32]{
 	if tall=0{ return row; }
 	return if (tall&(tall-1))=0 then row&(tall-1) else row%tall;
 }
+// Whether that is before the row that is given.
+def endsBefore(const row:int[32],const tall:int[32])lifted:𝔹{ return if assetBoom=0 then row>=128 else tall≠0&&row>=tall; }
 def tallnessOf(const texture:uint[16])lifted:int[32]{
 	if assetBoom=0||texture=65535{ return 0:int[32]; }
 	return assetTextureHeight[texture];

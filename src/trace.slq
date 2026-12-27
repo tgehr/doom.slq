@@ -370,7 +370,7 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 		screen:=[]:!uint[8][];
 		digest:=0:!uint[32];
 		if tic>0{
-			(drawn,after):=measure(screenOver[320,200,true](state,seat,there)):!uint[8]^(320*200)×!DoomState;
+			(drawn,after):=measure(screenOver[320,200,true,true](state,seat,there)):!uint[8]^(320*200)×!DoomState;
 			there=drawn;
 			screen=drawn;
 			state=after;
@@ -417,7 +417,7 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 		w:=(pl,th,se,li,od,bl):!World;
 		all=measure(displayed(w[0],all)):!Games;
 		own:=recordFor(pl,all[0][GA_WATCHED]);
-		(view,lines,fuzz,whole):=measure(renderView[width,height,true](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],vector(width*height,0:uint[8])))
+		(view,lines,fuzz,whole):=measure(renderView[width,height,true,false](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],vector(width*height,0:uint[8])))
 			:!uint[8][]×!int[32]^lineEntries×!int[32]×!𝔹;
 		all[0][GA_FUZZ]=fuzz;
 		state=((pl,th,se,lines,od,bl):!World,all):!DoomState;
@@ -442,7 +442,7 @@ def viewsFrom(map:!int[32],skill:!int[32],const eyes:!int[32][]):!uint[8][][]{
 		th[t+MO_SECTOR]=sector;
 		own[PL_VIEWZ]=se[sectorRecord(sector)+SE_FLOOR]+VIEWHEIGHT+eyes[4*k+2];
 		w:=(dup(pl),dup(th),dup(se),dup(li),dup(od),dup(bl)):!World;
-		(view,lines,fuzz,whole):=measure(renderView[320,200,true](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],vector(320*200,0:uint[8])))
+		(view,lines,fuzz,whole):=measure(renderView[320,200,true,false](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],vector(320*200,0:uint[8])))
 			:!uint[8][]×!int[32]^lineEntries×!int[32]×!𝔹;
 		pictures~=[view];
 	}

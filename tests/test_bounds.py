@@ -85,7 +85,7 @@ class BoundsTests(unittest.TestCase):
 
     def test_a_step_has_a_bounded_size(self):
         step = self.counted(self.assets)
-        self.assertLess(step.total(), 300_000_000)
+        self.assertLess(step.total(), 450_000_000)
         self.assertGreater(step.total(), 100_000_000)
         self.assertGreater(step.entries(), step.total())
 
@@ -93,7 +93,7 @@ class BoundsTests(unittest.TestCase):
         """Or it could not be counted.  By the rules of Boom there are more tables, and most levels do not have something for all of them."""
         assets = emit_assets(self.wad, "E1M1", boom=True)[0]
         self.assertIn("assetCurrentKind:=[]:!", assets)
-        self.assertGreater(self.counted(assets).total(), 300_000_000)
+        self.assertGreater(self.counted(assets).total(), 450_000_000)
 
 
 class CountTests(unittest.TestCase):

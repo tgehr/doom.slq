@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Floors and ceilings, and the sky: which of them there are in a view, and where each row of pixels of one starts.
+// Floors and ceilings, and the sky: which of them there are in a view, and in which order they have been made.
 //
 // This follows r_plane.c and r_sky.c, and R_Subsector of r_bsp.c, of the Doom source as distributed with
 // doomgeneric (Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is

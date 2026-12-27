@@ -572,9 +572,16 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     sides (``gratings``) have posts.  The original also looks for them in a block, which has none, so it
     takes pixels for their heads, until it finds one that is the end.  That can be anywhere in the
     memory; here it comes 128 bytes after the block.  In Boom, all columns of textures are put together
-    first, and those with posts come after the others.
+    first.
+
+    Another table has all posts of a column one after the other: where the pixels of each are, the row in
+    which it starts, how many there are, whether there is one more, and whether none of those after it
+    starts further up.  Before them is an entry that tells for every eighth row, up to the 120th, how many
+    posts to leave out if only those matter that go on below it: 15 for all of them, or up to 14.  The first
+    entry is there for columns without posts.  For ``gratings``, these numbers come after the places of the
+    columns.
     """
-    drawn = bytearray()
+    drawn = bytearray(8)  # a column with nothing but the first colour, for a sky that has no texture
 
     def put(data: bytes, columns: Sequence[int], posted: bool = True) -> int:
         """Add a block of bytes, whose columns start at these places.  The result is where it is."""
@@ -590,6 +597,28 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         drawn.extend(bytes(-len(drawn) % 8))
         return place
 
+    posts, posts_of, lowest = [0], {}, 0
+
+    def add_posts(place: int) -> int:
+        """The number of the entry before the posts of a column whose first one has its pixels there, or 0 if it has none."""
+        nonlocal lowest
+        found = tuple(posts_from(drawn, place - 3))
+        if found and found not in posts_of:
+            tops: list[int] = []
+            for start, _ in found:
+                top = drawn[start - 3]
+                # Boom can have longer columns, in which that is counted from the last one.
+                tops.append(top + tops[-1] if boom and tops and top <= tops[-1] else top)
+            ends = [top + count for top, (_, count) in zip(tops, found)]
+            lowest = max(lowest, *ends)
+            above = [next((min(number, 14) for number, end in enumerate(ends) if end > row), 15) for row in range(0, 128, 8)]
+            posts_of[found] = len(posts)
+            posts.append(sum(number << 4 * place for place, number in enumerate(above)))
+            for number, (start, count) in enumerate(found, 1):
+                ordered = tops[number - 1] == min(tops[number - 1:])
+                posts.append(start | tops[number - 1] << 32 | count << 48 | (number < len(found)) << 56 | ordered << 57)
+        return posts_of.get(found, 0)
+
     def original_columns() -> list[list[int]]:
         used: dict[str, set[int]] = {}
         posted = set()
@@ -604,7 +633,8 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         for texture in textures:
             own = [start for name, start in texture.columns if not name]
             block = put(texture.composite, [start - 3 for start in own], texture.name in gratings) if own else 0
-            columns.append([(patches[name] if name else block) + start for name, start in texture.columns])
+            walls = [(patches[name] if name else block) + start for name, start in texture.columns]
+            columns.append(walls + [add_posts(place) for place in walls if texture.name in gratings])
         return columns
 
     def boom_columns() -> list[list[int]]:
@@ -619,12 +649,17 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         columns = []
         for texture in textures:
             walls = [place_of(texture.composite[start:start + texture.height]) for _, start in texture.columns]
-            columns.append(walls + [place_of(column) + 3 for column in texture.posts])
+            columns.append(walls + [add_posts(place_of(column) + 3) for column in texture.posts])
         drawn.extend(bytes(-len(drawn) % 8))
         return columns
 
     columns = boom_columns() if boom else original_columns()
-    firsts = [put(sprite.data, struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)) for sprite in sprites]
+    hanging = []
+    for sprite in sprites:
+        starts_at = struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)
+        place = put(sprite.data, starts_at)
+        hanging.append([add_posts(place + start + 3) for start in starts_at])
+    drawn.extend(bytes(8))  # who takes a word can take the next one, too
     return [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
         ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),
@@ -633,9 +668,11 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         ("assetSpriteWidth", "int[32]", [sprite.width for sprite in sprites]),
         ("assetSpriteLeftOffset", "int[32]", [sprite.left_offset for sprite in sprites]),
         ("assetSpriteTopOffset", "int[32]", [sprite.top_offset for sprite in sprites]),
-        ("assetSpriteFirst", "int[32]", firsts),
+        ("assetSpriteFirst", "int[32]", starts(map(len, hanging))),
+        packed_list("assetSpriteColumns", "uint[32]", [post for each in hanging for post in each]),
+        ("assetPosts", "uint[64]", posts),
         ("assetDrawn", "uint[64]", pack_bytes(bytes(drawn))),
-    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns))}
+    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": len(posts), "lowest_post": lowest}
 
 
 def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True, boom: bool = False) -> dehacked.Patch:
@@ -765,6 +802,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
             ("assetFrameCount", len(embedded_frames)),
             ("assetSpriteCount", len(sprites)),
             ("assetColormapCount", len(colormap) // 256),
+            ("assetPostEnd", drawn_sizes["lowest_post"]),
             # The first version of the program that came with Final Doom.
             ("assetFinal", int(pack != "doom2")),
             # Whether other WADs add to it (modifiedgame), which only matters in Boom.

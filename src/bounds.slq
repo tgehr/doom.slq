@@ -19,28 +19,28 @@ ROUNDS:=512;
 SEARCHES:=8;
 
 // --- A view: how long its lists are.  Some depend on the size of the frame, but only in part: a small one can show as much.
-// Levels that are not made for the original get more of everything, and still more of what they have most of; there the numbers
-// in brackets are from 5,740 places in The Community Chest, No End In Sight, Deathless and 32of64 LR.
+// Levels that are not made for the original get more of everything, and still more of what they have most of; there the second number
+// in brackets is from 8,000 places in The Community Chest, No End In Sight, Deathless, 32of64 LR and The Return.  The third one is what the
+// first map of 32of64 LR needs, where many fences are behind one another.
 LARGE:=1 sub assetOverruns;
 LISTS:=(1+LARGE)*assetViewRoom;
 CROWDS:=(1+7*LARGE)*assetViewRoom;
 WALLLIMIT:=assetWallLimit;     // parts of walls: 256 (251), or 4,096 (1,622)
-PLANELIMIT:=assetPlaneLimit;   // floors and ceilings: 128, or the original ends, and twice as many here (67), or 2,046 (129)
+PLANELIMIT:=assetPlaneLimit;   // floors and ceilings: 128, or the original ends, and twice as many here (67), or 2,046 (107)
 SPRITELIMIT:=assetSpriteLimit; // things that can be seen: 128 (128), or 4,096 (2,807)
-ROOMS:=256*LISTS;              // sectors that the walk through the BSP tree comes to (88; 195)
-OVERLAPS:=3072*CROWDS;         // things and walls that have columns in common (2,032; 15,597)
-def columnsLimit(width:!ℕ):!ℕ ⇒ (16*width+256)*LISTS;  // columns of all parts of walls (4,715; 8,044)
-def spansLimit(height:!ℕ):!ℕ ⇒ (16*height+256)*LISTS;  // rows of floors and ceilings (1,871; 2,873)
-def stripsLimit(width:!ℕ):!ℕ ⇒ (24*width+256)*LISTS;   // posts of things and of textures with holes, as far as they show (6,211; 4,588)
+ROOMS:=128*CROWDS;             // sectors that the walk through the BSP tree comes to (88; 195)
+def columnsLimit(width:!ℕ):!ℕ ⇒ (16*width+256)*LISTS; // columns of all parts of walls (4,715; 8,635)
+def stripsLimit(width:!ℕ):!ℕ ⇒ (8*width+512)*LISTS;   // parts of these columns with a texture (1,910; 2,066)
+def runsLimit(height:!ℕ):!ℕ ⇒ (12*height+256)*LISTS;  // places where a row of a floor or a ceiling starts (1,871; 2,715)
+def postsLimit(width:!ℕ):!ℕ ⇒ (28*width+512)*CROWDS;  // posts of things and of textures with holes (6,213; 6,902; 51,533)
 
-// ... and how many rounds there are for each part of it.
-def rowRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (16*width+16*height+256)*LISTS; // rows, and columns that one of them has come from (5,526; 2,873)
-WALKS:=1536*CROWDS;            // segs, boxes, and more nodes (1,152; 11,404)
+// ... and how many rounds there are for each part of it, in blocks of 64.  A block does nothing that the next one could not do as well.
+WALKS:=1536*CROWDS;            // segs, boxes, and more nodes (1,152; 11,456)
 GLANCES:=512*CROWDS;           // sectors, and the things in them (199; 3,263)
-PAIRS:=32768*(1+15*LARGE)*assetViewRoom; // a thing and a wall (30,371; 644,565)
-def stripRounds(width:!ℕ):!ℕ ⇒ (48*width+512)*LISTS; // columns and posts (12,062; 21,237)
-STRIPPIXELS:=8;                // their pixels in a round, and rounds (7,635; 9,256)
-def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (3*width*height div 16+16*width+256)*LISTS;
+def floorRounds(width:!ℕ):!ℕ ⇒ (18*width+256)*LISTS; // pieces of floors and ceilings (4,672; 8,704)
+def wallRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (5*width*height div 16+8*width+256)*LISTS; // eight rows of a wall in a column (17,664; 43,136)
+def hangRounds(width:!ℕ):!ℕ ⇒ (32*width+1024)*CROWDS; // posts of things and of textures with holes (7,232; 21,504; 90,048)
+def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width*height div 8+24*width+256)*LISTS; // eight rows of them (10,432; 11,712; 20,224)
 
 // --- Pictures in front of the view, or instead of it: rounds with eight pixels in a row, on top of one for each picture.
 def pictureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (3*width*height div 16)*assetViewRoom;

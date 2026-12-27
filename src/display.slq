@@ -170,13 +170,13 @@ def background[width:!ℕ,height:!ℕ](const view:uint[8]^(width*height),const w
 // The screen of a seat without what is written on it, as one palette index per pixel, in row order, over what has been
 // there before, and the state after that: the lines are marked that have been seen there now, and the
 // blur has gone on.
-def groundOver[width:!ℕ,height:!ℕ,shading:!𝔹](
+def groundOver[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	const state:DoomState,const seat:!ℕ,const before:uint[8]^(width*height)
 )lifted:uint[8]^(width*height)×DoomState{
 	(w,all):=dup(state);
 	seen:=all[seat][GA_STATE]=ON_LEVEL&&all[seat][AM_ON]=0;
 	own:=recordFor(w[0],all[seat][GA_WATCHED]);
-	(view,lines,fuzz,enough):=if seen then renderView[width,height,shading](w,eyeOf(w,own),viewWindow[width,height](all[seat]),own,all[seat][GA_FUZZ],before)
+	(view,lines,fuzz,enough):=if seen then renderView[width,height,shading,keeping](w,eyeOf(w,own),viewWindow[width,height](all[seat]),own,all[seat][GA_FUZZ],before)
 		else (dup(before),dup(w[3]),all[seat][GA_FUZZ],true:𝔹);
 	if seen{
 		all[seat][GA_LASTFUZZ]=all[seat][GA_FUZZ];
@@ -189,17 +189,17 @@ def groundOver[width:!ℕ,height:!ℕ,shading:!𝔹](
 	return (ground,(w,all):DoomState);
 }
 // All of it.
-def screenOver[width:!ℕ,height:!ℕ,shading:!𝔹](
+def screenOver[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	const state:DoomState,const seat:!ℕ,const before:uint[8]^(width*height)
 )lifted:uint[8]^(width*height)×DoomState{
-	(ground,(w,all)):=groundOver[width,height,shading](state,seat,before);
+	(ground,(w,all)):=groundOver[width,height,shading,keeping](state,seat,before);
 	(screen,whole):=painted[width,height](ground,withMenu(overBackground(w[0],all[seat]),all[seat]),0:int[32],vector(width,0:int[32]));
 	if !whole{ all[seat][GA_CUT]=1:int[32]; }
 	return (screen,(w,all):DoomState);
 }
 // The same over a black one.
 def screenOf[width:!ℕ,height:!ℕ,shading:!𝔹](const state:DoomState,const seat:!ℕ)lifted:uint[8]^(width*height)×DoomState{
-	return screenOver[width,height,shading](state,seat,vector(width*height,0:uint[8]));
+	return screenOver[width,height,shading,false](state,seat,vector(width*height,0:uint[8]));
 }
 
 // Where nothing is drawn, because a level has a hole there, the original shows what is still on
@@ -230,7 +230,7 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,keeping:!𝔹](
 	for each in 0..assetPlayers{ requests[each]=games[each][GA_REQUEST]; }
 	before:=if keeping&&state[1][0][GA_MELT]≠0 then screens[1] else screens[0];
 	here:=displayed(world[0],games);
-	(ground,(w,all)):=groundOver[width,height,shading]((world,here):DoomState,seat,before);
+	(ground,(w,all)):=groundOver[width,height,shading,keeping]((world,here):DoomState,seat,before);
 	palette:=screenPalette(w[0],all[seat]);
 	// The menu comes in front of everything, even of a screen that melts.
 	list:=overBackground(w[0],all[seat]);

@@ -609,7 +609,8 @@ def bounds_of_lists(levels: list[Level], limits: bool) -> list[tuple[str, int]]:
     That has room for 256 parts of walls, 128 things, 128 floors and ceilings and 189 lines and things
     that a shot can cross.  Of floors and ceilings there can be twice as many here.  Without
     these limits, parts of walls are more than there are segs, since what is before them can cut them, and
-    floors are more than there are sectors, since R_CheckPlane makes others like them.
+    floors are more than there are sectors, since R_CheckPlane makes others like them.  Sets of walls and of
+    things are in words of 64 bits, which are all full.
     """
     walls, planes, things, crossed, on_path = 256, 254, 128, 24, 189
     if not limits:
@@ -623,8 +624,8 @@ def bounds_of_lists(levels: list[Level], limits: bool) -> list[tuple[str, int]]:
             ), default=0)
 
         segs, sectors = max(len(level.segs) for level in levels), max(len(level.sectors) for level in levels)
-        walls, planes = min(max(walls, 4 * segs), 4096), min(max(planes, 4 * sectors), 2046)
-        things = min(max(things, *(level.thing_limit() for level in levels)), 4096)
+        planes = min(max(planes, 4 * sectors), 2046)
+        walls, things = (min(-(-most // 64) * 64, 4096) for most in (max(walls, 4 * segs), max(things, *(level.thing_limit() for level in levels))))
         crossed = max(crossed, *map(close, levels))
         on_path = 1024
     return [

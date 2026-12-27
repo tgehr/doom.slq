@@ -14,6 +14,7 @@
 
 import generated.doom1_assets;
 import src.fixed;
+import src.lists;
 import src.tables;
 import src.world;
 import src.bounds;
@@ -21,16 +22,6 @@ import src.sight;
 
 // --- Sets of columns, a bit for each, in words of 64.
 def Columns(width:!ℕ) ⇒ uint[64]^((width+63) div 64);
-// So many of the lowest bits.
-LOWBITS:=([
-	0,1,3,7,15,31,63,127,255,511,1023,2047,4095,8191,16383,32767,65535,131071,262143,524287,1048575,2097151,4194303,
-	8388607,16777215,33554431,67108863,134217727,268435455,536870911,1073741823,2147483647,4294967295,8589934591,
-	17179869183,34359738367,68719476735,137438953471,274877906943,549755813887,1099511627775,2199023255551,4398046511103,
-	8796093022207,17592186044415,35184372088831,70368744177663,140737488355327,281474976710655,562949953421311,
-	1125899906842623,2251799813685247,4503599627370495,9007199254740991,18014398509481983,36028797018963967,
-	72057594037927935,144115188075855871,288230376151711743,576460752303423487,1152921504606846975,2305843009213693951,
-	4611686018427387903,9223372036854775807,18446744073709551615
-]:!uint[64][]);
 def inWord(const column:int[32],word:!ℕ)lifted:int[32]{ return larger(0:int[32],smaller(column-64*word,64:int[32])); }
 // Of a word, those from one column on that are before another one.
 def columnsFrom(const first:int[32],const next:int[32],word:!ℕ)lifted:uint[64]{
@@ -47,21 +38,6 @@ def firstOf[width:!ℕ](const columns:uint[64][],const first:int[32],const next:
 	}
 	return if at<0 then dup(next) else 64*at+highestBit(bits&(~bits+1));
 }
-// Which is the highest bit that is set in a word: every step leaves half of those that it can be.
-def highestBit(const word:uint[64])lifted:int[32]{
-	(bits,place):=(dup(word),0:int[32]);
-	(bits,place)=halfLeft(bits,place,4294967296:!uint[64],32:!int[32]);
-	(bits,place)=halfLeft(bits,place,65536:!uint[64],16:!int[32]);
-	(bits,place)=halfLeft(bits,place,256:!uint[64],8:!int[32]);
-	(bits,place)=halfLeft(bits,place,16:!uint[64],4:!int[32]);
-	(bits,place)=halfLeft(bits,place,4:!uint[64],2:!int[32]);
-	(bits,place)=halfLeft(bits,place,2:!uint[64],1:!int[32]);
-	return place;
-}
-def halfLeft(const bits:uint[64],const place:int[32],const lowest:!uint[64],const many:!int[32])lifted:uint[64]×int[32]{
-	return if bits>=lowest then (bits div lowest,place+many) else (dup(bits),dup(place));
-}
-
 // --- What the walk gives.
 
 // Parts of walls: neighbouring columns of a seg in which nothing solid is before it.
@@ -116,101 +92,120 @@ def seen(const se:int[32][],const li:int[32][],const sight:Sight,const seg:int[3
 	return (solid,solid||middleTexture(side)≠65535||!looksLike(here,behind));
 }
 
+// What there is so far of parts and sectors, with their numbers, the numbers of the sectors in their list, plus 1, and the columns that are still open;
+def Walked(width:!ℕ) ⇒ (Parts×int[32]×Rooms×int[32]×int[32]^assetSectorPlaces×Columns(width))
+// ... the way: twice the number of each node on it, and the side that has come first, then the next node, how many of them are on the way, and whether it goes back;
+	×(int[32]^(assetNodeDepth+1)×int[32]×int[32]×𝔹)
+// ... the next seg of a subsector, how many are left, its sector, and whether none of it has been on the list; and the columns of the last one: the first one, the one
+// after the last, the next one that is left, whether it is solid, and whether there are any; and whether there has been room for all of that.
+	×(int[32]×int[32]×int[32]×𝔹)×(int[32]×int[32]×int[32]×𝔹×𝔹)×𝔹;
+// Whether it has not come to its end.
+def isWalking[width:!ℕ](const walked:Walked(width))lifted:𝔹{
+	return walked[3][4]||walked[2][1]≠0||!walked[1][3]||walked[1][2]≠0;
+}
+// A round of it.
+def stepWalked[width:!ℕ](const se:int[32][],const li:int[32][],const sight:Sight,const walked:Walked(width))lifted:Walked(width){
+	((parts,count,rooms,found,numbers,open),(waiting,node,depth,back),(seg,segs,room,fresh),(first,next,at,solid,waits),enough):=dup(walked);
+	if !waits&&(segs≠0||back&&depth≠0){
+		(boxed,within,above,side):=(false:𝔹,false:𝔹,0:int[32],0:int[32]);
+		(x1,y1,x2,y2):=(0:int[32],0:int[32],0:int[32],0:int[32]);
+		if segs≠0{
+			(x1,y1,x2,y2)=segEnds(seg);
+		}else{
+			depth-=1;
+			(above,side)=(waiting[depth] div 2,1-(waiting[depth]&1));
+			((x1,y1,x2,y2),within)=cornersOf(sight,nodeBox(above,side));
+			boxed=true;
+		}
+		// Where two points are in the view.
+		start:=angleOf(x1-sight[SI_X],y1-sight[SI_Y]);
+		end:=angleOf(x2-sight[SI_X],y2-sight[SI_Y]);
+		ahead:=start-end>=0; // or the eye is on a line, or behind a wall
+		(from,to):=columnsBetween(sight,start-sight[SI_ANGLE],end-sight[SI_ANGLE]);
+		if boxed{
+			if within||!ahead||firstOf[width](open,from,to,false)<to{
+				node=nodeChild(above,side);
+				back=false;
+			}
+		}else{
+			shows:=false:𝔹;
+			if ahead&&from≠to{
+				(solid,shows)=seen(se,li,sight,seg,rooms[ROOM*(room-1)+RO_SECTOR]);
+				if shows{ (first,next,at,waits)=(from,to,from,true); }
+			}
+			seg+=1;
+			segs-=1;
+		}
+	}
+	if waits{
+		// R_ClipSolidWallSegment and R_ClipPassWallSegment: the next columns that are open.
+		left:=firstOf[width](open,at,next,false);
+		at=firstOf[width](open,left,next,true);
+		if left<next{
+			if count<WALLLIMIT{
+				p:=PART*count;
+				parts[p+PT_SEG]=seg-1;
+				parts[p+PT_LEFT]=left;
+				parts[p+PT_RIGHT]=at-1;
+				parts[p+PT_ROOM]=room-1;
+				parts[p+PT_FRESH]=fresh as int[32];
+				count+=1;
+				fresh=false;
+			}
+		}
+		if firstOf[width](open,at,next,false)=next{
+			waits=false;
+			if solid{ for word in 0..(width+63) div 64{ open[word]=open[word]&~columnsFrom(first,next,word); } }
+		}
+	}
+	if !waits&&segs=0&&!back{
+		for turn in 0..2{
+			if node>=0{
+				near:=nodeSide(sight[SI_X],sight[SI_Y],node);
+				waiting[depth]=2*node+near;
+				depth+=1;
+				node=nodeChild(node,near);
+			}
+		}
+		if node<0{
+			// R_Subsector.  A sector can have several of them.
+			subsector:=-1-node;
+			sector:=subsectorSector(subsector);
+			number:=sectorRecord(sector) div SECTOR;
+			if numbers[number]=0{
+				if found<ROOMS{
+					rooms[ROOM*found+RO_SECTOR]=sector;
+					rooms[ROOM*found+RO_BEFORE]=count;
+					found+=1;
+					numbers[number]=found;
+				}else{
+					enough=false;
+				}
+			}
+			room=numbers[number];
+			// Without room for its sector there is nothing of it.
+			(seg,segs)=if room=0 then (0:int[32],0:int[32]) else segsOf(subsector);
+			(fresh,back)=(true,true);
+		}
+	}
+	return ((parts,count,rooms,found,numbers,open),(waiting,node,depth,back),(seg,segs,room,fresh),(first,next,at,solid,waits),enough);
+}
+def blockWalked[width:!ℕ](const se:int[32][],const li:int[32][],const sight:Sight,const walked:Walked(width))lifted:Walked(width){
+	state:=dup(walked);
+	for step in 0..64{ state=stepWalked[width](se,li,sight,state); }
+	return state;
+}
 // R_RenderBSPNode from the root of a map on: the parts and their number, the sectors and theirs, and whether there has been
 // room for all of that.
 def levelWalked[width:!ℕ](const map:int[32],const se:int[32][],const li:int[32][],const sight:Sight)lifted:Parts×int[32]×Rooms×int[32]×𝔹{
-	(parts,count):=(vector(PART*WALLLIMIT,0:int[32]),0:int[32]);
-	(rooms,found):=(vector(ROOM*ROOMS,0:int[32]),0:int[32]);
-	numbers:=vector(assetSectorPlaces,0:int[32]); // of the sectors in that list, plus 1
 	open:=vector((width+63) div 64,0:uint[64]):Columns(width);
 	for word in 0..(width+63) div 64{ open[word]=columnsFrom(0:int[32],sight[SI_COLUMNS],word); }
-	waiting:=vector(assetNodeDepth+1,0:int[32]); // twice the number of each node on the way, and the side that has come first
-	(node,depth,back):=(assetMapRoot[map]:int[32],0:int[32],false:𝔹);
-	(seg,segs,room,fresh):=(0:int[32],0:int[32],0:int[32],false:𝔹); // the next one of a subsector, and how many are left
-	(first,next,at,solid,waits):=(0:int[32],0:int[32],0:int[32],false:𝔹,false:𝔹); // columns of the last one that are left
-	enough:=true:𝔹;
-	for step in 0..WALKS{
-		if !waits&&(segs≠0||back&&depth≠0){
-			(boxed,within,above,side):=(false:𝔹,false:𝔹,0:int[32],0:int[32]);
-			(x1,y1,x2,y2):=(0:int[32],0:int[32],0:int[32],0:int[32]);
-			if segs≠0{
-				(x1,y1,x2,y2)=segEnds(seg);
-			}else{
-				depth-=1;
-				(above,side)=(waiting[depth] div 2,1-(waiting[depth]&1));
-				((x1,y1,x2,y2),within)=cornersOf(sight,nodeBox(above,side));
-				boxed=true;
-			}
-			// Where two points are in the view.
-			start:=angleOf(x1-sight[SI_X],y1-sight[SI_Y]);
-			end:=angleOf(x2-sight[SI_X],y2-sight[SI_Y]);
-			ahead:=start-end>=0; // or the eye is on a line, or behind a wall
-			(from,to):=columnsBetween(sight,start-sight[SI_ANGLE],end-sight[SI_ANGLE]);
-			if boxed{
-				if within||!ahead||firstOf[width](open,from,to,false)<to{
-					node=nodeChild(above,side);
-					back=false;
-				}
-			}else{
-				shows:=false:𝔹;
-				if ahead&&from≠to{
-					(solid,shows)=seen(se,li,sight,seg,rooms[ROOM*larger(room-1,0:int[32])+RO_SECTOR]);
-					if shows{ (first,next,at,waits)=(from,to,from,true); }
-				}
-				seg+=1;
-				segs-=1;
-			}
-		}
-		if waits{
-			// R_ClipSolidWallSegment and R_ClipPassWallSegment: the next columns that are open.
-			left:=firstOf[width](open,at,next,false);
-			at=firstOf[width](open,left,next,true);
-			if left<next{
-				if count<WALLLIMIT{
-					p:=PART*count;
-					parts[p+PT_SEG]=seg-1;
-					parts[p+PT_LEFT]=left;
-					parts[p+PT_RIGHT]=at-1;
-					parts[p+PT_ROOM]=room-1;
-					parts[p+PT_FRESH]=fresh as int[32];
-					count+=1;
-					fresh=false;
-				}
-			}
-			if firstOf[width](open,at,next,false)=next{
-				waits=false;
-				if solid{ for word in 0..(width+63) div 64{ open[word]=open[word]&~columnsFrom(first,next,word); } }
-			}
-		}
-		if !waits&&segs=0&&!back{
-			for turn in 0..2{
-				if node>=0{
-					near:=nodeSide(sight[SI_X],sight[SI_Y],node);
-					waiting[depth]=2*node+near;
-					depth+=1;
-					node=nodeChild(node,near);
-				}
-			}
-			if node<0{
-				// R_Subsector.  A sector can have several of them.
-				subsector:=-1-node;
-				sector:=subsectorSector(subsector);
-				number:=sectorRecord(sector) div SECTOR;
-				if numbers[number]=0{
-					if found<ROOMS{
-						rooms[ROOM*found+RO_SECTOR]=sector;
-						rooms[ROOM*found+RO_BEFORE]=count;
-						found+=1;
-						numbers[number]=found;
-					}else{
-						enough=false;
-					}
-				}
-				room=numbers[number];
-				(seg,segs)=segsOf(subsector);
-				(fresh,back)=(true,true);
-			}
-		}
-	}
-	return (parts,count,rooms,found,enough&&!waits&&segs=0&&back&&depth=0);
+	state:=(
+		(vector(PART*WALLLIMIT,0:int[32]),0:int[32],vector(ROOM*ROOMS,0:int[32]),0:int[32],vector(assetSectorPlaces,0:int[32]),open),
+		(vector(assetNodeDepth+1,0:int[32]),assetMapRoot[map]:int[32],0:int[32],false:𝔹),(0:int[32],0:int[32],0:int[32],false:𝔹),
+		(0:int[32],0:int[32],0:int[32],false:𝔹,false:𝔹),true:𝔹
+	):Walked(width);
+	for block in 0..WALKS div 64{ if isWalking[width](state){ state=blockWalked[width](se,li,sight,state); } }
+	over:=!isWalking[width](state);
+	return (state[0][0],state[0][1],state[0][2],state[0][3],state[4]&&over);
 }

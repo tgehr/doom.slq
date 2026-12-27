@@ -25,8 +25,8 @@ from tests.sound_fixtures import songs, sound_lump, sounds as made_up_sounds
 from tests.wad_fixtures import build_wad, make_palette, name, read_tables
 from tools import doom_info, doom_screens, sounds
 from tools.embed_wad import (
-    Wad, WadError, compile_flats, compile_pictures, compile_sprites, compile_textures, emit_assets, emit_raw, main,
-    pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
+    Patch, Wad, WadError, compile_flats, compile_pictures, compile_sprites, compile_textures, decode_patch, drawn_tables, emit_assets, emit_raw,
+    main, pack_bits, pack_bytes, places_of, resolve_sprite_frame, tangent_angle_table,
 )
 from tools.doom_screens import DOOM_2
 from tools.wad import Lump, merged
@@ -301,12 +301,15 @@ class ThingTableTests(unittest.TestCase):
         for scene in (courtyard(), mosaic()):
             self.assertEqual({name: each for name, each in lengths(scene).items() if name != "ThingLimit"}, usual)
         # A small level needs few of them to be longer.  The other two have more floors, things and lines in one place.
+        # Those of walls and of things that can be seen are whole words of 64.
+        whole = lambda most: -(-most // 64) * 64
         small = lengths(cell(), limits=False)
-        self.assertEqual(small, {**usual, "Overruns": 0, "PathLimit": 1024, "SpriteLimit": small["ThingLimit"], "ThingLimit": small["ThingLimit"]})
+        self.assertEqual(small, {**usual, "Overruns": 0, "PathLimit": 1024, "SpriteLimit": whole(small["ThingLimit"]), "ThingLimit": small["ThingLimit"]})
         vast = lengths(mosaic(), limits=False)
         self.assertEqual((vast["PlaneLimit"], vast["PlanePlaces"], vast["WallLimit"], vast["CrossLimit"]), (4 * 26 * 18, 8192, 4096, 24))
-        self.assertEqual(vast["SpriteLimit"], vast["ThingLimit"])
+        self.assertEqual(vast["SpriteLimit"], whole(vast["ThingLimit"]))
         self.assertEqual(lengths(grating(40, 240), limits=False)["CrossLimit"], 40)
+        self.assertEqual(lengths(niches(), limits=False)["WallLimit"], whole(4 * 136))
 
     def test_a_reject_table_that_is_not_there(self):
         """The original takes what comes after it in the memory: the size of the lines around all sectors, and what such a block has."""
@@ -463,11 +466,44 @@ class ImageTests(unittest.TestCase):
                 if lump:
                     self.assertEqual(drawn[place - 3:place], block[start - 3:start])
         for number, lump in enumerate(metadata["sprite_names"]):
-            first, data = tables["assetSpriteFirst"][number], wad.bytes(wad.lump(lump))
-            self.assertEqual((first % 8, drawn[first:first + len(data)]), (0, data))
+            data, first = wad.bytes(wad.lump(lump)), tables["assetSpriteFirst"][number]
             self.assertEqual([tables[f"assetSprite{part}"][number] for part in ("Width", "LeftOffset", "TopOffset")], [
                 struct.unpack_from("<h", data, place)[0] for place in (0, 4, 6)
             ])
+            for x, posts in enumerate(decode_patch(data, lump)[2]):
+                found = self.posts_at(tables["assetPosts"], drawn, tables["spriteColumns"][first + x])
+                self.assertEqual([(top, pixels) for top, pixels, _ in found], posts)
+
+    def posts_at(self, table: list[int], drawn: bytes, place: int) -> list[tuple[int, bytes, bool]]:
+        """The posts of a column as a step of the game finds them: where each starts, its pixels, and whether none of those after it starts further up."""
+        found: list[tuple[int, bytes, bool]] = []
+        more = place > 0
+        while more:
+            start, top, count, more, ordered = (table[place + len(found) + 1] >> low & (1 << bits) - 1 for low, bits in ((0, 32), (32, 16), (48, 8), (56, 1), (57, 1)))
+            found.append((top, drawn[start:start + count], bool(ordered)))
+        ends = [top + len(pixels) for top, pixels, _ in found]
+        for step in range(16 if found else 0):
+            # How many can be left out if only what is below some row matters.
+            above = next((number for number, end in enumerate(ends) if end > 8 * step), None)
+            self.assertEqual(table[place] >> 4 * step & 15, 15 if above is None else min(above, 14))
+        return found
+
+    def test_posts(self):
+        """Many in a column, as fences have them, none, and some that are not in order or, in Boom, far below."""
+        fence = [(4 * number + 4, bytes((number + 1,) * 3)) for number in range(20)]
+        columns = [fence, [], [(100, b"\1\2"), (90, b"\3"), (95, b"\4\5\6")], [(0, b"\7"), (200, b"\1"), (100, b"\2\3")]]
+        nothing = Wad(build_wad([]), "nothing.wad")
+        for boom, below in ((False, 100), (True, 300)):
+            tables, sizes = drawn_tables(nothing, [], [Patch("FENCA0", 4, 128, 0, 0, patch(columns, 128))], set(), boom)
+            named = {name: values for name, _, values in tables}
+            drawn = struct.pack(f"<{len(named['assetDrawn'])}Q", *named["assetDrawn"])
+            places = [named["assetSpriteColumns"][x // 2] >> 32 * (x % 2) & 0xFFFFFFFF for x in range(4)]
+            found = [self.posts_at(named["assetPosts"], drawn, place) for place in places]
+            self.assertEqual((places[1], sizes["posts"], sizes["lowest_post"]), (0, 1 + 21 + 4 + 4, below + 2 if boom else 201))
+            self.assertEqual([[(top, pixels) for top, pixels, _ in posts] for posts in found[:2]], [fence, []])
+            if not boom:
+                self.assertEqual(found[2], [(100, b"\1\2", False), (90, b"\3", True), (95, b"\4\5\6", True)])
+            self.assertEqual(found[3], [(0, b"\7", True), (200, b"\1", boom), (below, b"\2\3", True)])
 
     def test_pictures_keep_colour_zero_apart_from_transparency(self):
         art = patch([[(0, bytes((0, 9)))], [(1, bytes((0,)))]], 2, left=3, top=-4)

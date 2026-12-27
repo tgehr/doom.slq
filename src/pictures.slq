@@ -235,16 +235,16 @@ def figurePainted[width:!ℕ,height:!ℕ](const frame:uint[8]^(width*height),con
 			if post=0{
 				u:=((2*column+1)*160) div width-left;
 				post=spriteColumn(sprite,if flipped then size-1-u else u);
+				if post≠0{ post+=1; }
 				column+=1;
 			}
-			(from,length):=(postTop(post),postLength(post));
-			if from=255{
-				post=0:int[32];
-			}else{
+			if post≠0{
+				this:=assetPosts[post];
+				from:=postTop(this);
 				row=larger(firstPixel(top+from,height,200),0:int[32]);
-				bottom=smaller(firstPixel(top+from+length,height,200),height as int[32]);
-				source=post-top-from;
-				post+=length+4;
+				bottom=smaller(firstPixel(top+from+postLength(this),height,200),height as int[32]);
+				source=postPixels(this)-top-from;
+				post=if isFollowed(this) then post+1 else 0:int[32];
 			}
 		}
 		for turn in 0..8{

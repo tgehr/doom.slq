@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The pixels of floors, ceilings and the sky.
+//
+// First each pixel of the picture gets the number of the floor or ceiling that is there.  Where that is another one than on
+// its left, a row of it starts, and what it looks like from there on is worked out for all of these, one after the other.
+// Then all pixels get their colours, column by column, while every row of the picture knows where on its flat it is.
+//
+// This follows r_plane.c, and R_DrawSpan of r_draw.c, of the Doom source as distributed with doomgeneric (Copyright (C)
+// 1993-1996 id Software, Inc.; Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of Boom
+// follows the same files of PrBoom+ 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.lists;
+import src.images;
+import src.tables;
+import src.world;
+import src.bounds;
+import src.sight;
+import src.walk;
+import src.planes;
+import src.strips;
+import src.columns;
+
+// --- Which one is at each pixel.
+
+// What changes from one row of a column to the next: the number of what is there, as in the picture, or 0.
+def Changes(words:!ℕ) ⇒ int[32]^(4*words+1);
+// The picture, or what goes on beneath others, in the same way, but with 0 for nothing; the column that it is at, or -1, and its changes; and the list.
+def Spreading(groups:!ℕ,words:!ℕ) ⇒ Picture(groups,words)×int[32]×Changes(words)×Reading;
+// A column gets into the picture, and then there are no changes any more.
+def columnSpread[groups:!ℕ,words:!ℕ,height:!ℕ,hidden:!𝔹](
+	const picture:Picture(groups,words),const column:int[32],const changes:Changes(words)
+)lifted:Picture(groups,words)×Changes(words){
+	(result,left,at,now):=(dup(picture),dup(changes),words*column,0:int[32]);
+	for part in 0..(height+3) div 4{
+		four:=0:uint[64];
+		for k in 0..4{
+			y:=4*part+k;
+			now+=left[y];
+			left[y]=0:int[32];
+			four=pushed(four,if hidden||now≠0 then narrow16(now) else NOTHING);
+		}
+		result[at+part]=four;
+	}
+	left[4*((height+3) div 4)]=0:int[32];
+	return (result,left);
+}
+// Something from one row on, up to another one.
+def withRows[words:!ℕ](const changes:Changes(words),const first:int[32],const last:int[32],const number:int[32])lifted:Changes(words){
+	result:=dup(changes);
+	if number≠0{
+		result[first]+=number;
+		result[last+1]-=number;
+	}
+	return result;
+}
+// Eight rounds for a column: the next pieces, if they are in it.
+def piecesSpread[words:!ℕ,hidden:!𝔹](const column:int[32],const changes:Changes(words),const reading:Reading)lifted:Changes(words)×Reading{
+	result:=dup(changes);
+	(window,left,later,block,(numbers,rows,covered),has):=dup(reading);
+	for round in 0..8{
+		if has&&firstOfFour(numbers)=column{
+			if hidden{
+				result=withRows[words](result,firstOfFour(covered),secondOfFour(covered),lastOfFour(numbers));
+			}else{
+				result=withRows[words](result,firstOfFour(rows),secondOfFour(rows),secondOfFour(numbers));
+				result=withRows[words](result,thirdOfFour(rows),lastOfFour(rows),thirdOfFour(numbers));
+			}
+			has=false;
+		}
+		if !has{ ((numbers,rows,covered),left,later,has)=entryTaken(window,left,later); }
+	}
+	return (result,(window,left,later,block,(numbers,rows,covered),has));
+}
+def blockSpread[groups:!ℕ,words:!ℕ,height:!ℕ,hidden:!𝔹,blocks:!ℕ](
+	const list:List(blocks),const next:int[32]^(blocks+1),const spreading:Spreading(groups,words)
+)lifted:Spreading(groups,words){
+	(picture,column,changes,reading):=dup(spreading);
+	reading=entryRead(windowMoved[blocks](list,next,reading));
+	for k in 0..8{
+		if reading[5]{
+			// The next column, if it is its turn.
+			coming:=firstOfFour(reading[4][0]);
+			if coming≠column{
+				if column>=0{ (picture,changes)=columnSpread[groups,words,height,hidden](picture,column,changes); }
+				column=coming;
+			}
+			(changes,reading)=piecesSpread[words,hidden](column,changes,reading);
+		}
+	}
+	return (picture,column,changes,reading);
+}
+// The picture, or those beneath, and whether there has been time for all of that.
+def floorsSpread[groups:!ℕ,words:!ℕ,height:!ℕ,hidden:!𝔹,blocks:!ℕ,rounds:!ℕ](const list:List(blocks))lifted:Picture(groups,words)×𝔹{
+	next:=onward[blocks](list[1]);
+	state:=(
+		vector(GROUP*words*groups,if hidden then 0:uint[64] else EMPTY):Picture(groups,words),-(1:int[32]),vector(4*words+1,0:int[32]):Changes(words),
+		begunWith[blocks](list,next)
+	):Spreading(groups,words);
+	for k in 0..(rounds+BLOCK sub 1) div BLOCK{ if goesOn[blocks](next,state[3]){ state=blockSpread[groups,words,height,hidden,blocks](list,next,state); } }
+	over:=!goesOn[blocks](next,state[3]);
+	(picture,column,changes,reading):=state;
+	if column>=0{ (picture,changes)=columnSpread[groups,words,height,hidden](picture,column,changes); }
+	return (picture,over);
+}
+
+// --- Where rows of them start.
+
+// R_MakeSpans: one that starts at a pixel, in one number: which floor or ceiling, the column where that comes from, which can be further left, beneath
+// another one, and the column and the row of the pixel.
+def runBlocks(height:!ℕ):!ℕ ⇒ (runsLimit(height)+BLOCK sub 1) div BLOCK;
+def Runs(blocks:!ℕ) ⇒ uint[64]^(BLOCK*blocks);
+// The rows that have been found: whole blocks of them, how many, and the rest, of which there can be more than one block for a moment; and whether there has
+// been room for all.
+def Starting(blocks:!ℕ) ⇒ Runs(blocks)×int[32]×uint[64]^(2*BLOCK)×int[32]×𝔹;
+// A block of them is full.
+def startsKept[blocks:!ℕ](const starting:Starting(blocks))lifted:Starting(blocks){
+	(runs,full,rest,many,enough):=dup(starting);
+	if many>=BLOCK{
+		if full<blocks{
+			for k in 0..BLOCK{ runs[BLOCK*full+k]=rest[k]; }
+			full+=1;
+		}else{
+			enough=false;
+		}
+		for k in 0..BLOCK{ rest[k]=rest[BLOCK+k]; }
+		many-=BLOCK;
+	}
+	return (runs,full,rest,many,enough);
+}
+// Those that start in 64 rows of a column.
+def startsIn[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](x:!int[32],part:!int[32],const picture:Picture(groups,words),const starting:Starting(blocks))lifted:Starting(blocks){
+	(runs,full,rest,many,enough):=dup(starting);
+	here:=words*x+16*part;
+	for word in 0..16{
+		if BLOCK*part+4*word<height{
+			four:=picture[here+word];
+			last:=if x=0 then 0:uint[64] else picture[here-words+word];
+			// Mostly there is a wall, or everything goes on from the left.
+			if four≠last&&(four&(18374966859414961920:!uint[64]))≠0{
+				for k in 0..4{
+					(now,before):=(lowestPixel(four),lowestPixel(last));
+					if now≠before&&now>=256&&now<32768{
+						rest[many]=fourIn(int16(now)-FLOORS,x,x,BLOCK*part+4*(word as !int[32])+(k as !int[32]));
+						many+=1;
+					}
+					four=pushed(four,0:uint[16]);
+					last=pushed(last,0:uint[16]);
+				}
+			}
+		}
+	}
+	return startsKept[blocks]((runs,full,rest,many,enough):Starting(blocks));
+}
+// The same if there are some beneath others.  Then it has to be known in which column those that are there now have started, at each row, and those
+// beneath them.
+def startsAlso[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](
+	x:!int[32],part:!int[32],const picture:Picture(groups,words),const beneath:Picture(groups,words),const starting:Starting(blocks),
+	const froms:int[32]^(4*words)×int[32]^(4*words)
+)lifted:Starting(blocks)×int[32]^(4*words)×int[32]^(4*words){
+	(runs,full,rest,many,enough):=dup(starting);
+	(from,under):=dup(froms);
+	here:=words*x+16*part;
+	for word in 0..16{
+		if BLOCK*part+4*word<height{
+			(four,below,last,lower):=(picture[here+word],beneath[here+word],0:uint[64],0:uint[64]);
+			if x≠0{ (last,lower)=(picture[here-words+word],beneath[here-words+word]); }
+			for k in 0..4{
+				y:=BLOCK*part+4*(word as !int[32])+(k as !int[32]);
+				(now,hidden,before,covered):=(lowestPixel(four),lowestPixel(below),lowestPixel(last),lowestPixel(lower));
+				(begun,older):=(from[y],under[y]);
+				starts:=now≠before&&now>=256&&now<32768;
+				comes:=if covered=now then older else x:int[32];
+				from[y]=if starts then comes else begun;
+				under[y]=if hidden≠0&&hidden≠covered then (if hidden=before then begun else x:int[32]) else older;
+				if starts{
+					rest[many]=fourIn(int16(now)-FLOORS,comes,x,y);
+					many+=1;
+				}
+				(four,below)=(pushed(four,0:uint[16]),pushed(below,0:uint[16]));
+				(last,lower)=(pushed(last,0:uint[16]),pushed(lower,0:uint[16]));
+			}
+		}
+	}
+	return (startsKept[blocks]((runs,full,rest,many,enough):Starting(blocks)),from,under);
+}
+// All of them, and how many there are, and whether there has been room for them.
+def runsFound[width:!ℕ,groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](const picture:Picture(groups,words))lifted:Runs(blocks)×int[32]×𝔹{
+	parts:=(height+BLOCK sub 1) div BLOCK;
+	state:=nothingStarts[blocks]();
+	for k in 0..width*parts{ state=startsIn[groups,words,height,blocks]((k div parts) as !int[32],(k%parts) as !int[32],picture,state); }
+	return allStarts[blocks](state);
+}
+// The same if some go on beneath others, which are on the list of pieces, too.
+def runsAlso[width:!ℕ,groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ,pieces:!ℕ,rounds:!ℕ](
+	const picture:Picture(groups,words),const list:List(pieces)
+)lifted:Runs(blocks)×int[32]×𝔹{
+	parts:=(height+BLOCK sub 1) div BLOCK;
+	(beneath,over):=floorsSpread[groups,words,height,true,pieces,rounds](list);
+	(state,from,under):=(nothingStarts[blocks](),vector(4*words,0:int[32]),vector(4*words,0:int[32]));
+	for k in 0..width*parts{
+		(state,from,under)=startsAlso[groups,words,height,blocks]((k div parts) as !int[32],(k%parts) as !int[32],picture,beneath,state,(from,under));
+	}
+	(runs,many,enough):=allStarts[blocks](state);
+	return (runs,many,enough&&over);
+}
+def nothingStarts[blocks:!ℕ]()lifted:Starting(blocks){ return (vector(BLOCK*blocks,0:uint[64]),0:int[32],vector(2*BLOCK,0:uint[64]),0:int[32],true:𝔹); }
+def allStarts[blocks:!ℕ](const starting:Starting(blocks))lifted:Runs(blocks)×int[32]×𝔹{
+	(runs,full,rest,many,enough):=dup(starting);
+	if many>0{
+		if full<blocks{ for k in 0..BLOCK{ runs[BLOCK*full+k]=rest[k]; } }else{ enough=false; }
+	}
+	return (runs,BLOCK*full+many,enough);
+}
+
+// --- What these look like.
+
+// Two numbers for each: where such a row is on its flat, and how far that is to the next pixel; where the flat starts, and the colour map.
+RUN:=2;
+Look:=uint[64]×uint[64];
+def RunLooks(blocks:!ℕ) ⇒ uint[64]^(RUN*BLOCK*blocks);
+// A place on a flat, and how far it is to that of the next column, as R_DrawSpan has them in one number.
+def packedPlace(const x:int[32],const y:int[32])lifted:int[32]{ return ((y as 𝔹^32)[6..22]~(x as 𝔹^32)[6..22]) as int[32]; }
+// R_MapPlane.
+def runLook[shading:!𝔹](
+	const sight:Sight,const planes:Planes,const looks:int[32]^PLANELIMIT,const angles:int[32][],const slopes:int[32][],const run:uint[64]
+)lifted:Look{
+	(plane,from,x,y):=(firstOfFour(run),secondOfFour(run),thirdOfFour(run),lastOfFour(run));
+	p:=PLANE*looks[plane];
+	flat:=planes[p+SU_FLAT];
+	(aside,down):=(0:int[32],0:int[32]);
+	if assetBoom=1{ (aside,down)=(planes[p+SU_X],planes[p+SU_Y]); }
+	distance:=fixedMul(absolute(planes[p+SU_HEIGHT]-sight[SI_Z]),slopes[y]);
+	length:=fixedMul(distance,fixedDiv(65536:int[32],absolute(cosine(angles[from]))));
+	angle:=sight[SI_ANGLE]+angles[from];
+	step:=packedPlace(fixedMul(distance,sight[SI_STEPX]),fixedMul(distance,sight[SI_STEPY]));
+	return (
+		twoIn(packedPlace(sight[SI_X]+fixedMul(cosine(angle),length)+aside,-sight[SI_Y]-fixedMul(sine(angle),length)+down)+(x-from)*step,step),
+		twoIn(512*int16(animatedFlat(narrow16(flat),sight[SI_TIC])),planeLevel[shading](sight,planes[p+SU_LIGHT],distance))
+	);
+}
+def runBlock[blocks:!ℕ,shading:!𝔹](
+	block:!int[32],const sight:Sight,const planes:Planes,const looks:int[32]^PLANELIMIT,const angles:int[32][],const slopes:int[32][],const runs:Runs(blocks),
+	const count:int[32],const found:RunLooks(blocks)
+)lifted:RunLooks(blocks){
+	more:=dup(found);
+	for k in 0..BLOCK{
+		r:=BLOCK*block+(k as !int[32]);
+		run:=runs[r];
+		look:=if r<count then runLook[shading](sight,planes,looks,angles,slopes,run) else (0:uint[64],0:uint[64]):Look;
+		more[RUN*r]=look[0];
+		more[RUN*r+1]=look[1];
+	}
+	return more;
+}
+def runsLooked[words:!ℕ,height:!ℕ,blocks:!ℕ,shading:!𝔹](
+	const sight:Sight,const planes:Planes,const looks:int[32]^PLANELIMIT,const angles:int[32][],const runs:Runs(blocks),const count:int[32]
+)lifted:RunLooks(blocks){
+	slopes:=vector((4*words),0:int[32]); // yslope
+	wide:=(sight[SI_COLUMNS]*(1+sight[SI_LOW]) div 2)*65536;
+	for y in 0..height{ slopes[y]=fixedDiv(wide,absolute((y-sight[SI_TOP]-sight[SI_CENTREY])*65536+32768)); }
+	found:=vector(RUN*BLOCK*blocks,0:uint[64]):RunLooks(blocks);
+	for block in 0..blocks{
+		if BLOCK*block<count{ found=runBlock[blocks,shading](block as !int[32],sight,planes,looks,angles,slopes,runs,count,found); }
+	}
+	return found;
+}
+
+// --- All pixels get their colours (R_DrawSpan).
+
+// The sky in a column of the view (R_DrawPlanes): the first texel, how far it is moved down, and after how many rows it begins again.  It goes
+// around with the angle, 1024 columns to a circle.
+Sky:=int[32]×int[32]×int[32];
+def skyOf(const sight:Sight,const li:int[32][],const sky:uint[16],const angle:int[32],const flat:int[32])lifted:Sky{
+	(texture,column,down):=(dup(sky),fineStep(sight[SI_ANGLE]+angle) div 8,0:int[32]);
+	if assetBoom=1{
+		if flat>=SKYLINES{
+			// How far a sky that is the upper texture in front of a line is to the left turns it slowly.  Of the two types of lines
+			// that show it, 271 does so like in a mirror, as skies used to be (MBF).
+			(side,line):=(2*(flat-SKYLINES),flat-SKYLINES);
+			(aside,below):=wallOffsets(li,side);
+			turned:=sight[SI_ANGLE]+aside+angle;
+			texture=animatedTexture(shownTexture(li,side,1:!int[32]),sight[SI_TIC]);
+			column=fineStep(if lineSpecial(line)=272 then turned else -1-turned) div 8;
+			down=below-128*65536;
+		}
+	}
+	// Where there is no texture, the first texel of all shows, which has the first colour.
+	return if texture=65535 then (0:int[32],0:int[32],1:int[32]) else (textureColumn(texture,column),down,tallnessOf(texture));
+}
+// Which place in a column of the sky is at each row of the frame, and how far it is from one to the next (pspriteiscale).
+def skyPlaces[words:!ℕ,height:!ℕ](const sight:Sight)lifted:int[32]^(4*words){
+	places:=vector(4*words,0:int[32]);
+	step:=(20971520 div sight[SI_COLUMNS]) div (1+sight[SI_LOW]);
+	for y in 0..height{ places[y]=100*65536+(y-sight[SI_TOP]-sight[SI_CENTREY])*step; }
+	return places;
+}
+// In the original, there is one sky for all.  Its texels in a column can be in so many words.
+SKYWORDS:=17 sub 16*assetBoom;
+def skyTexels(const sky:Sky)lifted:uint[64]^SKYWORDS{
+	texels:=vector(SKYWORDS,0:uint[64]);
+	if assetBoom=0{ for k in 0..SKYWORDS{ texels[k]=assetDrawn[sky[0] div 8+k]; } }
+	return texels;
+}
+
+// The picture; two blocks of what rows look like, where the next one is in them, and where they are; for each row of the picture, in four numbers of a word, what the
+// last column has had there, and the two numbers of RUN; and the sky, with what stands for it in the picture, or 0.
+def Coloring(groups:!ℕ,words:!ℕ) ⇒
+	Picture(groups,words)×uint[64]^(2*RUN*BLOCK)×int[32]×int[32]×Column(words)×uint[64]^(4*words)×uint[64]^(4*words)×Sky×uint[16];
+// The window moves on if its first block is over.
+def looksMoved[groups:!ℕ,words:!ℕ,blocks:!ℕ](const list:RunLooks(blocks),const coloring:Coloring(groups,words))lifted:Coloring(groups,words){
+	(picture,window,next,block,last,places,looks,sky,shown):=dup(coloring);
+	if next>=BLOCK&&block+2<blocks{
+		for k in 0..RUN*BLOCK{ window[k]=window[RUN*BLOCK+k]; }
+		for k in 0..RUN*BLOCK{ window[RUN*BLOCK+k]=list[RUN*BLOCK*(block+2)+k]; }
+		block+=1;
+		next-=BLOCK;
+	}
+	return (picture,window,next,block,last,places,looks,sky,shown);
+}
+// The colour of a pixel of a floor or a ceiling, from where that is on its flat and what it looks like, and of one of the sky.
+def flatColor(const place:uint[64],const look:uint[64])lifted:uint[8]{
+	bits:=place as 𝔹^64;
+	texel:=firstOfTwo(look)+((bits[29..32]~bits[10..16]~vector(23,0:𝔹)) as int[32]);
+	return assetColormap[256*lastOfTwo(look)+int8(packedByte(assetFlatPacked[texel],(bits[26..29]~vector(61,0:𝔹)) as int[64]))];
+}
+def skyColor(const texels:uint[64]^SKYWORDS,const first:int[32],const down:int[32],const tall:int[32],const shade:int[32])lifted:uint[8]{
+	texel:=first+rowIn(down,tall);
+	four:=if assetBoom=1 then assetDrawn[texel div 8] else texels[texel div 8-first div 8];
+	return assetColormap[shade+int8(packedByte(four,wide(texel&7)))];
+}
+// 16 rows of a column in which there is something else than walls.  Of the sky, the texels of this column and its places are known, and of what has been there
+// before two pixels each.
+Four:=uint[64]×uint[64]×uint[64]×uint[64];
+def rowsColored[words:!ℕ](
+	first:!int[32],const sight:Sight,const li:int[32][],const texture:uint[16],const angle:int[32],const planes:Planes,const which:int[32]^PLANELIMIT,
+	const texels:uint[64]^SKYWORDS,const rows:int[32][],const window:uint[64]^(2*RUN*BLOCK),const start:int[32],const above:Sky,const shown:uint[16],
+	const now:Four,const last:Four,const before:Four,const places:uint[64]^(4*words),const looks:uint[64]^(4*words)
+)lifted:Four×uint[64]^(4*words)×uint[64]^(4*words)×int[32]×Sky×uint[16]{
+	(result,placed,looked,next,code):=(dup(now),dup(places),dup(looks),dup(start),dup(shown));
+	(source,moves,tall):=above;
+	shade:=256*ofView(sight,0:int[32]);
+	for word in 0..4{
+		(old,left,behind,new):=(now[word],last[word],before[word],0:uint[64]);
+		for k in 0..4{
+			y:=first+4*(word as !int[32])+(k as !int[32]);
+			(this,pixel,place,look,down):=(lowestPixel(old),lowestPixel(behind),placed[y],looked[y],rows[y]);
+			if this<256{
+				pixel=257*this;
+			}else if this<32768{
+				if this≠lowestPixel(left){
+					place=window[RUN*next];
+					look=window[RUN*next+1];
+					next=smaller(next+1,(2*BLOCK sub 1) as int[32]);
+				}else{
+					place=twoIn(firstOfTwo(place)+lastOfTwo(place),lastOfTwo(place));
+				}
+				color:=flatColor(place,look);
+				pixel=twoPixels(color,color);
+			}else if this≠NOTHING{
+				if assetBoom=1{
+					if this≠code{
+						(source,moves,tall)=skyOf(sight,li,texture,angle,planes[PLANE*which[int16(this)-SKIES]+SU_FLAT]);
+						code=this;
+					}
+				}
+				color:=skyColor(texels,source,down+moves,tall,shade);
+				pixel=twoPixels(color,color);
+			}
+			placed[y]=place;
+			looked[y]=look;
+			new=pushed(new,pixel);
+			old=pushed(old,0:uint[16]);
+			left=pushed(left,0:uint[16]);
+			behind=pushed(behind,0:uint[16]);
+		}
+		result[word]=new;
+	}
+	return (result,placed,looked,next,(source,moves,tall),code);
+}
+// 64 rows of a column.  Where nothing is drawn, there is still what has been there before: in one column of the frame, or in two if every one is drawn twice.
+def colored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,keeping:!𝔹](
+	x:!int[32],part:!int[32],const sight:Sight,const li:int[32][],const texture:uint[16],const angle:int[32],const planes:Planes,const which:int[32]^PLANELIMIT,
+	const texels:uint[64]^SKYWORDS,const rows:int[32][],const before:uint[8]^(width*height),const coloring:Coloring(groups,words)
+)lifted:Coloring(groups,words){
+	(picture,window,next,block,last,places,looks,sky,shown):=dup(coloring);
+	column:=smaller(sight[SI_LEFT]+x*(1+sight[SI_LOW]),(width sub 1) as int[32]);
+	other:=smaller(column+1,(width sub 1) as int[32]);
+	for quarter in 0..4{
+		inColumn:=16*part+4*(quarter as !int[32]);
+		(at,seen):=(words*x+inColumn,4*inColumn+16>sight[SI_TOP]&&4*inColumn<sight[SI_TOP]+sight[SI_ROWS]);
+		if 4*inColumn<height{
+			now:=(picture[at],picture[at+1],picture[at+2],picture[at+3]):Four;
+			old:=(last[inColumn],last[inColumn+1],last[inColumn+2],last[inColumn+3]):Four;
+			for word in 0..4{ last[inColumn+word]=now[word]; }
+			behind:=(0:uint[64],0:uint[64],0:uint[64],0:uint[64]):Four;
+			// Often there are only walls in four rows, whose pixels are there twice then, or nothing at all.
+			(new,plain):=(dup(behind),true:𝔹);
+			for word in 0..4{
+				(this,gone):=(now[word],0:uint[64]);
+				walls:=(this&(18374966859414961920:!uint[64]))=0;
+				if keeping{ if !walls&&seen{ gone=fourBefore[width,height](inColumn+(word as !int[32]),this,before,column,other); } }
+				behind[word]=gone;
+				new[word]=if walls then 257*this else gone;
+				plain=plain&&(walls||this=EMPTY);
+			}
+			if !plain{
+				(new,places,looks,next,sky,shown)=rowsColored[words](
+					4*inColumn,sight,li,texture,angle,planes,which,texels,rows,window,next,sky,shown,now,old,behind,places,looks
+				);
+			}
+			for word in 0..4{ picture[at+word]=new[word]; }
+		}
+	}
+	return (picture,window,next,block,last,places,looks,sky,shown);
+}
+// What has been there before in four rows, if there is nothing now in any of them.
+def fourBefore[width:!ℕ,height:!ℕ](
+	part:!int[32],const now:uint[64],const frame:uint[8]^(width*height),const column:int[32],const other:int[32]
+)lifted:uint[64]{
+	(old,four):=(dup(now),0:uint[64]);
+	for k in 0..4{
+		(row,pixel):=((width as !int[32])*(4*part+(k as !int[32])),0:uint[16]);
+		if 4*part+k<height{ if lowestPixel(old)=NOTHING{ pixel=twoPixels(frame[row+column],frame[row+other]); } }
+		four=pushed(four,pixel);
+		old=pushed(old,0:uint[16]);
+	}
+	return four;
+}
+def floorsColored[width:!ℕ,height:!ℕ,groups:!ℕ,words:!ℕ,blocks:!ℕ,keeping:!𝔹](
+	const sight:Sight,const li:int[32]^lineEntries,const sky:uint[16],const angles:int[32][],const planes:Planes,const looks:int[32]^PLANELIMIT,
+	const picture:Picture(groups,words),const list:RunLooks(blocks),const before:uint[8]^(width*height)
+)lifted:Picture(groups,words){
+	parts:=(height+BLOCK sub 1) div BLOCK;
+	window:=vector(2*RUN*BLOCK,0:uint[64]);
+	for k in 0..2*RUN*BLOCK{ if k<RUN*BLOCK*blocks{ window[k]=list[k]; } }
+	none:=(0:int[32],0:int[32],0:int[32]):Sky;
+	state:=(
+		dup(picture),window,0:int[32],0:int[32],vector(words,0:uint[64]):Column(words),vector(4*words,0:uint[64]),
+		vector(4*words,0:uint[64]),none,0:uint[16]
+	):Coloring(groups,words);
+	rows:=skyPlaces[words,height](sight);
+	for x in 0..width{
+		state[7]=if assetBoom=0 then skyOf(sight,li,sky,angles[x],0:int[32]) else dup(none);
+		state[8]=0:uint[16];
+		texels:=skyTexels(state[7]);
+		for part in 0..parts{
+			state=colored[width,height,groups,words,keeping](
+				x as !int[32],part as !int[32],sight,li,sky,angles[x],planes,looks,texels,rows,before,looksMoved[groups,words,blocks](list,state)
+			);
+		}
+	}
+	return state[0];
+}

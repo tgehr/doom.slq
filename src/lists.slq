@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Lists that a loop fills, or goes through from the beginning to the end.
+//
+// In a circuit, an entry of a list at a place that is only known when it runs is looked for among all entries, and one
+// that is written there can be any of them.  So most rounds of a loop only have to do with two blocks of a list, and once in so
+// many rounds there is another one.
+
+import src.fixed;
+
+// --- Bits of a word.
+
+// So many of the lowest bits.
+LOWBITS:=([
+	0,1,3,7,15,31,63,127,255,511,1023,2047,4095,8191,16383,32767,65535,131071,262143,524287,1048575,2097151,4194303,
+	8388607,16777215,33554431,67108863,134217727,268435455,536870911,1073741823,2147483647,4294967295,8589934591,
+	17179869183,34359738367,68719476735,137438953471,274877906943,549755813887,1099511627775,2199023255551,4398046511103,
+	8796093022207,17592186044415,35184372088831,70368744177663,140737488355327,281474976710655,562949953421311,
+	1125899906842623,2251799813685247,4503599627370495,9007199254740991,18014398509481983,36028797018963967,
+	72057594037927935,144115188075855871,288230376151711743,576460752303423487,1152921504606846975,2305843009213693951,
+	4611686018427387903,9223372036854775807,18446744073709551615
+]:!uint[64][]);
+// Which is the highest bit that is set in a word: every step leaves half of those that it can be.
+def highestBit(const word:uint[64])lifted:int[32]{
+	(bits,place):=(dup(word),0:int[32]);
+	(bits,place)=halfLeft(bits,place,4294967296:!uint[64],32:!int[32]);
+	(bits,place)=halfLeft(bits,place,65536:!uint[64],16:!int[32]);
+	(bits,place)=halfLeft(bits,place,256:!uint[64],8:!int[32]);
+	(bits,place)=halfLeft(bits,place,16:!uint[64],4:!int[32]);
+	(bits,place)=halfLeft(bits,place,4:!uint[64],2:!int[32]);
+	(bits,place)=halfLeft(bits,place,2:!uint[64],1:!int[32]);
+	return place;
+}
+def halfLeft(const bits:uint[64],const place:int[32],const lowest:!uint[64],const many:!int[32])lifted:uint[64]×int[32]{
+	return if bits>=lowest then (bits div lowest,place+many) else (dup(bits),dup(place));
+}
+
+// --- Several numbers in one.
+
+// Four of 16 bits, from 0 on, and two of 32 bits.
+def fourIn(const a:int[32],const b:int[32],const c:int[32],const d:int[32])lifted:uint[64]{
+	return ((a as 𝔹^32)[0..16]~(b as 𝔹^32)[0..16]~(c as 𝔹^32)[0..16]~(d as 𝔹^32)[0..16]) as uint[64];
+}
+def firstOfFour(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[0..16]~vector(16,0:𝔹)) as int[32]; }
+def secondOfFour(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[16..32]~vector(16,0:𝔹)) as int[32]; }
+def thirdOfFour(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[32..48]~vector(16,0:𝔹)) as int[32]; }
+def lastOfFour(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[48..64]~vector(16,0:𝔹)) as int[32]; }
+def twoIn(const a:int[32],const b:int[32])lifted:uint[64]{ return ((a as 𝔹^32)~(b as 𝔹^32)) as uint[64]; }
+def firstOfTwo(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[0..32]) as int[32]; }
+def lastOfTwo(const word:uint[64])lifted:int[32]{ return ((word as 𝔹^64)[32..64]) as int[32]; }
+
+// Without the first one of four, and another one at the end.
+def pushed(const word:uint[64],const one:uint[16])lifted:uint[64]{ return ((word as 𝔹^64)[16..64]~(one as 𝔹^16)) as uint[64]; }
+
+// --- Lists.
+
+ENTRY:=4;          // words in an entry, of which three are used; the first quarter of the first one is a column of the view
+BLOCK:=64;         // entries in a block
+Entry:=uint[64]×uint[64]×uint[64];
+// The entries, and which of them there are: a word for each block.
+def List(blocks:!ℕ) ⇒ uint[64]^(ENTRY*BLOCK*blocks)×uint[64]^blocks;
+def noList[blocks:!ℕ]()lifted:List(blocks){ return (vector(ENTRY*BLOCK*blocks,0:uint[64]),vector(blocks,0:uint[64])); }
+// Who adds entries has two blocks for them, which are filled in turn.  An entry gets into one of them, and ...
+Rest:=uint[64]^(2*ENTRY*BLOCK);
+def withEntry(const rest:Rest,const count:int[32],const entry:Entry)lifted:Rest{
+	result:=dup(rest);
+	at:=ENTRY*(count&(2*BLOCK-1));
+	result[at]=entry[0];
+	result[at+1]=entry[1];
+	result[at+2]=entry[2];
+	return result;
+}
+// ... a block that is full, or the last one, gets to the end of the list, if there is room.  The number of blocks that there would be then goes on.
+def withBlock[blocks:!ℕ](const list:List(blocks),const full:int[32],const rest:Rest,const count:int[32],last:!𝔹)lifted:List(blocks)×int[32]{
+	(words,used):=dup(list);
+	many:=count-BLOCK*full;
+	if many<(if last then 1 else BLOCK){ return ((words,used),full); }
+	if full<blocks{
+		(from,to):=(ENTRY*BLOCK*(full&1),ENTRY*BLOCK*full);
+		for k in 0..ENTRY*BLOCK{ if k%ENTRY≠ENTRY sub 1{ words[to+k]=rest[from+k]; } }
+		used[full]=LOWBITS[smaller(many,BLOCK as int[32])];
+	}
+	return ((words,used),full+1);
+}
+// The next block that has something, from each one on.
+def onward[blocks:!ℕ](const used:uint[64]^blocks)lifted:int[32]^(blocks+1){
+	next:=vector(blocks+1,blocks as int[32]);
+	for k in 0..blocks{
+		at:=blocks sub 1 sub k;
+		next[at]=if used[at]≠0 then at as int[32] else next[at+1];
+	}
+	return next;
+}
+// Where somebody is in a list: the window, which entries in each half of it have not been read, the next block, the next entry, and whether there
+// is one.
+Reading:=Rest×uint[64]×uint[64]×int[32]×Entry×𝔹;
+// Once for as many rounds as there are entries in a block: the window moves on if nothing is left in its first half.
+def windowMoved[blocks:!ℕ](const list:List(blocks),const next:int[32]^(blocks+1),const reading:Reading)lifted:Reading{
+	(window,left,later,block,entry,has):=dup(reading);
+	if left=0{
+		for k in 0..ENTRY*BLOCK{ if k%ENTRY≠ENTRY sub 1{ window[k]=window[ENTRY*BLOCK+k]; } }
+		left=later;
+		later=0:uint[64];
+		at:=next[block];
+		if at<blocks{
+			for k in 0..ENTRY*BLOCK{ if k%ENTRY≠ENTRY sub 1{ window[ENTRY*BLOCK+k]=list[0][ENTRY*BLOCK*at+k]; } }
+			later=list[1][at];
+			block=at+1;
+		}
+	}
+	return (window,left,later,block,entry,has);
+}
+// The next entry of a window, which entries are left then, and whether there was one.
+def entryTaken(const window:Rest,const left:uint[64],const later:uint[64])lifted:Entry×uint[64]×uint[64]×𝔹{
+	second:=left=0;
+	bits:=if second then later else left;
+	if bits=0{ return ((0:uint[64],0:uint[64],0:uint[64]):Entry,left,later,false:𝔹); }
+	at:=ENTRY*((if second then BLOCK as int[32] else 0:int[32])+highestBit(bits&(~bits+1)));
+	rest:=bits&(bits-1);
+	return ((window[at],window[at+1],window[at+2]),if second then left else rest,if second then rest else later,true:𝔹);
+}
+// The same for who has not got one.
+def entryRead(const reading:Reading)lifted:Reading{
+	(window,left,later,block,entry,has):=dup(reading);
+	if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
+	return (window,left,later,block,entry,has);
+}
+def begunWith[blocks:!ℕ](const list:List(blocks),const next:int[32]^(blocks+1))lifted:Reading{
+	reading:=(vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:uint[64],0:uint[64],0:int[32],(0:uint[64],0:uint[64],0:uint[64]):Entry,false:𝔹):Reading;
+	reading=windowMoved[blocks](list,next,reading);
+	reading=windowMoved[blocks](list,next,reading);
+	return entryRead(reading);
+}
+// Whether there is something left.
+def goesOn[blocks:!ℕ](const next:int[32]^(blocks+1),const reading:Reading)lifted:𝔹{
+	return reading[5]||reading[1]≠0||reading[2]≠0||next[reading[3]]<blocks;
+}

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The picture of a view, and how strips of walls and things get into it.
+//
+// They come from lists (src/lists.slq), in an order in which only a few columns of the picture are drawn on at a time.
+//
+// This follows r_draw.c of the Doom source as distributed with doomgeneric (Copyright (C) 1993-1996 id Software, Inc.;
+// Copyright (C) 2005-2014 Simon Howard).  What is different by the rules of Boom follows the same file of PrBoom+
+// 2.6.66 (see src/general.slq).
+
+import generated.doom1_assets;
+import src.fixed;
+import src.lists;
+import src.images;
+import src.bounds;
+import src.sight;
+import src.walk;
+
+// --- The picture of a view: columns of the view one after the other, with the rows of the frame.
+
+// How many rows a column has room for, and how many words: there are four pixels in each.
+def columnRoom(height:!ℕ):!ℕ ⇒ if height<=64 then 64 else if height<=128 then 128 else if height<=256 then 256 else if height<=512 then 512
+	else if height<=1024 then 1024 else if height<=2048 then 2048 else 4096;
+def columnWords(height:!ℕ):!ℕ ⇒ columnRoom(height) div 4;
+def Column(words:!ℕ) ⇒ uint[64]^words;
+GROUP:=4;          // columns that are drawn on together
+def groupsOf(width:!ℕ):!ℕ ⇒ (width+GROUP sub 1) div GROUP;
+def Group(words:!ℕ) ⇒ uint[64]^(GROUP*words);
+def Picture(groups:!ℕ,words:!ℕ) ⇒ uint[64]^(GROUP*words*groups);
+// What is in a pixel: a colour below 256, a floor or ceiling from there on, the sky, or nothing.  Later it is two pixels, which are different
+// if every column is drawn twice and something behind them is.
+FLOORS:=256:!int[32];
+SKIES:=32768:!int[32];
+NOTHING:=65535:!uint[16];
+EMPTY:=18446744073709551615:!uint[64]; // four times nothing
+// The first pixel of four.
+def lowestPixel(const four:uint[64])lifted:uint[16]{ return ((four as 𝔹^64)[0..16]) as uint[16]; }
+// Two pixels in one number.
+def twoPixels(const one:uint[8],const other:uint[8])lifted:uint[16]{ return ((one as 𝔹^8)~(other as 𝔹^8)) as uint[16]; }
+def onePixel(const both:uint[16])lifted:uint[8]{ return ((both as 𝔹^16)[0..8]) as uint[8]; }
+def otherPixel(const both:uint[16])lifted:uint[8]{ return ((both as 𝔹^16)[8..16]) as uint[8]; }
+
+// A strip: so many pixels one below the other, from the column of a patch or a texture.  In its three words are the column of the view, the first and the last
+// row of the frame, and the colour map plus 1, or 0 for a blur; the first texel, and where the first pixel is behind that, 16.16, or of a
+// blur the place in its pattern; how far it is to the next one, and the paint: 0 as it is, 1 to 3 for clothes of other colours, or 3 more
+// than the way in which one can see through it; of a wall, after how many rows the texture begins again (tallnessOf).
+def stripOf(
+	const x:int[32],const from:int[32],const to:int[32],const level:int[32],const source:int[32],const place:int[32],const step:int[32],const paint:int[32]
+)lifted:Entry{
+	return (fourIn(x,from,to,level+1),twoIn(source,place),twoIn(step,paint));
+}
+
+// For a player whose clothes have another colour, green becomes grey, brown or red (R_InitTranslationTables).
+def recolored(const color:uint[8],const clothes:int[32])lifted:uint[8]{
+	if color<112||color>127{ return color; }
+	return color-(if clothes=1 then 16:uint[8] else if clothes=2 then 48:uint[8] else 80:uint[8]);
+}
+// R_DrawFuzzColumn: every pixel becomes a darker one from the row below or above, by turns that go on
+// from one column to the next, and from one frame to the next.  Two columns at low detail do the same.
+def fuzzBelow(const position:int[32])lifted:𝔹{
+	// One bit per entry of the original's table of 50, set for "one row down".
+	return (807151847202229:uint[64])[position];
+}
+
+// What is drawn now: which column of the group, the next row, how many are left, the first texel, the place, the step, the colour map and the paint.
+Strip:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32];
+// Eight rows of a blur, from the word on where the first two of these are: how many are left, and the place in the pattern.
+def blurDrawn[words:!ℕ](
+	const group:Group(words),const at:int[32],const start:int[32],const many:int[32],const first:int[32],const blur:int[32]
+)lifted:Group(words)×int[32]×int[32]{
+	(result,left,place):=(dup(group),dup(many),dup(first));
+	// The pixel above them, and those below.
+	before:=(((result[larger(at-1,0:int[32])] as 𝔹^64)[48..64]) as uint[16]);
+	below:=result[smaller(at+2,((GROUP*words) as int[32])-1)];
+	for half in 0..2{
+		(old,coming,new):=(result[at+half],if half=0 then result[at+1] else dup(below),0:uint[64]);
+		for k in 0..4{
+			pixel:=lowestPixel(old);
+			old=pushed(old,lowestPixel(coming));
+			coming=pushed(coming,0:uint[16]);
+			if 4*half+k>=start&&left>0{
+				both:=if fuzzBelow(place) then lowestPixel(old) else dup(before);
+				pixel=twoPixels(assetColormap[blur+int8(onePixel(both))],assetColormap[blur+int8(otherPixel(both))]);
+				place=if place=49 then 0:int[32] else place+1;
+				left-=1;
+			}
+			new=pushed(new,pixel);
+			before=pixel;
+		}
+		result[at+half]=new;
+	}
+	return (result,left,place);
+}
+// What becomes of a pixel by one of a strip, or of two of them if it is not of a wall.
+def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:int[32],const behind:uint[16])lifted:uint[16]{
+	if solid{ return twoPixels(assetColormap[shade+int8(texel)],0:uint[8]); }
+	color:=dup(texel);
+	if assetClothes=1{ if paint>0&&paint<4{ color=recolored(color,paint); } }
+	color=assetColormap[shade+int8(color)];
+	if assetBoom=1{
+		if paint>3{
+			// R_DrawTLColumn: one can see through it what has been there before.
+			tint:=65536*(paint-4)+int8(color);
+			return twoPixels(assetFilters[tint+256*int8(onePixel(behind))],assetFilters[tint+256*int8(otherPixel(behind))]);
+		}
+	}
+	return twoPixels(color,color);
+}
+// Eight rounds for a group of columns.  In a round the next strip begins if there is none, and then eight rows of it are drawn, as far as they come from a word
+// of texels and the next one.
+def roundsDrawn[words:!ℕ,solid:!𝔹](
+	const group:Group(words),const number:int[32],const strip:Strip,const reading:Reading,const blur:int[32]
+)lifted:Group(words)×Strip×Reading{
+	result:=dup(group);
+	(column,row,left,source,place,step,level,paint):=dup(strip);
+	(window,these,later,block,(rows,texels,steps),has):=dup(reading);
+	for round in 0..8{
+		if left<=0&&has&&firstOfFour(rows) div GROUP=number{
+			column=firstOfFour(rows)&(GROUP-1);
+			row=secondOfFour(rows);
+			left=thirdOfFour(rows)-row+1;
+			level=lastOfFour(rows)-1;
+			source=firstOfTwo(texels);
+			place=lastOfTwo(texels);
+			step=firstOfTwo(steps);
+			paint=lastOfTwo(steps);
+			has=false;
+		}
+		if !has{ ((rows,texels,steps),these,later,has)=entryTaken(window,these,later); }
+		if left>0{
+			(at,start):=(words*column+2*(row div 8),row&7);
+			if !solid&&level<0{
+				(result,left,place)=blurDrawn[words](result,at,start,left,place,blur);
+				row=8*(row div 8)+8;
+			}else{
+				(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
+				texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
+				first:=texel div 8;
+				// The word that comes after it, which is the first one if the texture begins again.
+				second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
+				(one,other):=(assetDrawn[first],assetDrawn[second]);
+				for half in 0..2{
+					(old,new):=(result[at+half],0:uint[64]);
+					for k in 0..4{
+						(pixel,word):=(lowestPixel(old),texel div 8);
+						old=pushed(old,0:uint[16]);
+						if 4*half+k>=start&&left>0&&(word=first||word=second){
+							pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
+							row+=1;
+							left-=1;
+							place+=step;
+							texel=source+(if repeats then rowIn(place,tall) else place div 65536);
+						}
+						new=pushed(new,pixel);
+					}
+					result[at+half]=new;
+				}
+			}
+		}
+	}
+	return (result,(column,row,left,source,place,step,level,paint),(window,these,later,block,(rows,texels,steps),has));
+}
+
+// Where the drawing of a list is: the picture, which group of its columns is drawn on now, or -1, these columns, the strip, and the list.
+def Drawing(groups:!ℕ,words:!ℕ) ⇒ Picture(groups,words)×int[32]×Group(words)×Strip×Reading;
+// The columns go back into the picture.
+def groupPut[groups:!ℕ,words:!ℕ,height:!ℕ](const picture:Picture(groups,words),const number:int[32],const group:Group(words))lifted:Picture(groups,words){
+	result:=dup(picture);
+	at:=GROUP*words*number;
+	for column in 0..GROUP{ for part in 0..(height+3) div 4{ result[at+words*column+part]=group[words*column+part]; } }
+	return result;
+}
+// Once in a block of rounds: if the next strip is in other columns, those come next.
+def groupChanged[groups:!ℕ,words:!ℕ,height:!ℕ](const drawing:Drawing(groups,words))lifted:Drawing(groups,words){
+	next:=firstOfFour(drawing[4][4][0]) div GROUP;
+	if drawing[3][2]>0||!drawing[4][5]||next=drawing[1]{ return dup(drawing); }
+	(picture,number,group,strip,reading):=dup(drawing);
+	if number>=0{ picture=groupPut[groups,words,height](picture,number,group); }
+	at:=GROUP*words*next;
+	for column in 0..GROUP{ for part in 0..(height+3) div 4{ group[words*column+part]=picture[at+words*column+part]; } }
+	return (picture,next,group,strip,reading);
+}
+def blockDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ](
+	const list:List(blocks),const next:int[32]^(blocks+1),const drawing:Drawing(groups,words),const blur:int[32]
+)lifted:Drawing(groups,words){
+	(picture,number,group,strip,reading):=dup(drawing);
+	reading=entryRead(windowMoved[blocks](list,next,reading));
+	(picture,number,group,strip,reading)=groupChanged[groups,words,height]((picture,number,group,strip,reading):Drawing(groups,words));
+	for k in 0..8{
+		// There is a strip, or the next one is in these columns.
+		if strip[2]>0||reading[5]&&firstOfFour(reading[4][0]) div GROUP=number{
+			(group,strip,reading)=roundsDrawn[words,solid](group,number,strip,reading,blur);
+		}
+	}
+	return (picture,number,group,strip,reading);
+}
+// A picture with all strips of a list, and whether there has been time for all of them.
+def stripsDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ,rounds:!ℕ](
+	const picture:Picture(groups,words),const list:List(blocks),const blur:int[32]
+)lifted:Picture(groups,words)×𝔹{
+	next:=onward[blocks](list[1]);
+	state:=(
+		dup(picture),-(1:int[32]),vector(GROUP*words,0:uint[64]):Group(words),
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]):Strip,begunWith[blocks](list,next)
+	):Drawing(groups,words);
+	for k in 0..(rounds+BLOCK sub 1) div BLOCK{
+		if state[3][2]>0||goesOn[blocks](next,state[4]){ state=blockDrawn[groups,words,height,solid,blocks](list,next,state,blur); }
+	}
+	over:=!(state[3][2]>0||goesOn[blocks](next,state[4]));
+	(result,number,group,strip,reading):=state;
+	if number>=0{ result=groupPut[groups,words,height](result,number,group); }
+	return (result,over);
+}
