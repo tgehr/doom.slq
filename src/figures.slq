@@ -528,15 +528,17 @@ def stripsDrawn[width:!ℕ,height:!ℕ](
 					color:=drawnByte(source+(if paint≠0 then place div 65536 else rowIn(place,0:int[32])));
 					if assetClothes=1{ if paint>0&&paint<4{ color=recolored(color,paint); } }
 					color=assetColormap[256*level+int8(color)];
-					if assetBoom=1&&paint>3{
-						// R_DrawTLColumn: one can see through it what has been there before.
-						tint:=65536*(paint-4)+int8(color);
-						pixels[at]=assetFilters[tint+256*int8(pixels[at])];
-						if twice≠0{ pixels[at+1]=assetFilters[tint+256*int8(pixels[at+1])]; }
-					}else{
-						pixels[at]=color;
-						if twice≠0{ pixels[at+1]=color; }
+					other:=dup(color);
+					if assetBoom=1{
+						if paint>3{
+							// R_DrawTLColumn: one can see through it what has been there before.
+							tint:=65536*(paint-4)+int8(color);
+							color=assetFilters[tint+256*int8(pixels[at])];
+							if twice≠0{ other=assetFilters[tint+256*int8(pixels[at+1])]; }
+						}
 					}
+					pixels[at]=color;
+					if twice≠0{ pixels[at+1]=other; }
 				}
 				at+=width;
 				place+=step;

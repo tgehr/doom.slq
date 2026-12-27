@@ -20,7 +20,8 @@ def packedByte(const word:uint[64],const position:int[64])lifted:uint[8]{
 // the absolute original position of the picture in the WAD.  Maps without
 // animation skip the tables altogether.
 def animatedTexture(const texture:uint[16],const tic:int[32])lifted:uint[16]{
-	if assetHasTextureAnimation=0||texture=65535{ return texture; }
+	if assetHasTextureAnimation=0{ return texture; }
+	if texture=65535{ return texture; }
 	count:=assetTextureAnimationCount[texture];
 	if count=0{ return texture; }
 	phase:=(unsigned(tic) div assetTextureAnimationSpeed[texture]+assetTextureAnimationIndex[texture])%count;

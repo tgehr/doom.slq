@@ -85,12 +85,12 @@ def runOn(const w:World)lifted:World{
 		th[t+MV_DIRECTION]=direction;
 		th[t+MV_COUNT]=count;
 		pl[cellOf(dice)]=dice[0];
-	}else if assetBoom=1&&kind>=KIND_SCROLLER{
-		od=jobBegun(od,J_CURRENT,slot,0:int[32],0:int[32],0:int[32]);
 	}else if kind>KIND_OBJECT{
 		direction:=th[t+MV_DIRECTION];
 		waits:=if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING;
-		if waits&&th[t+MV_COUNT]>1{ th[t+MV_COUNT]=th[t+MV_COUNT]-1; }else{ od=jobBegun(od,J_MOVER,slot,0:int[32],0:int[32],0:int[32]); }
+		what:=J_MOVER:int[32];
+		if assetCurrentLimit>0{ if kind>=KIND_SCROLLER{ what=J_CURRENT:int[32]; } }
+		if waits&&th[t+MV_COUNT]>1{ th[t+MV_COUNT]=th[t+MV_COUNT]-1; }else{ od=jobBegun(od,what,slot,0:int[32],0:int[32],0:int[32]); }
 	}
 	return (pl,th,se,li,od,bl);
 }
@@ -224,7 +224,8 @@ def searched(const w:World)lifted:World{
 }
 def rarerSearched(const w:World,const what:int[32])lifted:World{
 	if assetEveryAction=1{ if what=J_BODIES{ return bodiesOn(w); } }
-	if assetBoom=1{ return if what=J_CURRENT then currentOn(w) else if what=J_WALL then wallOn(w) else dup(w); }
+	if assetCurrentLimit>0{ if what=J_CURRENT{ return currentOn(w); } }
+	if assetBoom=1{ return if what=J_WALL then wallOn(w) else dup(w); }
 	return dup(w);
 }
 // What a job has asked for.

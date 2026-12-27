@@ -43,8 +43,8 @@ def example(text: str) -> count.Step:
 class BoundsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wad = game_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art())
-        cls.assets = emit_assets(Wad(wad, "courtyard.wad"), "E1M1")[0]
+        cls.wad = Wad(game_wad([courtyard(peopled=True)], pictures=screen_art(), weapons=weapon_art()), "courtyard.wad")
+        cls.assets = emit_assets(cls.wad, "E1M1")[0]
 
     def evaluated(self, expressions: dict[str, str], **bounds: int) -> dict[str, object]:
         project = Project(self.assets)
@@ -76,15 +76,24 @@ class BoundsTests(unittest.TestCase):
         self.assertEqual(self.evaluated({"cut": cut}), {"cut": 0})
         self.assertEqual(self.evaluated({"cut": cut}, WALKS=2), {"cut": 1})
 
-    def test_a_step_has_a_bounded_size(self):
-        """Every branch and every round of a step, for the smallest level, but a frame of the usual size."""
+    def counted(self, assets: str) -> count.Step:
+        """Every branch and every round of a step, with a frame of the usual size."""
         with tempfile.TemporaryDirectory(prefix="silq-doom-") as directory:
             path = Path(directory) / "doom1_assets.slq"
-            path.write_text(self.assets, encoding="utf-8")
-            step = count.Program("src.doom", path).count(count.STEP)
-        self.assertLess(step.total(), 250_000_000)
+            path.write_text(assets, encoding="utf-8")
+            return count.Program("src.doom", path).count(count.STEP)
+
+    def test_a_step_has_a_bounded_size(self):
+        step = self.counted(self.assets)
+        self.assertLess(step.total(), 300_000_000)
         self.assertGreater(step.total(), 100_000_000)
         self.assertGreater(step.entries(), step.total())
+
+    def test_no_step_looks_into_an_empty_table(self):
+        """Or it could not be counted.  By the rules of Boom there are more tables, and most levels do not have something for all of them."""
+        assets = emit_assets(self.wad, "E1M1", boom=True)[0]
+        self.assertIn("assetCurrentKind:=[]:!", assets)
+        self.assertGreater(self.counted(assets).total(), 300_000_000)
 
 
 class CountTests(unittest.TestCase):
@@ -107,6 +116,23 @@ class CountTests(unittest.TestCase):
         classical = "def main(const x:int[32])lifted:int[32]{{ if {}{{ return x+x+x; }} return x; }}"
         self.assertLess(example(classical.format("1=2")).total(), example(classical.format("1=1")).total())
         self.assertGreater(example(classical.format("x=2")).total(), example(classical.format("1=1")).total())
+
+    def test_conditions(self):
+        """If something classical is in a condition on qubits, that is on qubits, too, and both of its branches are there."""
+        text = "def main(const x:int[32],const a:int[32]^8)lifted:int[32]{{ {} return 0:int[32]; }}"
+        apart, together = (dict(example(text.format(body)).looks) for body in ("if 1=2{ if x=2{ return a[x]; } }", "if 1=2&&x=2{ return a[x]; }"))
+        self.assertEqual((apart, together), ({}, {8: 1}))
+        self.assertEqual(dict(example(text.format("if 1=2&&3=4{ return a[x]; }")).looks), {})
+
+    def test_empty_tables(self):
+        """Whether a table has entries is classical, so a look into one that has none fails, also behind a condition on qubits that never holds."""
+        text = "TABLE:=[]:!int[32][];\ndef looked(const x:int[32])lifted:int[32]{{ {} return dup(x); }}\ndef main(const x:int[32])lifted:int[32]{{ return looked(x); }}"
+        for body in ("return TABLE[x];", "if x=2{ return TABLE[x]; }", "if 1=2&&x=2{ return TABLE[x]; }", "if x=2{ return x; } return TABLE[x];"):
+            with self.subTest(body), self.assertRaisesRegex(LookupError, "^looked looks into TABLE, which has no entries$"):
+                example(text.format(body))
+        for body in ("if 1=2{ return TABLE[x]; }", "if 1=2{ if x=2{ return TABLE[x]; } }", "if 1=1{ return x; } return TABLE[x];"):
+            with self.subTest(body):
+                self.assertEqual(dict(example(text.format(body)).looks), {})
 
     def test_functions_that_call_themselves(self):
         walk = """def walk[depth:!ℕ](const x:uint[8])lifted:uint[8]{{

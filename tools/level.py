@@ -652,7 +652,7 @@ def level_scalars(levels: list[Level], room: int = 0, limits: bool = True) -> li
         ("assetTouchRoom", 3 * (max(level.thing_limit() for level in levels) + room)),
         # What scrolls there: walls, floors and ceilings, from 1 on.
         ("assetScrollPlaces", 1 + max(len(level.scroll_places()) for level in levels)),
-        ("assetCurrentLimit", max(1, *(len(level.currents) for level in levels))),
+        ("assetCurrentLimit", max(len(level.currents) for level in levels)),
         # Whether anything has other colours than its picture (MF_TRANSLATION).
         ("assetClothes", int(levels[0].players > 1 or any(kind.flags >> 26 & 3 for kind in doom_info.TYPES))),
         ("assetItemPlaces", RETURNING_ITEMS if levels[0].players > 1 else 0),

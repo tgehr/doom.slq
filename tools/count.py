@@ -4,8 +4,9 @@
 
 What depends on the state of the game is in qubits.  In a circuit such a condition decides whether something has an
 effect, but not whether it is there: both branches are, a loop runs to its end although a return has been reached, and a
-function that calls itself does so until something classical stops it.  slq2d runs only what is needed for one state, so
-it does not show what that comes to.
+function that calls itself does so until something classical stops it.  A condition that has something classical in it, and
+something that depends on the state, is in qubits, too.  slq2d runs only what is needed for one state, so it does not show
+what that comes to.
 
 This goes through the source as such a circuit would and counts operations: operators, places in arrays, assignments, calls,
 rounds and returns.  It does not know what each of them costs in gates.  For an array that is indexed with a number from the state,
@@ -191,6 +192,7 @@ class Program:
         self.known: dict[str, Any] = {"true": True, "false": False}
         self.counted: dict[tuple, Counts | None] = {}
         self.now, self.file, self.exact = Counts(), "", False  # exact: everything is classical, and its value is wanted
+        self.inside = ""  # the function that is counted now
         self.modules: set[str] = set()
         self.load(module)
 
@@ -286,8 +288,11 @@ class Program:
         finally:
             self.now, self.exact = before
 
-    def look(self, array: Any, place: Qubits) -> None:
+    def look(self, array: Any, place: Qubits, expression: tuple) -> None:
         size = length(array)
+        if size == 0:
+            # That there is nothing is known before, so this fails wherever it is in a circuit.
+            raise LookupError(f"{self.inside} looks into {expression[1] if expression[0] == 'name' else 'an array'}, which has no entries")
         self.now.looks[-(-(64 if size is None else size) // place.unit)] += 1  # a number without a length has bits
 
     def value(self, expression: tuple, names: dict) -> Any:
@@ -342,7 +347,7 @@ class Program:
             place, value = self.value(each, names), plain(value)
             self.now.operations += 1
             if isinstance(place, Qubits):
-                self.look(value, place)
+                self.look(value, place, expression[1])
             if isinstance(place, Qubits) or isinstance(value, Qubits):
                 value = ONE
             elif isinstance(value, Table):
@@ -355,7 +360,10 @@ class Program:
         _, sign, one, other = expression
         a = self.value(one, names)
         if sign in ("&&", "||") and not isinstance(a, Qubits):
-            return a if bool(plain(a)) == (sign == "||") else self.value(other, names)
+            if bool(plain(a)) != (sign == "||"):
+                return self.value(other, names)
+            # That settles it.  But if the other one is in qubits, so is this, and a condition on it has both of its branches.
+            return ONE if not self.exact and self.is_quantum(other, names) else a
         b = self.value(other, names)
         self.now.operations += 1
         if sign == "~":
@@ -368,6 +376,14 @@ class Program:
         if isinstance(a, (Later, Round)) or isinstance(b, (Later, Round)):
             return Later(lambda: computed(sign, plain(a), plain(b)))
         return computed(sign, a, b)
+
+    def is_quantum(self, expression: tuple, names: dict) -> bool:
+        """Whether a value is in qubits.  It is not computed, so that does not count."""
+        before, self.now = self.now, Counts()
+        try:
+            return in_qubits(self.value(expression, dict(names)))
+        finally:
+            self.now = before
 
     # --- Functions.
 
@@ -394,9 +410,10 @@ class Program:
             return self.run(definition, inner)
         key = f"{name} ({Path(path).stem})" if len(self.functions[name]) > 1 else name, square, tuple(shape(inner[each]) for each, _ in parameters)
         if key not in self.counted:
-            before, self.now, self.counted[key] = self.now, Counts(), None
+            before, self.now, self.counted[key] = (self.now, self.inside), Counts(), None
+            self.inside = key[0]
             self.now.result = self.run(definition, inner)
-            self.now, self.counted[key] = before, self.now
+            (self.now, self.inside), self.counted[key] = before, self.now
         counted = self.counted[key]
         if counted is None:
             raise RecursionError(f"{name} calls itself, and nothing classical ends that")
@@ -500,7 +517,7 @@ class Program:
             array, at = plain(self.value(place[1], names)), self.value(place[2][0], names)
             self.now.operations += 1
             if isinstance(at, Qubits):
-                self.look(array, at)
+                self.look(array, at, place[1])
             if isinstance(array, Qubits):
                 return
             if isinstance(at, (Qubits, Round)):

@@ -149,20 +149,21 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 - **A tic is done by jobs on a stack**, which is in the table of the running order (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind, and lets searches look at eight lines, things or sectors in every round.
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
 - **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
+- **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. Around a look into a table that can be empty, such as those that only Boom has, such a part is a condition of its own: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
 
 `src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a fifth longer; if something has been missing nevertheless, it says at its end in how many frames.
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
-`tools/count.py`, or `make count` with a `WAD`, goes through the source as a circuit would, and counts operators, places in arrays, assignments, calls, rounds and returns. It does not know how many gates each of them takes. An array that is indexed with a number from the state is a case of its own, since every entry matters that this can lead to. That is all of them, or if the array has records whose size is a power of two, one from each. So it also counts how often that happens, and how many entries matter in all. For the nine levels of the shareware version, one player, and frames of 320×200:
+`tools/count.py`, or `make count` with a `WAD`, goes through the source as a circuit would, and counts operators, places in arrays, assignments, calls, rounds and returns, or says where a circuit would look into an empty table. It does not know how many gates each of them takes. An array that is indexed with a number from the state is a case of its own, since every entry matters that this can lead to. That is all of them, or if the array has records whose size is a power of two, one from each. So it also counts how often that happens, and how many entries matter in all. For the nine levels of the shareware version, one player, and frames of 320×200:
 
 | | operations | places that depend on the state | entries that matter |
 |---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 224 million | 19 million | 5.8 · 10^11 |
-| `renderView`, one view | 67 million | 6.1 million | 2.6 · 10^11 |
-| `ticOf`, the rules of the game | 44 million | 4.7 million | 5.9 · 10^9 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 332 million | 28 million | 6.8 · 10^11 |
+| `renderView`, one view | 76 million | 6.6 million | 2.8 · 10^11 |
+| `ticOf`, the rules of the game | 113 million | 11 million | 1.5 · 10^10 |
 
-A third of all these entries are texels of walls and things, in one table that every pixel looks into, and a quarter are pixels of the frame, at places that depend on the state.
+More than a quarter of all these entries are texels of walls and things, in one table that every pixel looks into, and a fifth are pixels of the frame, at places that depend on the state.
 
 ## Rendering
 
