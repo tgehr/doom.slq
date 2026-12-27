@@ -55,6 +55,19 @@ def placeFor(const height:int[32],const flat:int[32],const light:int[32])lifted:
 	mixed:=(((height div 65536)*61+flat)*61+light)*(-1640531527);
 	return (((mixed as 𝔹^32)[19..32]~vector(19,0:𝔹)) as int[32])&(assetPlanePlaces-1);
 }
+// Another one of them, that looks like this.
+def planeMade(const planes:Planes,const number:int[32],const look:int[32]^5)lifted:Planes{
+	(result,n):=(dup(planes),PLANE*number);
+	(height,flat,light,x,y):=look;
+	result[n+SU_HEIGHT]=height;
+	result[n+SU_FLAT]=flat;
+	result[n+SU_LIGHT]=light;
+	if assetBoom=1{
+		result[n+SU_X]=x;
+		result[n+SU_Y]=y;
+	}
+	return result;
+}
 def planesFound(
 	const se:int[32][],const li:int[32][],const sight:Sight,const rooms:Rooms,const found:int[32]
 )lifted:Planes×Ages×Surfaces×int[32]×𝔹{
@@ -63,30 +76,23 @@ def planesFound(
 	(room,which,tries):=(0:int[32],0:int[32],0:int[32]);
 	for step in 0..2*(ROOMS+PLANELIMIT){
 		if room<found{
-			(shows,(height,flat,light,x,y)):=surfaceOf(se,li,sight,rooms[ROOM*room+RO_SECTOR],which);
+			(shows,look):=surfaceOf(se,li,sight,rooms[ROOM*room+RO_SECTOR],which);
+			(height,flat,light,x,y):=look;
 			place:=(placeFor(height,flat,light)+tries)&(assetPlanePlaces-1);
 			number:=places[place]-1;
 			p:=PLANE*larger(number,0:int[32]);
 			same:=number>=0&&planes[p+SU_HEIGHT]=height&&planes[p+SU_FLAT]=flat&&planes[p+SU_LIGHT]=light;
 			if assetBoom=1{ same=same&&planes[p+SU_X]=x&&planes[p+SU_Y]=y; }
-			if !shows||same||number<0{
-				if shows{
-					if !same&&count<PLANELIMIT{
-						n:=PLANE*count;
-						planes[n+SU_HEIGHT]=height;
-						planes[n+SU_FLAT]=flat;
-						planes[n+SU_LIGHT]=light;
-						if assetBoom=1{
-							planes[n+SU_X]=x;
-							planes[n+SU_Y]=y;
-						}
-						ages[count]=4*rooms[ROOM*room+RO_BEFORE];
-						number=count;
-						count+=1;
-						places[place]=count;
-					}
-					surfaces[2*room+which]=number;
-				}
+			settled:=!shows||same||number<0;
+			if shows&&number<0&&count<PLANELIMIT{
+				planes=planeMade(planes,count,look);
+				ages[count]=4*rooms[ROOM*room+RO_BEFORE];
+				number=count;
+				count+=1;
+				places[place]=count;
+			}
+			if settled{
+				if shows{ surfaces[2*room+which]=number; }
 				tries=0:int[32];
 				room+=which;
 				which=1-which;

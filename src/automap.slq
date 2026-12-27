@@ -361,61 +361,65 @@ def linesOnMap(const w:World,const own:Record,const g:Game)lifted:Lines{
 	(list,full)=withBlock[lineBlocks](list,full,rest,count,true);
 	return list;
 }
-// ... then what is left of them within its borders (the rest of AM_clipMline), in pixels.  A round takes a line, and cuts one twice.  The ends of a line, on which side
-// of the borders they are, its colour, and how many cuts are left; ...
+// ... then what is left of them within its borders (the rest of AM_clipMline), in pixels.  The ends of a line, on which side of the borders they are, its colour,
+// and how many cuts are left, ...
 Cutting:=int[64]×int[64]×int[64]×int[64]×int[32]×int[32]×int[32]×int[32];
+// ... after one of them, and whether the line is within the borders, ...
+def lineCut[width:!ℕ,rows:!ℕ](const line:Cutting)lifted:Cutting×𝔹{
+	(x0,y0,x1,y1,code0,code1,color,turns):=dup(line);
+	inside:=turns≠0&&code0=0&&code1=0;
+	if turns≠0{
+		turns-=1;
+		if (code0&code1)≠0||inside{
+			turns=0:int[32];
+		}else{
+			code:=if code0≠0 then code0 else code1;
+			(x,y):=(0:int[64],0:int[64]);
+			if (code&12)≠0{
+				// Below or above.
+				edge:=if (code&8)≠0 then 0:int[64] else rows as int[64];
+				x=x0+quotient64((x1-x0)*(y0-edge),y0-y1);
+				if (code&8)=0{ y=(rows sub 1) as int[64]; }
+			}else{
+				edge:=if (code&2)≠0 then (width sub 1) as int[64] else 0:int[64];
+				y=y0+quotient64((y1-y0)*(edge-x0),x1-x0);
+				x=edge;
+			}
+			if code0≠0{
+				x0=x; y0=y;
+				code0=outside[width,rows](x0,y0);
+			}else{
+				x1=x; y1=y;
+				code1=outside[width,rows](x1,y1);
+			}
+		}
+	}
+	return ((x0,y0,x1,y1,code0,code1,color,turns),inside);
+}
+// ... in rounds that take a line each, and cut one twice; ...
 def linesCut[width:!ℕ,height:!ℕ,rows:!ℕ](
 	const g:Game,const state:Reading×Cutting×Rest×int[32]
 )lifted:Reading×Cutting×Rest×int[32]{
-	((window,left,later,block,entry,has),(x0,y0,x1,y1,code0,code1,color,turns),rest,count):=dup(state);
+	((window,left,later,block,entry,has),line,rest,count):=dup(state);
 	for round in 0..BLOCK{
-		if turns=0&&has{
+		if line[7]=0&&has{
 			(from,to,look):=entry;
-			x0=mapColumn[width](g,firstOfTwo(from));
-			y0=mapRow[height,rows](g,lastOfTwo(from));
-			x1=mapColumn[width](g,firstOfTwo(to));
-			y1=mapRow[height,rows](g,lastOfTwo(to));
-			color=firstOfTwo(look);
-			code0=outside[width,rows](x0,y0);
-			code1=outside[width,rows](x1,y1);
-			turns=8:int[32];
+			(x0,y0):=(mapColumn[width](g,firstOfTwo(from)),mapRow[height,rows](g,lastOfTwo(from)));
+			(x1,y1):=(mapColumn[width](g,firstOfTwo(to)),mapRow[height,rows](g,lastOfTwo(to)));
+			line=(x0,y0,x1,y1,outside[width,rows](x0,y0),outside[width,rows](x1,y1),firstOfTwo(look),8:int[32]);
 			has=false;
 		}
 		if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
 		for turn in 0..2{
-			if turns≠0{
-				turns-=1;
-				if (code0&code1)≠0{
-					turns=0:int[32];
-				}else if code0=0&&code1=0{
-					rest=withEntry(rest,count,(fourIn(narrow(x0),narrow(y0),narrow(x1),narrow(y1)),twoIn(color,0:int[32]),0:uint[64]));
-					count+=1;
-					turns=0:int[32];
-				}else{
-					code:=if code0≠0 then code0 else code1;
-					(x,y):=(0:int[64],0:int[64]);
-					if (code&12)≠0{
-						// Below or above.
-						edge:=if (code&8)≠0 then 0:int[64] else rows as int[64];
-						x=x0+quotient64((x1-x0)*(y0-edge),y0-y1);
-						if (code&8)=0{ y=(rows sub 1) as int[64]; }
-					}else{
-						edge:=if (code&2)≠0 then (width sub 1) as int[64] else 0:int[64];
-						y=y0+quotient64((y1-y0)*(edge-x0),x1-x0);
-						x=edge;
-					}
-					if code0≠0{
-						x0=x; y0=y;
-						code0=outside[width,rows](x0,y0);
-					}else{
-						x1=x; y1=y;
-						code1=outside[width,rows](x1,y1);
-					}
-				}
+			(cut,inside):=lineCut[width,rows](line);
+			if inside{
+				rest=withEntry(rest,count,(fourIn(narrow(cut[0]),narrow(cut[1]),narrow(cut[2]),narrow(cut[3])),twoIn(cut[6],0:int[32]),0:uint[64]));
+				count+=1;
 			}
+			line=cut;
 		}
 	}
-	return ((window,left,later,block,entry,has),(x0,y0,x1,y1,code0,code1,color,turns),rest,count);
+	return ((window,left,later,block,entry,has),line,rest,count);
 }
 def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:Lines)lifted:Lines×𝔹{
 	(list,full):=(noList[lineBlocks](),0:int[32]);
@@ -439,45 +443,57 @@ def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:Line
 TILE:=32;
 def tilesAcross(width:!ℕ):!ℕ ⇒ (width+15) div 16;
 def Tiles(tiles:!ℕ) ⇒ uint[64]^(TILE*tiles);
+def tileAt[tiles:!ℕ](const map:Tiles(tiles),const at:int[32])lifted:uint[64]^TILE{
+	tile:=vector(TILE,0:uint[64]);
+	for k in 0..TILE{ tile[k]=map[at+k]; }
+	return tile;
+}
+def withTile[tiles:!ℕ](const map:Tiles(tiles),const at:int[32],const tile:uint[64]^TILE)lifted:Tiles(tiles){
+	result:=dup(map);
+	for k in 0..TILE{ result[at+k]=tile[k]; }
+	return result;
+}
 // Where a line is, which way it goes, how far it has to go across and down, what says when to go the shorter way, too, how many steps are left, and its colour.
 Pen:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×uint[8];
+def lineBegun(const ends:uint[64],const look:uint[64])lifted:Pen{
+	(x,y,toX,toY):=(firstOfFour(ends),secondOfFour(ends),thirdOfFour(ends),lastOfFour(ends));
+	(dx,dy):=(absolute(toX-x),absolute(toY-y));
+	(sx,sy):=(if toX<x then -(1:int[32]) else 1:int[32],if toY<y then -(1:int[32]) else 1:int[32]);
+	return (x,y,sx,sy,dx,dy,if dx>dy then 2*dy-dx else 2*dx-dy,larger(dx,dy),narrow8(firstOfTwo(look)));
+}
+def tileDrawn(const before:uint[64]^TILE,const column:int[32],const row:int[32],const pen:Pen)lifted:uint[64]^TILE×Pen{
+	(tile,(x,y,sx,sy,dx,dy,d,steps,shade)):=(dup(before),dup(pen));
+	for turn in 0..16{
+		if steps>=0&&x div 16=column&&y div 16=row{
+			place:=2*(y&15)+((x&15) div 8);
+			tile[place]=withPixel(tile[place],x&7,shade);
+			flat:=dx>dy;
+			if d>=0{
+				if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
+			}
+			if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
+			steps-=1;
+		}
+	}
+	return (tile,(x,y,sx,sy,dx,dy,d,steps,shade));
+}
 def linesDrawn[across:!ℕ,tiles:!ℕ](const state:Tiles(tiles)×Reading×Pen)lifted:Tiles(tiles)×Reading×Pen{
-	(map,(window,left,later,block,entry,has),(x,y,sx,sy,dx,dy,d,steps,shade)):=dup(state);
-	tile:=vector(TILE,0:uint[64]);
+	(map,(window,left,later,block,entry,has),pen):=dup(state);
 	for round in 0..BLOCK{
-		if steps<0&&has{
-			(ends,look,none):=entry;
-			(x,y)=(firstOfFour(ends),secondOfFour(ends));
-			(toX,toY):=(thirdOfFour(ends),lastOfFour(ends));
-			(dx,dy)=(absolute(toX-x),absolute(toY-y));
-			sx=if toX<x then -(1:int[32]) else 1:int[32];
-			sy=if toY<y then -(1:int[32]) else 1:int[32];
-			d=if dx>dy then 2*dy-dx else 2*dx-dy;
-			steps=larger(dx,dy);
-			shade=narrow8(firstOfTwo(look));
+		if pen[7]<0&&has{
+			pen=lineBegun(entry[0],entry[1]);
 			has=false;
 		}
 		if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
-		if steps>=0{
-			(column,row):=(x div 16,y div 16);
+		if pen[7]>=0{
+			(column,row):=(pen[0] div 16,pen[1] div 16);
 			at:=TILE*(across*row+column);
-			for k in 0..TILE{ tile[k]=map[at+k]; }
-			for turn in 0..16{
-				if steps>=0&&x div 16=column&&y div 16=row{
-					place:=2*(y&15)+((x&15) div 8);
-					tile[place]=withPixel(tile[place],x&7,shade);
-					flat:=dx>dy;
-					if d>=0{
-						if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
-					}
-					if flat{ x+=sx; d+=2*dy; }else{ y+=sy; d+=2*dx; }
-					steps-=1;
-				}
-			}
-			for k in 0..TILE{ map[at+k]=tile[k]; }
+			(tile,next):=tileDrawn(tileAt[tiles](map,at),column,row,pen);
+			map=withTile[tiles](map,at,tile);
+			pen=next;
 		}
 	}
-	return (map,(window,left,later,block,entry,has),(x,y,sx,sy,dx,dy,d,steps,shade));
+	return (map,(window,left,later,block,entry,has),pen);
 }
 def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:Frame(width,height)×𝔹{
 	(lines,all):=linesClipped[width,height,rows](g,linesOnMap(w,own,g));

@@ -788,111 +788,122 @@ def sectorLeft(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,cons
 	return (n,m);
 }
 
-// P_CreateSecNodeList, by the rules of Boom: the sectors that a thing touches where it is now.  Those that
-// it touches already keep their places in both lists, and new ones come to the head of them.  When a level
-// starts, this is for all things so far, one after the other.
-def sectorsTouched[all:!𝔹](
-	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32],const count:int[32]
+// The node that a thing has for a sector in its list, or 0.
+def nodeFor(const bl:int[32][],const list:int[32],const sector:int[32])lifted:int[32]{
+	(node,found):=(dup(list),0:int[32]);
+	for k in 0..assetTouchLimit{
+		if node≠0&&found=0{
+			if bl[nodeRecord(node)+ND_SECTOR]=sector{ found=dup(node); }
+			node=bl[nodeRecord(node)+ND_NEXT];
+		}
+	}
+	return found;
+}
+// P_AddSecnode: a thing touches a sector.  If it has touched that before, its node keeps its place in both lists, and a new one comes to the head of them.
+def sectorTouched(
+	const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const own:int[32],const sector:int[32],const first:int[32]
+)lifted:int[32]^sectorEntries×int[32]^blockEntries×int[32]{
+	(m,b,list):=(dup(se),dup(bl),dup(first));
+	if sector≠NONE{
+		known:=nodeFor(b,list,sector);
+		new:=b[nodeStart];
+		if known≠0{
+			b[nodeRecord(known)+ND_THING]=own+1;
+		}else if new≠0{
+			r:=nodeRecord(new);
+			s:=sectorRecord(sector)+SE_TOUCHING;
+			b[nodeStart]=b[r+ND_NEXT];
+			b[r+ND_THING]=own+1;
+			b[r+ND_SECTOR]=sector;
+			b[r+ND_NEXT]=list;
+			b[r+ND_BEFORE]=0:int[32];
+			if list≠0{ b[nodeRecord(list)+ND_BEFORE]=new; }
+			list=new;
+			b[r+ND_SNEXT]=m[s];
+			b[r+ND_SPREV]=0:int[32];
+			if m[s]≠0{ b[nodeRecord(m[s])+ND_SPREV]=new; }
+			m[s]=new;
+			b[r+ND_VISITED]=0:int[32];
+		}
+	}
+	return (m,b,list);
+}
+// The nodes of a thing that say nothing yet, before it is known which sectors it touches now ...
+def nodesDoubted(const bl:int[32]^blockEntries,const list:int[32])lifted:int[32]^blockEntries{
+	(b,node):=(dup(bl),dup(list));
+	for k in 0..assetTouchLimit{
+		if node≠0{
+			b[nodeRecord(node)+ND_THING]=0:int[32];
+			node=b[nodeRecord(node)+ND_NEXT];
+		}
+	}
+	return b;
+}
+// ... and without those of sectors that it has left.
+def nodesLeft(
+	const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const first:int[32]
+)lifted:int[32]^sectorEntries×int[32]^blockEntries×int[32]{
+	(m,b,list,node):=(dup(se),dup(bl),dup(first),dup(first));
+	for k in 0..2*assetTouchLimit{
+		if node≠0{
+			r:=nodeRecord(node);
+			next:=b[r+ND_NEXT];
+			if b[r+ND_THING]=0{
+				(before,after,behind):=(b[r+ND_BEFORE],b[r+ND_SNEXT],b[r+ND_SPREV]);
+				if before≠0{ b[nodeRecord(before)+ND_NEXT]=next; }else{ list=next; }
+				if next≠0{ b[nodeRecord(next)+ND_BEFORE]=before; }
+				if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
+				if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
+				b[r+ND_NEXT]=b[nodeStart];
+				b[nodeStart]=node;
+			}
+			node=next;
+		}
+	}
+	return (m,b,list);
+}
+// P_CreateSecNodeList, by the rules of Boom: the sectors that a thing touches where it is now, which are those on both sides of every line that the box around it touches,
+// and in the end that which it is in.
+def sectorsTouched(
+	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32]
 )lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
 	(n,m,b):=(dup(th),dup(se),dup(bl));
-	for each in 0..(if all then assetThingLimit else 1){
-		own:=if all then each as int[32] else dup(slot);
-		t:=THING*own;
-		if (!all||each<count)&&(n[t+MO_FLAGS]&MF_NOSECTOR)=0{
-			(x,y,radius):=(n[t+MO_X],n[t+MO_Y],n[t+MO_RADIUS]);
-			list:=n[t+MO_TOUCHES];
-			node:=dup(list);
-			for k in 0..assetTouchLimit{
-				if node≠0{
-					b[nodeRecord(node)+ND_THING]=0:int[32];
-					node=b[nodeRecord(node)+ND_NEXT];
-				}
-			}
-			// The sectors on both sides of every line that the box around the thing touches, and in the end that
-			// which it is in.
-			first:=(y-radius-assetMapBlockY[map]) div BLOCKSIZE;
-			last:=(y+radius-assetMapBlockY[map]) div BLOCKSIZE;
-			right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
-			bx:=(x-radius-assetMapBlockX[map]) div BLOCKSIZE;
-			by:=dup(first);
-			(place,left):=linesInBlock(map,bx,by);
-			done:=false:𝔹;
-			for step in 0..9*(assetBlockLinesMax+1){
-				if !done{
-					(sector,other):=(NONE:int[32],NONE:int[32]);
-					if left=0{
-						by+=1;
-						if by>last{ by=dup(first); bx+=1; }
-						if bx>right{
-							done=true;
-							sector=n[t+MO_SECTOR];
-						}else{
-							(place,left)=linesInBlock(map,bx,by);
-						}
+	t:=THING*slot;
+	if (n[t+MO_FLAGS]&MF_NOSECTOR)=0{
+		(x,y,radius,list):=(n[t+MO_X],n[t+MO_Y],n[t+MO_RADIUS],n[t+MO_TOUCHES]);
+		b=nodesDoubted(b,list);
+		(first,last):=((y-radius-assetMapBlockY[map]) div BLOCKSIZE,(y+radius-assetMapBlockY[map]) div BLOCKSIZE);
+		right:=(x+radius-assetMapBlockX[map]) div BLOCKSIZE;
+		(bx,by):=((x-radius-assetMapBlockX[map]) div BLOCKSIZE,dup(first));
+		(place,left):=linesInBlock(map,bx,by);
+		done:=false:𝔹;
+		for step in 0..9*(assetBlockLinesMax+1){
+			if !done{
+				(sector,other):=(NONE:int[32],NONE:int[32]);
+				if left=0{
+					by+=1;
+					if by>last{ by=dup(first); bx+=1; }
+					if bx>right{
+						done=true;
+						sector=n[t+MO_SECTOR];
 					}else{
-						line:=listedLine(place);
-						place+=1;
-						left-=1;
-						if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
-							sector=frontSector(line);
-							if backSector(line)≠sector{ other=backSector(line); }
-						}
+						(place,left)=linesInBlock(map,bx,by);
 					}
-					for part in 0..2{
-						touched:=if part=0 then sector else other;
-						if touched≠NONE{
-							node=list;
-							known:=false:𝔹;
-							for k in 0..assetTouchLimit{
-								if node≠0&&!known{
-									if b[nodeRecord(node)+ND_SECTOR]=touched{
-										b[nodeRecord(node)+ND_THING]=own+1;
-										known=true;
-									}
-									node=b[nodeRecord(node)+ND_NEXT];
-								}
-							}
-							new:=b[nodeStart];
-							if !known&&new≠0{
-								r:=nodeRecord(new);
-								s:=sectorRecord(touched)+SE_TOUCHING;
-								b[nodeStart]=b[r+ND_NEXT];
-								b[r+ND_THING]=own+1;
-								b[r+ND_SECTOR]=touched;
-								b[r+ND_NEXT]=list;
-								b[r+ND_BEFORE]=0:int[32];
-								if list≠0{ b[nodeRecord(list)+ND_BEFORE]=new; }
-								list=new;
-								b[r+ND_SNEXT]=m[s];
-								b[r+ND_SPREV]=0:int[32];
-								if m[s]≠0{ b[nodeRecord(m[s])+ND_SPREV]=new; }
-								m[s]=new;
-								b[r+ND_VISITED]=0:int[32];
-							}
-						}
+				}else{
+					line:=listedLine(place);
+					place+=1;
+					left-=1;
+					if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
+						sector=frontSector(line);
+						if backSector(line)≠sector{ other=backSector(line); }
 					}
 				}
+				(m,b,list)=sectorTouched(m,b,slot,sector,list);
+				(m,b,list)=sectorTouched(m,b,slot,other,list);
 			}
-			// It has left the others.
-			node=list;
-			for k in 0..2*assetTouchLimit{
-				if node≠0{
-					r:=nodeRecord(node);
-					next:=b[r+ND_NEXT];
-					if b[r+ND_THING]=0{
-						(before,after,behind):=(b[r+ND_BEFORE],b[r+ND_SNEXT],b[r+ND_SPREV]);
-						if before≠0{ b[nodeRecord(before)+ND_NEXT]=next; }else{ list=next; }
-						if next≠0{ b[nodeRecord(next)+ND_BEFORE]=before; }
-						if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
-						if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
-						b[r+ND_NEXT]=b[nodeStart];
-						b[nodeStart]=node;
-					}
-					node=next;
-				}
-			}
-			n[t+MO_TOUCHES]=list;
 		}
+		(m,b,list)=nodesLeft(m,b,list);
+		n[t+MO_TOUCHES]=list;
 	}
 	return (n,m,b);
 }
@@ -937,7 +948,7 @@ def spawn(const w:World,const x:int[32],const y:int[32],const sector:int[32],con
 	for k in 0..THING{ th[t+k]=r[k]; }
 	(th,se)=sectorEntered(th,se,slot);
 	if assetBoom=1&&(r[MO_FLAGS]&MF_NOSECTOR)=0{
-		(th,se,bl)=sectorsTouched[false](pl[LV_MAP],th,se,bl,slot,0:int[32]);
+		(th,se,bl)=sectorsTouched(pl[LV_MAP],th,se,bl,slot);
 		od[TM_SLOT]=slot+1; // this takes over tmthing
 	}
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
@@ -977,7 +988,7 @@ def relocated(
 	n[t+MO_Y]=y;
 	n[t+MO_SECTOR]=sector;
 	(n,m)=sectorEntered(n,m,slot);
-	if assetBoom=1{ (n,m,b)=sectorsTouched[false](map,n,m,b,slot,0:int[32]); }
+	if assetBoom=1{ (n,m,b)=sectorsTouched(map,n,m,b,slot); }
 	if linked{
 		block:=blockAt(map,x,y);
 		n[t+MO_BPREV]=0:int[32];
@@ -1204,7 +1215,9 @@ def furnishedLevel(const players:Players)lifted:World{
 			}
 		}
 	}
-	if assetBoom=1{ (th,se,bl)=sectorsTouched[true](map,th,se,bl,0:int[32],count); }
+	if assetBoom=1{
+		for each in 0..assetThingLimit{ if each<count{ (th,se,bl)=sectorsTouched(map,th,se,bl,each as int[32]); } }
+	}
 	od[OD_COUNT]=count;
 	od[OD_NEXTFREE]=count%assetThingLimit;
 	od[OD_FREE]-=count;

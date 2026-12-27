@@ -200,6 +200,20 @@ def halfPassed[width:!ℕ,shading:!𝔹](
 }
 // Whether not all columns are over.
 def isPassing[width:!ℕ](const sight:Sight,const passed:Passed(width))lifted:𝔹{ return passed[0][0]+1<sight[SI_COLUMNS]||!hasNone[WALLWORDS](passed[0][1]); }
+// The gaps of a block of rounds, and how far they hide what is behind them, get to where they belong.
+def gapsKept[blocks:!ℕ](const gaps:uint[64]^(ENTRY*BLOCK*blocks),block:!ℕ,const found:uint[64]^(2*BLOCK))lifted:uint[64]^(ENTRY*BLOCK*blocks){
+	result:=dup(gaps);
+	for k in 0..BLOCK{
+		result[ENTRY*(BLOCK*block+k)]=found[2*k];
+		result[ENTRY*(BLOCK*block+k)+1]=found[2*k+1];
+	}
+	return result;
+}
+def clipsKept[width:!ℕ](const clips:Clips(width),block:!ℕ,const found:uint[64]^BLOCK)lifted:Clips(width){
+	result:=dup(clips);
+	for k in 0..BLOCK{ result[BLOCK*block+k]=found[k]; }
+	return result;
+}
 // All of them: the strips, the gaps, how far they hide what is behind them, the first round of each column, in which columns floors and ceilings show, and whether
 // there has been time for that.
 def columnsPassed[width:!ℕ,shading:!𝔹](
@@ -214,15 +228,12 @@ def columnsPassed[width:!ℕ,shading:!𝔹](
 	for block in 0..gapBlocks(width){
 		if isPassing[width](sight,state){
 			state[6]=0:uint[64];
-			for half in 0..2{
-				state=halfPassed[width,shading](half,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
-				(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
-			}
-			for k in 0..BLOCK{
-				gaps[ENTRY*(BLOCK*block+k)]=state[5][2*k];
-				gaps[ENTRY*(BLOCK*block+k)+1]=state[5][2*k+1];
-				clips[BLOCK*block+k]=state[7][k];
-			}
+			state=halfPassed[width,shading](0,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
+			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
+			state=halfPassed[width,shading](1,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
+			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
+			gaps=gapsKept[gapBlocks(width)](gaps,block,state[5]);
+			clips=clipsKept[width](clips,block,state[7]);
 			showing[block]=state[6];
 		}
 	}

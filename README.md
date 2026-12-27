@@ -166,11 +166,20 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 591 million | 30 million | 1.2 · 10^11 | 4.9 · 10^11 |
-| `renderView`, one view | 159 million | 5.2 million | 3.4 · 10^10 | 6.1 · 10^10 |
-| `ticOf`, the rules of the game | 113 million | 11 million | 1.5 · 10^10 | 1.8 · 10^11 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 589 million | 30 million | 1.2 · 10^11 | 4.9 · 10^11 |
+| `renderView`, one view | 157 million | 5.1 million | 3.4 · 10^10 | 6.1 · 10^10 |
+| `ticOf`, the rules of the game | 114 million | 11 million | 1.5 · 10^10 | 1.8 · 10^11 |
 
 More than half of what a view takes is for looking into constant tables, most of them of texels. The rules look into the records of things, lines and jobs nearly all the time.
+
+For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR). The functions in `src/play.slq` have a fixed size of the frame, so one of them can be taken:
+
+```sh
+make generate WAD=/path/to/doom1.wad EPISODE=all
+slq2d/build/slq2d src/play.slq --compile=playStep --output=step.hqir
+```
+
+For the shareware version that is 77 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes two minutes and 5.4 GB of memory. For this, Silq's frontend makes a function of every loop and looks several times at what is in it, and so at what is in a loop within another one several times as often. That is why loops with a lot in them are not in other loops here, but in functions of their own.
 
 ## Rendering
 

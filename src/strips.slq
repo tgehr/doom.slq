@@ -72,23 +72,22 @@ def blurDrawn[words:!ℕ](
 	// The pixel above them, and those below.
 	before:=(((result[larger(at-1,0:int[32])] as 𝔹^64)[48..64]) as uint[16]);
 	below:=result[smaller(at+2,((GROUP*words) as int[32])-1)];
-	for half in 0..2{
-		(old,coming,new):=(result[at+half],if half=0 then result[at+1] else dup(below),0:uint[64]);
-		for k in 0..4{
-			pixel:=lowestPixel(old);
-			old=pushed(old,lowestPixel(coming));
-			coming=pushed(coming,0:uint[16]);
-			if 4*half+k>=start&&left>0{
-				both:=if fuzzBelow(place) then lowestPixel(old) else dup(before);
-				pixel=twoPixels(assetColormap[blur+int8(onePixel(both))],assetColormap[blur+int8(otherPixel(both))]);
-				place=if place=49 then 0:int[32] else place+1;
-				left-=1;
-			}
-			new=pushed(new,pixel);
-			before=pixel;
+	(old,coming,new):=(result[at],result[at+1],0:uint[64]);
+	for k in 0..8{
+		pixel:=lowestPixel(old);
+		old=pushed(old,lowestPixel(coming));
+		coming=if k=3 then dup(below) else pushed(coming,0:uint[16]);
+		if k>=start&&left>0{
+			both:=if fuzzBelow(place) then lowestPixel(old) else dup(before);
+			pixel=twoPixels(assetColormap[blur+int8(onePixel(both))],assetColormap[blur+int8(otherPixel(both))]);
+			place=if place=49 then 0:int[32] else place+1;
+			left-=1;
 		}
-		result[at+half]=new;
+		new=pushed(new,pixel);
+		if k=3{ result[at]=new; }
+		before=pixel;
 	}
+	result[at+1]=new;
 	return (result,left,place);
 }
 // What becomes of a pixel by one of a strip, or of two of them if it is not of a wall.
@@ -106,59 +105,62 @@ def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:i
 	}
 	return twoPixels(color,color);
 }
-// Eight rounds for a group of columns.  In a round the next strip begins if there is none, and then eight rows of it are drawn, as far as they come from a word
-// of texels and the next one.
+// Eight rows of a strip, as far as they come from a word of texels and the next one.
+def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Strip,const blur:int[32])lifted:Group(words)×Strip{
+	(result,(column,row,left,source,place,step,level,paint)):=(dup(group),dup(strip));
+	(at,start):=(words*column+2*(row div 8),row&7);
+	if !solid&&level<0{
+		(result,left,place)=blurDrawn[words](result,at,start,left,place,blur);
+		row=8*(row div 8)+8;
+	}else{
+		(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
+		texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
+		first:=texel div 8;
+		// The word that comes after it, which is the first one if the texture begins again.
+		second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
+		(one,other):=(assetDrawn[first],assetDrawn[second]);
+		(old,new):=(result[at],0:uint[64]);
+		for k in 0..8{
+			(pixel,word):=(lowestPixel(old),texel div 8);
+			old=pushed(old,0:uint[16]);
+			if k>=start&&left>0&&(word=first||word=second){
+				pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
+				row+=1;
+				left-=1;
+				place+=step;
+				texel=source+(if repeats then rowIn(place,tall) else place div 65536);
+			}
+			new=pushed(new,pixel);
+			if k=3{
+				old=result[at+1];
+				result[at]=new;
+			}
+		}
+		result[at+1]=new;
+	}
+	return (result,(column,row,left,source,place,step,level,paint));
+}
+// The strip that an entry of the list stands for.
+def stripFrom(const entry:Entry)lifted:Strip{
+	(rows,texels,steps):=entry;
+	row:=secondOfFour(rows);
+	return (firstOfFour(rows)&(GROUP-1),row,thirdOfFour(rows)-row+1,firstOfTwo(texels),lastOfTwo(texels),firstOfTwo(steps),lastOfFour(rows)-1,lastOfTwo(steps));
+}
+// Eight rounds for a group of columns.  In a round the next strip begins if there is none, and then eight rows of it are drawn.
 def roundsDrawn[words:!ℕ,solid:!𝔹](
 	const group:Group(words),const number:int[32],const strip:Strip,const reading:Reading,const blur:int[32]
 )lifted:Group(words)×Strip×Reading{
-	result:=dup(group);
-	(column,row,left,source,place,step,level,paint):=dup(strip);
-	(window,these,later,block,(rows,texels,steps),has):=dup(reading);
+	(result,now):=(dup(group),dup(strip));
+	(window,these,later,block,entry,has):=dup(reading);
 	for round in 0..8{
-		if left<=0&&has&&firstOfFour(rows) div GROUP=number{
-			column=firstOfFour(rows)&(GROUP-1);
-			row=secondOfFour(rows);
-			left=thirdOfFour(rows)-row+1;
-			level=lastOfFour(rows)-1;
-			source=firstOfTwo(texels);
-			place=lastOfTwo(texels);
-			step=firstOfTwo(steps);
-			paint=lastOfTwo(steps);
+		if now[2]<=0&&has&&firstOfFour(entry[0]) div GROUP=number{
+			now=stripFrom(entry);
 			has=false;
 		}
-		if !has{ ((rows,texels,steps),these,later,has)=entryTaken(window,these,later); }
-		if left>0{
-			(at,start):=(words*column+2*(row div 8),row&7);
-			if !solid&&level<0{
-				(result,left,place)=blurDrawn[words](result,at,start,left,place,blur);
-				row=8*(row div 8)+8;
-			}else{
-				(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
-				texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
-				first:=texel div 8;
-				// The word that comes after it, which is the first one if the texture begins again.
-				second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
-				(one,other):=(assetDrawn[first],assetDrawn[second]);
-				for half in 0..2{
-					(old,new):=(result[at+half],0:uint[64]);
-					for k in 0..4{
-						(pixel,word):=(lowestPixel(old),texel div 8);
-						old=pushed(old,0:uint[16]);
-						if 4*half+k>=start&&left>0&&(word=first||word=second){
-							pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
-							row+=1;
-							left-=1;
-							place+=step;
-							texel=source+(if repeats then rowIn(place,tall) else place div 65536);
-						}
-						new=pushed(new,pixel);
-					}
-					result[at+half]=new;
-				}
-			}
-		}
+		if !has{ (entry,these,later,has)=entryTaken(window,these,later); }
+		if now[2]>0{ (result,now)=eightDrawn[words,solid](result,now,blur); }
 	}
-	return (result,(column,row,left,source,place,step,level,paint),(window,these,later,block,(rows,texels,steps),has));
+	return (result,now,(window,these,later,block,entry,has));
 }
 
 // Where the drawing of a list is: the picture, which group of its columns is drawn on now, or -1, these columns, the strip, and the list.

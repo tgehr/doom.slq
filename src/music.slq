@@ -532,64 +532,72 @@ def operatorPlayed(
 	):int[32]^4;
 }
 
+// How often a number of 13 bits can be halved, plus 1, or 0 for the number 0.
+def halvings(const number:int[32])lifted:int[32]{
+	(rest,even):=(dup(number),0:int[32]);
+	for bit in 0..13{
+		if even=0&&(rest&1)≠0{ even=(bit+1) as int[32]; }
+		rest=rest div 2;
+	}
+	return even;
+}
+// The next so many samples of one voice, on top of those of others.  What depends on time only is given for each of them.
+def voicePlayed(
+	voice:!ℕ,const m:Music,const heard:int[32]^CHIPLIMIT,const samples:int[32],const evenness:int[32]^CHIPLIMIT,const tremolos:int[32]^CHIPLIMIT
+)lifted:Music×int[32]^CHIPLIMIT{
+	(n,sums):=(dup(m),dup(heard));
+	start:=n[MU_TIME];
+	vibrato:=(start div 1024)&7;
+	until:=1024-(start&1023); // the vibrato moves then
+	v:=MU_VOICES+VO*voice;
+	o:=(MU_OPERATORS+2*OP*voice) as int[32];
+	(frequency,down,feedback):=(n[v+VO_FREQUENCY],n[v+VO_ON]≠0,n[v+VO_FEEDBACK]);
+	both:=(feedback&1)≠0;
+	back:=(feedback div 2)&7;
+	(modulator,carrier):=(settingOf(n,o,frequency,vibrato),settingOf(n,o+OP,frequency,vibrato));
+	(phaseA,quietA,stageA,out,before):=(n[o+OP_PHASE],n[o+OP_QUIET],n[o+OP_STAGE],n[o+OP_OUT],n[o+OP_BEFORE]);
+	(phaseB,quietB,stageB):=(n[o+OP+OP_PHASE],n[o+OP+OP_QUIET],n[o+OP+OP_STAGE]);
+	for k in 0..CHIPLIMIT{
+		if k<samples{
+			time:=start+k;
+			(moving,count):=(time&1,(time div 2+8191)&3);
+			(stepA,stepB):=if k<until then (modulator[SE_STEP],carrier[SE_STEP]) else (modulator[SE_NEXTSTEP],carrier[SE_NEXTSTEP]);
+			// The modulator's own output shifts its phase, and that of the carrier
+			// unless both are heard.
+			shift:=if back=0 then 0:int[32] else shiftedDown(before+out,9-back);
+			before=out;
+			(phaseA,quietA,stageA,out)=operatorPlayed(modulator,phaseA,quietA,stageA,down,shift,tremolos[k],stepA,moving,evenness[k],count);
+			sound:=0:int[32];
+			(phaseB,quietB,stageB,sound)=operatorPlayed(
+				carrier,phaseB,quietB,stageB,down,if both then 0:int[32] else out,tremolos[k],stepB,moving,evenness[k],count
+			);
+			sums[k]+=sound+(if both then out else 0:int[32]);
+		}
+	}
+	n[o+OP_PHASE]=phaseA;
+	n[o+OP_QUIET]=quietA;
+	n[o+OP_STAGE]=stageA;
+	n[o+OP_OUT]=out;
+	n[o+OP_BEFORE]=before;
+	n[o+OP+OP_PHASE]=phaseB;
+	n[o+OP+OP_QUIET]=quietB;
+	n[o+OP+OP_STAGE]=stageB;
+	return (n,sums);
+}
 // The next so many samples of the chip, with the registers as they are.
 def chipPlayed(const m:Music,const samples:int[32])lifted:Music×int[32]^CHIPLIMIT{
-	n:=dup(m);
-	sums:=vector(CHIPLIMIT,0:int[32]);
+	(n,sums):=(dup(m),vector(CHIPLIMIT,0:int[32]));
 	start:=n[MU_TIME];
-	// What depends on time only.
 	(evenness,tremolos):=(vector(CHIPLIMIT,0:int[32]),vector(CHIPLIMIT,0:int[32]));
 	for k in 0..CHIPLIMIT{
 		if k<samples{
 			time:=start+k;
-			count:=(time div 2+8191)&8191;
-			(rest,even):=(dup(count),0:int[32]);
-			for bit in 0..13{
-				if even=0&&(rest&1)≠0{ even=(bit+1) as int[32]; }
-				rest=rest div 2;
-			}
-			evenness[k]=even;
+			evenness[k]=halvings((time div 2+8191)&8191);
 			position:=(time div 64)%210;
 			tremolos[k]=(if position<105 then position else 210-position) div 16;
 		}
 	}
-	vibrato:=(start div 1024)&7;
-	until:=1024-(start&1023); // the vibrato moves then
-	for voice in 0..VOICES{
-		v:=MU_VOICES+VO*voice;
-		o:=(MU_OPERATORS+2*OP*voice) as int[32];
-		(frequency,down,feedback):=(n[v+VO_FREQUENCY],n[v+VO_ON]≠0,n[v+VO_FEEDBACK]);
-		both:=(feedback&1)≠0;
-		back:=(feedback div 2)&7;
-		(modulator,carrier):=(settingOf(n,o,frequency,vibrato),settingOf(n,o+OP,frequency,vibrato));
-		(phaseA,quietA,stageA,out,before):=(n[o+OP_PHASE],n[o+OP_QUIET],n[o+OP_STAGE],n[o+OP_OUT],n[o+OP_BEFORE]);
-		(phaseB,quietB,stageB):=(n[o+OP+OP_PHASE],n[o+OP+OP_QUIET],n[o+OP+OP_STAGE]);
-		for k in 0..CHIPLIMIT{
-			if k<samples{
-				time:=start+k;
-				(moving,count):=(time&1,(time div 2+8191)&3);
-				(stepA,stepB):=if k<until then (modulator[SE_STEP],carrier[SE_STEP]) else (modulator[SE_NEXTSTEP],carrier[SE_NEXTSTEP]);
-				// The modulator's own output shifts its phase, and that of the carrier
-				// unless both are heard.
-				shift:=if back=0 then 0:int[32] else shiftedDown(before+out,9-back);
-				before=out;
-				(phaseA,quietA,stageA,out)=operatorPlayed(modulator,phaseA,quietA,stageA,down,shift,tremolos[k],stepA,moving,evenness[k],count);
-				sound:=0:int[32];
-				(phaseB,quietB,stageB,sound)=operatorPlayed(
-					carrier,phaseB,quietB,stageB,down,if both then 0:int[32] else out,tremolos[k],stepB,moving,evenness[k],count
-				);
-				sums[k]+=sound+(if both then out else 0:int[32]);
-			}
-		}
-		n[o+OP_PHASE]=phaseA;
-		n[o+OP_QUIET]=quietA;
-		n[o+OP_STAGE]=stageA;
-		n[o+OP_OUT]=out;
-		n[o+OP_BEFORE]=before;
-		n[o+OP+OP_PHASE]=phaseB;
-		n[o+OP+OP_QUIET]=quietB;
-		n[o+OP+OP_STAGE]=stageB;
-	}
+	for voice in 0..VOICES{ (n,sums)=voicePlayed(voice,n,sums,samples,evenness,tremolos); }
 	for k in 0..CHIPLIMIT{
 		sum:=sums[k];
 		sums[k]=if sum>32767 then 32767:int[32] else if sum<-32768 then -(32768:int[32]) else sum;
