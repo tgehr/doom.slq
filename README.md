@@ -158,7 +158,7 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 - **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that makes a list fills a block and then puts it at the end (`src/lists.slq`). In the same way, only four columns of the view are drawn on at a time, or a tile of 16×16 pixels of the automap, and frames have eight pixels in a number.
 - **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. So such a part is a condition of its own, around the other one. It has to be around a look into a table that can be empty, such as those that only Boom has: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
 
-`src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a fifth longer; if something has been missing nevertheless, it says at its end in how many frames.
+`src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a little longer; if something has been missing nevertheless, it says at its end in how many frames.
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
@@ -179,7 +179,7 @@ make generate WAD=/path/to/doom1.wad EPISODE=all
 slq2d/build/slq2d src/play.slq --compile=playStep --output=step.hqir
 ```
 
-For the shareware version that is 77 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes two minutes and 5.4 GB of memory. For this, Silq's frontend makes a function of every loop and looks several times at what is in it, and so at what is in a loop within another one several times as often. That is why loops with a lot in them are not in other loops here, but in functions of their own.
+For the shareware version that is 77 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes two minutes and 5 GB of memory. For this, Silq's frontend makes a function of every loop and looks several times at what is in it, and so at what is in a loop within another one several times as often. That is why loops with a lot in them are not in other loops here, but in functions of their own.
 
 ## Rendering
 
@@ -227,7 +227,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 10.7 MB of Silq source, E1M1 alone 5.3 MB, and Freedoom's two games 55.9 MB with 36 maps and 57.6 MB with 32.
+The nine maps of the shareware episode together take 11.9 MB of Silq source, E1M1 alone 6 MB, and Freedoom's two games 59 MB with 36 maps and 63 MB with 32.
 
 With a single map or episode the program works, too: whatever would lead to a map that is not embedded leads to the first one that is, and an episode that is not embedded shows a notice when it is chosen for a new game.
 
@@ -383,7 +383,7 @@ make play WAD=/path/to/doom1.wad
 
 builds a program and starts it. It has the whole game, unless `EPISODE` or `MAP` choose a part of it. `SIZE` is the size of a frame, and `ARGS` has options for the program. `build/play/doom` starts the program without make. SDL 2 has to be there when a window opens, but not for building. The program has been tried on Linux and, with Wine, on Windows (see [below](#for-windows)).
 
-On the virtual machine of the table below, a build takes about two minutes and 2.7 GB of memory for the shareware version, 3.2 GB for FreeDM, and a little longer and 4.1 GB for all of Freedoom's Phase 1 or Phase 2. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 20 to 130 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
+On the virtual machine of the table below, a build takes about two minutes and 2.6 GB of memory for the shareware version, 2.7 GB for FreeDM, and a little longer and 3.6 GB for all of Freedoom's Phase 1 or Phase 2. But it is kept, so going back to another WAD, episode or size, or to code as it was before, takes no time. `build/play` is a link to the build that has been asked for last. They are in `~/.cache/doom.slq` (or `$XDG_CACHE_HOME/doom.slq`, or `$DOOM_SLQ_CACHE`), each named by a hash of what it has been made from: the WAD, the code, slq2d, the D compiler with its options, and the processor. One takes 30 to 140 MB. The ten that have been used last stay, for up to 30 days, and `make clean-cache` removes all of them. For the tests and `tools/preview.py`, slq2d keeps the programs that it runs in the same place, unless `SLQ2D_CACHE` is set, so repeating them saves the time for compiling D.
 
 | Key | |
 |---|---|
@@ -450,18 +450,18 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 4.5 ms | 7 ms | 12 to 13 ms |
-| the automap of E1M1 for 400 steps, and the way there | 3 ms | 6 to 7 ms | 10 to 12 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 4 ms | 6 ms | 11 to 12 ms |
-| a game of three players on E1M3, as one of them sees it, 500 steps | 3.5 ms | 6 to 7 ms | 11 to 17 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 6 ms | 9 to 10 ms | 18 to 20 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 5 ms | 7 to 8 ms | 17 to 20 ms |
-| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 4 to 5 ms | 6 to 8 ms | 11 to 14 ms |
-| the first map of The Community Chest by the rules of Boom, 3,177 steps | 7 to 8 ms | 10 to 11 ms | 18 to 20 ms |
+| the title sequence with its three demos, 11,700 steps | 2.5 to 3 ms | 4 to 5 ms | 16 to 20 ms |
+| the automap of E1M1 for 400 steps, and the way there | 1.5 ms | 5 to 6 ms | 14 to 16 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 2.5 to 3 ms | 5 to 6 ms | 16 to 19 ms |
+| a game of three players on E1M3, as one of them sees it, 500 steps | 2 ms | 4 to 5 ms | 10 to 13 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 3 to 4 ms | 6 to 9 ms | 19 to 22 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 3 to 4 ms | 5 to 7 ms | 17 to 24 ms |
+| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 2.5 to 3 ms | 4 to 6 ms | 16 to 17 ms |
+| the first map of The Community Chest by the rules of Boom, 3,177 steps | 5 to 5.5 ms | 9 to 11 ms | 26 to 34 ms |
 
-In the title sequence, drawing takes about 70 % of this, the music 1 ms, and the rules of the game less than 0.2 ms. Frames of 640×400 take more than twice as long, 10 to 11 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, such a step takes 9 ms.
+The slowest step has been the first one of the program each time, in which the branches that are not taken cost most; the longest of the others took 5 to 17 ms. Of the instructions in the first 900 steps of the title sequence, drawing takes about 70 %, the music a quarter, and the rules of the game 6 %. Frames of 640×400 take more than twice as long, 6 to 7 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, such a step takes 6 to 8 ms.
 
-These times include everything classical in the branches that the state does not take, and after a `return` that it has taken, since a quantum computer would have to do that as well. `make play DEAD_BRANCHES=skip`, or `--skip-dead-branches` for `tools/play.py`, lets slq2d leave it out. The game is the same then, and a step of the title sequence takes 3 to 4 ms on average, instead of 4.5.
+These times include everything classical in the branches that the state does not take, and after a `return` that it has taken, since a quantum computer would have to do that as well. `make play DEAD_BRANCHES=skip`, or `--skip-dead-branches` for `tools/play.py`, lets slq2d leave it out. The game is the same then, and hardly faster, but the first step takes 6 to 10 ms, and a build half the time.
 
 slq2d translates `src/play.slq` to D, with `--emit-d` and a `--root` for each function in it. There is nothing to run in that file, so what comes out is a D module without a main function, for the program in `play/`. `play/game.d` is the only file that knows what the code from slq2d looks like, so if the functions come from elsewhere, that is what has to change. The others are `main.d` with the loop, the clock, saved games and recordings, `net.d` with the network, `window.d` with the picture, the keys, the mouse and the sound, `pads.d` with gamepads, `keys.d` with what the keys mean, `bindings.d` with those that can be changed, `settings.d` with what is kept, `terminal.d` with the text at the end, and `sdl.d`, which declares and loads the part of SDL that is used.
 

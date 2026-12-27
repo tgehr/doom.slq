@@ -200,18 +200,16 @@ def inOrder(const sprites:Sprites,const count:int[32])lifted:Sprites{
 // wall.  In a column the last one of them counts that is there.
 SPRITEWORDS:=SPRITELIMIT div 64;
 Cuts:=uint[64]^(WALLWORDS*SPRITELIMIT);
-// R_DrawSprite, the part about walls, for a word of them.
-def wallsAround(n:!ℕ,word:!ℕ,const sprites:Sprites,const walls:Walls,const count:int[32])lifted:uint[64]^3{
+// R_DrawSprite, the part about walls, for a thing and for 64 of them, of which there are so many.
+SOME:=64*WALL;
+def wallsAround(const thing:int[32]^7,const some:int[32]^SOME,const many:int[32])lifted:uint[64]^3{
 	(tops,bottoms,behind):=(0:uint[64],0:uint[64],0:uint[64]);
-	s:=SPRITE*n;
-	(left,right,scale,x,y,bottom,top):=(
-		sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE],sprites[s+SP_X],sprites[s+SP_Y],sprites[s+SP_BOTTOM],sprites[s+SP_TOP]
-	);
+	(left,right,scale,x,y,bottom,top):=(thing[0],thing[1],thing[2],thing[3],thing[4],thing[5],thing[6]);
 	for k in 0..64{
-		w:=WALL*(64*word+k);
-		(first,last,hides,masked,bit):=(walls[w+WA_LEFT],walls[w+WA_RIGHT],walls[w+WA_HIDES],walls[w+WA_MASKED],LOWBITS[k]+1);
-		(one,other,seg,hideBottom,hideTop):=(walls[w+WA_SCALE],walls[w+WA_SCALE2],walls[w+WA_SEG],walls[w+WA_HIDEBOTTOM],walls[w+WA_HIDETOP]);
-		if 64*word+k<count&&first<=right&&last>=left&&hides≠0{
+		w:=WALL*k;
+		(first,last,hides,masked,bit):=(some[w+WA_LEFT],some[w+WA_RIGHT],some[w+WA_HIDES],some[w+WA_MASKED],LOWBITS[k]+1);
+		(one,other,seg,hideBottom,hideTop):=(some[w+WA_SCALE],some[w+WA_SCALE2],some[w+WA_SEG],some[w+WA_HIDEBOTTOM],some[w+WA_HIDETOP]);
+		if k<many&&first<=right&&last>=left&&hides≠0{
 			before:=larger(one,other)>=scale;
 			if before&&smaller(one,other)<scale{
 				(x1,y1,x2,y2):=segEnds(seg);
@@ -227,17 +225,29 @@ def wallsAround(n:!ℕ,word:!ℕ,const sprites:Sprites,const walls:Walls,const c
 	}
 	return (tops,bottoms,behind);
 }
-def cutsOf(const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32])lifted:Cuts×Cuts×Cuts{
-	(tops,bottoms,behind):=(vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64]));
-	for some in 0..SPRITELIMIT div 16{
-		if 16*some<things{
-			for each in WALLWORDS*16*some..WALLWORDS*16*(some+1){
-				(over,under,after):=wallsAround(each div WALLWORDS,each%WALLWORDS,sprites,walls,count);
-				(tops[each],bottoms[each],behind[each])=(over,under,after);
-			}
-		}
+def someWalls(const walls:Walls,word:!ℕ)lifted:int[32]^SOME{
+	some:=vector(SOME,0:int[32]);
+	for k in 0..SOME{ some[k]=walls[SOME*word+k]; }
+	return some;
+}
+// The same for all things.
+def cutsBy(word:!ℕ,const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32],const cuts:Cuts×Cuts×Cuts)lifted:Cuts×Cuts×Cuts{
+	(tops,bottoms,behind):=dup(cuts);
+	(some,many):=(someWalls(walls,word),count-64*word);
+	for n in 0..SPRITELIMIT{
+		s:=SPRITE*n;
+		thing:=[
+			sprites[s+SP_LEFT],sprites[s+SP_RIGHT],sprites[s+SP_SCALE],sprites[s+SP_X],sprites[s+SP_Y],sprites[s+SP_BOTTOM],sprites[s+SP_TOP]
+		]:int[32]^7;
+		(over,under,after):=if n<things then wallsAround(thing,some,many) else (0:uint[64],0:uint[64],0:uint[64]);
+		(tops[WALLWORDS*n+word],bottoms[WALLWORDS*n+word],behind[WALLWORDS*n+word])=(over,under,after);
 	}
 	return (tops,bottoms,behind);
+}
+def cutsOf(const sprites:Sprites,const things:int[32],const walls:Walls,const count:int[32])lifted:Cuts×Cuts×Cuts{
+	cuts:=(vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64]),vector(WALLWORDS*SPRITELIMIT,0:uint[64])):Cuts×Cuts×Cuts;
+	for word in 0..WALLWORDS{ if 64*word<count{ cuts=cutsBy(word,sprites,things,walls,count,cuts); } }
+	return cuts;
 }
 // Which walls have holes.
 def gratingsOf(const walls:Walls,const count:int[32])lifted:uint[64]^WALLWORDS{
