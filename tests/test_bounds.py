@@ -169,6 +169,23 @@ class CountTests(unittest.TestCase):
             with self.subTest(record=record, place=place):
                 self.assertEqual(dict(example(text.format(record, place)).looks), looks)
 
+    def test_gates(self):
+        """As many with two controls as there are bits for a sum, a comparison or a choice, and entries, times their bits if they depend on the state."""
+        text = """TABLE:=([1,2,3,4,5]:!int[32][]);
+        def main(const x:int[32],const y:int[32],const a:uint[8]^320)lifted:int[32]{{ {} }}"""
+        whole = "s:=0:int[32]; for k in 0..32{{ s+=a[{}] as int[32]; }} return s;"
+        for body, kinds in (
+            ("return x+y;", {"sums": 32}), ("return x*y;", {"products": 512}), ("return 8*x;", {}), ("return 5*x;", {"products": 32}), ("return x div 8;", {}),
+            ("return x&15;", {}), ("return if x<y then x else y;", {"sums": 32, "choices": 32}), ("s:=dup(x); if x=0{ s=y; } return s;", {"sums": 32, "choices": 32}),
+            ("return TABLE[x];", {"tables": 5}), ("return a[x] as int[32];", {"arrays": 320 * 8}), ("return a[32*x+5] as int[32];", {"sums": 32, "arrays": 10 * 8}),
+            # A whole record takes as much as one look at an unknown place, also if its places are put together from numbers of rounds.
+            (whole.format("32*x+k"), {"sums": 64 * 32, "arrays": 320 * 8}), (whole.format("8*(4*x+k div 8)+k%8"), {"sums": 96 * 32, "arrays": 320 * 8}),
+        ):
+            with self.subTest(body):
+                step = example(text.format(body))
+                self.assertEqual({kind: gates for kind, gates in step.kinds.items() if gates}, kinds)
+                self.assertEqual(step.gates[step.first], sum(kinds.values()))
+
 
 if __name__ == "__main__":
     unittest.main()

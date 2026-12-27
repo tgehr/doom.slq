@@ -60,7 +60,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
-- `tools/count.py` — counts [what a step comes to](#the-size-of-a-step) if nothing is left out, with `tools/silq_syntax.py`, which reads Silq.
+- `tools/count.py` — counts [what a step comes to](#the-size-of-a-step) if nothing is left out, and about how many gates that takes, with `tools/silq_syntax.py`, which reads Silq.
 - `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it. In `play/windows/` is what the code from slq2d takes from POSIX, for Windows.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game, its music, and PrBoom+.
 
@@ -155,15 +155,15 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 `isUnfinished(state)` says that a step has ended in the middle of a tic. Its frame is black then, and there is nothing to hear. The next step goes on with that tic, whatever its input says, so a caller can just take one after the other. One who does not want to miss an input word or a melting screen goes on with `ticOn(state,copy)`, where `copy` is the saved game that is being loaded, or any state, until the tic is over. Then `gameStepAfter(state,played,input)`, given the state before the tic and the one after it, does the rest of the step, and so do `soundStepAfter`, `musicStepAfter` and `netStepAfter`. That is what the program in `play/` does.
 
-`tools/count.py`, or `make count` with a `WAD`, goes through the source as a circuit would, and counts operators, places in arrays, assignments, calls, rounds and returns, or says where a circuit would look into an empty table. It does not know how many gates each of them takes. An array that is indexed with a number from the state is a case of its own, since every entry matters that this can lead to. That is all of them, or if the array has records whose size is a power of two, one from each. So it also counts how often that happens, and how many entries matter in all. For the nine levels of the shareware version, one player, and frames of 320×200:
+`tools/count.py`, or `make count` with a `WAD`, goes through the source as a circuit would, and counts operators, places in arrays, assignments, calls, rounds and returns, or says where a circuit would look into an empty table. An array that is indexed with a number from the state is a case of its own, since every entry matters that this can lead to. That is all of them, or if the array has records whose size is a power of two, one from each. So it also counts how often that happens, and how many entries matter in all. From the widths of the numbers it estimates how many gates with two controls (Toffoli gates) simple circuits for all of this would have, before anything has been uncomputed: as many as there are bits for a sum, a comparison or a choice, half the square of that for a product, one for each entry that matters of a constant table, and one for each bit of these entries if the array depends on the state. `--gates` shows which functions they are in. For the nine levels of the shareware version, one player, and frames of 320×200:
 
-| | operations | places that depend on the state | entries that matter |
-|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 332 million | 28 million | 6.8 · 10^11 |
-| `renderView`, one view | 76 million | 6.6 million | 2.8 · 10^11 |
-| `ticOf`, the rules of the game | 113 million | 11 million | 1.5 · 10^10 |
+| | operations | places that depend on the state | entries that matter | gates with two controls |
+|---|---|---|---|---|
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 332 million | 28 million | 6.8 · 10^11 | 8.5 · 10^12 |
+| `renderView`, one view | 76 million | 6.6 million | 2.8 · 10^11 | 3.8 · 10^12 |
+| `ticOf`, the rules of the game | 113 million | 11 million | 1.5 · 10^10 | 1.8 · 10^11 |
 
-More than a quarter of all these entries are texels of walls and things, in one table that every pixel looks into, and a fifth are pixels of the frame, at places that depend on the state.
+More than a quarter of all these entries are texels of walls and things, in one table that every pixel looks into, and a fifth are pixels of the frame, at places that depend on the state. Most gates are for looking into the lists of a view, whose entries have 32 bits each.
 
 ## Rendering
 
