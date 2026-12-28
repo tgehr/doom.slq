@@ -660,7 +660,7 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         starts_at = struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)
         place = put(sprite.data, starts_at)
         hanging.append([add_posts(place + start + 3) for start in starts_at])
-    drawn.extend(bytes(8))  # who takes a word can take the next one, too
+    drawn.extend(bytes(-len(drawn) % 128 + 128))  # who takes a word, or 16 of them, can take the next ones, too
     return [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
         ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),

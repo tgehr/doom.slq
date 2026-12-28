@@ -108,7 +108,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	(groups,words,rows):=(groupsOf(width),columnWords(height),runBlocks(height));
 	(pieces,hides):=gapsFilled[width](sight,ended,planes,looks,ages,gaps);
 	(numbers,all4):=floorsSpread[groups,words,height,false,gapBlocks(width),floorRounds(width)](pieces);
-	(drawn,all5):=stripsDrawn[groups,words,height,true,stripBlocks(width),wallRounds(width,height)](numbers,solid,0:int[32]);
+	(drawn,all5):=stripsDrawn[groups,words,height,true,stripBlocks(width),wallRounds(width,height)](numbers,solid,vector(256,0:uint[8]));
 	(runs,many,all6):=if hides then runsAlso[width,groups,words,height,rows,gapBlocks(width),floorRounds(width)](drawn,pieces)
 		else runsFound[width,groups,words,height,rows](drawn);
 	picture:=floorsColored[width,height,groups,words,rows,keeping](
@@ -118,7 +118,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	(sprites,things,all7):=thingsSeen[width,shading](th,se,sight,rooms,found);
 	for which in 0..2{ sprites=weaponSeen[width,shading](sight,se[sectorRecord(here)+SE_LIGHT] div 16,own,which,sprites); }
 	(posts,position,all8):=stripsHung[width,shading](se,sight,walls,count,sprites,things,sets,clips,firsts,fuzz);
-	(whole,all9):=stripsDrawn[groups,words,height,false,postBlocks(width),pixelRounds(width,height)](picture,posts,256*ofView(sight,6:int[32]));
+	(whole,all9):=stripsDrawn[groups,words,height,false,postBlocks(width),pixelRounds(width,height)](picture,posts,shadesOf(ofView(sight,6:int[32])));
 	frame:=dup(before);
 	across:=rowWords(width);
 	for part in 0..across{ frame=columnsPlaced[width,height,groups,words,across](part as !int[32],sight,whole,frame); }

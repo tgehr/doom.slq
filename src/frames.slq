@@ -25,6 +25,38 @@ def withPixel(const eight:uint[64],const place:int[32],const pixel:uint[8])lifte
 	return (eight&~BYTES[place])|((all as uint[64])&BYTES[place]);
 }
 
+// The frame with all of its rows so many pixels farther to the left as there are to the left of a view, and zeros behind them.  Where a view begins depends on
+// the state, but the pixels of a frame that is moved like this are at places that do not.  It takes one turn for each bit of that number.  This is a multiple
+// of a twentieth of the width, so with most widths a multiple of eight.
+def movedLeft[width:!ℕ,height:!ℕ](const frame:Frame(width,height),const far:int[32])lifted:Frame(width,height){
+	left:=dup(frame);
+	for turn in 0..12{
+		if 2^turn<rowWords(width){
+			if (far&((8*2^turn) as !int[32]))≠0{ left=wordsLeft[width,height](left,2^turn); }
+		}
+	}
+	if width%160≠0{
+		if (far&7)≠0{ left=pixelsLeft[width,height](left,far); }
+	}
+	return left;
+}
+def wordsLeft[width:!ℕ,height:!ℕ](const frame:Frame(width,height),far:!ℕ)lifted:Frame(width,height){
+	(left,words):=(dup(frame),rowWords(width));
+	for k in 0..words*height{ left[k]=if k%words+far<words then left[k+far] else 0:uint[64]; }
+	return left;
+}
+// The same for less than eight pixels.
+def pixelsLeft[width:!ℕ,height:!ℕ](const frame:Frame(width,height),const far:int[32])lifted:Frame(width,height){
+	(left,words):=(dup(frame),rowWords(width));
+	for k in 0..words*height{
+		both:=(left[k] as 𝔹^64)~((if k%words+1<words then left[k+1] else 0:uint[64]) as 𝔹^64);
+		four:=if (far&4)≠0 then both[32..120] else both[0..88];
+		two:=if (far&2)≠0 then four[16..88] else four[0..72];
+		left[k]=(if (far&1)≠0 then two[8..72] else two[0..64]) as uint[64];
+	}
+	return left;
+}
+
 // The same with a number for each pixel.
 def pixelsOf[width:!ℕ,height:!ℕ](const frame:Frame(width,height))lifted:uint[8]^(width*height){
 	(pixels,words):=(vector(width*height,0:uint[8]),rowWords(width));

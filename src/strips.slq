@@ -35,6 +35,9 @@ NOTHING:=65535:!uint[16];
 EMPTY:=18446744073709551615:!uint[64]; // four times nothing
 // The first pixel of four.
 def lowestPixel(const four:uint[64])lifted:uint[16]{ return ((four as 𝔹^64)[0..16]) as uint[16]; }
+// Whether there is nothing in one of the four.  With all bits inverted that is 0, and when 1 is taken from each of them, a 0 is the only one that did not have its
+// highest bit before and has it then.
+def hasNothing(const four:uint[64])lifted:𝔹{ return ((~four-(281479271743489:!uint[64]))&four&(9223512776490647552:!uint[64]))≠0; }
 // Two pixels in one number.
 def twoPixels(const one:uint[8],const other:uint[8])lifted:uint[16]{ return ((one as 𝔹^8)~(other as 𝔹^8)) as uint[16]; }
 def onePixel(const both:uint[16])lifted:uint[8]{ return ((both as 𝔹^16)[0..8]) as uint[8]; }
@@ -64,8 +67,15 @@ def fuzzBelow(const position:int[32])lifted:𝔹{
 
 // What is drawn now: which column of the group, the next row, how many are left, the first texel, the place, the step, the colour map and the paint.
 Strip:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32];
+// Which colour each one becomes in some light.
+Shades:=uint[8]^256;
+def shadesOf(const level:int[32])lifted:Shades{
+	shades:=vector(256,0:uint[8]);
+	for color in 0..256{ shades[color]=assetColormap[256*level+(color as !int[32])]; }
+	return shades;
+}
 // Eight rows of a blur: the pixels that are there become darker.
-def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const blur:int[32])lifted:Group(words)×Strip{
+def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const darker:Shades)lifted:Group(words)×Strip{
 	(result,(column,row,left,source,place,step,level,paint)):=(dup(group),dup(strip));
 	(at,start):=(words*column+2*(row div 8),row&7);
 	// The pixel above them, and those below.
@@ -78,7 +88,7 @@ def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const bl
 		coming=if k=3 then dup(below) else pushed(coming,0:uint[16]);
 		if k>=start&&left>0{
 			both:=if fuzzBelow(place) then lowestPixel(old) else dup(before);
-			pixel=twoPixels(assetColormap[blur+int8(onePixel(both))],assetColormap[blur+int8(otherPixel(both))]);
+			pixel=twoPixels(darker[int8(onePixel(both))],darker[int8(otherPixel(both))]);
 			place=if place=49 then 0:int[32] else place+1;
 			left-=1;
 		}
@@ -142,7 +152,7 @@ def stripFrom(const entry:Entry)lifted:Strip{
 }
 // Eight rounds for a group of columns.  In a round the next strip begins if there is none, and then eight rows of it are drawn.
 def roundsDrawn[words:!ℕ,solid:!𝔹](
-	const group:Group(words),const number:int[32],const strip:Strip,const reading:Reading,const blur:int[32]
+	const group:Group(words),const number:int[32],const strip:Strip,const reading:Reading,const darker:Shades
 )lifted:Group(words)×Strip×Reading{
 	(result,now):=(dup(group),dup(strip));
 	(window,these,later,block,entry,has):=dup(reading);
@@ -156,7 +166,7 @@ def roundsDrawn[words:!ℕ,solid:!𝔹](
 			if solid{
 				(result,now)=eightDrawn[words,true](result,now);
 			}else if now[6]<0{
-				(result,now)=eightBlurred[words](result,now,blur);
+				(result,now)=eightBlurred[words](result,now,darker);
 			}else{
 				(result,now)=eightDrawn[words,false](result,now);
 			}
@@ -185,7 +195,7 @@ def groupChanged[groups:!ℕ,words:!ℕ,height:!ℕ](const drawing:Drawing(group
 	return (picture,next,group,strip,reading);
 }
 def blockDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ](
-	const list:List(blocks),const next:int[32]^(blocks+1),const drawing:Drawing(groups,words),const blur:int[32]
+	const list:List(blocks),const next:int[32]^(blocks+1),const drawing:Drawing(groups,words),const darker:Shades
 )lifted:Drawing(groups,words){
 	(picture,number,group,strip,reading):=dup(drawing);
 	reading=entryRead(windowMoved[blocks](list,next,reading));
@@ -193,14 +203,14 @@ def blockDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ](
 	for k in 0..8{
 		// There is a strip, or the next one is in these columns.
 		if strip[2]>0||reading[5]&&firstOfFour(reading[4][0]) div GROUP=number{
-			(group,strip,reading)=roundsDrawn[words,solid](group,number,strip,reading,blur);
+			(group,strip,reading)=roundsDrawn[words,solid](group,number,strip,reading,darker);
 		}
 	}
 	return (picture,number,group,strip,reading);
 }
 // A picture with all strips of a list, and whether there has been time for all of them.
 def stripsDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ,rounds:!ℕ](
-	const picture:Picture(groups,words),const list:List(blocks),const blur:int[32]
+	const picture:Picture(groups,words),const list:List(blocks),const darker:Shades
 )lifted:Picture(groups,words)×𝔹{
 	next:=onward[blocks](list[1]);
 	state:=(
@@ -208,7 +218,7 @@ def stripsDrawn[groups:!ℕ,words:!ℕ,height:!ℕ,solid:!𝔹,blocks:!ℕ,round
 		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]):Strip,begunWith[blocks](list,next)
 	):Drawing(groups,words);
 	for k in 0..(rounds+BLOCK sub 1) div BLOCK{
-		if state[3][2]>0||goesOn[blocks](next,state[4]){ state=blockDrawn[groups,words,height,solid,blocks](list,next,state,blur); }
+		if state[3][2]>0||goesOn[blocks](next,state[4]){ state=blockDrawn[groups,words,height,solid,blocks](list,next,state,darker); }
 	}
 	over:=!(state[3][2]>0||goesOn[blocks](next,state[4]));
 	(result,number,group,strip,reading):=state;
