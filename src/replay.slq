@@ -29,17 +29,24 @@ def digestTable(start:!ℕ,const table:!int[32][]):!ℕ{
 	return digest;
 }
 
+def listOf(const ls:!Lists,number:!ℕ):!int[32][]{
+	return if number=0 then ls[0]:!int[32][] else if number=1 then ls[1]:!int[32][] else if number=2 then ls[2]:!int[32][]
+		else if number=3 then ls[3]:!int[32][] else if number=4 then ls[4]:!int[32][] else if number=5 then ls[5]:!int[32][]
+		else if number=6 then ls[6]:!int[32][] else if number=7 then ls[7]:!int[32][] else if number=8 then ls[8]:!int[32][]
+		else if number=9 then ls[9]:!int[32][] else ls[10]:!int[32][];
+}
+
 // What a player would call the state, then a digest of all of it: x, y, z,
 // angle, health, tic, digest.
 def summary(const state:!DoomState){
-	((pl,th,se,li,od,bl),all):=dup(state);
+	((pl,th,se,li,od,ls),all):=dup(state);
 	own:=recordFor(pl,0:!int[32]);
 	t:=THING*own[PL_THING];
 	digest:=2166136261:!ℕ;
-	for table in 0..6+assetPlayers{
+	for table in 0..16+assetPlayers{
 		digest=digestTable(digest,if table=0 then pl:!int[32][] else if table=1 then th:!int[32][]
 			else if table=2 then se:!int[32][] else if table=3 then li:!int[32][]
-			else if table=4 then od:!int[32][] else if table=5 then bl:!int[32][] else all[table sub 6]:!int[32][]);
+			else if table=4 then od:!int[32][] else if table<16 then listOf(ls,table sub 5) else all[table sub 16]:!int[32][]);
 	}
 	return (th[t+MO_X],th[t+MO_Y],th[t+MO_Z],th[t+MO_ANGLE],own[PL_HEALTH],pl[LV_TIC],digest);
 }

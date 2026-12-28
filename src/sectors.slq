@@ -50,7 +50,7 @@ LINES_OUTSIDE:=4:!int[32]; // what is around the ring around a pillar (EV_DoDonu
 def linesAsked(const od:Order,const sector:int[32],const what:int[32],const about:int[32],const place:int[32])lifted:Order{
 	(first,count):=linesAround(sector);
 	o:=jobBegun(od,J_LINES,sector,what,first,count);
-	j:=jobRecord(o);
+	j:=JOB_NEW;
 	o[j+LN_AT]=0:int[32];
 	o[j+LN_ABOUT]=about;
 	o[j+LN_PLACE]=place;
@@ -90,8 +90,8 @@ def beyond(const line:int[32],const sector:int[32])lifted:int[32]{
 // with the height that they are compared to; a 23rd that is higher than that ends the program.
 MOSTHIGHER:=21;
 def linesOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(sector,what,at,about):=(od[j+JO_SLOT],od[j+LN_WHAT],od[j+LN_AT],od[j+LN_ABOUT]);
 	s:=sectorRecord(sector);
 	(own,above):=(se[s+SE_FLOOR],se[s+SE_CEILING]);
@@ -106,7 +106,7 @@ def linesOn(const w:World)lifted:World{
 		if what=LINES_OUTSIDE{
 			if back≠about&&(assetBoom=0||back≠NONE){
 				od[JB_FOUND]=back;
-				return (pl,th,se,li,jobDone(od,true),bl);
+				return (pl,th,se,li,jobDone(od,true),ls);
 			}
 		}else if near≠NONE&&(what≠LINES_MODEL||back≠NONE)&&(what≠LINES_STAIR||assetBoom=1||(lineFlags(line)&TWOSIDED)≠0){
 			o:=sectorRecord(near);
@@ -131,7 +131,7 @@ def linesOn(const w:World)lifted:World{
 			}else if what=LINES_MODEL||what=LINES_CHANGE{
 				if se[o+od[j+LN_PLACE]]=about{
 					od[JB_FOUND]=near;
-					return (pl,th,se,li,jobDone(od,true),bl);
+					return (pl,th,se,li,jobDone(od,true),ls);
 				}
 				// By a mistake, the original goes by the number of lines that the last neighbour has which it has looked at, so it
 				// can stop too early, or go on with the lines of the next sectors.
@@ -142,7 +142,7 @@ def linesOn(const w:World)lifted:World{
 				locked:=if assetBoom=1 then od[j+LN_PLACE]≠0&&se[o+SE_STAIRLOCK]≠0 else false:!𝔹;
 				if se[o+SE_MOVER]=0&&!locked{
 					od[JB_FOUND]=near;
-					return (pl,th,se,li,jobDone(od,true),bl);
+					return (pl,th,se,li,jobDone(od,true),ls);
 				}
 			}
 		}
@@ -171,7 +171,7 @@ def linesOn(const w:World)lifted:World{
 		}
 		od=jobDone(od,false);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- What is done to all sectors with a tag is a job of its own (src/specials.slq), which a line starts as a rule.
@@ -182,8 +182,9 @@ AF_EFFECT:=JO_D;
 AF_KIND:=JO_E;
 AF_AMOUNT:=JO_F;
 def affectBegun(const od:Order,const tag:int[32],const effect:int[32],const kind:int[32],const amount:int[32],const line:int[32])lifted:Order{
-	o:=jobAt(jobBegun(od,J_AFFECT,NOBODY,line,0:int[32],tag),1:int[32]);
-	j:=jobRecord(o);
+	o:=jobBegun(od,J_AFFECT,NOBODY,line,0:int[32],tag);
+	j:=JOB_NEW;
+	o[j+JO_STAGE]=1:int[32];
 	o[j+AF_EFFECT]=effect;
 	o[j+AF_KIND]=kind;
 	o[j+AF_AMOUNT]=amount;
@@ -210,13 +211,13 @@ def moverOf(
 // A record for a mover or a light at the end of the running order.  When no
 // slot is free nothing happens; the original allocates without limit.
 def startMover(const w:World,const sector:int[32],const m:Mover)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	if od[OD_FREE]=0{ return (pl,th,se,li,od,bl); }
-	slot:=od[queueStart+od[OD_NEXTFREE]];
+	(pl,th,se,li,od,ls):=dup(w);
+	if od[OD_FREE]=0{ return (pl,th,se,li,od,ls); }
+	slot:=ls[LS_FREE][od[OD_NEXTFREE]];
 	od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
 	od[OD_FREE]-=1;
-	last:=OD_LIST+od[OD_COUNT];
-	od[last]=slot;
+	last:=od[OD_COUNT];
+	ls[LS_ORDER][last]=slot;
 	od[OD_COUNT]+=1;
 	t:=THING*slot;
 	stamp:=(th[t+TH_STAMP]+1)&32767;
@@ -227,7 +228,7 @@ def startMover(const w:World,const sector:int[32],const m:Mover)lifted:World{
 	s:=sectorRecord(sector);
 	if movesFloor(m[TH_KIND]){ se[s+SE_MOVER]=slot+1; }
 	if movesCeiling(m[TH_KIND]){ se[s+SE_CEILINGMOVER]=slot+1; }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 // To the original, whatever moves a sector is a mover of the floor.
 def movesFloor(const kind:int[32])lifted:𝔹{

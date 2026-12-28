@@ -32,14 +32,14 @@ EFFECT_GENERAL:=1002:!int[32]; // one of Boom's
 EFFECT_BEGINS:=1003:!int[32];  // what is special about a sector when a level starts (P_SpawnSpecials)
 def sectorAsked(const od:Order,const sector:int[32],const effect:int[32],const kind:int[32],const amount:int[32],const line:int[32],const special:int[32])lifted:Order{
 	o:=jobBegun(od,J_SECTOR,sector,effect,kind,amount);
-	j:=jobRecord(o);
+	j:=JOB_NEW;
 	o[j+SX_LINE]=line;
 	o[j+SX_SPECIAL]=special;
 	return o;
 }
 def sectorOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,sector,effect,kind,line,special):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SX_EFFECT],od[j+SX_KIND],od[j+SX_LINE],od[j+SX_SPECIAL]);
 	s:=sectorRecord(sector);
 	(floor,ceiling):=(se[s+SE_FLOOR],se[s+SE_CEILING]);
@@ -53,16 +53,16 @@ def sectorOn(const w:World)lifted:World{
 			ring:=beyond(listedLine(linesAround(sector)[0]),sector);
 			busy:=if ring=NONE then true else assetBoom=1&&se[sectorRecord(ring)+SE_MOVER]≠0;
 			od[j+SX_RING]=ring;
-			return (pl,th,se,li,if busy then jobDone(od,false) else linesAsked(od,ring,LINES_OUTSIDE,sector,0:int[32]),bl);
+			return (pl,th,se,li,if busy then jobDone(od,false) else linesAsked(od,ring,LINES_OUTSIDE,sector,0:int[32]),ls);
 		}
-		return (pl,th,se,li,aroundAsked(od,se,sector),bl);
+		return (pl,th,se,li,aroundAsked(od,se,sector),ls);
 	}
 	if stage=1&&(effect=EFFECT_FLOOR&&kind=FLOOR_LOWERANDCHANGE||assetBoom=1&&(effect=EFFECT_CHANGE&&kind≠CHANGE_TRIGGER||general&&generalChange(special)≠0&&(special&32)≠0)){
 		// It will look like a neighbour, which has to be found first.
 		od[j+JO_STAGE]=2:int[32];
 		goal:=if effect=EFFECT_FLOOR then od[AR_LOWFLOOR] else if effect=EFFECT_CHANGE then floor else generalGoal(od,floor,ceiling,special);
 		byFloors:=if general then generalByFloors(special) else true:!𝔹;
-		return (pl,th,se,li,linesAsked(od,sector,if assetBoom=1 then LINES_MODEL else LINES_CHANGE,goal,if byFloors then SE_FLOOR as int[32] else SE_CEILING as int[32]),bl);
+		return (pl,th,se,li,linesAsked(od,sector,if assetBoom=1 then LINES_MODEL else LINES_CHANGE,goal,if byFloors then SE_FLOOR as int[32] else SE_CEILING as int[32]),ls);
 	}
 	model:=if stage=2 then od[JB_FOUND] else NONE;
 	m:=moverOf(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32]);
@@ -73,7 +73,7 @@ def sectorOn(const w:World)lifted:World{
 		// Where there is no floor outside because of a wall, the original reads what is at the beginning of the memory
 		// (DonutOverrun): 0, and flat number 22.
 		if stage=1{
-			if od[JB_RESULT]=0{ return (pl,th,se,li,jobDone(od,false),bl); }
+			if od[JB_RESULT]=0{ return (pl,th,se,li,jobDone(od,false),ls); }
 			(goal,flat):=if od[JB_FOUND]=NONE then (0:int[32],DONUTFLAT:int[32]) else (se[sectorRecord(od[JB_FOUND])+SE_FLOOR],se[sectorRecord(od[JB_FOUND])+SE_FLOORFLAT]);
 			od[j+SX_GOAL]=goal;
 			od[j+JO_STAGE]=3:int[32];
@@ -180,7 +180,7 @@ def sectorOn(const w:World)lifted:World{
 	}
 	if sound≠SFX_NONE{ od=soundAsked(od,sound,-(sector+1)); }
 	if over{ od=jobDone(od,true); }
-	return if m[TH_KIND]=0 then (pl,th,se,li,od,bl) else startMover((pl,th,se,li,od,bl):World,at,m);
+	return if m[TH_KIND]=0 then (pl,th,se,li,od,ls) else startMover((pl,th,se,li,od,ls):World,at,m);
 }
 
 // EV_BuildStairs and EV_DoGenStairs from one sector on: every step is a rising floor behind the one before, as long as
@@ -192,8 +192,8 @@ SA_HEIGHT:=JO_C;
 SA_FLAT:=JO_D;
 SA_BEFORE:=JO_E;  // the step before, plus 1
 def stairsOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(sector,kind,special):=(od[j+JO_SLOT],od[j+SA_KIND],od[j+SA_SPECIAL]);
 	s:=sectorRecord(sector);
 	slow:=kind=STAIRS_BUILD8;
@@ -209,7 +209,7 @@ def stairsOn(const w:World)lifted:World{
 		next:=od[JB_FOUND];
 		if next=NONE{
 			od[JB_NUMBER]=sector;
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		passed:=od[JB_NUMBER];
 		od[j+SA_HEIGHT]+=if assetBoom=1 then size else passed*size;
@@ -234,7 +234,7 @@ def stairsOn(const w:World)lifted:World{
 		}
 	}
 	flat:=od[j+SA_FLAT];
-	return startMover((pl,th,se,li,linesAsked(od,sector,LINES_STAIR,flat,if general then 1:int[32] else 0:int[32]),bl):World,sector,m);
+	return startMover((pl,th,se,li,linesAsked(od,sector,LINES_STAIR,flat,if general then 1:int[32] else 0:int[32]),ls):World,sector,m);
 }
 
 // --- What a line does to all sectors with its tag, and whether that is anything at all.  Some effects also copy
@@ -244,8 +244,8 @@ AF_ANY:=JO_H;
 AF_COUNT:=JO_I;  // how many things have been running, or how bright it gets
 AF_SECTOR:=JO_J;
 def affectOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	stage:=od[j+JO_STAGE];
 	(line,special):=(od[j+AF_LINE],od[j+AF_SPECIAL]);
 	if stage=0{
@@ -266,7 +266,7 @@ def affectOn(const w:World)lifted:World{
 	if stage=1{
 		if effect=EFFECT_EXIT||effect=EFFECT_SECRETEXIT{
 			pl[LV_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		stops:=effect=EFFECT_STOPPLATFORM||effect=EFFECT_STOPCRUSHING;
 		od[j+AF_AT]=0:int[32];
@@ -276,11 +276,11 @@ def affectOn(const w:World)lifted:World{
 		if stops||crushes||lifts{
 			od[j+JO_STAGE]=2:int[32];
 			which:=if crushes||effect=EFFECT_STOPCRUSHING then KIND_CEILING else KIND_PLATFORM;
-			return (pl,th,se,li,findBegun(od,if stops then FIND_RUNNING else FIND_STOPPED,NOBODY,tag,which),bl);
+			return (pl,th,se,li,findBegun(od,if stops then FIND_RUNNING else FIND_STOPPED,NOBODY,tag,which),ls);
 		}
 	}
 	if stage=2{
-		if effect=EFFECT_STOPPLATFORM||effect=EFFECT_STOPCRUSHING{ return (pl,th,se,li,jobDone(od,assetBoom=0||effect=EFFECT_STOPPLATFORM||od[JB_RESULT]≠0),bl); }
+		if effect=EFFECT_STOPPLATFORM||effect=EFFECT_STOPCRUSHING{ return (pl,th,se,li,jobDone(od,assetBoom=0||effect=EFFECT_STOPPLATFORM||od[JB_RESULT]≠0),ls); }
 		if assetBoom=1{ od[j+AF_ANY]=if crushes then od[JB_RESULT] else (effect=EFFECT_PLATFORM&&kind=PLATFORM_TOGGLE) as int[32]; }
 		stage=3:int[32];
 	}
@@ -297,11 +297,11 @@ def affectOn(const w:World)lifted:World{
 				od[j+AF_AT]=0:int[32];
 				od[j+AF_ANY]=0:int[32];
 				od[j+JO_STAGE]=3:int[32];
-				return (pl,th,se,li,od,bl);
+				return (pl,th,se,li,od,ls);
 			}
 			// General stairs go the other way next time, unless they are pushed.
 			if general&&kind=GENERAL_STAIRS&&(special&6)≠6&&od[j+AF_ANY]≠0{ li[lineRecord(line)+LI_SPECIAL]=if (special&256)=0 then special|256 else special&~256; }
-			return (pl,th,se,li,jobDone(od,od[j+AF_ANY]≠0),bl);
+			return (pl,th,se,li,jobDone(od,od[j+AF_ANY]≠0),ls);
 		}
 		sector=od[JB_FOUND];
 		s=sectorRecord(sector);
@@ -310,7 +310,7 @@ def affectOn(const w:World)lifted:World{
 		od[j+JO_STAGE]=5:int[32];
 		if lights{
 			bright:=if assetBoom=1 then amount else od[j+AF_COUNT];
-			if effect=EFFECT_LIGHTSOFF||bright=0&&amount=0{ return (pl,th,se,li,aroundAsked(od,se,sector),bl); }
+			if effect=EFFECT_LIGHTSOFF||bright=0&&amount=0{ return (pl,th,se,li,aroundAsked(od,se,sector),ls); }
 			stage=5:int[32];
 		}else{
 			busy:=if assetBoom=0 then se[s+SE_MOVER]≠0 else busyFor(se,sector,if !general then (if effect=EFFECT_RAISEORLOWER||effect=EFFECT_RAISEWITHLOWER then EFFECT_CEILING else effect)
@@ -318,12 +318,12 @@ def affectOn(const w:World)lifted:World{
 			if assetBoom=1{ if general&&kind=GENERAL_STAIRS&&se[s+SE_STAIRLOCK]≠0{ busy=true; } }
 			if busy{
 				od[j+JO_STAGE]=3:int[32];
-				return (pl,th,se,li,od,bl);
+				return (pl,th,se,li,od,ls);
 			}
 			od[j+AF_COUNT]=od[OD_COUNT];
-			if effect=EFFECT_STAIRS||general&&kind=GENERAL_STAIRS{ return (pl,th,se,li,jobBegun(od,J_STAIRS,sector,kind,if general then special else 0:int[32],0:int[32]),bl); }
+			if effect=EFFECT_STAIRS||general&&kind=GENERAL_STAIRS{ return (pl,th,se,li,jobBegun(od,J_STAIRS,sector,kind,if general then special else 0:int[32],0:int[32]),ls); }
 			raises:=assetBoom=1&&(effect=EFFECT_RAISEORLOWER||effect=EFFECT_RAISEWITHLOWER);
-			return (pl,th,se,li,sectorAsked(od,sector,if raises then EFFECT_CEILING else effect,if raises then CEILING_RAISETOHIGHEST else kind,amount,line,special),bl);
+			return (pl,th,se,li,sectorAsked(od,sector,if raises then EFFECT_CEILING else effect,if raises then CEILING_RAISETOHIGHEST else kind,amount,line,special),ls);
 		}
 	}
 	if stage=5{
@@ -345,10 +345,10 @@ def affectOn(const w:World)lifted:World{
 		behind:=backSector(line);
 		od[JB_FOUND]=behind;
 		od[JB_RESULT]=(od[j+AF_AT]=0&&behind≠NONE) as int[32];
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	at:=od[j+AF_AT];
-	return (pl,th,se,li,jobBegun(od,J_TAGGED,NOBODY,tag,at,0:int[32]),bl);
+	return (pl,th,se,li,jobBegun(od,J_TAGGED,NOBODY,tag,at,0:int[32]),ls);
 }
 // Whether something in a sector is in the way of an effect (P_SectorActive).
 def busyFor(const se:int[32][],const sector:int[32],const effect:int[32])lifted:𝔹{
@@ -391,13 +391,13 @@ def switchOrder(const texture:uint[16])lifted:int[32]{
 
 // P_ChangeSwitchTexture: show the other face, and pop back later if the switch can be used again.
 def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	if !again{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
 	upper:=switchOrder(shownTexture(li,2*line,1:!int[32]));
 	middle:=switchOrder(shownTexture(li,2*line,2:!int[32]));
 	lower:=switchOrder(shownTexture(li,2*line,4:!int[32]));
 	part:=if upper<=middle&&upper<=lower then 1:int[32] else if middle<=lower then 2:int[32] else 4:int[32];
-	if upper=NONE&&middle=NONE&&lower=NONE{ return (pl,th,se,li,od,bl); }
+	if upper=NONE&&middle=NONE&&lower=NONE{ return (pl,th,se,li,od,ls); }
 	// The original lets the first button in its list make the sound.
 	b:=buttonStart;
 	od=soundAsked(od,SFX_SWTCHN,if li[b+BU_TIMER]≠0 then -(frontSector(li[b+BU_LINE])+1) else EVERYWHERE);
@@ -420,7 +420,7 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 			li[e+BU_TIMER]=35:int[32];
 		}
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- Keys.
@@ -474,8 +474,8 @@ THEN_SWITCH:=1:!int[32];     // it is a switch, and shows its other face ...
 THEN_IFANY:=2:!int[32];      // ... but only if something has happened
 THEN_ONCE:=3:!int[32];       // it is no switch, but works only once
 def useOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(slot,line,side,shot):=(od[j+JO_SLOT],od[j+US_LINE],od[j+US_SIDE],od[j+JO_WHAT]=J_SHOTLINE);
 	l:=lineRecord(line);
 	special:=li[l+LI_SPECIAL];
@@ -485,9 +485,9 @@ def useOn(const w:World)lifted:World{
 	if od[j+JO_STAGE]≠0{
 		(any,later,again):=(od[JB_RESULT]≠0,od[j+US_THEN],od[j+US_AGAIN]≠0);
 		od=jobDone(od,true);
-		if later=THEN_SWITCH||later=THEN_IFANY&&any{ return switched((pl,th,se,li,od,bl):World,line,again); }
+		if later=THEN_SWITCH||later=THEN_IFANY&&any{ return switched((pl,th,se,li,od,ls):World,line,again); }
 		if later=THEN_ONCE&&any{ li[l+LI_SPECIAL]=0:int[32]; }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	od[j+JO_STAGE]=1:int[32];
 	effect:=assetSpecialEffect[number];
@@ -516,7 +516,7 @@ def useOn(const w:World)lifted:World{
 		if side=0&&!general&&trigger=TRIGGER_SWITCH&&teleports(effect){
 			if player||(lineFlags(line)&SECRETLINE)=0{
 				od[j+US_THEN]=THEN_IFANY;
-				return (pl,th,se,li,jobBegun(od,J_TELEPORT,slot,line,side,special),bl);
+				return (pl,th,se,li,jobBegun(od,J_TELEPORT,slot,line,side,special),ls);
 			}
 		}else if side=0&&general{
 			if player||generalForMonsters(special,lineFlags(line)){
@@ -545,15 +545,15 @@ def useOn(const w:World)lifted:World{
 		refuses=message≠0;
 	}
 	(pl,od)=refused(pl,od,th,slot,message);
-	if refuses{ return (pl,th,se,li,jobDone(od,result),bl); }
+	if refuses{ return (pl,th,se,li,jobDone(od,result),ls); }
 	if ends{
 		// The switch comes first then.
 		pl[LV_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
-		return switched((pl,th,se,li,jobDone(od,true),bl):World,line,again);
+		return switched((pl,th,se,li,jobDone(od,true),ls):World,line,again);
 	}
 	if !pushes{
 		od[j+US_THEN]=later;
-		return (pl,th,se,li,jobBegun(od,J_AFFECT,slot,line,special,0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_AFFECT,slot,line,special,0:int[32]),ls);
 	}
 	// EV_VerticalDoor: open the door behind a line, or turn it round.
 	od=jobDone(od,true);
@@ -561,7 +561,7 @@ def useOn(const w:World)lifted:World{
 	if sector=NONE{
 		// Boom lets a player know that he is on the wrong side.
 		if assetBoom=1{ if player{ od=soundAsked(od,SFX_OOF,slot); } }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	s:=sectorRecord(sector);
 	mover:=if assetBoom=1 then se[s+SE_CEILINGMOVER] else se[s+SE_MOVER];
@@ -570,21 +570,18 @@ def useOn(const w:World)lifted:World{
 		// Whatever moves the sector is taken for a door.  Where that has its direction in the memory, a platform has its
 		// waiting time, a ceiling its speed, and a floor what it will become.  Boom looks first.
 		kind:=absolute(th[m+TH_KIND]);
-		place:=if assetBoom=1||kind≠KIND_PLATFORM&&kind≠KIND_CEILING&&kind≠KIND_FLOOR then m+MV_DIRECTION
-			else if kind=KIND_PLATFORM then m+MV_WAIT else if kind=KIND_CEILING then m+MV_SPEED else m+MV_NEWSPECIAL;
-		if assetBoom=0||th[m+TH_KIND]=KIND_DOOR{
-			if th[place]=-1{
-				th[place]=1:int[32];
-			}else if player{
-				th[place]=-(1:int[32]);
-			}
+		looks:=assetBoom=1||kind≠KIND_PLATFORM&&kind≠KIND_CEILING&&kind≠KIND_FLOOR;
+		there:=if looks then th[m+MV_DIRECTION] else if kind=KIND_PLATFORM then th[m+MV_WAIT] else if kind=KIND_CEILING then th[m+MV_SPEED] else th[m+MV_NEWSPECIAL];
+		if (assetBoom=0||th[m+TH_KIND]=KIND_DOOR)&&(there=-1||player){
+			other:=if there=-1 then 1:int[32] else -(1:int[32]);
+			if looks{ th[m+MV_DIRECTION]=other; }else if kind=KIND_PLATFORM{ th[m+MV_WAIT]=other; }else if kind=KIND_CEILING{ th[m+MV_SPEED]=other; }else{ th[m+MV_NEWSPECIAL]=other; }
 		}
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	blaze:=assetSpecialKind[number]≠0;
 	type:=if again then (if blaze then DOOR_BLAZERAISE else DOOR_NORMAL) else (if blaze then DOOR_BLAZEOPEN else DOOR_OPEN);
 	if !again{ li[l+LI_SPECIAL]=0:int[32]; }
 	od=soundAsked(od,if blaze then SFX_BDOPN else SFX_DOROPN,-(sector+1));
-	return (pl,th,se,li,sectorAsked(od,sector,EFFECT_PUSHED,type,0:int[32],line,0:int[32]),bl);
+	return (pl,th,se,li,sectorAsked(od,sector,EFFECT_PUSHED,type,0:int[32],line,0:int[32]),ls);
 }
 def teleports(const effect:int[32])lifted:𝔹{ return effect=EFFECT_TELEPORT||effect=EFFECT_SILENTTELEPORT||effect=EFFECT_SILENTLINE; }

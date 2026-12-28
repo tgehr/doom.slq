@@ -26,8 +26,8 @@ import src.specials;
 TR_OLDX:=JO_D;
 TR_OLDY:=JO_E;
 def tryOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot,x,y):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+TR_X],od[j+TR_Y]);
 	t:=THING*slot;
 	flags:=th[t+MO_FLAGS];
@@ -38,7 +38,7 @@ def tryOn(const w:World)lifted:World{
 			od[TM_FLOATS]=0:int[32];
 			od[j+JO_STAGE]=1:int[32];
 		}
-		return checkBegun((pl,th,se,li,od,bl):World,slot,x,y);
+		return checkBegun((pl,th,se,li,od,ls):World,slot,x,y);
 	}
 	if stage=1{
 		goes:=od[JB_RESULT]≠0;
@@ -49,7 +49,7 @@ def tryOn(const w:World)lifted:World{
 			if (flags&MF_TELEPORT)=0&&(ceiling-z<height||floor-z>STEP){ goes=false; }
 			if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-od[TM_DROPOFF]>STEP&&(assetBoom=0||od[j+TR_WAY]≠TRY_CARRIED){ goes=false; }
 		}
-		if !goes{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if !goes{ return (pl,th,se,li,jobDone(od,false),ls); }
 		od[j+TR_OLDX]=th[t+MO_X];
 		od[j+TR_OLDY]=th[t+MO_Y];
 		th[t+MO_FLOORZ]=od[TM_FLOOR];
@@ -58,28 +58,28 @@ def tryOn(const w:World)lifted:World{
 		od=moveAsked(od,slot,x,y);
 		if od[TM_COUNT]≠0{
 			od[j+JO_STAGE]=2:int[32];
-			return (pl,th,se,li,od,bl);
+			return (pl,th,se,li,od,ls);
 		}
 	}
-	if od[TM_COUNT]=0||(flags&(MF_TELEPORT|MF_NOCLIP))≠0{ return (pl,th,se,li,jobDone(od,true),bl); }
+	if od[TM_COUNT]=0||(flags&(MF_TELEPORT|MF_NOCLIP))≠0{ return (pl,th,se,li,jobDone(od,true),ls); }
 	// The special lines that a move has touched, last to first: those that are on the other side now have been crossed.
 	od[TM_COUNT]-=1;
-	line:=od[TM_LINES+od[TM_COUNT]];
+	line:=ls[LS_CROSSED][od[TM_COUNT]];
 	before:=lineSide(od[j+TR_OLDX],od[j+TR_OLDY],line);
 	if lineSide(th[t+MO_X],th[t+MO_Y],line)≠before&&li[lineRecord(line)+LI_SPECIAL]≠0{
 		od=jobBegun(od,J_CROSS,slot,line,before,0:int[32]);
 	}else if od[TM_COUNT]=0{
 		od=jobDone(od,true);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // What a missile or a lost soul does to somebody that it flies into (PIT_CheckThing), who is in its way then.  With a
 // patch, something can be both, and then it is a lost soul as long as it flies.
 HI_TARGET:=JO_A;
 def hitOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot,target):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+HI_TARGET]);
 	t:=THING*slot;
 	if stage=0{
@@ -89,26 +89,26 @@ def hitOn(const w:World)lifted:World{
 		od[j+JO_STAGE]=if skull then 1:int[32] else 2:int[32];
 		source:=if skull then slot else slotOf(th,th[t+MO_TARGET]);
 		od=damageBegun(od,target,slot,source,(times%8+1)*assetTypeDamage[th[t+MO_TYPE]]);
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	if stage=1{
 		// A lost soul stops.  If the victim has woken up and tried to move, the original mistakes it for the lost soul and
 		// stops that instead.
 		od[j+JO_STAGE]=2:int[32];
-		return recovered((pl,th,se,li,od,bl):World,od[TM_SLOT]-1);
+		return recovered((pl,th,se,li,od,ls):World,od[TM_SLOT]-1);
 	}
-	return (pl,th,se,li,jobDone(od,false),bl);
+	return (pl,th,se,li,jobDone(od,false),ls);
 }
 // A lost soul that has hit something, or stopped, comes to its senses.
 def recovered(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	t:=THING*slot;
 	th[t+MO_FLAGS]&=~MF_SKULLFLY;
 	th[t+MO_MOMX]=0:int[32];
 	th[t+MO_MOMY]=0:int[32];
 	th[t+MO_MOMZ]=0:int[32];
 	od=jobBegun(od,J_ENTER,slot,assetTypeSpawnState[th[t+MO_TYPE]]:int[32],0:int[32],0:int[32]);
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- P_CrossSpecialLine.
@@ -116,14 +116,14 @@ CR_LINE:=JO_A;
 CR_SIDE:=JO_B;
 CR_AGAIN:=JO_C;
 def crossOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(slot,line,side):=(od[j+JO_SLOT],od[j+CR_LINE],od[j+CR_SIDE]);
 	l:=lineRecord(line);
 	if od[j+JO_STAGE]≠0{
 		// It works only once.  In Boom that is so if it has worked.
 		if od[j+CR_AGAIN]=0&&(assetBoom=0||od[JB_RESULT]≠0){ li[l+LI_SPECIAL]=0:int[32]; }
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
 	special:=li[l+LI_SPECIAL];
 	kind:=th[THING*slot+MO_TYPE];
@@ -131,24 +131,24 @@ def crossOn(const w:World)lifted:World{
 	shot:=kind=MT_ROCKET||kind=MT_PLASMA||kind=MT_BFG||kind=MT_TROOPSHOT||kind=MT_HEADSHOT||kind=MT_BRUISERSHOT;
 	od[j+JO_STAGE]=1:int[32];
 	if assetBoom=1{
-		if !worksCrossed(line,special,monster)||monster&&shot{ return (pl,th,se,li,jobOver(od),bl); }
+		if !worksCrossed(line,special,monster)||monster&&shot{ return (pl,th,se,li,jobOver(od),ls); }
 		od[j+CR_AGAIN]=if isGeneral(special) then special&1 else assetSpecialAgain[regular(special)];
 		if !isGeneral(special)&&teleports(assetSpecialEffect[regular(special)]){
-			return (pl,th,se,li,jobBegun(od,J_TELEPORT,slot,line,side,special),bl);
+			return (pl,th,se,li,jobBegun(od,J_TELEPORT,slot,line,side,special),ls);
 		}
 		if isGeneral(special)&&generalKind(special)=GENERAL_LOCKED{
 			message:=missingKeys(pl,th,slot,special);
 			(pl,od)=refused(pl,od,th,slot,message);
-			if message≠0{ return (pl,th,se,li,jobOver(od),bl); }
+			if message≠0{ return (pl,th,se,li,jobOver(od),ls); }
 		}
-		return (pl,th,se,li,jobBegun(od,J_AFFECT,slot,line,special,0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_AFFECT,slot,line,special,0:int[32]),ls);
 	}
 	if assetSpecialTrigger[special]≠TRIGGER_CROSS||(if monster then assetSpecialMonsters[special]=0||shot else assetSpecialMonsters[special]=2){
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
 	od[j+CR_AGAIN]=assetSpecialAgain[special];
 	od=if assetSpecialEffect[special]=EFFECT_TELEPORT then jobBegun(od,J_TELEPORT,slot,line,side,special) else jobBegun(od,J_AFFECT,slot,line,special,0:int[32]);
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- Teleporters.  Those of Boom also work as switches, and without fog and noise.
@@ -164,27 +164,27 @@ TE_Z:=JO_G;
 TE_TURN:=JO_H;   // how much it turns
 TE_FLOOR:=JO_I;  // the sector whose floor it comes to, or NONE for that where it is then
 def teleportOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot,line):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+TE_LINE]);
 	t:=THING*slot;
 	effect:=if assetBoom=0 then EFFECT_TELEPORT:int[32] else assetSpecialEffect[od[j+TE_SPECIAL]];
 	if stage=0{
-		if (th[t+MO_FLAGS]&MF_MISSILE)≠0||od[j+TE_SIDE]=1{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if (th[t+MO_FLAGS]&MF_MISSILE)≠0||od[j+TE_SIDE]=1{ return (pl,th,se,li,jobDone(od,false),ls); }
 		od[j+JO_STAGE]=1:int[32];
 		od[j+TE_FLOOR]=NONE:int[32];
 		if assetBoom=1{
 			if effect=EFFECT_SILENTLINE{
 				od[JB_FOUND]=assetMapLineFirst[pl[LV_MAP]]+lineExit(line)-1;
 				if lineExit(line)=0{ od[JB_FOUND]=NOBODY:int[32]; }
-				return (pl,th,se,li,od,bl);
+				return (pl,th,se,li,od,ls);
 			}
 		}
-		return (pl,th,se,li,findBegun(od,FIND_DESTINATION,slot,lineTag(line),0:int[32]),bl);
+		return (pl,th,se,li,findBegun(od,FIND_DESTINATION,slot,lineTag(line),0:int[32]),ls);
 	}
 	if stage=1{
 		goal:=od[JB_FOUND];
-		if goal<0{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if goal<0{ return (pl,th,se,li,jobDone(od,false),ls); }
 		od[j+TE_GOAL]=goal;
 		od[j+TE_X]=th[t+MO_X];
 		od[j+TE_Y]=th[t+MO_Y];
@@ -205,11 +205,11 @@ def teleportOn(const w:World)lifted:World{
 				}
 			}
 		}
-		return (pl,th,se,li,jobBegun(od,J_PUTAT,slot,x,y,0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_PUTAT,slot,x,y,0:int[32]),ls);
 	}
 	if stage=2{
-		if od[JB_RESULT]=0{ return (pl,th,se,li,jobDone(od,false),bl); }
-		if assetBoom=1{ if effect≠EFFECT_TELEPORT{ return arrivedSilently((pl,th,se,li,od,bl):World,slot); } }
+		if od[JB_RESULT]=0{ return (pl,th,se,li,jobDone(od,false),ls); }
+		if assetBoom=1{ if effect≠EFFECT_TELEPORT{ return arrivedSilently((pl,th,se,li,od,ls):World,slot); } }
 		// In Final Doom, whoever has been higher or lower comes down, or up, on the other side.
 		if assetFinal=0||assetBoom=1{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
 		for player in 0..assetPlayers{
@@ -222,14 +222,14 @@ def teleportOn(const w:World)lifted:World{
 	angle:=th[g+MO_ANGLE];
 	if stage>=3{ od=soundAsked(od,SFX_TELEPT,od[JB_FOUND]); }
 	od[j+JO_STAGE]=stage+1;
-	if stage=2{ return (pl,th,se,li,spawnAsked(od,od[j+TE_X],od[j+TE_Y],od[j+TE_Z],MT_TFOG),bl); }
-	if stage=3{ od=spawnAsked(od,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG); return (pl,th,se,li,od,bl); }
+	if stage=2{ return (pl,th,se,li,spawnAsked(od,od[j+TE_X],od[j+TE_Y],od[j+TE_Z],MT_TFOG),ls); }
+	if stage=3{ od=spawnAsked(od,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG); return (pl,th,se,li,od,ls); }
 	if th[t+MO_PLAYER]≠0{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
 	th[t+MO_ANGLE]=angle;
 	th[t+MO_MOMX]=0:int[32];
 	th[t+MO_MOMY]=0:int[32];
 	th[t+MO_MOMZ]=0:int[32];
-	return (pl,th,se,li,jobDone(od,true),bl);
+	return (pl,th,se,li,jobDone(od,true),ls);
 }
 // Where something comes to that crosses a line which leads to another one: as far along that as it has crossed
 // this one; how much it turns, and the sector whose floor it comes to.
@@ -257,8 +257,8 @@ def beyondLine(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,cons
 }
 // The end of such a move.
 def arrivedSilently(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(t,j):=(THING*slot,jobRecord(od));
+	(pl,th,se,li,od,ls):=dup(w);
+	(t,j):=(THING*slot,JOB_TOP);
 	(height,turn,floor):=(od[j+TE_Z],od[j+TE_TURN],od[j+TE_FLOOR]);
 	th[t+MO_Z]=height+(if floor=NONE then th[t+MO_FLOORZ] else se[sectorRecord(floor)+SE_FLOOR]);
 	th[t+MO_ANGLE]+=turn;
@@ -275,22 +275,22 @@ def arrivedSilently(const w:World,const slot:int[32])lifted:World{
 			pl[me+PL_DELTAVIEW]=delta;
 		}
 	}
-	return (pl,th,se,li,jobDone(od,true),bl);
+	return (pl,th,se,li,jobDone(od,true),ls);
 }
 // P_TeleportMove: put a thing somewhere else.  A player kills what stands there; for others that is an obstacle,
 // except on the last map of Doom II.
 PU_X:=JO_A;
 PU_Y:=JO_B;
 def putOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	(slot,x,y):=(od[j+JO_SLOT],od[j+PU_X],od[j+PU_Y]);
 	if od[j+JO_STAGE]=0{
 		od=boxBegun(od,th,slot,x,y);
 		od[j+JO_STAGE]=1:int[32];
 		od=jobBegun(od,J_STOMP,slot,0:int[32],0:int[32],0:int[32]);
 		od=blocksWithin(od,map,od[TM_LEFT]-MAXRADIUS,od[TM_RIGHT]+MAXRADIUS,od[TM_BOTTOM]-MAXRADIUS,od[TM_TOP]+MAXRADIUS);
-		return (pl,th,se,li,thingsBegun(od,map,bl),bl);
+		return (pl,th,se,li,thingsBegun(od,map,ls),ls);
 	}
 	od=jobOver(od);
 	if od[JB_RESULT]≠0{
@@ -299,31 +299,31 @@ def putOn(const w:World)lifted:World{
 		th[THING*slot+MO_CEILINGZ]=od[TM_CEILING];
 		if assetBoom=1{ od[TM_SLOT]=slot+1; }
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 // PIT_StompThing for everything near there.
 def stompOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	next:=od[j+CK_NEXT];
 	if next=0{
 		more:=true:𝔹;
 		(od,more)=blockAfter(od);
-		if !more{ return (pl,th,se,li,jobDone(od,true),bl); }
-		return (pl,th,se,li,thingsBegun(od,map,bl),bl);
+		if !more{ return (pl,th,se,li,jobDone(od,true),ls); }
+		return (pl,th,se,li,thingsNext(od,map,ls),ls);
 	}
 	who:=od[TM_SLOT]-1;
 	(o,m):=(THING*(next-1),THING*who);
 	reach:=th[o+MO_RADIUS]+th[m+MO_RADIUS];
 	hurts:=(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(th[o+MO_X]-od[TM_X])<reach&&absolute(th[o+MO_Y]-od[TM_Y])<reach&&o≠m;
-	if hurts&&th[m+MO_PLAYER]=0&&assetMapNumber[map]≠30{ return (pl,th,se,li,jobDone(od,false),bl); }
+	if hurts&&th[m+MO_PLAYER]=0&&assetMapNumber[map]≠30{ return (pl,th,se,li,jobDone(od,false),ls); }
 	if hurts&&od[j+JO_STAGE]=0{
 		od[j+JO_STAGE]=1:int[32];
-		return (pl,th,se,li,damageBegun(od,next-1,who,who,10000:int[32]),bl);
+		return (pl,th,se,li,damageBegun(od,next-1,who,who,10000:int[32]),ls);
 	}
 	od[j+JO_STAGE]=0:int[32];
 	od[j+CK_NEXT]=th[o+MO_BNEXT];
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- Steps of monsters.
@@ -332,30 +332,30 @@ def stompOn(const w:World)lifted:World{
 // result is whether the step does.
 ST_GOOD:=JO_A; // whether something has been opened
 def stepOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	flies:=(th[t+MO_FLAGS]&MF_FLOAT)≠0;
 	if stage=0{
-		if th[t+MO_MOVEDIR]=NODIR{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if th[t+MO_MOVEDIR]=NODIR{ return (pl,th,se,li,jobDone(od,false),ls); }
 		(x,y):=ahead(pl[LV_PACE],th,slot,th[t+MO_MOVEDIR]);
 		od[j+JO_STAGE]=1:int[32];
-		return (pl,th,se,li,jobBegun(od,J_TRY,slot,x,y,TRY_WALKS),bl);
+		return (pl,th,se,li,jobBegun(od,J_TRY,slot,x,y,TRY_WALKS),ls);
 	}
 	if stage=1{
 		if od[JB_RESULT]≠0{
 			th[t+MO_FLAGS]&=~MF_INFLOAT;
 			if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		if flies&&od[TM_FLOATS]≠0{
 			// It has to get higher or lower first.
 			th[t+MO_Z]=if th[t+MO_Z]<od[TM_FLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
 			th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
-		if od[TM_COUNT]=0{ return (pl,th,se,li,jobDone(od,false),bl); }
+		if od[TM_COUNT]=0{ return (pl,th,se,li,jobDone(od,false),ls); }
 		th[t+MO_MOVEDIR]=NODIR;
 	}else if od[JB_RESULT]≠0{
 		od[j+ST_GOOD]=1:int[32];
@@ -363,7 +363,7 @@ def stepOn(const w:World)lifted:World{
 	if od[TM_COUNT]>0{
 		od[TM_COUNT]-=1;
 		od[j+JO_STAGE]=2:int[32];
-		return (pl,th,se,li,jobBegun(od,J_USE,slot,od[TM_LINES+od[TM_COUNT]],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_USE,slot,ls[LS_CROSSED][od[TM_COUNT]],0:int[32],0:int[32]),ls);
 	}
 	good:=od[j+ST_GOOD]≠0;
 	if assetBoom=1{
@@ -374,7 +374,7 @@ def stepOn(const w:World)lifted:World{
 			good=(chance&3)≠0;
 		}
 	}
-	return (pl,th,se,li,jobDone(od,good),bl);
+	return (pl,th,se,li,jobDone(od,good),ls);
 }
 
 // P_NewChaseDir: towards the target if possible, else around what is there, and back only as a last resort.  A new
@@ -386,8 +386,8 @@ TU_SECOND:=JO_D;
 TU_OLD:=JO_E;
 TU_UPWARDS:=JO_F;
 def turnOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	slot:=od[j+JO_SLOT];
 	t:=THING*slot;
 	o:=THING*larger(slotOf(th,th[t+MO_TARGET]),0:int[32]);
@@ -405,13 +405,13 @@ def turnOn(const w:World)lifted:World{
 		(position,count):=random(diceFor(pl,PR_TRYWALK));
 		pl[cellOf(position)]=position[0];
 		th[t+MO_MOVECOUNT]=count&15;
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
 	next:=od[j+TU_NEXT];
 	od[j+TU_NEXT]=next+1;
 	if next=13{
 		th[t+MO_MOVEDIR]=NODIR;
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
 	// A random number is drawn before the second and before the fifth of these.
 	if next=1||next=4{
@@ -430,7 +430,7 @@ def turnOn(const w:World)lifted:World{
 	direction:=if next=0 then od[j+TU_DIAGONAL] else if next=1 then od[j+TU_FIRST] else if next=2 then od[j+TU_SECOND] else if next=3 then old
 		else if next=12 then back else if od[j+TU_UPWARDS]≠0 then next-4 else 11-next;
 	od[JB_RESULT]=0:int[32];
-	if direction=NODIR||direction=back&&next≠3&&next≠12{ return (pl,th,se,li,od,bl); }
+	if direction=NODIR||direction=back&&next≠3&&next≠12{ return (pl,th,se,li,od,ls); }
 	th[t+MO_MOVEDIR]=direction;
-	return (pl,th,se,li,jobBegun(od,J_STEP,slot,0:int[32],0:int[32],0:int[32]),bl);
+	return (pl,th,se,li,jobBegun(od,J_STEP,slot,0:int[32],0:int[32],0:int[32]),ls);
 }

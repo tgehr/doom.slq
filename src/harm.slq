@@ -163,14 +163,14 @@ def taken(const pl:Players,const me:int[32],const sprite:uint[8],const dropped:�
 // P_TouchSpecialThing: somebody touches something that can be picked up.
 TC_TOUCHER:=JO_A;
 def touchOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(slot,toucher):=(od[j+JO_SLOT],od[j+TC_TOUCHER]);
 	od=jobOver(od);
 	(t,o):=(THING*toucher,THING*slot);
 	above:=th[o+MO_Z]-th[t+MO_Z];
 	player:=th[t+MO_PLAYER]-1;
-	if above>th[t+MO_HEIGHT]||above<-(8*65536)||th[t+MO_HEALTH]<=0||player<0{ return (pl,th,se,li,od,bl); }
+	if above>th[t+MO_HEIGHT]||above<-(8*65536)||th[t+MO_HEALTH]<=0||player<0{ return (pl,th,se,li,od,ls); }
 	sprite:=assetStateSprite[th[o+MO_STATE]];
 	(class,what):=(assetPickupKind[sprite],assetPickupWhat[sprite]);
 	me:=recordAt(player);
@@ -183,14 +183,14 @@ def touchOn(const w:World)lifted:World{
 	from:=if assetBoom=1 then PICKING+body else FORPLAYER+player;
 	if !useful{
 		if class=PICKUP_WEAPON{ if had≠pl[me+PL_OWNED+what]{ od=soundAsked(od,SFX_WPNUP,from); } }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	if class=PICKUP_BONUS||class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_BODY||(class=PICKUP_POWER&&what=1){ th[b+MO_HEALTH]=pl[me+PL_HEALTH]; }
 	if class=PICKUP_POWER&&what=2{ th[b+MO_FLAGS]=th[b+MO_FLAGS]|MF_SHADOW; }
 	if (th[o+MO_FLAGS]&MF_COUNTITEM)≠0{ pl[me+PL_ITEMS]+=1; }
 	pl[me+PL_BONUS]+=BONUSADD;
 	sound:=if class=PICKUP_WEAPON then SFX_WPNUP else if class=PICKUP_SPHERE||class=PICKUP_MEGASPHERE||class=PICKUP_POWER then SFX_GETPOW else SFX_ITEMUP;
-	return (pl,th,se,li,removalAsked(soundAsked(od,sound,from),slot),bl);
+	return (pl,th,se,li,removalAsked(soundAsked(od,sound,from),slot),ls);
 }
 
 // --- Damage and death.
@@ -236,8 +236,8 @@ def killCounted(const pl:Players,const th:int[32][],const target:int[32],const s
 // P_KillMobj.  The weapon of a player who dies goes down (P_DropWeapon).
 KI_SOURCE:=JO_A;
 def killOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	kind:=th[t+MO_TYPE];
@@ -255,13 +255,13 @@ def killOn(const w:World)lifted:World{
 			pl[me+PL_LIFE]=1:int[32];
 			od[j+JO_STAGE]=1:int[32];
 			down:=assetWeaponDown[pl[me+PL_READY]]:int[32];
-			return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],down,0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],down,0:int[32]),ls);
 		}
 	}
 	if stage=1{
 		torn:=th[t+MO_HEALTH]<-assetTypeHealth[kind]&&assetTypeGibState[kind]≠S_NULL;
 		od[j+JO_STAGE]=2:int[32];
-		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,if torn then assetTypeGibState[kind] else assetTypeDeathState[kind],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,if torn then assetTypeGibState[kind] else assetTypeDeathState[kind],0:int[32],0:int[32]),ls);
 	}
 	if stage=2{
 		(position,early):=random(diceFor(pl,PR_KILLTICS));
@@ -269,14 +269,14 @@ def killOn(const w:World)lifted:World{
 		th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
 		// What somebody leaves behind.
 		item:=if kind=MT_POSSESSED||kind=MT_WOLFSS then MT_CLIP else if kind=MT_SHOTGUY then MT_SHOTGUN else if kind=MT_CHAINGUY then MT_CHAINGUN else 0:!int[32];
-		if item=0{ return (pl,th,se,li,jobOver(od),bl); }
+		if item=0{ return (pl,th,se,li,jobOver(od),ls); }
 		od[j+JO_STAGE]=3:int[32];
 		od=spawnAsked(od,th[t+MO_X],th[t+MO_Y],ONFLOOR,item);
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	dropped:=THING*od[JB_FOUND];
 	th[dropped+MO_FLAGS]=th[dropped+MO_FLAGS]|MF_DROPPED;
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // What a player's armor and powers leave of some damage.
@@ -300,13 +300,13 @@ def armored(const pl:Players,const me:int[32],const damage:int[32],const source:
 
 // P_DamageMobj.  The inflictor pushes, the source gets the blame; either can be NOBODY.
 def damageOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(target,inflictor,source,amount):=(od[j+JO_SLOT],od[j+DA_INFLICTOR],od[j+DA_SOURCE],od[j+DA_AMOUNT]);
 	t:=THING*target;
 	kind:=th[t+MO_TYPE];
 	if od[j+JO_STAGE]=0{
-		if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0||th[t+MO_HEALTH]<=0{ return (pl,th,se,li,jobOver(od),bl); }
+		if (th[t+MO_FLAGS]&MF_SHOOTABLE)=0||th[t+MO_HEALTH]<=0{ return (pl,th,se,li,jobOver(od),ls); }
 		if (th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
 			th[t+MO_MOMX]=0:int[32];
 			th[t+MO_MOMY]=0:int[32];
@@ -336,24 +336,24 @@ def damageOn(const w:World)lifted:World{
 			// The end of the first episode does not kill.
 			if se[sectorRecord(th[t+MO_SECTOR])+SE_SPECIAL]=11&&damage>=th[t+MO_HEALTH]{ damage=th[t+MO_HEALTH]-1; }
 			immortal:=(pl[me+PL_CHEATS]&CF_GODMODE)≠0;
-			if (damage<1000||assetBoom=1&&immortal)&&(pl[me+PL_POWERS]≠0||immortal){ return (pl,th,se,li,jobOver(od),bl); }
+			if (damage<1000||assetBoom=1&&immortal)&&(pl[me+PL_POWERS]≠0||immortal){ return (pl,th,se,li,jobOver(od),ls); }
 			(pl,damage)=armored(pl,me,damage,if source<0 then 0:int[32] else referenceTo(th,source));
 		}
 		th[t+MO_HEALTH]=th[t+MO_HEALTH]-damage;
-		if th[t+MO_HEALTH]<=0{ return (pl,th,se,li,jobBecome(od,J_KILL,target,source,0:int[32],0:int[32]),bl); }
+		if th[t+MO_HEALTH]<=0{ return (pl,th,se,li,jobBecome(od,J_KILL,target,source,0:int[32],0:int[32]),ls); }
 		(position,chance):=random(diceFor(pl,PR_PAINCHANCE));
 		pl[cellOf(position)]=position[0];
 		od[j+JO_STAGE]=1:int[32];
 		if chance<assetTypePainChance[kind]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0{
 			th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; // fight back
-			return (pl,th,se,li,jobBegun(od,J_ENTER,target,assetTypePainState[kind],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_ENTER,target,assetTypePainState[kind],0:int[32],0:int[32]),ls);
 		}
 	}
 	od=jobOver(od);
 	th[t+MO_REACTION]=0:int[32]; // awake now
-	if source<0||source=target{ return (pl,th,se,li,od,bl); }
+	if source<0||source=target{ return (pl,th,se,li,od,ls); }
 	// Nobody fights back against an arch-vile, which does so against everyone.
-	if (th[t+MO_THRESHOLD]≠0&&kind≠MT_VILE)||th[THING*source+MO_TYPE]=MT_VILE{ return (pl,th,se,li,od,bl); }
+	if (th[t+MO_THRESHOLD]≠0&&kind≠MT_VILE)||th[THING*source+MO_TYPE]=MT_VILE{ return (pl,th,se,li,od,ls); }
 	if assetBoom=1{
 		// It remembers whom it was after, unless that is still a player from before.
 		before:=slotOf(th,th[t+MO_LASTENEMY]);
@@ -363,5 +363,5 @@ def damageOn(const w:World)lifted:World{
 	th[t+MO_TARGET]=referenceTo(th,source);
 	th[t+MO_THRESHOLD]=100:int[32];
 	if th[t+MO_STATE]=assetTypeSpawnState[kind]&&assetTypeSeeState[kind]≠S_NULL{ od=jobBegun(od,J_ENTER,target,assetTypeSeeState[kind],0:int[32],0:int[32]); }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

@@ -191,8 +191,8 @@ def groundOver[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	if seen{
 		all[seat][GA_LASTFUZZ]=all[seat][GA_FUZZ];
 		all[seat][GA_FUZZ]=fuzz;
-		(pl,th,se,li,od,bl):=w;
-		w=(pl,th,se,lines,od,bl):World;
+		(pl,th,se,li,od,ls):=w;
+		w=(pl,th,se,lines,od,ls):World;
 	}
 	(ground,whole):=background[width,height](view,w,all[seat]);
 	all[seat][GA_CUT]=!(enough&&whole) as int[32];
@@ -279,8 +279,8 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,keeping:!𝔹](
 	}
 	all[seat][GA_CUT]=cut as int[32];
 	if over{
-		(pl,th,se,li,od,bl):=w;
-		w=(soundsPlayed(pl,state[1][0][GA_MELT]+1),th,se,li,od,bl):World;
+		(pl,th,se,li,od,ls):=w;
+		w=(soundsPlayed(pl,state[1][0][GA_MELT]+1),th,se,li,od,ls):World;
 	}
 	return ((screen,before):Screens(width,height),palette,(w,all),over);
 }

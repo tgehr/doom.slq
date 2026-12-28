@@ -39,7 +39,7 @@ PUSHBIT:=512:!int[32];
 
 // P_SpawnScrollers, P_SpawnFriction and P_SpawnPushers.
 def startCurrents(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	map:=pl[LV_MAP];
 	for i in 0..assetCurrentLimit{
 		if i<assetMapCurrents[map]&&od[OD_FREE]>0{
@@ -47,11 +47,11 @@ def startCurrents(const w:World)lifted:World{
 			kind:=assetCurrentKind[number];
 			source:=if kind=PUSHES then pusherIn(th,se,assetCurrentTarget[number]) else 0:int[32];
 			if source>=0{
-				slot:=od[queueStart+od[OD_NEXTFREE]];
+				slot:=ls[LS_FREE][od[OD_NEXTFREE]];
 				od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
 				od[OD_FREE]-=1;
-				last:=OD_LIST+od[OD_COUNT];
-				od[last]=slot;
+				last:=od[OD_COUNT];
+				ls[LS_ORDER][last]=slot;
 				od[OD_COUNT]+=1;
 				t:=THING*slot;
 				stamp:=(th[t+TH_STAMP]+1)&32767;
@@ -69,7 +69,7 @@ def startCurrents(const w:World)lifted:World{
 			}
 		}
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 // P_GetPushThing: the thing in a sector that pushes or pulls, by slot, or -1.
 def pusherIn(const th:int[32][],const se:int[32][],const sector:int[32])lifted:int[32]{
@@ -102,8 +102,8 @@ CN_X:=JO_A;    // how far it moves in this tic, or how slippery it is
 CN_Y:=JO_B;
 CN_NODE:=JO_C; // the next node (src/world.slq), or the next thing in the running order
 def currentOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	(kind,number):=(th[t+TH_KIND],th[t+CU_NUMBER]);
@@ -130,20 +130,20 @@ def currentOn(const w:World)lifted:World{
 				li[scrollStart+2*target]+=dx;
 				li[scrollStart+2*target+1]+=dy;
 			}
-			if what<CARRIES||dx=0&&dy=0{ return (pl,th,se,li,jobOver(od),bl); }
+			if what<CARRIES||dx=0&&dy=0{ return (pl,th,se,li,jobOver(od),ls); }
 		}else if (se[s+SE_SPECIAL]&(if kind=KIND_FRICTION then FRICTIONBIT else PUSHBIT))=0{
-			return (pl,th,se,li,jobOver(od),bl); // that has changed
+			return (pl,th,se,li,jobOver(od),ls); // that has changed
 		}
 		od[j+CN_X]=dx;
 		od[j+CN_Y]=dy;
 		od[j+CN_NODE]=if what=PUSHES then 0:int[32] else se[s+SE_TOUCHING];
 		od[j+JO_STAGE]=1:int[32];
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	node:=od[j+CN_NODE];
 	(dx,dy):=(od[j+CN_X],od[j+CN_Y]);
-	if (if what=PUSHES then node>=od[OD_COUNT] else node=0){ return (pl,th,se,li,jobOver(od),bl); }
-	body:=if what=PUSHES then od[OD_LIST+node] else bl[nodeRecord(node)+ND_THING]-1;
+	if (if what=PUSHES then node>=od[OD_COUNT] else node=0){ return (pl,th,se,li,jobOver(od),ls); }
+	body:=if what=PUSHES then ls[LS_ORDER][node] else ls[LS_BLOCKS][nodeRecord(node)+ND_THING]-1;
 	o:=THING*body;
 	if stage=1{
 		if kind=KIND_SCROLLER{
@@ -159,7 +159,7 @@ def currentOn(const w:World)lifted:World{
 				}
 			}else if what=PUSHES{
 				od[j+JO_STAGE]=2:int[32];
-				return lookBegun((pl,th,se,li,od,bl):World,body,th[t+CU_SOURCE]);
+				return (pl,th,se,li,lookBegun(od,body,th[t+CU_SOURCE]),ls);
 			}else{
 				(x,y):=pushed(pl,th,se,slot,body);
 				th[o+MO_MOMX]+=x;
@@ -172,8 +172,8 @@ def currentOn(const w:World)lifted:World{
 		th[o+MO_MOMY]+=y;
 	}
 	od[j+JO_STAGE]=1:int[32];
-	od[j+CN_NODE]=if what=PUSHES then node+1 else bl[nodeRecord(node)+ND_SNEXT];
-	return (pl,th,se,li,od,bl);
+	od[j+CN_NODE]=if what=PUSHES then node+1 else ls[LS_BLOCKS][nodeRecord(node)+ND_SNEXT];
+	return (pl,th,se,li,od,ls);
 }
 // How something that pushes changes the momentum of a player's body, for a point only if that can be seen from there.
 def pushed(const pl:Players,const th:int[32][],const se:int[32][],const slot:int[32],const body:int[32])lifted:int[32]×int[32]{

@@ -38,27 +38,27 @@ import src.level;
 RU_AT:=JO_A;
 RU_KEPT:=JO_B;
 def runOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(at,kept):=(od[j+RU_AT],od[j+RU_KEPT]);
 	if at>=od[OD_COUNT]{
 		od[OD_COUNT]=kept;
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
-	slot:=od[OD_LIST+at];
+	slot:=ls[LS_ORDER][at];
 	t:=THING*slot;
 	kind:=th[t+TH_KIND];
 	od[j+RU_AT]=at+1;
 	if kind=0{
 		if slot<assetThingLimit{
-			end:=queueStart+(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit;
-			od[end]=slot;
+			end:=(od[OD_NEXTFREE]+od[OD_FREE])%assetThingLimit;
+			ls[LS_FREE][end]=slot;
 			od[OD_FREE]+=1;
 		}
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
-	od[OD_LIST+at]=assetThingLimit as int[32];
-	od[OD_LIST+kept]=slot;
+	ls[LS_ORDER][at]=assetThingLimit as int[32];
+	ls[LS_ORDER][kept]=slot;
 	od[j+RU_KEPT]=kept+1;
 	if kind=KIND_OBJECT{
 		tics:=th[t+MO_TICS];
@@ -92,7 +92,7 @@ def runOn(const w:World)lifted:World{
 		if assetCurrentLimit>0{ if kind>=KIND_SCROLLER{ what=J_CURRENT:int[32]; } }
 		if waits&&th[t+MV_COUNT]>1{ th[t+MV_COUNT]=th[t+MV_COUNT]-1; }else{ od=jobBegun(od,what,slot,0:int[32],0:int[32],0:int[32]); }
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // P_Ticker.
@@ -104,18 +104,18 @@ TIC_FOG:=3:!int[32];
 TIC_BACK:=4:!int[32];
 TI_ITEM:=JO_B;
 def ticOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,next):=(od[j+JO_STAGE],od[j+TI_NEXT]);
 	if stage=TIC_PLAYERS{
 		od[j+TI_NEXT]=next+1;
 		if next<assetPlayers{
 			here:=pl[recordAt(next)+PL_HERE]≠0;
-			return (pl,th,se,li,if here then jobBegun(od,J_PLAYER,next,0:int[32],0:int[32],0:int[32]) else od,bl);
+			return (pl,th,se,li,if here then jobBegun(od,J_PLAYER,next,0:int[32],0:int[32],0:int[32]) else od,ls);
 		}
 		od[j+JO_STAGE]=TIC_BUTTONS;
 		od[j+TI_NEXT]=0:int[32];
-		return (pl,th,se,li,jobBegun(od,J_RUN,NOBODY,0:int[32],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_RUN,NOBODY,0:int[32],0:int[32],0:int[32]),ls);
 	}
 	if stage=TIC_BUTTONS{
 		// The end of P_UpdateSpecials: switches pop back, one after the other.  Their sound comes from nowhere on the map, as in the
@@ -132,7 +132,7 @@ def ticOn(const w:World)lifted:World{
 			l:=lineRecord(keeperOf(2*li[e+BU_LINE]));
 			li[l+LI_SWITCHED]=(li[l+LI_SWITCHED]&~li[e+BU_PART])|li[e+BU_SAVED];
 			li[e+BU_PART]=0:int[32];
-			return (pl,th,se,li,soundAsked(od,SFX_SWTCHN,NOWHERE-pops),bl);
+			return (pl,th,se,li,soundAsked(od,SFX_SWTCHN,NOWHERE-pops),ls);
 		}
 		if assetPlayers>1{
 			if pl[LV_DEATHMATCH]≠0{
@@ -145,14 +145,14 @@ def ticOn(const w:World)lifted:World{
 	if assetPlayers>1{
 		// P_RespawnSpecials: 30 seconds after somebody has taken it, an item comes back where it has been.  No more than one does in a
 		// tic.
-		place:=itemStart+2*od[OD_ITEMTAIL];
+		place:=2*od[OD_ITEMTAIL];
 		if stage=TIC_ITEM&&pl[LV_DEATHMATCH]=2&&od[OD_ITEMHEAD]≠od[OD_ITEMTAIL]{
-			if pl[LV_TIC]-od[place+1]>=1050{
-				index:=od[place]-1;
+			if pl[LV_TIC]-ls[LS_ITEMS][place+1]>=1050{
+				index:=ls[LS_ITEMS][place]-1;
 				od[j+TI_ITEM]=index;
 				od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1);
 				od[j+JO_STAGE]=TIC_FOG;
-				return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),ONFLOOR,MT_IFOG),bl);
+				return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),ONFLOOR,MT_IFOG),ls);
 			}
 		}
 		index:=od[j+TI_ITEM];
@@ -160,7 +160,7 @@ def ticOn(const w:World)lifted:World{
 			od=soundAsked(od,SFX_ITMBK,od[JB_FOUND]);
 			od[j+JO_STAGE]=TIC_BACK;
 			kind:=spawnType(index);
-			return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind),bl);
+			return (pl,th,se,li,spawnAsked(od,spawnX(index),spawnY(index),if (assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,kind),ls);
 		}
 		if stage=TIC_BACK{
 			t:=THING*od[JB_FOUND];
@@ -169,14 +169,14 @@ def ticOn(const w:World)lifted:World{
 		}
 	}
 	pl[LV_TIC]+=1;
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // --- The loop.
 
 // One round of the job on top, unless that is a search.
 def jobDoneFor(const w:World)lifted:World{
-	what:=w[4][jobRecord(w[4])+JO_WHAT];
+	what:=w[4][JOB_TOP+JO_WHAT];
 	return if what<=J_TURN then (
 		if what=J_ENTER then enterOn(w) else if what=J_DAMAGE then damageOn(w) else if what=J_KILL then killOn(w)
 		else if what=J_TOUCH then touchOn(w) else if what=J_HIT then hitOn(w) else if what=J_TRY then tryOn(w)
@@ -217,7 +217,7 @@ def backOn(const w:World)lifted:World{
 }
 // One entry of the search on top, if there is one.
 def searched(const w:World)lifted:World{
-	what:=if w[4][JB_COUNT]=0 then 0:int[32] else w[4][jobRecord(w[4])+JO_WHAT];
+	what:=if w[4][JB_COUNT]=0 then 0:int[32] else w[4][JOB_TOP+JO_WHAT];
 	return if what<J_SEARCHES then dup(w) else if what=J_CHECK then checkOn(w) else if what=J_PATH then pathOn(w)
 		else if what=J_SEE then lookOn(w) else if what=J_RUN then runOn(w) else if what=J_NOISE then noiseOn(w)
 		else if what=J_FIND then findOn(w) else if what=J_TAGGED then taggedOn(w) else if what=J_LINES then linesOn(w)
@@ -232,38 +232,42 @@ def rarerSearched(const w:World,const what:int[32])lifted:World{
 }
 // What a job has asked for.
 def served(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	pl=soundMade(pl,th,od[RQ_SOUND],od[RQ_FROM]);
 	od[RQ_SOUND]=SFX_NONE:int[32];
 	(gone,kind,who,begins):=(od[RQ_GONE]-1,od[RQ_KIND]-1,od[RQ_MOVED]-1,od[RQ_BEGINS]≠0);
 	for each in [RQ_GONE,RQ_KIND,RQ_MOVED,RQ_BEGINS]{ od[each]=0:int[32]; }
-	if gone>=0{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,gone); }
+	if gone>=0{ (pl,th,se,li,od,ls)=removed((pl,th,se,li,od,ls):World,gone); }
 	if kind>=0||who>=0||begins{
 		(x,y):=(od[RQ_X],od[RQ_Y]);
 		sector:=sectorAt(pl[LV_MAP],x,y);
 		if kind>=0{
 			(slot,z):=(0:int[32],od[RQ_Z]);
-			((pl,th,se,li,od,bl),slot)=spawn((pl,th,se,li,od,bl):World,x,y,sector,z,kind);
+			((pl,th,se,li,od,ls),slot)=spawn((pl,th,se,li,od,ls):World,x,y,sector,z,kind);
 			od[JB_FOUND]=slot;
 		}
-		if who>=0{ (th,se,bl)=relocated(pl[LV_MAP],th,se,bl,who,x,y,sector); }
+		if who>=0{ (th,se,ls)=relocated(pl[LV_MAP],th,se,ls,who,x,y,sector); }
 		if begins{ od=heightsBefore(od,se,sector); }
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // So many rounds in a step of the game, whatever happens in it (src/bounds.slq).  What is left after them goes on in the next
 // step.  A tic of the level that waits begins after everything else.
 def jobsDone(const w:World)lifted:World{
 	n:=dup(w);
+	n=jobsMoved(n);
 	for round in 0..ROUNDS{
 		if n[4][JB_COUNT]=0&&n[4][JB_WAITS]≠0{
 			n[4][JB_WAITS]=0:int[32];
 			n[4]=jobBegun(n[4],J_TIC,NOBODY,0:int[32],0:int[32],0:int[32]);
+			n=jobsMoved(n);
 		}
 		if n[4][JB_COUNT]≠0{
-			if n[4][jobRecord(n[4])+JO_WHAT]<J_SEARCHES{ n=served(jobDoneFor(n)); }
-			for k in 0..SEARCHES{ n=searched(n); }
+			if n[4][JOB_TOP+JO_WHAT]<J_SEARCHES{
+				n=jobsMoved(served(jobDoneFor(n)));
+			}
+			for k in 0..SEARCHES{ n=jobsMoved(searched(n)); }
 		}
 	}
 	return n;

@@ -12,6 +12,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
 
 // saveg_write16(height>>FRACBITS): the height of a floor or a ceiling loses its fraction.
@@ -29,21 +30,20 @@ def wholeUnits(const height:int[32])lifted:int[32]{ return (height div 65536)*65
 //   another order.  Until a thing moves, there is only the sector that its middle is in.
 // - If items come back in this game, those with which the level has started do so once more.
 def unarchived(const fresh:World,const saved:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(fresh);
+	(pl,th,se,li,od,ls):=dup(fresh);
 	map:=pl[LV_MAP];
 	pl[LV_TIC]=saved[0][LV_TIC];
 	if assetPlayers>1{
 		if pl[LV_DEATHMATCH]=2{
 			for i in 0..assetThingLimit{
 				if i<fresh[4][OD_COUNT]{
-					slot:=fresh[4][OD_LIST+i];
-					if th[THING*slot+TH_KIND]=KIND_OBJECT{ (pl,th,se,li,od,bl)=removed((pl,th,se,li,od,bl):World,slot); }
+					slot:=fresh[5][LS_ORDER][i];
+					if th[THING*slot+TH_KIND]=KIND_OBJECT{ (pl,th,se,li,od,ls)=removed((pl,th,se,li,od,ls):World,slot); }
 				}
 			}
 		}
 	}
-	th=vector(thingEntries,0:int[32]);
-	bl=vector(blockEntries,0:int[32]);
+	ls[LS_BLOCKS]=vector(blockEntries,0:int[32]);
 	for player in 0..assetPlayers{
 		me:=recordOf(player);
 		if plays(saved[0],player){
@@ -63,50 +63,55 @@ def unarchived(const fresh:World,const saved:World)lifted:World{
 			se[s+SE_THINGS]=0:int[32];
 		}
 	}
-	for i in 0..assetLineLimit{
-		if i<assetMapLines[map]{
-			l:=lineRecord(assetMapLineFirst[map]+i);
-			for k in 0..LINE{ li[l+k]=saved[3][l+k]; }
+	for k in 0..LINE*assetLinePlaces{ li[k]=saved[3][k]; }
+	for k in 0..BUTTON*BUTTONS{ li[buttonStart+k]=0:int[32]; }
+	// Everything stays in its slot, except for what does not come back.
+	(things,free):=(dup(saved[1]),0:int[32]);
+	for slot in 0..assetThingLimit{
+		(t,kind):=(THING*slot,things[THING*slot+TH_KIND]);
+		comes:=kind≠0&&kind≠KIND_FLICKER&&kind≠-KIND_PLATFORM;
+		things[t+TH_STAMP]=0:int[32];
+		if kind=KIND_OBJECT{ for field in [MO_TARGET,MO_TRACER,MO_BNEXT,MO_BPREV]{ things[t+field]=0:int[32]; } }
+		if !comes{
+			for k in 0..THING{ things[t+k]=0:int[32]; }
+			ls[LS_FREE][free]=slot as int[32];
+			free+=1;
 		}
 	}
-	for k in 0..BUTTON*BUTTONS{ li[buttonStart+k]=0:int[32]; }
+	th=things;
+	// The things in their order, and after them what moves.
 	count:=0:int[32];
-	for part in 0..2{
-		for i in 0..assetThingLimit{
-			if i<saved[4][OD_COUNT]{
-				old:=THING*saved[4][OD_LIST+i];
-				kind:=saved[1][old+TH_KIND];
-				if (part=0&&kind=KIND_OBJECT)||(part=1&&kind≠0&&kind≠KIND_OBJECT&&kind≠KIND_FLICKER&&kind≠-KIND_PLATFORM){
-					t:=THING*count;
-					for k in 0..THING{ th[t+k]=saved[1][old+k]; }
-					th[t+TH_STAMP]=0:int[32];
-					od[OD_LIST+count]=count;
-					if part=0{
-						for field in [MO_TARGET,MO_TRACER,MO_BNEXT,MO_BPREV]{ th[t+field]=0:int[32]; }
-						s:=sectorRecord(th[t+MO_SECTOR]);
-						th[t+MO_FLOORZ]=se[s+SE_FLOOR];
-						th[t+MO_CEILINGZ]=se[s+SE_CEILING];
-						(th,se)=sectorEntered(th,se,count);
-						block:=blockAt(map,th[t+MO_X],th[t+MO_Y]);
-						if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{
-							first:=bl[block];
-							th[t+MO_BNEXT]=first;
-							if first≠0{ th[THING*(first-1)+MO_BPREV]=count+1; }
-							bl[block]=count+1;
-						}
-						for player in 0..assetPlayers{ if isBody(th,count,player){ pl[recordOf(player)+PL_THING]=count; } }
-					}else if absolute(kind)<KIND_FLICKER{
-						se[sectorRecord(th[t+MV_SECTOR])+SE_MOVER]=count+1;
-					}
-					count+=1;
-				}
+	for i in 0..assetThingLimit{
+		slot:=saved[5][LS_ORDER][i];
+		t:=THING*slot;
+		if i<saved[4][OD_COUNT]&&th[t+TH_KIND]=KIND_OBJECT{
+			ls[LS_ORDER][count]=slot;
+			count+=1;
+			s:=sectorRecord(th[t+MO_SECTOR]);
+			th[t+MO_FLOORZ]=se[s+SE_FLOOR];
+			th[t+MO_CEILINGZ]=se[s+SE_CEILING];
+			(th,se)=sectorEntered(th,se,slot);
+			block:=blockAt(map,th[t+MO_X],th[t+MO_Y]);
+			if (th[t+MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{
+				first:=ls[LS_BLOCKS][block];
+				th[t+MO_BNEXT]=first;
+				if first≠0{ th[THING*(first-1)+MO_BPREV]=slot+1; }
+				ls[LS_BLOCKS][block]=slot+1;
 			}
+			for player in 0..assetPlayers{ if isBody(th,slot,player){ pl[recordOf(player)+PL_THING]=slot; } }
+		}
+	}
+	for i in 0..assetThingLimit{
+		slot:=saved[5][LS_ORDER][i];
+		kind:=th[THING*slot+TH_KIND];
+		if i<saved[4][OD_COUNT]&&kind≠0&&kind≠KIND_OBJECT{
+			ls[LS_ORDER][count]=slot;
+			count+=1;
+			if absolute(kind)<KIND_FLICKER{ se[sectorRecord(th[THING*slot+MV_SECTOR])+SE_MOVER]=slot+1; }
 		}
 	}
 	od[OD_COUNT]=count;
 	od[OD_NEXTFREE]=0:int[32];
-	free:=assetThingLimit-count;
 	od[OD_FREE]=free;
-	for k in 0..assetThingLimit{ if k<free{ od[queueStart+k]=count+k; } }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

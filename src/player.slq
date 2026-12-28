@@ -172,8 +172,8 @@ PLAY_HURT:=2:!int[32];
 PLAY_USED:=3:!int[32];
 PLAY_GUN:=4:!int[32]; // and then the flash
 def playerOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,player):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	me:=recordAt(player);
 	body:=pl[me+PL_THING];
@@ -212,7 +212,7 @@ def playerOn(const w:World)lifted:World{
 			// By the rules of Boom, whoever stands runs as well.
 			if (pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0||assetBoom=1)&&th[t+MO_STATE]=S_PLAY{
 				od[j+JO_STAGE]=PLAY_WALKED;
-				return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY_RUN1,0:int[32],0:int[32]),bl);
+				return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY_RUN1,0:int[32],0:int[32]),ls);
 			}
 		}
 	}
@@ -253,7 +253,7 @@ def playerOn(const w:World)lifted:World{
 			}
 			if harm≠0&&(pl[LV_TIC]&31)=0{
 				od[j+JO_STAGE]=PLAY_HURT;
-				return (pl,th,se,li,damageBegun(od,body,NOBODY,NOBODY,harm),bl);
+				return (pl,th,se,li,damageBegun(od,body,NOBODY,NOBODY,harm),ls);
 			}
 		}
 	}
@@ -274,7 +274,7 @@ def playerOn(const w:World)lifted:World{
 		if uses&&pl[me+PL_USEDOWN]=0{
 			pl[me+PL_USEDOWN]=1:int[32];
 			od[j+JO_STAGE]=PLAY_USED;
-			return (pl,th,se,li,jobBegun(od,J_AHEAD,body,0:int[32],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_AHEAD,body,0:int[32],0:int[32],0:int[32]),ls);
 		}
 		if !uses{ pl[me+PL_USEDOWN]=0:int[32]; }
 	}
@@ -287,7 +287,7 @@ def playerOn(const w:World)lifted:World{
 			pl[me+at+1]-=1;
 			if pl[me+at+1]=0{ od=jobBegun(od,J_GUN,player,at,assetStateNext[state],0:int[32]); }
 		}
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	pl[me+PL_FLASH+2]=pl[me+PL_GUN+2];
 	pl[me+PL_FLASH+3]=pl[me+PL_GUN+3];
@@ -296,7 +296,7 @@ def playerOn(const w:World)lifted:World{
 		shadowed:=pl[me+PL_POWERS+2]≠0;
 		pl=powersCounted(pl,me);
 		if shadowed&&pl[me+PL_POWERS+2]=0{ th[t+MO_FLAGS]&=~MF_SHADOW; }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	// Whoever is dead falls, and turns to whoever did it.
 	if pl[me+PL_VIEWHEIGHT]>6*65536{ pl[me+PL_VIEWHEIGHT]-=65536; }
@@ -319,7 +319,7 @@ def playerOn(const w:World)lifted:World{
 	}
 	if fades&&pl[me+PL_DAMAGE]≠0{ pl[me+PL_DAMAGE]-=1; }
 	if (pl[me+PL_BUTTONS]&BT_USE)≠0{ pl[me+PL_LIFE]=2:int[32]; }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- P_UseLines: open the door, or press the switch, that the player faces.  If something else is in the way, he
@@ -329,26 +329,26 @@ PASSUSE:=512:!int[32];
 AH_AT:=JO_A;
 AH_AGAIN:=JO_B; // whether this is the second time in Boom: nothing has stopped that, but something can be in the way
 def aheadOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(slot,at):=(od[j+JO_SLOT],od[j+AH_AT]);
 	t:=THING*slot;
 	(x,y,angle):=(th[t+MO_X],th[t+MO_Y],th[t+MO_ANGLE]);
 	if od[j+JO_STAGE]=0{
 		od[j+JO_STAGE]=1:int[32];
-		return pathBegun((pl,th,se,li,od,bl):World,x,y,x+64*cosine(angle),y+64*sine(angle),false);
+		return pathBegun((pl,th,se,li,od,ls):World,x,y,x+64*cosine(angle),y+64*sine(angle),false);
 	}
 	if at>=od[PA_COUNT]{
 		if assetBoom=1&&od[j+AH_AGAIN]=0{ od[j+AH_AGAIN]=1:int[32]; od[j+AH_AT]=0:int[32]; }else{ od=jobOver(od); }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
-	line:=od[PA_WHATS+at];
+	line:=ls[LS_WHATS][at];
 	works:=li[lineRecord(line)+LI_SPECIAL]≠0;
 	again:=assetBoom=1&&od[j+AH_AGAIN]≠0;
 	od[j+AH_AT]=at+1;
 	if works&&!again{
 		if assetBoom=0||(lineFlags(line)&PASSUSE)=0{ od=jobOver(od); }
-		return (pl,th,se,li,jobBegun(od,J_USE,slot,line,lineSide(x,y,line),0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_USE,slot,line,lineSide(x,y,line),0:int[32]),ls);
 	}
 	open:=false:𝔹;
 	if backSector(line)≠NONE{
@@ -357,5 +357,5 @@ def aheadOn(const w:World)lifted:World{
 		if again{ open=open&&(lineFlags(line)&BLOCKING)=0&&bottom<=th[t+MO_Z]+STEP&&top>=th[t+MO_Z]+th[t+MO_HEIGHT]; }
 	}
 	if !open&&!works{ od=soundAsked(jobOver(od),SFX_NOWAY,slot); }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

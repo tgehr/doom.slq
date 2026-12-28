@@ -253,7 +253,7 @@ SE_NEXTSTAIR:=12;
 SE_PREVSTAIR:=13;
 
 // --- Lines.
-LINE:=3;
+LINE:=4;           // the last one is not used, but with a power of two, a look at one of them can lead to a quarter of the table only
 LI_SPECIAL:=0;
 LI_SWITCHED:=1;    // 1 upper, 2 middle, 4 lower texture of the front side shows its other face (see keeperOf)
                    // 8: the player has seen the line (ML_MAPPED)
@@ -269,16 +269,13 @@ buttonStart:=LINE*assetLinePlaces;
 // By the rules of Boom, that is followed by how far walls, floors and ceilings have been moved: x and y.
 scrollStart:=buttonStart+BUTTON*BUTTONS;
 
-// --- Order: what is being done (src/jobs.slq), then the slots of the things in the order in
+// --- Order: what is being done (src/jobs.slq), then how long some lists are that every level has: the slots of the things in the order in
 // which they run (the original's thinker list), and a queue of the slots that are not in use.
 OD_COUNT:=jobEntries;    // things in the list
 OD_NEXTFREE:=jobEntries+1; // head of the queue
 OD_FREE:=jobEntries+2;   // its length
 OD_ITEMHEAD:=jobEntries+3; // iquehead and iquetail: the ends of another queue, of the items that will come back
 OD_ITEMTAIL:=jobEntries+4;
-OD_LIST:=jobEntries+8;
-queueStart:=OD_LIST+2*assetThingLimit;
-itemStart:=OD_LIST+3*assetThingLimit; // itemrespawnque and itemrespawntime: entry of the generated list plus 1, and the time, of each
 
 // --- Blocks: the first thing of the chain in each block, as slot+1, or 0.  By the rules of Boom, nodes
 // follow, one for each thing and each sector that it touches (msecnode_t).  They are counted from 1 on, and
@@ -299,55 +296,76 @@ def nodeRecord(const node:int[32])lifted:int[32]{ return nodeStart+NODE*node; }
 thingEntries:=THING*(assetThingLimit+1);
 sectorEntries:=SECTOR*assetSectorPlaces;
 lineEntries:=scrollStart+assetBoom*2*assetScrollPlaces;
-orderEntries:=itemStart+2*assetItemPlaces;
+orderEntries:=jobEntries+8;
 blockEntries:=assetBlockLimit+assetBoom*NODE*(NODES+1);
 
-// players, things, sectors, lines, order, blocks
-World:=Players×int[32]^thingEntries×int[32]^sectorEntries×
-	int[32]^lineEntries×int[32]^orderEntries×int[32]^blockEntries;
+// Blocks, and the other lists that have an array of their own (LS_ in src/jobs.slq).
+Lists:=int[32]^blockEntries×int[32]^(JOB*JOBS)×int[32]^(CROSSLIMIT+1)×int[32]^NODELIMIT×int[32]^(PATHLIMIT+1)×int[32]^(PATHLIMIT+1)
+	×int[32]^(assetSectorLimit+17)×int[32]^REACHLIMIT×int[32]^(2*assetThingLimit)×int[32]^assetThingLimit×int[32]^(2*assetItemPlaces+1);
+// Those of a level in which nothing has happened yet, given the ones that are not empty: LS_BLOCKS and LS_FREE.
+def newLists(const blocks:int[32]^blockEntries,const free:int[32]^assetThingLimit)lifted:Lists{
+	return (
+		dup(blocks),vector(JOB*JOBS,0:int[32]),vector(CROSSLIMIT+1,0:int[32]),vector(NODELIMIT,0:int[32]),vector(PATHLIMIT+1,0:int[32]),
+		vector(PATHLIMIT+1,0:int[32]),vector(assetSectorLimit+17,0:int[32]),vector(REACHLIMIT,0:int[32]),vector(2*assetThingLimit,0:int[32]),
+		dup(free),vector(2*assetItemPlaces+1,0:int[32])
+	);
+}
+
+// players, things, sectors, lines, order, lists
+World:=Players×int[32]^thingEntries×int[32]^sectorEntries×int[32]^lineEntries×int[32]^orderEntries×Lists;
 
 // --- The jobs of a tic (src/jobs.slq).
 Order:=int[32]^orderEntries;
-// Where the record of the one on top starts.
-def jobRecord(const od:Order)lifted:int[32]{ return jobStack+JOB*(od[JB_COUNT]-1); }
 // The table with another one on top of it, which has to be over before that goes on.  What a, b and c are
 // depends on the job.  What else it has in its record, it has to begin with itself: that is what
-// another one has left there.  Where there is no room for one more, it is left out.
+// another one has left there.  Until the round is over, its record is at JOB_NEW.  A round begins one at most.
 def jobBegun(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
 	o:=dup(od);
-	j:=jobStack+JOB*o[JB_COUNT];
-	if o[JB_COUNT]<JOBS{
-		o[JB_COUNT]+=1;
-		o[j+JO_WHAT]=what;
-		o[j+JO_STAGE]=0:int[32];
-		o[j+JO_SLOT]=slot;
-		o[j+JO_A]=a;
-		o[j+JO_B]=b;
-		o[j+JO_C]=c;
-	}
+	o[JB_NEW]=1:int[32];
+	o[JOB_NEW+JO_WHAT]=what;
+	o[JOB_NEW+JO_STAGE]=0:int[32];
+	o[JOB_NEW+JO_SLOT]=slot;
+	o[JOB_NEW+JO_A]=a;
+	o[JOB_NEW+JO_B]=b;
+	o[JOB_NEW+JO_C]=c;
 	return o;
 }
-// The one on top has come to a stage.
-def jobAt(const od:Order,const stage:int[32])lifted:Order{
-	o:=dup(od);
-	j:=jobRecord(o);
-	o[j+JO_STAGE]=stage;
-	return o;
-}
-// It is over, or it is, and this has come of it, or another one that it has begun with is all that is left of it.
+// The one on top is over, or it is, and this has come of it, or another one that it has begun with is all that is left of it.
 def jobOver(const od:Order)lifted:Order{
 	o:=dup(od);
-	o[JB_COUNT]-=1;
+	o[JB_OVER]=1:int[32];
 	return o;
 }
 def jobDone(const od:Order,const result:𝔹)lifted:Order{
 	o:=dup(od);
-	o[JB_COUNT]-=1;
+	o[JB_OVER]=1:int[32];
 	o[JB_RESULT]=result as int[32];
 	return o;
 }
 def jobBecome(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
 	return jobBegun(jobOver(od),what,slot,a,b,c);
+}
+// At the end of a round, what has been on top gets onto the stack if there is another one now, and what has been below it comes from there if it is
+// over.  Where there is no room for one more, it is left out.
+def jobsMoved(const w:World)lifted:World{
+	(pl,th,se,li,od,ls):=dup(w);
+	(count,over,new):=(od[JB_COUNT],od[JB_OVER]≠0,od[JB_NEW]≠0);
+	if over||new{
+		new=new&&(over||count<JOBS);
+		(waits,returns):=(new&&!over&&count>0,over&&!new&&count>1);
+		at:=JOB*larger(if new then count-1 else count-2,0:int[32]);
+		if waits||returns{
+			for k in 0..JOBUSED{
+				below:=ls[LS_STACK][at+k];
+				if waits{ ls[LS_STACK][at+k]=od[JOB_TOP+k]; }
+				if returns{ od[JOB_TOP+k]=below; }
+			}
+		}
+		if new{ for k in 0..JOBUSED{ od[JOB_TOP+k]=od[JOB_NEW+k]; } }
+		od[JB_COUNT]=count+(if new then 1:int[32] else 0:int[32])-(if over then 1:int[32] else 0:int[32]);
+		(od[JB_OVER],od[JB_NEW])=(0:int[32],0:int[32]);
+	}
+	return (pl,th,se,li,od,ls);
 }
 
 // What a job asks for at the end of its round: a sound, from a thing (by slot), from a sector (as -(number+1)), from
@@ -789,73 +807,73 @@ def sectorLeft(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,cons
 }
 
 // The node that a thing has for a sector in its list, or 0.
-def nodeFor(const bl:int[32][],const list:int[32],const sector:int[32])lifted:int[32]{
+def nodeFor(const ls:Lists,const list:int[32],const sector:int[32])lifted:int[32]{
 	(node,found):=(dup(list),0:int[32]);
 	for k in 0..assetTouchLimit{
 		if node≠0&&found=0{
-			if bl[nodeRecord(node)+ND_SECTOR]=sector{ found=dup(node); }
-			node=bl[nodeRecord(node)+ND_NEXT];
+			if ls[LS_BLOCKS][nodeRecord(node)+ND_SECTOR]=sector{ found=dup(node); }
+			node=ls[LS_BLOCKS][nodeRecord(node)+ND_NEXT];
 		}
 	}
 	return found;
 }
 // P_AddSecnode: a thing touches a sector.  If it has touched that before, its node keeps its place in both lists, and a new one comes to the head of them.
 def sectorTouched(
-	const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const own:int[32],const sector:int[32],const first:int[32]
-)lifted:int[32]^sectorEntries×int[32]^blockEntries×int[32]{
-	(m,b,list):=(dup(se),dup(bl),dup(first));
+	const se:int[32]^sectorEntries,const ls:Lists,const own:int[32],const sector:int[32],const first:int[32]
+)lifted:int[32]^sectorEntries×Lists×int[32]{
+	(m,b,list):=(dup(se),dup(ls),dup(first));
 	if sector≠NONE{
 		known:=nodeFor(b,list,sector);
-		new:=b[nodeStart];
+		new:=b[LS_BLOCKS][nodeStart];
 		if known≠0{
-			b[nodeRecord(known)+ND_THING]=own+1;
+			b[LS_BLOCKS][nodeRecord(known)+ND_THING]=own+1;
 		}else if new≠0{
 			r:=nodeRecord(new);
 			s:=sectorRecord(sector)+SE_TOUCHING;
-			b[nodeStart]=b[r+ND_NEXT];
-			b[r+ND_THING]=own+1;
-			b[r+ND_SECTOR]=sector;
-			b[r+ND_NEXT]=list;
-			b[r+ND_BEFORE]=0:int[32];
-			if list≠0{ b[nodeRecord(list)+ND_BEFORE]=new; }
+			b[LS_BLOCKS][nodeStart]=b[LS_BLOCKS][r+ND_NEXT];
+			b[LS_BLOCKS][r+ND_THING]=own+1;
+			b[LS_BLOCKS][r+ND_SECTOR]=sector;
+			b[LS_BLOCKS][r+ND_NEXT]=list;
+			b[LS_BLOCKS][r+ND_BEFORE]=0:int[32];
+			if list≠0{ b[LS_BLOCKS][nodeRecord(list)+ND_BEFORE]=new; }
 			list=new;
-			b[r+ND_SNEXT]=m[s];
-			b[r+ND_SPREV]=0:int[32];
-			if m[s]≠0{ b[nodeRecord(m[s])+ND_SPREV]=new; }
+			b[LS_BLOCKS][r+ND_SNEXT]=m[s];
+			b[LS_BLOCKS][r+ND_SPREV]=0:int[32];
+			if m[s]≠0{ b[LS_BLOCKS][nodeRecord(m[s])+ND_SPREV]=new; }
 			m[s]=new;
-			b[r+ND_VISITED]=0:int[32];
+			b[LS_BLOCKS][r+ND_VISITED]=0:int[32];
 		}
 	}
 	return (m,b,list);
 }
 // The nodes of a thing that say nothing yet, before it is known which sectors it touches now ...
-def nodesDoubted(const bl:int[32]^blockEntries,const list:int[32])lifted:int[32]^blockEntries{
-	(b,node):=(dup(bl),dup(list));
+def nodesDoubted(const ls:Lists,const list:int[32])lifted:Lists{
+	(b,node):=(dup(ls),dup(list));
 	for k in 0..assetTouchLimit{
 		if node≠0{
-			b[nodeRecord(node)+ND_THING]=0:int[32];
-			node=b[nodeRecord(node)+ND_NEXT];
+			b[LS_BLOCKS][nodeRecord(node)+ND_THING]=0:int[32];
+			node=b[LS_BLOCKS][nodeRecord(node)+ND_NEXT];
 		}
 	}
 	return b;
 }
 // ... and without those of sectors that it has left.
 def nodesLeft(
-	const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const first:int[32]
-)lifted:int[32]^sectorEntries×int[32]^blockEntries×int[32]{
-	(m,b,list,node):=(dup(se),dup(bl),dup(first),dup(first));
+	const se:int[32]^sectorEntries,const ls:Lists,const first:int[32]
+)lifted:int[32]^sectorEntries×Lists×int[32]{
+	(m,b,list,node):=(dup(se),dup(ls),dup(first),dup(first));
 	for k in 0..2*assetTouchLimit{
 		if node≠0{
 			r:=nodeRecord(node);
-			next:=b[r+ND_NEXT];
-			if b[r+ND_THING]=0{
-				(before,after,behind):=(b[r+ND_BEFORE],b[r+ND_SNEXT],b[r+ND_SPREV]);
-				if before≠0{ b[nodeRecord(before)+ND_NEXT]=next; }else{ list=next; }
-				if next≠0{ b[nodeRecord(next)+ND_BEFORE]=before; }
-				if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
-				if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
-				b[r+ND_NEXT]=b[nodeStart];
-				b[nodeStart]=node;
+			next:=b[LS_BLOCKS][r+ND_NEXT];
+			if b[LS_BLOCKS][r+ND_THING]=0{
+				(before,after,behind):=(b[LS_BLOCKS][r+ND_BEFORE],b[LS_BLOCKS][r+ND_SNEXT],b[LS_BLOCKS][r+ND_SPREV]);
+				if before≠0{ b[LS_BLOCKS][nodeRecord(before)+ND_NEXT]=next; }else{ list=next; }
+				if next≠0{ b[LS_BLOCKS][nodeRecord(next)+ND_BEFORE]=before; }
+				if behind≠0{ b[LS_BLOCKS][nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[LS_BLOCKS][r+ND_SECTOR])+SE_TOUCHING]=after; }
+				if after≠0{ b[LS_BLOCKS][nodeRecord(after)+ND_SPREV]=behind; }
+				b[LS_BLOCKS][r+ND_NEXT]=b[LS_BLOCKS][nodeStart];
+				b[LS_BLOCKS][nodeStart]=node;
 			}
 			node=next;
 		}
@@ -865,9 +883,9 @@ def nodesLeft(
 // P_CreateSecNodeList, by the rules of Boom: the sectors that a thing touches where it is now, which are those on both sides of every line that the box around it touches,
 // and in the end that which it is in.
 def sectorsTouched(
-	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32]
-)lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
-	(n,m,b):=(dup(th),dup(se),dup(bl));
+	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const ls:Lists,const slot:int[32]
+)lifted:int[32]^thingEntries×int[32]^sectorEntries×Lists{
+	(n,m,b):=(dup(th),dup(se),dup(ls));
 	t:=THING*slot;
 	if (n[t+MO_FLAGS]&MF_NOSECTOR)=0{
 		(x,y,radius,list):=(n[t+MO_X],n[t+MO_Y],n[t+MO_RADIUS],n[t+MO_TOUCHES]);
@@ -908,17 +926,17 @@ def sectorsTouched(
 	return (n,m,b);
 }
 // P_DelSeclist: a thing that is removed touches nothing any more.
-def nothingTouched(const th:int[32][],const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,const slot:int[32])lifted:int[32]^sectorEntries×int[32]^blockEntries{
-	(m,b):=(dup(se),dup(bl));
+def nothingTouched(const th:int[32][],const se:int[32]^sectorEntries,const ls:Lists,const slot:int[32])lifted:int[32]^sectorEntries×Lists{
+	(m,b):=(dup(se),dup(ls));
 	node:=th[THING*slot+MO_TOUCHES];
 	for k in 0..assetTouchLimit{
 		if node≠0{
 			r:=nodeRecord(node);
-			(next,after,behind):=(b[r+ND_NEXT],b[r+ND_SNEXT],b[r+ND_SPREV]);
-			if behind≠0{ b[nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[r+ND_SECTOR])+SE_TOUCHING]=after; }
-			if after≠0{ b[nodeRecord(after)+ND_SPREV]=behind; }
-			b[r+ND_NEXT]=b[nodeStart];
-			b[nodeStart]=node;
+			(next,after,behind):=(b[LS_BLOCKS][r+ND_NEXT],b[LS_BLOCKS][r+ND_SNEXT],b[LS_BLOCKS][r+ND_SPREV]);
+			if behind≠0{ b[LS_BLOCKS][nodeRecord(behind)+ND_SNEXT]=after; }else{ m[sectorRecord(b[LS_BLOCKS][r+ND_SECTOR])+SE_TOUCHING]=after; }
+			if after≠0{ b[LS_BLOCKS][nodeRecord(after)+ND_SPREV]=behind; }
+			b[LS_BLOCKS][r+ND_NEXT]=b[LS_BLOCKS][nodeStart];
+			b[LS_BLOCKS][nodeStart]=node;
 			node=next;
 		}
 	}
@@ -930,14 +948,14 @@ def nothingTouched(const th:int[32][],const se:int[32]^sectorEntries,const bl:in
 // The original allocates without limit.  Here, when every slot is in use, the
 // object goes to a spare record at the end of the table, which nothing reads.
 def spawn(const w:World,const x:int[32],const y:int[32],const sector:int[32],const z:int[32],const kind:int[32])lifted:World×int[32]{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	slot:=assetThingLimit as int[32];
 	if od[OD_FREE]>0{
-		slot=od[queueStart+od[OD_NEXTFREE]];
+		slot=ls[LS_FREE][od[OD_NEXTFREE]];
 		od[OD_NEXTFREE]=(od[OD_NEXTFREE]+1)%assetThingLimit;
 		od[OD_FREE]-=1;
-		last:=OD_LIST+od[OD_COUNT];
-		od[last]=slot;
+		last:=od[OD_COUNT];
+		ls[LS_ORDER][last]=slot;
 		od[OD_COUNT]+=1;
 	}
 	t:=THING*slot;
@@ -949,30 +967,30 @@ def spawn(const w:World,const x:int[32],const y:int[32],const sector:int[32],con
 	(th,se)=sectorEntered(th,se,slot);
 	if assetBoom=1{
 		if (r[MO_FLAGS]&MF_NOSECTOR)=0{
-			(th,se,bl)=sectorsTouched(pl[LV_MAP],th,se,bl,slot);
+			(th,se,ls)=sectorsTouched(pl[LV_MAP],th,se,ls,slot);
 			od[TM_SLOT]=slot+1; // this takes over tmthing
 		}
 	}
 	if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0{
 		block:=blockAt(pl[LV_MAP],x,y);
 		if block>=0{
-			first:=bl[block];
+			first:=ls[LS_BLOCKS][block];
 			th[t+MO_BNEXT]=first;
 			if first≠0{ th[THING*(first-1)+MO_BPREV]=slot+1; }
-			bl[block]=slot+1;
+			ls[LS_BLOCKS][block]=slot+1;
 		}
 	}
-	return ((pl,th,se,li,od,bl):World,slot);
+	return ((pl,th,se,li,od,ls):World,slot);
 }
 
 // P_UnsetThingPosition and P_SetThingPosition around a change of place, to one in a sector:
 // the tables of things and sectors, and the first things of the blocks afterwards.
 def relocated(
-	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const bl:int[32]^blockEntries,
+	const map:int[32],const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const ls:Lists,
 	const slot:int[32],const x:int[32],const y:int[32],const sector:int[32]
-)lifted:int[32]^thingEntries×int[32]^sectorEntries×int[32]^blockEntries{
+)lifted:int[32]^thingEntries×int[32]^sectorEntries×Lists{
 	(n,m):=sectorLeft(th,se,slot);
-	b:=dup(bl);
+	b:=dup(ls);
 	t:=THING*slot;
 	linked:=(n[t+MO_FLAGS]&MF_NOBLOCKMAP)=0;
 	if linked{
@@ -983,7 +1001,7 @@ def relocated(
 			n[THING*(before-1)+MO_BNEXT]=next;
 		}else{
 			old:=blockAt(map,n[t+MO_X],n[t+MO_Y]);
-			if old>=0{ b[old]=next; }
+			if old>=0{ b[LS_BLOCKS][old]=next; }
 		}
 	}
 	n[t+MO_X]=x;
@@ -996,10 +1014,10 @@ def relocated(
 		n[t+MO_BPREV]=0:int[32];
 		n[t+MO_BNEXT]=0:int[32];
 		if block>=0{
-			first:=b[block];
+			first:=b[LS_BLOCKS][block];
 			n[t+MO_BNEXT]=first;
 			if first≠0{ n[THING*(first-1)+MO_BPREV]=slot+1; }
-			b[block]=slot+1;
+			b[LS_BLOCKS][block]=slot+1;
 		}
 	}
 	return (n,m,b);
@@ -1008,17 +1026,17 @@ def relocated(
 // P_RemoveMobj: a thing is gone at once, but its slot stays in the running
 // order until the end of the tic, and what refers to it can still look at it.
 def removed(const w:World,const slot:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	pl=silenced(pl,slot+1);
 	t:=THING*slot;
 	(th,se)=sectorLeft(th,se,slot);
-	if assetBoom=1{ (se,bl)=nothingTouched(th,se,bl,slot); }
+	if assetBoom=1{ (se,ls)=nothingTouched(th,se,ls,slot); }
 	if assetPlayers>1{
 		if pl[LV_DEATHMATCH]=2&&(th[t+MO_FLAGS]&(MF_SPECIAL|MF_DROPPED))=MF_SPECIAL&&th[t+MO_TYPE]≠MT_INV&&th[t+MO_TYPE]≠MT_INS{
 			// It will come back.  Only so many are remembered.
 			head:=od[OD_ITEMHEAD];
-			od[itemStart+2*head]=th[t+MO_SPAWN];
-			od[itemStart+2*head+1]=pl[LV_TIC];
+			ls[LS_ITEMS][2*head]=th[t+MO_SPAWN];
+			ls[LS_ITEMS][2*head+1]=pl[LV_TIC];
 			od[OD_ITEMHEAD]=(head+1)&(assetItemPlaces-1);
 			if od[OD_ITEMHEAD]=od[OD_ITEMTAIL]{ od[OD_ITEMTAIL]=(od[OD_ITEMTAIL]+1)&(assetItemPlaces-1); }
 		}
@@ -1031,11 +1049,11 @@ def removed(const w:World,const slot:int[32])lifted:World{
 			th[THING*(before-1)+MO_BNEXT]=next;
 		}else{
 			block:=blockAt(pl[LV_MAP],th[t+MO_X],th[t+MO_Y]);
-			if block>=0{ bl[block]=next; }
+			if block>=0{ ls[LS_BLOCKS][block]=next; }
 		}
 	}
 	th[t+TH_KIND]=0:int[32];
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // P_SpawnPlayer without the body, which is what is in a slot now, and the weapon.  Whoever
@@ -1168,21 +1186,21 @@ def emptyLevel(const players:Players)lifted:World{
 		}
 	}
 	li:=vector(lineEntries,0:int[32]);
-	for i in 0..assetLineLimit{
-		if i<assetMapLines[map]{
-			line:=assetMapLineFirst[map]+i;
-			li[lineRecord(line)+LI_SPECIAL]=lineSpecial(line);
-		}
+	for place in 0..assetLinePlaces{
+		// The only line of this map that can be there (lineRecord).
+		i:=((place as int[32])-assetMapLineFirst[map])&(assetLinePlaces-1);
+		special:=if i<assetMapLines[map] then lineSpecial(assetMapLineFirst[map]+i) else 0:int[32];
+		li[LINE*place+LI_SPECIAL]=special;
 	}
 	od:=vector(orderEntries,0:int[32]);
 	od[OD_FREE]=assetThingLimit as int[32];
-	for slot in 0..assetThingLimit{ od[queueStart+slot]=slot as int[32]; }
-	bl:=vector(blockEntries,0:int[32]);
+	(blocks,free):=(vector(blockEntries,0:int[32]),vector(assetThingLimit,0:int[32]));
+	for slot in 0..assetThingLimit{ free[slot]=slot as int[32]; }
 	if assetBoom=1{
-		bl[nodeStart]=1:int[32];
-		for node in 1..NODES{ bl[nodeRecord(node as int[32])+ND_NEXT]=(node+1) as int[32]; }
+		blocks[nodeStart]=1:int[32];
+		for node in 1..NODES{ blocks[nodeRecord(node as int[32])+ND_NEXT]=(node+1) as int[32]; }
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,newLists(blocks,free));
 }
 
 // P_LoadThings: the players' map with everything in it, but nothing running yet.
@@ -1191,7 +1209,7 @@ def emptyLevel(const players:Players)lifted:World{
 // tables, a thousand times on the largest maps, and while the screen melts a level
 // starts again for every frame.
 def furnishedLevel(const players:Players)lifted:World{
-	(pl,th,se,li,od,bl):=emptyLevel(players);
+	(pl,th,se,li,od,ls):=emptyLevel(players);
 	map:=players[LV_MAP];
 	skill:=players[LV_SKILL];
 	// Easy, medium and hard games have different things.
@@ -1206,24 +1224,24 @@ def furnishedLevel(const players:Players)lifted:World{
 				pl=after;
 				t:=THING*count;
 				for k in 0..THING{ th[t+k]=r[k]; }
-				od[OD_LIST+count]=count;
+				ls[LS_ORDER][count]=count;
 				(th,se)=sectorEntered(th,se,count);
 				count+=1;
 				block:=blockAt(map,r[MO_X],r[MO_Y]);
 				if (r[MO_FLAGS]&MF_NOBLOCKMAP)=0&&block>=0{
-					first:=bl[block];
+					first:=ls[LS_BLOCKS][block];
 					th[t+MO_BNEXT]=first;
 					if first≠0{ th[THING*(first-1)+MO_BPREV]=count; }
-					bl[block]=count;
+					ls[LS_BLOCKS][block]=count;
 				}
 			}
 		}
 	}
 	if assetBoom=1{
-		for each in 0..assetThingLimit{ if each<count{ (th,se,bl)=sectorsTouched(map,th,se,bl,each as int[32]); } }
+		for each in 0..assetThingLimit{ if each<count{ (th,se,ls)=sectorsTouched(map,th,se,ls,each as int[32]); } }
 	}
 	od[OD_COUNT]=count;
 	od[OD_NEXTFREE]=count%assetThingLimit;
 	od[OD_FREE]-=count;
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

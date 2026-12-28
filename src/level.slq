@@ -24,29 +24,29 @@ import src.currents;
 // P_SetupLevel: the players' map at tic 0, but for what is left to be done by a job: where the players of a deathmatch
 // start, what is special about sectors (P_SpawnSpecials), and the weapons (P_SetupPsprites).
 def enterLevel(const players:Players)lifted:World{
-	(pl,th,se,li,od,bl):=furnishedLevel(players);
-	return (pl,th,se,li,jobBegun(od,J_START,NOBODY,0:int[32],0:int[32],0:int[32]),bl);
+	(pl,th,se,li,od,ls):=furnishedLevel(players);
+	return (pl,th,se,li,jobBegun(od,J_START,NOBODY,0:int[32],0:int[32],0:int[32]),ls);
 }
 SR_NEXT:=JO_A; // the next player, or sector of the level
 START_PLAYERS:=0:!int[32];
 START_SEARCHES:=1:!int[32];
 START_SECTORS:=2:!int[32];
 def startOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,next):=(od[j+JO_STAGE],od[j+SR_NEXT]);
 	against:=assetPlayers>1&&pl[LV_DEATHMATCH]≠0;
 	if stage=START_PLAYERS{
 		if against&&next<assetPlayers{
 			od[j+SR_NEXT]=next+1;
 			here:=pl[recordAt(next)+PL_HERE]≠0;
-			return (pl,th,se,li,if here then jobBegun(od,J_RETURN,next,1:int[32],0:int[32],0:int[32]) else od,bl);
+			return (pl,th,se,li,if here then jobBegun(od,J_RETURN,next,1:int[32],0:int[32],0:int[32]) else od,ls);
 		}
 		(next,stage)=(0:int[32],START_SEARCHES);
 	}
 	if stage=START_SEARCHES{
 		od[j+JO_STAGE]=START_SECTORS;
-		return (pl,th,se,li,jobBegun(od,J_TAGGED,NOBODY,0:int[32],next,1:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_TAGGED,NOBODY,0:int[32],next,1:int[32]),ls);
 	}
 	if od[JB_RESULT]≠0{
 		sector:=od[JB_FOUND];
@@ -58,7 +58,7 @@ def startOn(const w:World)lifted:World{
 		// The rest of a special of Boom stays, and counts as well.
 		kind:=if bits then special&LIGHTBITS else special;
 		runs:=kind>=1&&kind<=4||kind=8||kind=10||kind>=12&&kind<=14||kind=17;
-		return (pl,th,se,li,if runs then sectorAsked(od,sector,EFFECT_BEGINS,kind,0:int[32],0:int[32],0:int[32]) else od,bl);
+		return (pl,th,se,li,if runs then sectorAsked(od,sector,EFFECT_BEGINS,kind,0:int[32],0:int[32],0:int[32]) else od,ls);
 	}
 	od=jobOver(od);
 	if !against{
@@ -70,9 +70,9 @@ def startOn(const w:World)lifted:World{
 		// P_SpawnBrainTargets.
 		pl[LV_BRAINTARGET]=0:int[32];
 		pl[LV_BRAINEASY]=0:int[32];
-		return startCurrents((pl,th,se,li,od,bl):World);
+		return startCurrents((pl,th,se,li,od,ls):World);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- Coming back in a network game, while the others go on: G_DoReborn, G_DeathMatchSpawnPlayer, G_CheckSpot and
@@ -97,8 +97,8 @@ RETURN_LOOKED:=2:!int[32];
 RETURN_FOG:=3:!int[32];
 RETURN_PLACED:=4:!int[32];
 def returnOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,player,first,try):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+RE_FIRST]≠0,od[j+RE_TRY]);
 	me:=recordAt(player);
 	against:=pl[LV_DEATHMATCH]≠0;
@@ -118,7 +118,7 @@ def returnOn(const w:World)lifted:World{
 		od=soundAsked(od,SFX_TELEPT,od[JB_FOUND]);
 		od[j+JO_STAGE]=RETURN_PLACED;
 		start:=od[j+RE_START];
-		return (pl,th,se,li,spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER),bl);
+		return (pl,th,se,li,spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER),ls);
 	}
 	if stage=RETURN_TRIES{
 		last:=try=(if against then 20:int[32] else 5:int[32]);
@@ -142,10 +142,10 @@ def returnOn(const w:World)lifted:World{
 				od[j+RE_FLAGS]=th[b+MO_FLAGS];
 				th[b+MO_FLAGS]=th[b+MO_FLAGS]|MF_SOLID;
 			}
-			return (pl,th,se,li,roomAsked(od,body,spawnX(start),spawnY(start)),bl);
+			return (pl,th,se,li,roomAsked(od,body,spawnX(start),spawnY(start)),ls);
 		}
 		od[j+JO_STAGE]=if last||free then RETURN_PLACED else RETURN_TRIES;
-		return (pl,th,se,li,if last||free then spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER) else od,bl);
+		return (pl,th,se,li,if last||free then spawnAsked(od,spawnX(start),spawnY(start),ONFLOOR,MT_PLAYER) else od,ls);
 	}
 	start:=od[j+RE_START];
 	if stage=RETURN_FOG{
@@ -160,7 +160,7 @@ def returnOn(const w:World)lifted:World{
 		(x,y):=(spawnX(start),spawnY(start));
 		floor:=se[sectorRecord(spawnSector(start))+SE_FLOOR];
 		od[j+JO_STAGE]=RETURN_FOG;
-		return (pl,th,se,li,spawnAsked(od,x+20*fogAsideX[way],y+20*fogAsideY[way],floor,MT_TFOG),bl);
+		return (pl,th,se,li,spawnAsked(od,x+20*fogAsideX[way],y+20*fogAsideY[way],floor,MT_TFOG),ls);
 	}
 	// He has a new body, and does what he has been told to do in this tic.
 	slot:=od[JB_FOUND];
@@ -177,5 +177,5 @@ def returnOn(const w:World)lifted:World{
 	th[t+MO_FLAGS]=th[t+MO_FLAGS]|67108864*player; // MF_TRANSSHIFT is 26
 	th[t+MO_HEALTH]=pl[me+PL_HEALTH];
 	who:=if player=0 then 1:int[32] else if player=1 then 2:int[32] else if player=2 then 4:int[32] else 8:int[32];
-	return (pl,th,se,li,jobBecome(od,J_DRAW,NOBODY,who,0:int[32],0:int[32]),bl);
+	return (pl,th,se,li,jobBecome(od,J_DRAW,NOBODY,who,0:int[32],0:int[32]),ls);
 }

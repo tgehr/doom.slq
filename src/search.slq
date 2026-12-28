@@ -32,10 +32,21 @@ CK_FIRST:=JO_D;
 CK_LAST:=JO_E;
 CK_NEXT:=JO_F;
 CK_LEFT:=JO_G;
-// The blocks that touch a box; the search begins with the first one.
+// The blocks that touch a box; the search begins with the first one.  This is for a job that has just begun ...
 def blocksWithin(const od:Order,const map:int[32],const left:int[32],const right:int[32],const bottom:int[32],const top:int[32])lifted:Order{
 	o:=dup(od);
-	j:=jobRecord(o);
+	j:=JOB_NEW;
+	o[j+CK_COLUMN]=(left-assetMapBlockX[map]) div BLOCKSIZE;
+	o[j+CK_RIGHT]=(right-assetMapBlockX[map]) div BLOCKSIZE;
+	o[j+CK_FIRST]=(bottom-assetMapBlockY[map]) div BLOCKSIZE;
+	o[j+CK_LAST]=(top-assetMapBlockY[map]) div BLOCKSIZE;
+	o[j+CK_ROW]=o[j+CK_FIRST];
+	return o;
+}
+// ... and this for one that goes on with other ones.
+def blocksAgain(const od:Order,const map:int[32],const left:int[32],const right:int[32],const bottom:int[32],const top:int[32])lifted:Order{
+	o:=dup(od);
+	j:=JOB_TOP;
 	o[j+CK_COLUMN]=(left-assetMapBlockX[map]) div BLOCKSIZE;
 	o[j+CK_RIGHT]=(right-assetMapBlockX[map]) div BLOCKSIZE;
 	o[j+CK_FIRST]=(bottom-assetMapBlockY[map]) div BLOCKSIZE;
@@ -46,7 +57,7 @@ def blocksWithin(const od:Order,const map:int[32],const left:int[32],const right
 // The next block, column by column, and whether there is one.
 def blockAfter(const od:Order)lifted:Order×𝔹{
 	o:=dup(od);
-	j:=jobRecord(o);
+	j:=JOB_TOP;
 	o[j+CK_ROW]+=1;
 	if o[j+CK_ROW]>o[j+CK_LAST]{
 		o[j+CK_ROW]=o[j+CK_FIRST];
@@ -55,20 +66,30 @@ def blockAfter(const od:Order)lifted:Order×𝔹{
 	more:=o[j+CK_COLUMN]<=o[j+CK_RIGHT];
 	return (o,more);
 }
-// The first thing of the block that the search is at.
-def thingsBegun(const od:Order,const map:int[32],const bl:int[32]^blockEntries)lifted:Order{
+// The first thing of the block that the search is at, for the same two.
+def thingsBegun(const od:Order,const map:int[32],const ls:Lists)lifted:Order{
 	o:=dup(od);
-	j:=jobRecord(o);
-	o[j+CK_NEXT]=blockFirst(map,bl,o[j+CK_COLUMN],o[j+CK_ROW]);
+	o[JOB_NEW+CK_NEXT]=blockFirst(map,ls,o[JOB_NEW+CK_COLUMN],o[JOB_NEW+CK_ROW]);
+	return o;
+}
+def thingsNext(const od:Order,const map:int[32],const ls:Lists)lifted:Order{
+	o:=dup(od);
+	o[JOB_TOP+CK_NEXT]=blockFirst(map,ls,o[JOB_TOP+CK_COLUMN],o[JOB_TOP+CK_ROW]);
 	return o;
 }
 // The first line there.
 def linesBegun(const od:Order,const map:int[32])lifted:Order{
 	o:=dup(od);
-	j:=jobRecord(o);
-	(place,left):=linesInBlock(map,o[j+CK_COLUMN],o[j+CK_ROW]);
-	o[j+CK_NEXT]=place;
-	o[j+CK_LEFT]=left;
+	(place,left):=linesInBlock(map,o[JOB_NEW+CK_COLUMN],o[JOB_NEW+CK_ROW]);
+	o[JOB_NEW+CK_NEXT]=place;
+	o[JOB_NEW+CK_LEFT]=left;
+	return o;
+}
+def linesNext(const od:Order,const map:int[32])lifted:Order{
+	o:=dup(od);
+	(place,left):=linesInBlock(map,o[JOB_TOP+CK_COLUMN],o[JOB_TOP+CK_ROW]);
+	o[JOB_TOP+CK_NEXT]=place;
+	o[JOB_TOP+CK_LEFT]=left;
 	return o;
 }
 
@@ -103,18 +124,18 @@ def heightsBefore(const od:Order,const se:int[32]^sectorEntries,const sector:int
 	return o;
 }
 def checkBegun(const w:World,const slot:int[32],const x:int[32],const y:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	map:=pl[LV_MAP];
 	od=boxBegun(od,th,slot,x,y);
 	od[JB_STAMP]+=1;
 	if (th[THING*slot+MO_FLAGS]&MF_NOCLIP)≠0{
 		od[JB_RESULT]=1:int[32];
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	od=jobBegun(od,J_CHECK,slot,0:int[32],0:int[32],0:int[32]);
 	// The things that are in the way can be in other blocks than the box: that is about their middle.
 	od=blocksWithin(od,map,od[TM_LEFT]-MAXRADIUS,od[TM_RIGHT]+MAXRADIUS,od[TM_BOTTOM]-MAXRADIUS,od[TM_TOP]+MAXRADIUS);
-	return (pl,th,se,li,thingsBegun(od,map,bl),bl);
+	return (pl,th,se,li,thingsBegun(od,map,ls),ls);
 }
 
 // Going somewhere is a job for src/steps.slq, which begins with that search.  It can also be no more than that.
@@ -163,12 +184,12 @@ SPECIALADDRESS:=29400216:!int[32]; // and 62 bytes for each line
 
 // One round: a thing, or in the second stage a line (PIT_CheckLine), and then the next block, if that was the last one.
 def checkOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	stage:=od[j+JO_STAGE];
 	if stage=2{
 		// It has been picked up, but that had been in the way.
-		return (pl,th,se,li,jobDone(od,false),bl);
+		return (pl,th,se,li,jobDone(od,false),ls);
 	}
 	more:=true:𝔹;
 	if stage=0{
@@ -176,21 +197,21 @@ def checkOn(const w:World)lifted:World{
 		if next≠0{
 			od[j+CK_NEXT]=th[THING*(next-1)+MO_BNEXT];
 			way=bump(th,od,next-1);
-			if way=STOPS{ return (pl,th,se,li,jobDone(od,false),bl); }
-			if way=HITS{ return (pl,th,se,li,jobBecome(od,J_HIT,od[TM_SLOT]-1,next-1,0:int[32],0:int[32]),bl); }
+			if way=STOPS{ return (pl,th,se,li,jobDone(od,false),ls); }
+			if way=HITS{ return (pl,th,se,li,jobBecome(od,J_HIT,od[TM_SLOT]-1,next-1,0:int[32],0:int[32]),ls); }
 			if way=TAKES{ od[j+JO_STAGE]=2:int[32]; }
 		}
 		if od[j+CK_NEXT]=0{
 			(od,more)=blockAfter(od);
 			if more{
-				od=thingsBegun(od,map,bl);
+				od=thingsNext(od,map,ls);
 			}else{
-				od=linesBegun(blocksWithin(od,map,od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP]),map);
+				od=linesNext(blocksAgain(od,map,od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP]),map);
 				if od[j+JO_STAGE]=0{ od[j+JO_STAGE]=1:int[32]; }
 			}
 		}
 		if way=TOUCHES||way=TAKES{ od=jobBegun(od,J_TOUCH,next-1,od[TM_SLOT]-1,0:int[32],0:int[32]); }
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	if od[j+CK_LEFT]≠0{
 		line:=listedLine(od[j+CK_NEXT]);
@@ -203,7 +224,7 @@ def checkOn(const w:World)lifted:World{
 			t:=THING*(od[TM_SLOT]-1);
 			// Missiles only mind walls.
 			stops:=(th[t+MO_FLAGS]&MF_MISSILE)=0&&((lineFlags(line)&BLOCKING)≠0||th[t+MO_PLAYER]=0&&(lineFlags(line)&BLOCKMONSTERS)≠0);
-			if backSector(line)=NONE||stops{ return (pl,th,se,li,jobDone(od,false),bl); }
+			if backSector(line)=NONE||stops{ return (pl,th,se,li,jobDone(od,false),ls); }
 			(top,bottom,low):=lineOpening(se,line);
 			if top<od[TM_CEILING]{
 				od[TM_CEILING]=top;
@@ -213,7 +234,7 @@ def checkOn(const w:World)lifted:World{
 			if low<od[TM_DROPOFF]{ od[TM_DROPOFF]=low; }
 			if li[l+LI_SPECIAL]≠0&&od[TM_COUNT]<CROSSLIMIT{
 				number:=od[TM_COUNT]+1;
-				od[TM_LINES+number-1]=line;
+				ls[LS_CROSSED][number-1]=line;
 				od[TM_COUNT]=number;
 				if assetOverruns≠0{
 					if number>8{
@@ -229,10 +250,10 @@ def checkOn(const w:World)lifted:World{
 	}
 	if od[j+CK_LEFT]=0{
 		(od,more)=blockAfter(od);
-		if !more{ return (pl,th,se,li,jobDone(od,true),bl); }
-		od=linesBegun(od,map);
+		if !more{ return (pl,th,se,li,jobDone(od,true),ls); }
+		od=linesNext(od,map);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // Monsters whose missiles do not hurt each other.
@@ -247,19 +268,19 @@ WA_Y:=JO_I;
 WA_TOX:=JO_J;
 WA_TOY:=JO_K;
 def wallBegun(const w:World,const x0:int[32],const y0:int[32],const x1:int[32],const y1:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	od=jobBegun(od,J_WALL,0:int[32],0:int[32],0:int[32],0:int[32]);
 	od=linesBegun(blocksWithin(od,pl[LV_MAP],smaller(x0,x1),larger(x0,x1),smaller(y0,y1),larger(y0,y1)),pl[LV_MAP]);
-	j:=jobRecord(od);
+	j:=JOB_NEW;
 	od[j+WA_X]=x0;
 	od[j+WA_Y]=y0;
 	od[j+WA_TOX]=x1;
 	od[j+WA_TOY]=y1;
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 def wallOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	if od[j+CK_LEFT]≠0{
 		line:=listedLine(od[j+CK_NEXT]);
 		od[j+CK_NEXT]+=1;
@@ -268,16 +289,16 @@ def wallOn(const w:World)lifted:World{
 		(x,y,dx,dy):=lineDivline(line);
 		near:=smaller(x0,x1)<=larger(x,x+dx)&&larger(x0,x1)>=smaller(x,x+dx)&&smaller(y0,y1)<=larger(y,y+dy)&&larger(y0,y1)>=smaller(y,y+dy);
 		if near&&(lineFlags(line)&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED&&lineSide(x0,y0,line)≠lineSide(x1,y1,line){
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 	}
 	if od[j+CK_LEFT]=0{
 		more:=true:𝔹;
 		(od,more)=blockAfter(od);
-		if !more{ return (pl,th,se,li,jobDone(od,false),bl); }
-		od=linesBegun(od,pl[LV_MAP]);
+		if !more{ return (pl,th,se,li,jobDone(od,false),ls); }
+		od=linesNext(od,pl[LV_MAP]);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- P_CheckSight: whether one thing can see any part of another one.
@@ -319,12 +340,17 @@ def behindSurface(const th:int[32][],const se:int[32][],const looker:int[32],con
 	return false;
 }
 
-def lookBegun(const w:World,const looker:int[32],const target:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(a,b,map):=(THING*looker,THING*target,pl[LV_MAP]);
-	od[JB_RESULT]=0:int[32];
-	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return (pl,th,se,li,od,bl); }
-	if assetBoom=1{ if behindSurface(th,se,looker,target){ return (pl,th,se,li,od,bl); } }
+// The record: whom somebody looks for.
+SE_TARGET:=JO_A;
+def lookBegun(const od:Order,const looker:int[32],const target:int[32])lifted:Order{ return jobBegun(od,J_SEE,looker,target,0:int[32],0:int[32]); }
+// The first round: from where to where, unless there is nothing to be seen (P_CheckSight).
+def lookStarted(const w:World)lifted:World{
+	(pl,th,se,li,od,ls):=dup(w);
+	(looker,target,map):=(od[JOB_TOP+JO_SLOT],od[JOB_TOP+SE_TARGET],pl[LV_MAP]);
+	(a,b):=(THING*looker,THING*target);
+	od[JOB_TOP+JO_STAGE]=1:int[32];
+	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return (pl,th,se,li,jobDone(od,false),ls); }
+	if assetBoom=1{ if behindSurface(th,se,looker,target){ return (pl,th,se,li,jobDone(od,false),ls); } }
 	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
 	od[LO_X]=th[a+MO_X];
 	od[LO_Y]=th[a+MO_Y];
@@ -333,15 +359,16 @@ def lookBegun(const w:World,const looker:int[32],const target:int[32])lifted:Wor
 	od[LO_DY]=th[b+MO_Y]-th[a+MO_Y];
 	od[LO_TOP]=th[b+MO_Z]+th[b+MO_HEIGHT]-z;
 	od[LO_BOTTOM]=th[b+MO_Z]-z;
-	od[LO_NODES]=assetMapRoot[map]:int[32];
+	ls[LS_NODES][0]=assetMapRoot[map]:int[32];
 	od[LO_DEPTH]=1:int[32];
 	od[LO_SEGS]=0:int[32];
-	return (pl,th,se,li,jobBegun(od,J_SEE,looker,target,0:int[32],0:int[32]),bl);
+	return (pl,th,se,li,od,ls);
 }
 // One round of P_CrossBSPNode, or of P_CrossSubsector, which has what the lines leave of the slopes between which
 // the target can be seen.
 def lookOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	if w[4][JOB_TOP+JO_STAGE]=0{ return lookStarted(w); }
+	(pl,th,se,li,od,ls):=dup(w);
 	(x,y,z,dx,dy):=(od[LO_X],od[LO_Y],od[LO_Z],od[LO_DX],od[LO_DY]);
 	if od[LO_SEGS]≠0{
 		line:=segSide(od[LO_SEG]) div 2;
@@ -351,22 +378,22 @@ def lookOn(const w:World)lifted:World{
 		// Boom looks first whether it is anywhere near.
 		apart:=assetBoom=1&&(beside(x,dx,lx,ldx)||beside(y,dy,ly,ldy));
 		if !apart&&sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
-			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (pl,th,se,li,jobDone(od,false),bl); }
+			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (pl,th,se,li,jobDone(od,false),ls); }
 			(f,b):=(sectorRecord(frontSector(line)),sectorRecord(backSector(line)));
 			steps:=se[f+SE_FLOOR]≠se[b+SE_FLOOR];
 			drops:=se[f+SE_CEILING]≠se[b+SE_CEILING];
 			if steps||drops{
 				(high,low,lowest):=lineOpening(se,line);
-				if low>=high{ return (pl,th,se,li,jobDone(od,false),bl); }
+				if low>=high{ return (pl,th,se,li,jobDone(od,false),ls); }
 				fraction:=pathFraction(x,y,dx,dy,lx,ly,ldx,ldy);
 				if steps{ od[LO_BOTTOM]=larger(od[LO_BOTTOM],fixedDiv(low-z,fraction)); }
 				if drops{ od[LO_TOP]=smaller(od[LO_TOP],fixedDiv(high-z,fraction)); }
-				if od[LO_TOP]<=od[LO_BOTTOM]{ return (pl,th,se,li,jobDone(od,false),bl); }
+				if od[LO_TOP]<=od[LO_BOTTOM]{ return (pl,th,se,li,jobDone(od,false),ls); }
 			}
 		}
 	}else{
 		depth:=od[LO_DEPTH]-1;
-		node:=od[LO_NODES+larger(depth,0:int[32])];
+		node:=ls[LS_NODES][larger(depth,0:int[32])];
 		od[LO_DEPTH]=depth;
 		if node<0{
 			(first,count):=segsOf(-1-node);
@@ -377,19 +404,19 @@ def lookOn(const w:World)lifted:World{
 			side:=sightSide(x,y,nx,ny,ndx,ndy);
 			if side=2{ side=0:int[32]; }
 			if sightSide(x+dx,y+dy,nx,ny,ndx,ndy)≠side{
-				od[LO_NODES+depth]=nodeChild(node,1-side);
+				ls[LS_NODES][depth]=nodeChild(node,1-side);
 				depth+=1;
 			}
-			od[LO_NODES+depth]=nodeChild(node,side);
+			ls[LS_NODES][depth]=nodeChild(node,side);
 			od[LO_DEPTH]=depth+1;
 		}
 	}
 	if od[LO_SEGS]=0&&od[LO_DEPTH]=0{ od=jobDone(od,true); }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- P_PathTraverse without the visits: everything that the path from (x1, y1) to (x2, y2) meets, sorted by
-// distance and in the order of discovery where that is equal (PA_FRACTIONS and PA_WHATS).
+// distance and in the order of discovery where that is equal (LS_FRACTIONS and LS_WHATS).
 //
 // The original has room for 128, and has nothing but itself to lose with what comes after them, until the
 // 143rd: then all other shots of the same shotgun go straight ahead (InterceptsOverrun).  From the 144th on it
@@ -407,7 +434,7 @@ PT_NEXT:=JO_E;
 PT_THINGS:=JO_F;
 
 def pathBegun(const w:World,const fromX:int[32],const fromY:int[32],const toX:int[32],const toY:int[32],const things:𝔹)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	map:=pl[LV_MAP];
 	(left,bottom):=(assetMapBlockX[map]:int[32],assetMapBlockY[map]:int[32]);
 	// The start can be nudged off a block border.
@@ -442,17 +469,17 @@ def pathBegun(const w:World,const fromX:int[32],const fromY:int[32],const toX:in
 	od[PA_CROSSY]=ry1 div 128+fixedMul(partX,rise);
 	od[PA_CROSSX]=rx1 div 128+fixedMul(partY,run);
 	od=jobBegun(od,J_PATH,0:int[32],bx,by,0:int[32]);
-	j:=jobRecord(od);
+	j:=JOB_NEW;
 	od[j+PT_THINGS]=things as int[32];
 	(place,count):=linesInBlock(map,bx,by);
 	od[j+PT_PLACE]=place;
 	od[j+PT_LEFT]=count;
-	od[j+PT_NEXT]=if things then blockFirst(map,bl,bx,by) else 0:int[32];
-	return (pl,th,se,li,od,bl);
+	od[j+PT_NEXT]=if things then blockFirst(map,ls,bx,by) else 0:int[32];
+	return (pl,th,se,li,od,ls);
 }
 def pathOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	(fraction,found,of,new):=(-(1:int[32]),0:int[32],(0:int[32],0:int[32],0:int[32],0:int[32]),false:𝔹);
 	at:=od[PA_AT];
 	if at<0{
@@ -484,7 +511,7 @@ def pathOn(const w:World)lifted:World{
 		if od[j+PT_LEFT]=0&&od[j+PT_NEXT]=0{
 			(bx,by):=(od[j+PT_COLUMN],od[j+PT_ROW]);
 			ends:=(bx=od[PA_ENDX]&&by=od[PA_ENDY])||od[PA_VISITED]=63;
-			if ends&&at<0{ return (pl,th,se,li,jobDone(od,true),bl); }
+			if ends&&at<0{ return (pl,th,se,li,jobDone(od,true),ls); }
 			if !ends{
 				od[PA_VISITED]+=1;
 				if od[PA_CROSSY] div 65536=by{
@@ -499,25 +526,26 @@ def pathOn(const w:World)lifted:World{
 				(place,left):=linesInBlock(map,bx,by);
 				od[j+PT_PLACE]=place;
 				od[j+PT_LEFT]=left;
-				od[j+PT_NEXT]=if od[j+PT_THINGS]≠0 then blockFirst(map,bl,bx,by) else 0:int[32];
+				od[j+PT_NEXT]=if od[j+PT_THINGS]≠0 then blockFirst(map,ls,bx,by) else 0:int[32];
 			}
 		}
 	}
 	if at>=0{
 		// It goes behind those that are as near, one place in a round.
 		before:=larger(at-1,0:int[32]);
-		if at=0||od[PA_FRACTIONS+before]<=od[PA_FRACTION]{
-			od[PA_FRACTIONS+at]=od[PA_FRACTION];
-			od[PA_WHATS+at]=od[PA_WHAT];
+		(far,what):=(ls[LS_FRACTIONS][before],ls[LS_WHATS][before]);
+		if at=0||far<=od[PA_FRACTION]{
+			ls[LS_FRACTIONS][at]=od[PA_FRACTION];
+			ls[LS_WHATS][at]=od[PA_WHAT];
 			at=-(1:int[32]);
 		}else{
-			od[PA_FRACTIONS+at]=od[PA_FRACTIONS+before];
-			od[PA_WHATS+at]=od[PA_WHATS+before];
+			ls[LS_FRACTIONS][at]=far;
+			ls[LS_WHATS][at]=what;
 			at=before;
 		}
 	}
 	od[PA_AT]=at;
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- P_NoiseAlert: everyone in a sector that the noise reaches will know who has made it.  It passes one line that
@@ -530,23 +558,23 @@ NS_PLACE:=JO_A;
 NS_LEFT:=JO_B;
 
 def noiseBegun(const w:World,const maker:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	sector:=th[THING*maker+MO_SECTOR];
 	here:=sector-assetMapSectorFirst[pl[LV_MAP]];
 	od[JB_STAMP]+=1;
 	od[NO_WHO]=referenceTo(th,maker);
-	od[NO_LEVEL+here]=4*od[JB_STAMP]+1;
-	od[NO_QUEUE]=here;
+	ls[LS_LEVELS][here]=4*od[JB_STAMP]+1;
+	ls[LS_REACHED][0]=here;
 	od[NO_COUNT]=1:int[32];
 	od[NO_AT]=0:int[32];
 	se[sectorRecord(sector)+SE_HEARD]=od[NO_WHO];
 	(place,left):=linesAround(sector);
-	return (pl,th,se,li,jobBegun(od,J_NOISE,maker,place,left,0:int[32]),bl);
+	return (pl,th,se,li,jobBegun(od,J_NOISE,maker,place,left,0:int[32]),ls);
 }
 def noiseOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,base):=(jobRecord(od),assetMapSectorFirst[pl[LV_MAP]]:int[32]);
-	here:=od[NO_QUEUE+od[NO_AT]];
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,base):=(JOB_TOP,assetMapSectorFirst[pl[LV_MAP]]:int[32]);
+	here:=ls[LS_REACHED][od[NO_AT]];
 	if od[j+NS_LEFT]≠0{
 		line:=listedLine(od[j+NS_PLACE]);
 		od[j+NS_PLACE]+=1;
@@ -554,26 +582,26 @@ def noiseOn(const w:World)lifted:World{
 		if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
 			(top,bottom,low):=lineOpening(se,line);
 			other:=(if frontSector(line)=base+here then backSector(line) else frontSector(line))-base;
-			next:=if (lineFlags(line)&SOUNDBLOCK)≠0 then od[NO_LEVEL+here]+1 else od[NO_LEVEL+here];
-			before:=od[NO_LEVEL+other];
+			next:=ls[LS_LEVELS][here]+(if (lineFlags(line)&SOUNDBLOCK)≠0 then 1:int[32] else 0:int[32]);
+			before:=ls[LS_LEVELS][other];
 			if top>bottom&&(next&3)≠3&&(before div 4≠od[JB_STAMP]||before>next){
-				od[NO_LEVEL+other]=next;
+				ls[LS_LEVELS][other]=next;
 				count:=od[NO_COUNT];
-				od[NO_QUEUE+count]=other;
+				ls[LS_REACHED][count]=other;
 				od[NO_COUNT]=count+1;
 			}
 		}
 	}
 	if od[j+NS_LEFT]=0{
 		od[NO_AT]+=1;
-		if od[NO_AT]>=od[NO_COUNT]{ return (pl,th,se,li,jobDone(od,true),bl); }
-		sector:=base+od[NO_QUEUE+od[NO_AT]];
+		if od[NO_AT]>=od[NO_COUNT]{ return (pl,th,se,li,jobDone(od,true),ls); }
+		sector:=base+ls[LS_REACHED][od[NO_AT]];
 		se[sectorRecord(sector)+SE_HEARD]=od[NO_WHO];
 		(place,left):=linesAround(sector);
 		od[j+NS_PLACE]=place;
 		od[j+NS_LEFT]=left;
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // --- Things of a kind in the running order.
@@ -592,7 +620,7 @@ FIND_STOPPED:=4:!int[32];
 FIND_RUNNING:=5:!int[32];
 def findBegun(const od:Order,const what:int[32],const slot:int[32],const about:int[32],const kind:int[32])lifted:Order{
 	o:=jobBegun(od,J_FIND,slot,what,about,0:int[32]);
-	j:=jobRecord(o);
+	j:=JOB_NEW;
 	o[j+FI_WITHIN]=HIGHEST;
 	o[j+FI_KIND]=kind;
 	o[JB_FOUND]=NOBODY:int[32];
@@ -600,12 +628,12 @@ def findBegun(const od:Order,const what:int[32],const slot:int[32],const about:i
 	return o;
 }
 def findOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(what,about,at):=(od[j+FI_WHAT],od[j+FI_ABOUT],od[j+FI_AT]);
-	if at>=od[OD_COUNT]{ return (pl,th,se,li,jobDone(od,od[JB_FOUND]>=0||od[JB_NUMBER]≠0),bl); }
+	if at>=od[OD_COUNT]{ return (pl,th,se,li,jobDone(od,od[JB_FOUND]>=0||od[JB_NUMBER]≠0),ls); }
 	od[j+FI_AT]=at+1;
-	slot:=od[OD_LIST+at];
+	slot:=ls[LS_ORDER][at];
 	t:=THING*slot;
 	(kind,type):=(th[t+TH_KIND],th[t+MO_TYPE]);
 	if what>=FIND_STOPPED{
@@ -629,7 +657,7 @@ def findOn(const w:World)lifted:World{
 			who:=od[j+JO_SLOT];
 			if slot≠who&&type=th[THING*who+MO_TYPE]&&th[t+MO_HEALTH]>0{
 				od[JB_FOUND]=slot;
-				return (pl,th,se,li,jobDone(od,true),bl);
+				return (pl,th,se,li,jobDone(od,true),ls);
 			}
 		}else if what=FIND_DESTINATION{
 			sector:=th[t+MO_SECTOR];
@@ -646,7 +674,7 @@ def findOn(const w:World)lifted:World{
 			od[JB_NUMBER]+=1;
 		}
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // P_FindSectorFromLineTag: the next sector with a tag, from one of the level on, which are counted from 0; or the next
@@ -655,12 +683,12 @@ TG_TAG:=JO_A;
 TG_AT:=JO_B;
 TG_SPECIAL:=JO_C;
 def taggedOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	at:=od[j+TG_AT];
 	if at>=assetMapSectors[map]{
 		od[JB_FOUND]=NOBODY:int[32];
-		return (pl,th,se,li,jobDone(od,false),bl);
+		return (pl,th,se,li,jobDone(od,false),ls);
 	}
 	od[j+TG_AT]=at+1;
 	sector:=assetMapSectorFirst[map]+at;
@@ -668,5 +696,5 @@ def taggedOn(const w:World)lifted:World{
 		od[JB_FOUND]=sector;
 		od=jobDone(od,true);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

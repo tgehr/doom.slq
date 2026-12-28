@@ -11,6 +11,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
 
 BLOCKING:=1:!int[32];       // line flags: ML_BLOCKING ...
@@ -41,9 +42,9 @@ def skyBehind(const se:int[32][],const line:int[32],const height:int[32])lifted:
 }
 
 // The first of the things in a block, as slot+1, or 0; blocks off the map are empty.
-def blockFirst(const map:int[32],const bl:int[32][],const bx:int[32],const by:int[32])lifted:int[32]{
+def blockFirst(const map:int[32],const ls:Lists,const bx:int[32],const by:int[32])lifted:int[32]{
 	if bx<0||by<0||bx>=assetMapBlockWidth[map]||by>=assetMapBlockHeight[map]{ return 0:int[32]; }
-	return bl[by*assetMapBlockWidth[map]+bx];
+	return ls[LS_BLOCKS][by*assetMapBlockWidth[map]+bx];
 }
 
 // --- What a path crosses.

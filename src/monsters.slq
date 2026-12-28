@@ -79,8 +79,8 @@ LK_AROUND:=JO_A; // whether it can look behind itself
 LK_TRIED:=JO_B;
 LK_LAST:=JO_C;   // where it does not look any more
 def noticeOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	(found,over):=(NOBODY:int[32],assetPlayers=1:𝔹);
@@ -104,7 +104,7 @@ def noticeOn(const w:World)lifted:World{
 			th[t+MO_LASTLOOK]=0:int[32];
 			if place≠1&&pl[whom+PL_HEALTH]>0{
 				od[j+JO_STAGE]=2:int[32];
-				return lookBegun((pl,th,se,li,od,bl):World,slot,pl[whom+PL_THING]);
+				return (pl,th,se,li,lookBegun(od,slot,pl[whom+PL_THING]),ls);
 			}
 		}
 	}
@@ -120,7 +120,7 @@ def noticeOn(const w:World)lifted:World{
 				me:=recordAt(place);
 				if pl[me+PL_HEALTH]>0{
 					od[j+JO_STAGE]=2:int[32];
-					return lookBegun((pl,th,se,li,od,bl):World,slot,pl[me+PL_THING]);
+					return (pl,th,se,li,lookBegun(od,slot,pl[me+PL_THING]),ls);
 				}
 				th[t+MO_LASTLOOK]=(place+1)&3;
 			}
@@ -141,7 +141,7 @@ def noticeOn(const w:World)lifted:World{
 		if found>=0{ th[t+MO_TARGET]=referenceTo(th,found); }
 		od=jobDone(od,found>=0);
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 // Whether a player is in the game, by a number that is only known when this runs, and can be one of nobody.
 def here(const pl:Players,const player:int[32])lifted:𝔹{
@@ -166,8 +166,8 @@ def voiceOf(const th:int[32][],const slot:int[32])lifted:int[32]{
 
 // A_Look: wait for someone to come into sight, or for a noise.
 def lookingOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	found:=stage≠0&&od[JB_RESULT]≠0;
@@ -180,16 +180,16 @@ def lookingOn(const w:World)lifted:World{
 				if (th[t+MO_FLAGS]&MF_AMBUSH)≠0{
 					// Deaf ones have to see something too.
 					od[j+JO_STAGE]=1:int[32];
-					return lookBegun((pl,th,se,li,od,bl):World,slot,maker);
+					return (pl,th,se,li,lookBegun(od,slot,maker),ls);
 				}
 				found=true;
 			}
 		}
 	}
 	if !found{
-		if stage=2{ return (pl,th,se,li,jobOver(od),bl); }
+		if stage=2{ return (pl,th,se,li,jobOver(od),ls); }
 		od[j+JO_STAGE]=2:int[32];
-		return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,0:int[32],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,0:int[32],0:int[32],0:int[32]),ls);
 	}
 	kind:=th[t+MO_TYPE];
 	if assetTypeSeeSound[kind]≠SFX_NONE{
@@ -198,7 +198,7 @@ def lookingOn(const w:World)lifted:World{
 		od=soundAsked(od,sound,voiceOf(th,slot));
 	}
 	od[JB_WANTED]=assetTypeSeeState[kind];
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // A_FaceTarget.
@@ -225,8 +225,8 @@ CH_BITES:=JO_B;  // whether the target is near enough to be bitten, if it can be
 CH_SHOOTS:=JO_C; // ... and whether this is a time to shoot at it
 CH_SEEN:=JO_D;   // whether it has been seen, plus 1, or 0 if nobody has looked
 def chaseOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	kind:=th[t+MO_TYPE];
@@ -249,12 +249,12 @@ def chaseOn(const w:World)lifted:World{
 		}
 		if !shootable{
 			od[j+JO_STAGE]=1:int[32];
-			return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,1:int[32],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,1:int[32],0:int[32],0:int[32]),ls);
 		}
 		eager:=(pl[LV_OPTIONS]&OPTION_EAGER)≠0;
 		if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 			th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
-			return (pl,th,se,li,if eager then jobOver(od) else jobBecome(od,J_TURN,slot,0:int[32],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,if eager then jobOver(od) else jobBecome(od,J_TURN,slot,0:int[32],0:int[32],0:int[32]),ls);
 		}
 		bites:=if assetTypeMeleeState[kind]≠S_NULL then nearEnough(th,slot,target) else false;
 		shoots:=assetTypeMissileState[kind]≠S_NULL&&(eager||th[t+MO_MOVECOUNT]=0);
@@ -264,13 +264,13 @@ def chaseOn(const w:World)lifted:World{
 		stage=3:int[32];
 		if bites||shoots{
 			od[j+JO_STAGE]=2:int[32];
-			return lookBegun((pl,th,se,li,od,bl):World,slot,target);
+			return (pl,th,se,li,lookBegun(od,slot,target),ls);
 		}
 	}
 	if stage=1{
 		// Without anybody to go after it goes back to where it has been at first.
 		if od[JB_RESULT]=0{ od[JB_WANTED]=assetTypeSpawnState[kind]; }
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
 	if stage=2{
 		sees:=od[JB_RESULT]≠0;
@@ -278,7 +278,7 @@ def chaseOn(const w:World)lifted:World{
 		if sees&&od[j+CH_BITES]≠0{
 			od=soundAsked(od,assetTypeAttackSound[kind],slot);
 			od[JB_WANTED]=assetTypeMeleeState[kind]+(if assetBoom=1&&assetTypeMissileState[kind]=S_NULL then BITING else 0:int[32]);
-			return (pl,th,se,li,jobOver(od),bl);
+			return (pl,th,se,li,jobOver(od),ls);
 		}
 		if sees&&od[j+CH_SHOOTS]≠0{
 			(shoots,flags,position):=wantsToShoot(th,slot,target,diceFor(pl,PR_MISSRANGE));
@@ -286,7 +286,7 @@ def chaseOn(const w:World)lifted:World{
 			th[t+MO_FLAGS]=flags;
 			if shoots{
 				od[JB_WANTED]=assetTypeMissileState[kind]+SHOOTING;
-				return (pl,th,se,li,jobOver(od),bl);
+				return (pl,th,se,li,jobOver(od),ls);
 			}
 		}
 		stage=3:int[32];
@@ -298,7 +298,7 @@ def chaseOn(const w:World)lifted:World{
 			stage=4:int[32];
 			if od[j+CH_SEEN]=0{
 				od[j+JO_STAGE]=4:int[32];
-				return lookBegun((pl,th,se,li,od,bl):World,slot,target);
+				return (pl,th,se,li,lookBegun(od,slot,target),ls);
 			}
 			od[JB_RESULT]=od[j+CH_SEEN]-1;
 		}
@@ -307,37 +307,37 @@ def chaseOn(const w:World)lifted:World{
 		stage=6:int[32];
 		if od[JB_RESULT]=0{
 			od[j+JO_STAGE]=5:int[32];
-			return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,1:int[32],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_NOTICE,slot,1:int[32],0:int[32],0:int[32]),ls);
 		}
 	}
 	if stage=5{
-		if od[JB_RESULT]≠0{ return (pl,th,se,li,jobOver(od),bl); }
+		if od[JB_RESULT]≠0{ return (pl,th,se,li,jobOver(od),ls); }
 		stage=6:int[32];
 	}
 	if stage=6{
 		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]-1;
 		if th[t+MO_MOVECOUNT]>=0{
 			od[j+JO_STAGE]=7:int[32];
-			return (pl,th,se,li,jobBegun(od,J_STEP,slot,0:int[32],0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_STEP,slot,0:int[32],0:int[32],0:int[32]),ls);
 		}
 	}
 	if stage=6||stage=7&&od[JB_RESULT]=0{
 		od[j+JO_STAGE]=8:int[32];
-		return (pl,th,se,li,jobBegun(od,J_TURN,slot,0:int[32],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_TURN,slot,0:int[32],0:int[32],0:int[32]),ls);
 	}
 	if assetTypeActiveSound[kind]≠SFX_NONE{
 		(position,chance):=random(diceFor(pl,PR_SEE));
 		pl[cellOf(position)]=position[0];
 		if chance<3{ od=soundAsked(od,assetTypeActiveSound[kind],slot); }
 	}
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // A_SpidRefire and A_CPosRefire: keep shooting while there is something to shoot at, or anyway by some chance.
 RF_ACTION:=JO_A;
 def refireOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	sees:=stage=1&&od[JB_RESULT]≠0;
@@ -346,25 +346,25 @@ def refireOn(const w:World)lifted:World{
 		spider:=od[j+RF_ACTION]=A_SPIDREFIRE;
 		(position,chance):=random(diceFor(pl,if spider then PR_SPIDREFIRE else PR_CPOSREFIRE));
 		pl[cellOf(position)]=position[0];
-		if chance<(if spider then 10:int[32] else 40:int[32]){ return (pl,th,se,li,jobOver(od),bl); }
+		if chance<(if spider then 10:int[32] else 40:int[32]){ return (pl,th,se,li,jobOver(od),ls); }
 		target:=slotOf(th,th[t+MO_TARGET]);
 		if target>=0{
 			if th[THING*target+MO_HEALTH]>0{
 				od[j+JO_STAGE]=1:int[32];
-				return lookBegun((pl,th,se,li,od,bl):World,slot,target);
+				return (pl,th,se,li,lookBegun(od,slot,target),ls);
 			}
 		}
 	}
 	if !sees{ od[JB_WANTED]=assetTypeSeeState[th[t+MO_TYPE]]; }
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // A_BossDeath and A_KeenDie: when the last boss of a kind dies, the way out opens, or the episode ends, and when the
 // last Keen is dead a door opens.
 BD_ACTION:=JO_A;
 def bossDeathOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	slot:=od[j+JO_SLOT];
 	t:=THING*slot;
 	kind:=th[t+MO_TYPE];
@@ -382,12 +382,12 @@ def bossDeathOn(const w:World)lifted:World{
 		if keen{
 			th[t+MO_FLAGS]&=~MF_SOLID;
 		}else if !matters||!alive{
-			return (pl,th,se,li,jobOver(od),bl);
+			return (pl,th,se,li,jobOver(od),ls);
 		}
 		od[j+JO_STAGE]=1:int[32];
-		return (pl,th,se,li,findBegun(od,FIND_SURVIVOR,slot,0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,findBegun(od,FIND_SURVIVOR,slot,0:int[32],0:int[32]),ls);
 	}
-	if od[JB_RESULT]≠0{ return (pl,th,se,li,jobOver(od),bl); }
+	if od[JB_RESULT]≠0{ return (pl,th,se,li,jobOver(od),ls); }
 	(tag,effect,what):=(666:int[32],EFFECT_FLOOR:int[32],FLOOR_LOWERTOLOWEST:int[32]);
 	if keen{
 		(effect,what)=(EFFECT_DOOR,DOOR_OPEN);
@@ -397,9 +397,9 @@ def bossDeathOn(const w:World)lifted:World{
 		(effect,what)=(EFFECT_DOOR,DOOR_BLAZEOPEN);
 	}else if episode≠1&&episode≠4{
 		pl[LV_EXIT]=1:int[32];
-		return (pl,th,se,li,jobOver(od),bl);
+		return (pl,th,se,li,jobOver(od),ls);
 	}
-	return (pl,th,se,li,affectBegun(jobOver(od),tag,effect,what,0:int[32],0:int[32]),bl);
+	return (pl,th,se,li,affectBegun(jobOver(od),tag,effect,what,0:int[32],0:int[32]),ls);
 }
 
 // --- Arch-viles, which bring back the dead.
@@ -412,8 +412,8 @@ BO_RADIUS:=JO_J; // the size and the flags that the body has had; in Boom it is 
 BO_HEIGHT:=JO_K;
 BO_FLAGS:=JO_L;
 def bodiesOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	(j,map):=(jobRecord(od),pl[LV_MAP]);
+	(pl,th,se,li,od,ls):=dup(w);
+	(j,map):=(JOB_TOP,pl[LV_MAP]);
 	next:=od[j+CK_NEXT];
 	o:=THING*larger(next-1,0:int[32]);
 	if od[j+JO_STAGE]≠0{
@@ -425,17 +425,17 @@ def bodiesOn(const w:World)lifted:World{
 		}
 		if od[JB_RESULT]≠0{
 			od[JB_FOUND]=next-1;
-			return (pl,th,se,li,jobDone(od,true),bl);
+			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		od[j+JO_STAGE]=0:int[32];
 		od[j+CK_NEXT]=th[o+MO_BNEXT];
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	if next=0{
 		more:=true:𝔹;
 		(od,more)=blockAfter(od);
-		if !more{ return (pl,th,se,li,jobDone(od,false),bl); }
-		return (pl,th,se,li,thingsBegun(od,map,bl),bl);
+		if !more{ return (pl,th,se,li,jobDone(od,false),ls); }
+		return (pl,th,se,li,thingsNext(od,map,ls),ls);
 	}
 	kind:=th[o+MO_TYPE];
 	reach:=assetTypeRadius[kind]+assetTypeRadius[MT_VILE];
@@ -454,17 +454,17 @@ def bodiesOn(const w:World)lifted:World{
 		}
 		od[j+JO_STAGE]=1:int[32];
 		od=roomAsked(od,next-1,th[o+MO_X],th[o+MO_Y]);
-		return (pl,th,se,li,od,bl);
+		return (pl,th,se,li,od,ls);
 	}
 	od[j+CK_NEXT]=th[o+MO_BNEXT];
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // A_VileChase: raise a body that is in the way, or else chase like all others.
 RA_BODY:=JO_A;
 def raiseOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	t:=THING*slot;
 	if stage=0{
@@ -473,15 +473,15 @@ def raiseOn(const w:World)lifted:World{
 		if th[t+MO_MOVEDIR]≠NODIR{
 			(x,y):=ahead(pl[LV_PACE],th,slot,th[t+MO_MOVEDIR]);
 			od=blocksWithin(jobBegun(od,J_BODIES,slot,0:int[32],0:int[32],0:int[32]),pl[LV_MAP],x-2*MAXRADIUS,x+2*MAXRADIUS,y-2*MAXRADIUS,y+2*MAXRADIUS);
-			k:=jobRecord(od);
+			k:=JOB_NEW;
 			od[k+BO_X]=x;
 			od[k+BO_Y]=y;
-			od=thingsBegun(od,pl[LV_MAP],bl);
-			return (pl,th,se,li,od,bl);
+			od=thingsBegun(od,pl[LV_MAP],ls);
+			return (pl,th,se,li,od,ls);
 		}
 	}
 	if stage<=1{
-		if od[JB_RESULT]=0{ return (pl,th,se,li,jobBecome(od,J_CHASE,slot,A_VILECHASE,0:int[32],0:int[32]),bl); }
+		if od[JB_RESULT]=0{ return (pl,th,se,li,jobBecome(od,J_CHASE,slot,A_VILECHASE,0:int[32],0:int[32]),ls); }
 		other:=od[JB_FOUND];
 		od[j+RA_BODY]=other;
 		target:=th[t+MO_TARGET];
@@ -489,7 +489,7 @@ def raiseOn(const w:World)lifted:World{
 		(pl,th)=faced(pl,th,slot);
 		th[t+MO_TARGET]=target;
 		od[j+JO_STAGE]=2:int[32];
-		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,S_VILE_HEAL1,0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,S_VILE_HEAL1,0:int[32],0:int[32]),ls);
 	}
 	other:=od[j+RA_BODY];
 	o:=THING*other;
@@ -497,31 +497,31 @@ def raiseOn(const w:World)lifted:World{
 	if stage=2{
 		od=soundAsked(od,SFX_SLOP,other);
 		od[j+JO_STAGE]=3:int[32];
-		return (pl,th,se,li,jobBegun(od,J_ENTER,other,assetTypeRaiseState[kind],0:int[32],0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_ENTER,other,assetTypeRaiseState[kind],0:int[32],0:int[32]),ls);
 	}
 	th[o+MO_HEIGHT]=if assetBoom=1 then assetTypeHeight[kind] else 4*th[o+MO_HEIGHT];
 	if assetBoom=1{ th[o+MO_RADIUS]=assetTypeRadius[kind]; }
 	th[o+MO_FLAGS]=assetTypeFlags[kind];
 	th[o+MO_HEALTH]=assetTypeHealth[kind];
 	th[o+MO_TARGET]=0:int[32];
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // A_Fire, A_StartFire and A_FireCrackle: the fire goes to just in front of whom it is after, unless the arch-vile has
 // lost sight of them.
 BU_ACTION:=JO_A;
 def burnOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	slot:=od[j+JO_SLOT];
 	t:=THING*slot;
 	(victim,vile):=(slotOf(th,th[t+MO_TRACER]),slotOf(th,th[t+MO_TARGET]));
 	if od[j+JO_STAGE]=0{
 		action:=od[j+BU_ACTION];
 		if action≠A_FIRE{ od=soundAsked(od,if action=A_STARTFIRE then SFX_FLAMST else SFX_FLAME,slot); }
-		if victim<0||vile<0{ return (pl,th,se,li,jobOver(od),bl); }
+		if victim<0||vile<0{ return (pl,th,se,li,jobOver(od),ls); }
 		od[j+JO_STAGE]=1:int[32];
-		return lookBegun((pl,th,se,li,od,bl):World,vile,victim);
+		return (pl,th,se,li,lookBegun(od,vile,victim),ls);
 	}
 	if od[JB_RESULT]≠0{
 		v:=THING*victim;
@@ -530,12 +530,12 @@ def burnOn(const w:World)lifted:World{
 		od=moveAsked(od,slot,th[v+MO_X]+fixedMul(24*UNIT,cosine(angle)),th[v+MO_Y]+fixedMul(24*UNIT,sine(angle)));
 		th[t+MO_Z]=z;
 	}
-	return (pl,th,se,li,jobOver(od),bl);
+	return (pl,th,se,li,jobOver(od),ls);
 }
 
 // --- Actions that are over at once.
 def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	t:=THING*slot;
 	kind:=th[t+MO_TYPE];
 	(sound,from):=(SFX_NONE:int[32],dup(slot));
@@ -568,5 +568,5 @@ def calmAction(const w:World,const slot:int[32],const action:int[32])lifted:Worl
 		}
 	}
 	if sound≠SFX_NONE{ od=soundAsked(od,sound,from); }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }

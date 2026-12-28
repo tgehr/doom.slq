@@ -43,14 +43,14 @@ def single(const input:Input)lifted:Inputs{
 }
 // A state without that, for comparing it with others.
 def shared(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),all):=dup(state);
+	((pl,th,se,li,od,ls),all):=dup(state);
 	for line in 0..assetLinePlaces{ li[LINE*line+LI_SWITCHED]&=~(8:int[32]); }
 	for seat in 0..assetPlayers{
 		all[seat][GA_FUZZ]=0:int[32];
 		all[seat][GA_LASTFUZZ]=0:int[32];
 		all[seat][GA_CUT]=0:int[32];
 	}
-	return ((pl,th,se,li,od,bl):World,all);
+	return ((pl,th,se,li,od,ls):World,all);
 }
 
 // What the step that has led to a state asks the caller at a seat for: nothing (0), to end

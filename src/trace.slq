@@ -12,6 +12,7 @@
 import generated.doom1_assets;
 import src.fixed;
 import src.tables;
+import src.jobs;
 import src.world;
 import src.sounds;
 import src.currents;
@@ -34,24 +35,24 @@ def natural(x:!int[32]):!ℕ{ return (x as !ℤ) coerce !ℕ; }
 
 // The running order without the things that have been removed since they had their turn.
 def tidied(const w:!World):!World{
-	(pl,th,se,li,od,bl):=dup(w):!World;
+	(pl,th,se,li,od,ls):=dup(w):!World;
 	kept:=0:!ℕ;
 	for i in 0..natural(od[OD_COUNT]){
-		slot:=od[OD_LIST+i];
+		slot:=ls[LS_ORDER][i];
 		if th[THING*slot+TH_KIND]≠0{
-			od[OD_LIST+kept]=slot;
+			ls[LS_ORDER][kept]=slot;
 			kept+=1;
 		}
 	}
 	od[OD_COUNT]=kept as !int[32];
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 // The places of all slots in the running order.
 def placesOf(const w:!World):!int[32][]{
-	(th,od):=(w[1],w[4]);
+	(th,od,ls):=(w[1],w[4],w[5]);
 	places:=array(assetThingLimit+1,(-1):!int[32]);
 	for i in 0..assetThingLimit{
-		if i<(od[OD_COUNT] as !ℤ){ places[od[OD_LIST+i]]=(i+1) as !int[32]; }
+		if i<(od[OD_COUNT] as !ℤ){ places[ls[LS_ORDER][i]]=(i+1) as !int[32]; }
 	}
 	return places;
 }
@@ -155,8 +156,8 @@ def touchedBy(const w:!World,slot:!ℕ):!int[32]{
 	node:=w[1][THING*slot+MO_TOUCHES];
 	for k in 0..assetTouchLimit{
 		if node≠0{
-			digest=(digest*257+(sectorPlace(w,w[5][nodeRecord(node)+ND_SECTOR]) as !ℤ)+1)%4294967296;
-			node=w[5][nodeRecord(node)+ND_NEXT];
+			digest=(digest*257+(sectorPlace(w,w[5][LS_BLOCKS][nodeRecord(node)+ND_SECTOR]) as !ℤ)+1)%4294967296;
+			node=w[5][LS_BLOCKS][nodeRecord(node)+ND_NEXT];
 		}
 	}
 	return ((digest as !uint[32]) as !𝔹^32) as !int[32];
@@ -228,14 +229,14 @@ def messageOf(const pl:!Players,const g:!Game):!int[32]{
 def describe(const state:!DoomState,seat:!ℕ,samples:!uint[32]):!int[32][]{
 	if state[1][seat][GA_STATE]≠ON_LEVEL{ return describeGame(state,seat,samples); }
 	w:=tidied(state[0]);
-	(pl,th,se,li,od,bl):=w;
+	(pl,th,se,li,od,ls):=w;
 	places:=placesOf(w);
 	things:=natural(od[OD_COUNT]);
 	list:=array(TRACELIMIT,0:!int[32]);
 	n:=0:!ℕ;
 	for part in 0..things+2{
 		more:=if part=0 then describeGame(state,seat,samples) else if part=1 then describePlayers(w,places,playerAt(w[0],seat))~[things as !int[32]]
-			else describeThing(w,places,natural(od[OD_LIST+part-2]));
+			else describeThing(w,places,natural(ls[LS_ORDER][part-2]));
 		for k in 0..more.length{ list[n+k]=more[k]; }
 		n+=more.length;
 	}
@@ -309,10 +310,10 @@ def digestMore(digest:!uint[32],screen:!uint[32]):!uint[32]{
 
 // Set line specials at the start: a list of line and special, by turns.
 def withSpecials(const w:World,const changes:int[32][])lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
+	(pl,th,se,li,od,ls):=dup(w);
 	first:=assetMapLineFirst[pl[LV_MAP]];
 	for i in 0..changes.length div 2{ li[lineRecord(first+changes[2*i])+LI_SPECIAL]=changes[2*i+1]; }
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // Commands from a list of times, and forward, side, turn and buttons for each player.
@@ -379,9 +380,9 @@ def traceCommands(const start:!DoomState,players:!ℕ,seat:!ℕ,const runs:!int[
 		}
 		trace=tracedTic(trace,state,seat,samples,digest,screen,wanted,most);
 		if tic<tics{
-			((pl,th,se,li,od,bl),all):=wholeTic(measure(playGame(state,commandsAt(commands,players,tic))),state);
+			((pl,th,se,li,od,ls),all):=wholeTic(measure(playGame(state,commandsAt(commands,players,tic))),state);
 			samples=digestMore(0:!uint[32],digestSamples(measure(mixed[315](pl,seat,0:!int[32],vector(315,0:!int[32])))));
-			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,bl):!World;
+			v:=(measure(soundsPlayed(pl,1:!int[32])),th,se,li,od,ls):!World;
 			state=(v,measure(displayed(v[0],all))):!DoomState;
 		}
 	}
@@ -397,7 +398,9 @@ def traceDemo(demo:!int[32],tics:!int[32],first:!ℤ,last:!ℤ,most:!ℕ){
 	all[0][GA_SEQUENCE]=if demo=3 then 6:!int[32] else 2*demo;
 	nothing:=array(5,0:!int[32]);
 	nothing[0]=tics;
-	(v,every):=measure(demoStarted(w,all)):!DoomState;
+	(p,ready):=measure(demoReady(w[0],all)):!Players×!Games;
+	(v,every):=measure(levelLoaded(p,ready,assetDemoMap[demo])):!DoomState;
+	every=measure(demoStarted(every)):!Games;
 	return traceCommands((measure(settled(v)),every):!DoomState,1,0,nothing,first,last,most);
 }
 // The same for a network game, as one of the players sees it.
@@ -414,15 +417,15 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 	digests:=[]:!uint[32][];
 	pictures:=[]:!uint[8][][];
 	for tic in 1..commands.length div 4+1{
-		((pl,th,se,li,od,bl),all):=wholeTic(measure(playGame(state,commandsAt(commands,1,tic sub 1))),state);
-		w:=(pl,th,se,li,od,bl):!World;
+		((pl,th,se,li,od,ls),all):=wholeTic(measure(playGame(state,commandsAt(commands,1,tic sub 1))),state);
+		w:=(pl,th,se,li,od,ls):!World;
 		all=measure(displayed(w[0],all)):!Games;
 		own:=recordFor(pl,all[0][GA_WATCHED]);
 		(view,lines,fuzz,whole):=measure(renderView[width,height,true,false](w,eyeOf(w,own),viewWindow[width,height](all[0]),own,all[0][GA_FUZZ],blackFrame[width,height]()))
 			:!Frame(width,height)×!int[32]^lineEntries×!int[32]×!𝔹;
 		pixels:=measure(pixelsOf[width,height](view)):!uint[8][];
 		all[0][GA_FUZZ]=fuzz;
-		state=((pl,th,se,lines,od,bl):!World,all):!DoomState;
+		state=((pl,th,se,lines,od,ls):!World,all):!DoomState;
 		digests~=[digestMore(0:!uint[32],digestScreen(pixels,0:!int[32]))];
 		if first<=tic&&tic<=last{ pictures~=[pixels]; }
 	}
@@ -433,7 +436,7 @@ def traceView[width:!ℕ,height:!ℕ](map:!int[32],skill:!int[32],const runs:!in
 // angle, all 16.16 but for the angle.
 def viewsFrom(map:!int[32],skill:!int[32],const eyes:!int[32][]):!uint[8][][]{
 	pictures:=[]:!uint[8][][];
-	((pl,th,se,li,od,bl),all):=measure(startGame(map,skill)):!DoomState;
+	((pl,th,se,li,od,ls),all):=measure(startGame(map,skill)):!DoomState;
 	for k in 0..eyes.length div 4{
 		own:=recordFor(pl,0:!int[32]):!Record;
 		t:=THING*own[PL_THING];
@@ -443,7 +446,7 @@ def viewsFrom(map:!int[32],skill:!int[32],const eyes:!int[32][]):!uint[8][][]{
 		th[t+MO_ANGLE]=eyes[4*k+3];
 		th[t+MO_SECTOR]=sector;
 		own[PL_VIEWZ]=se[sectorRecord(sector)+SE_FLOOR]+VIEWHEIGHT+eyes[4*k+2];
-		w:=(dup(pl),dup(th),dup(se),dup(li),dup(od),dup(bl)):!World;
+		w:=(dup(pl),dup(th),dup(se),dup(li),dup(od),dup(ls)):!World;
 		(view,lines,fuzz,whole):=measure(renderView[320,200,true,false](w,eyeOf(w,own),((0,0,320,168),false):Window,own,0:!int[32],blackFrame[320,200]()))
 			:!Frame(320,200)×!int[32]^lineEntries×!int[32]×!𝔹;
 		pictures~=[measure(pixelsOf[320,200](view)):!uint[8][]];
@@ -545,7 +548,7 @@ def asTyping(const state:DoomState)lifted:DoomState{
 }
 // A state with more to see in it: a key, the shotgun, and a long message.
 def furnished(const state:DoomState)lifted:DoomState{
-	((pl,th,se,li,od,bl),all):=dup(state);
+	((pl,th,se,li,od,ls),all):=dup(state);
 	me:=recordOf(0);
 	pl[me+PL_CARDS+1]=1:int[32];
 	pl[me+PL_CARDS+5]=1:int[32];
@@ -554,5 +557,5 @@ def furnished(const state:DoomState)lifted:DoomState{
 	all[0][GA_MESSAGE]=MSG_PD_YELLOWO:int[32];
 	all[0][GA_MESSAGEON]=1:int[32];
 	all[0][GA_BARPATCHED]=4:int[32];
-	return ((pl,th,se,li,od,bl):World,all);
+	return ((pl,th,se,li,od,ls):World,all);
 }

@@ -107,10 +107,11 @@ JO_I:=11;
 JO_J:=12;
 JO_K:=13;
 JO_L:=14;
+JOBUSED:=15;       // of the 16 entries
 JOBS:=8*(assetDepth+5);
 
-// --- Results, at the beginning of the table that also has the running order (OD_ in src/world.slq).
-JB_COUNT:=0;   // jobs on the stack
+// --- What the jobs have to do with, in a table in which each entry has its place (OD_ in src/world.slq).  First, results.
+JB_COUNT:=0;   // how many jobs there are
 JB_WAITS:=1;   // whether a tic of the level is to begin when nothing else is left
 JB_RESULT:=2;  // whether the last one that is over has had success, whatever that means for it
 JB_FOUND:=3;   // somebody whom it has found or made, by slot, or NOBODY
@@ -141,7 +142,7 @@ TM_CEILING:=24; // tmceilingz: the lowest ceiling
 TM_DROPOFF:=25; // tmdropoffz: the lowest floor
 TM_LINE:=26;   // ceilingline: the line that has lowered the ceiling last, plus 1
 TM_FLOATS:=27; // floatok: whether only the height was wrong
-TM_COUNT:=28;  // numspechit: special lines that have been touched (TM_LINES)
+TM_COUNT:=28;  // numspechit: special lines that have been touched (LS_CROSSED)
 AI_SLOPE:=29;  // aimslope: at which one hits what is in JB_FOUND
 AI_ANGLE:=30;  // and in which direction
 // Those of p_sight.c: from where, by how much farther than that, and between which slopes one still sees something.
@@ -152,10 +153,10 @@ LO_DX:=34;
 LO_DY:=35;
 LO_TOP:=36;
 LO_BOTTOM:=37;
-LO_DEPTH:=38;  // nodes on a stack of their own (LO_NODES)
+LO_DEPTH:=38;  // nodes on a stack of their own (LS_NODES)
 LO_SEG:=39;    // the next seg of a subsector, and how many are left
 LO_SEGS:=40;
-// Those of p_maputl.c: where a path begins and how far it goes, and what it crosses (PA_FRACTIONS and PA_WHATS).
+// Those of p_maputl.c: where a path begins and how far it goes, and what it crosses (LS_FRACTIONS and LS_WHATS).
 PA_X:=41;
 PA_Y:=42;
 PA_DX:=43;
@@ -175,21 +176,39 @@ PA_RISE:=56;
 PA_RUN:=57;
 PA_CROSSX:=58;
 PA_CROSSY:=59;
-// A noise: where the queue of sectors ends that it has reached (NO_QUEUE), which one it is at, and who has made it.
+// A noise: where the queue of sectors ends that it has reached (LS_REACHED), which one it is at, and who has made it.
 NO_COUNT:=60;
 NO_AT:=61;
 NO_WHO:=62;
 // What there is around a sector: AR_ in src/sectors.slq.
 AR_FIRST:=63;
-registerCount:=78;
+// The stack.  The record of the job on top is not on it, but always in one place, so that a round does not have to look for it, and so is that of one that
+// a round puts on top of it.  When the round is over (jobsMoved in src/world.slq), they get to where they belong.
+JB_OVER:=78;   // whether the one on top is over
+JB_NEW:=79;    // whether there is another one
+JOB_TOP:=80:!int[32];
+JOB_NEW:=96:!int[32];
+// Those of p_map.c for sliding along walls: how far away the nearest one is (bestslidefrac), and which one that is (bestslideline).
+SL_NEAREST:=112;
+SL_WALL:=113;
+registerCount:=114;
 
 CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 PATHLIMIT:=assetPathLimit;
-TM_LINES:=registerCount;     // spechit
-LO_NODES:=TM_LINES+CROSSLIMIT;
-PA_FRACTIONS:=LO_NODES+assetNodeDepth+2;
-PA_WHATS:=PA_FRACTIONS+PATHLIMIT+1; // lines are kept as they are and slots as -(slot+1)
-NO_LEVEL:=PA_WHATS+PATHLIMIT+1;
-NO_QUEUE:=NO_LEVEL+assetSectorLimit+17;
-jobStack:=NO_QUEUE+2*assetSectorLimit+17;
-jobEntries:=jobStack+JOB*JOBS;
+
+// Lists.  A round looks into them at places that depend on the state, so each has an array of its own (Lists in src/world.slq): in a circuit, a look into one
+// has nothing to do with the others then.  The first one is that of the blocks of the map.
+LS_BLOCKS:=0;
+LS_STACK:=1;     // the records of the jobs that wait
+LS_CROSSED:=2;   // spechit: special lines that have been touched (TM_COUNT)
+LS_NODES:=3;     // nodes on their own stack (LO_DEPTH)
+LS_FRACTIONS:=4; // intercepts: how far away what a path crosses is, sorted by that (PA_COUNT), ...
+LS_WHATS:=5;     // ... and what that is: lines are kept as they are and slots as -(slot+1)
+LS_LEVELS:=6;    // how a noise has reached each sector ...
+LS_REACHED:=7;   // ... and which ones, in the order in which that has happened (NO_COUNT)
+LS_ORDER:=8;     // the slots of all things in the order in which they run (OD_COUNT)
+LS_FREE:=9;      // a queue of the slots that are not in use (OD_NEXTFREE)
+LS_ITEMS:=10;    // itemrespawnque and itemrespawntime: a queue of items that come back (OD_ITEMHEAD), entry of the generated list plus 1, and the time, of each
+NODELIMIT:=assetNodeDepth+2;
+REACHLIMIT:=2*assetSectorLimit+17;
+jobEntries:=registerCount;

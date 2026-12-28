@@ -84,8 +84,8 @@ GU_LINKS:=JO_C; // how many of them there have been, plus FIRES if the weapon fi
 FIRES:=65536:!int[32];
 NOISY:=1024:!int[32]; // comes on top of a state that is wanted for that
 def gunOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,player,at,state):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+GU_AT],od[j+GU_STATE]);
 	me:=recordAt(player);
 	if stage=0{
@@ -100,7 +100,7 @@ def gunOn(const w:World)lifted:World{
 				pl[me+at+3]=assetStateMisc2[state]*65536;
 			}
 			action:=assetStateAction[state];
-			if action≠0{ return (pl,th,se,li,jobBegun(od,J_FIRE,player,action,at,0:int[32]),bl); }
+			if action≠0{ return (pl,th,se,li,jobBegun(od,J_FIRE,player,action,at,0:int[32]),ls); }
 		}
 	}
 	wanted:=od[JB_WANTED];
@@ -110,18 +110,18 @@ def gunOn(const w:World)lifted:World{
 	if wanted≠SAME&&at=PL_FLASH{
 		// The action of a flash is about the weapon, too, if a patch gives it one.
 		od[j+JO_STAGE]=2:int[32];
-		return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],wanted&(NOISY-1),0:int[32]),bl);
+		return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],wanted&(NOISY-1),0:int[32]),ls);
 	}
 	over:=wanted=SAME&&(pl[me+at]=S_NULL||pl[me+at+1]≠0);
 	if over||(links&(FIRES-1))=assetGunChain{
 		noisy:=over&&links>=FIRES;
 		od=jobOver(od);
-		if noisy{ return noiseBegun((pl,th,se,li,od,bl):World,pl[me+PL_THING]); }
-		return (pl,th,se,li,od,bl);
+		if noisy{ return noiseBegun((pl,th,se,li,od,ls):World,pl[me+PL_THING]); }
+		return (pl,th,se,li,od,ls);
 	}
 	od[j+GU_STATE]=if wanted≠SAME then wanted&(NOISY-1) else assetStateNext[pl[me+at]];
 	od[j+JO_STAGE]=0:int[32];
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
 
 // P_BringUpWeapon: the state in which the wanted weapon comes up.
@@ -137,10 +137,10 @@ def broughtUp(const players:Players,const order:Order,const me:int[32])lifted:Pl
 // P_SetupPsprites, for all players who are in a sum of powers of 2: the weapon comes up at the start of a level.
 DR_WHO:=JO_A;
 def drawOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	who:=od[j+DR_WHO];
-	if who=0{ return (pl,th,se,li,jobOver(od),bl); }
+	if who=0{ return (pl,th,se,li,jobOver(od),ls); }
 	player:=if (who&1)≠0 then 0:int[32] else if (who&2)≠0 then 1:int[32] else if (who&4)≠0 then 2:int[32] else 3:int[32];
 	od[j+DR_WHO]=who&(who-1);
 	me:=recordAt(player);
@@ -149,21 +149,21 @@ def drawOn(const w:World)lifted:World{
 	pl[me+PL_PENDING]=pl[me+PL_READY];
 	state:=0:int[32];
 	(pl,od,state)=broughtUp(pl,od,me);
-	return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],state,0:int[32]),bl);
+	return (pl,th,se,li,jobBegun(od,J_GUN,player,PL_GUN as int[32],state,0:int[32]),ls);
 }
 
 // P_BulletSlope, and what P_SpawnPlayerMissile begins with: aim ahead, then a little to both sides.  The slope is in
 // AI_SLOPE, what is there in JB_FOUND, and the angle in AI_ANGLE.
 def seekOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	angle:=th[THING*slot+MO_ANGLE];
-	if stage=3||stage≠0&&od[JB_FOUND]>=0{ return (pl,th,se,li,jobOver(od),bl); }
+	if stage=3||stage≠0&&od[JB_FOUND]>=0{ return (pl,th,se,li,jobOver(od),ls); }
 	angle+=if stage=0 then 0:int[32] else if stage=1 then SLIGHTLY else -SLIGHTLY;
 	od[AI_ANGLE]=angle;
 	od[j+JO_STAGE]=stage+1;
-	return (pl,th,se,li,jobBegun(od,J_AIM,slot,angle,AIMRANGE,0:int[32]),bl);
+	return (pl,th,se,li,jobBegun(od,J_AIM,slot,angle,AIMRANGE,0:int[32]),ls);
 }
 
 // --- The actions of weapons.
@@ -174,8 +174,8 @@ WP_ANGLE:=JO_D;
 WP_AMOUNT:=JO_E;
 WEAPON_FIRED:=10:!int[32];
 def fireOn(const w:World)lifted:World{
-	(pl,th,se,li,od,bl):=dup(w);
-	j:=jobRecord(od);
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
 	(stage,player,action,at):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+WP_ACTION],od[j+WP_AT]);
 	me:=recordAt(player);
 	(body,ready):=(pl[me+PL_THING],pl[me+PL_READY]);
@@ -190,7 +190,7 @@ def fireOn(const w:World)lifted:World{
 		// P_FireWeapon.  The noise that wakes monsters comes after that.
 		wanted=assetWeaponAttack[ready]+NOISY;
 	}else if action=A_WEAPONREADY{
-		if stage=0&&(th[t+MO_STATE]=S_PLAY_ATK1||th[t+MO_STATE]=S_PLAY_ATK2){ return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY,0:int[32],0:int[32]),bl); }
+		if stage=0&&(th[t+MO_STATE]=S_PLAY_ATK1||th[t+MO_STATE]=S_PLAY_ATK2){ return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY,0:int[32],0:int[32]),ls); }
 		if ready=CHAINSAW&&pl[me+at]=S_SAW{ od=soundAsked(od,SFX_SAWIDL,body); }
 		attacks:=(pl[me+PL_BUTTONS]&BT_ATTACK)≠0;
 		if pl[me+PL_PENDING]≠-1||pl[me+PL_HEALTH]=0{
@@ -346,7 +346,7 @@ def fireOn(const w:World)lifted:World{
 		(pl,able)=loaded(pl,me);
 		if fires&&able{
 			od[j+JO_STAGE]=WEAPON_FIRED;
-			return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY_ATK1,0:int[32],0:int[32]),bl);
+			return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY_ATK1,0:int[32],0:int[32]),ls);
 		}
 		if !able&&assetBoom=0{ wanted=assetWeaponDown[ready]; }
 	}
@@ -354,5 +354,5 @@ def fireOn(const w:World)lifted:World{
 		od=jobOver(od);
 		od[JB_WANTED]=wanted;
 	}
-	return (pl,th,se,li,od,bl);
+	return (pl,th,se,li,od,ls);
 }
