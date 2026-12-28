@@ -35,8 +35,8 @@ import src.level;
 // P_RunThinkers, one thing in a round.  Things that are added while this goes on have their turn at the end.  Those that have
 // been removed leave the list here, so their slots can be used again, and the others move up; what is behind them has the
 // slot of nobody until the end.
-RU_AT:=JO_A;
-RU_KEPT:=JO_B;
+RU_KEPT:=JO_A;
+RU_AT:=FI_AT;
 def runOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
@@ -45,9 +45,9 @@ def runOn(const w:World)lifted:World{
 		od[OD_COUNT]=kept;
 		return (pl,th,se,li,jobOver(od),ls);
 	}
-	slot:=ls[LS_ORDER][at];
+	slot:=od[SLOT];
 	t:=THING*slot;
-	kind:=th[t+TH_KIND];
+	kind:=od[ONE+TH_KIND];
 	od[j+RU_AT]=at+1;
 	if kind=0{
 		if slot<assetThingLimit{
@@ -61,13 +61,13 @@ def runOn(const w:World)lifted:World{
 	ls[LS_ORDER][kept]=slot;
 	od[j+RU_KEPT]=kept+1;
 	if kind=KIND_OBJECT{
-		tics:=th[t+MO_TICS];
-		if !rests(th,slot)||tics=-1&&(pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
+		tics:=od[ONE+MO_TICS];
+		if !rests(od)||tics=-1&&(pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(od[ONE+MO_FLAGS]&MF_COUNTKILL)≠0{
 			od=jobBegun(od,J_OBJECT,slot,0:int[32],0:int[32],0:int[32]);
 		}else if tics>1{
 			th[t+MO_TICS]=tics-1;
 		}else if tics=1{
-			next:=assetStateNext[th[t+MO_STATE]];
+			next:=assetStateNext[od[ONE+MO_STATE]];
 			(calm,time):=(false:𝔹,0:int[32]);
 			if next≠S_NULL{
 				time=ticsOf(pl[LV_PACE],next);
@@ -79,18 +79,18 @@ def runOn(const w:World)lifted:World{
 			od=jobBegun(od,J_OBJECT,slot,0:int[32],0:int[32],0:int[32]);
 		}
 	}else if kind>=KIND_FLICKER&&kind<=KIND_GLOW{
-		place:=sectorRecord(th[t+MV_SECTOR])+SE_LIGHT;
-		((light,direction,count),dice):=lightMoved(th,slot,se[place],diceFor(pl,PR_LIGHTS));
+		place:=sectorRecord(od[ONE+MV_SECTOR])+SE_LIGHT;
+		((light,direction,count),dice):=lightMoved(od,se[place],diceFor(pl,PR_LIGHTS));
 		se[place]=light;
 		th[t+MV_DIRECTION]=direction;
 		th[t+MV_COUNT]=count;
 		pl[cellOf(dice)]=dice[0];
 	}else if kind>KIND_OBJECT{
-		direction:=th[t+MV_DIRECTION];
+		(direction,count):=(od[ONE+MV_DIRECTION],od[ONE+MV_COUNT]);
 		waits:=if kind=KIND_DOOR then direction=0||direction=2 else kind=KIND_PLATFORM&&direction=PLAT_WAITING;
 		what:=J_MOVER:int[32];
 		if assetCurrentLimit>0{ if kind>=KIND_SCROLLER{ what=J_CURRENT:int[32]; } }
-		if waits&&th[t+MV_COUNT]>1{ th[t+MV_COUNT]=th[t+MV_COUNT]-1; }else{ od=jobBegun(od,what,slot,0:int[32],0:int[32],0:int[32]); }
+		if waits&&count>1{ th[t+MV_COUNT]=count-1; }else{ od=jobBegun(od,what,slot,0:int[32],0:int[32],0:int[32]); }
 	}
 	return (pl,th,se,li,od,ls);
 }
@@ -215,10 +215,39 @@ def backOn(const w:World)lifted:World{
 	if assetPlayers>1{ return returnOn(w); }
 	return dup(w);
 }
+// What a round of a search knows of things: of the one that it is about, and of the one that the search is for (ONE and WHO in src/jobs.slq).
+def lookedAt(const w:World,const what:int[32])lifted:World{
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
+	(one,who):=(NOBODY:int[32],NOBODY:int[32]);
+	if what=J_RUN||what=J_FIND{
+		at:=od[j+FI_AT];
+		if at<od[OD_COUNT]{ one=ls[LS_ORDER][at]; }
+	}else if what=J_SEE{
+		one=od[j+SE_TARGET];
+	}else if what=J_CHECK&&od[j+JO_STAGE]=0||what=J_PATH||what=J_STOMP||what=J_BLAST||what=J_BODIES||assetBoom=0&&what=J_HEIGHTS{
+		// Later stages of J_CHECK go through lines, and by the rules of Boom, J_HEIGHTS goes through nodes.
+		one=od[j+CK_NEXT]-1;
+	}
+	if what=J_SEE||what=J_FIND{
+		who=od[j+JO_SLOT];
+	}else if what=J_CHECK||what=J_STOMP{
+		who=od[TM_SLOT]-1;
+	}else if what=J_BLAST{
+		who=pl[LV_BOMBSPOT];
+	}
+	od[SLOT]=one;
+	if one>=0{ for k in 0..ONEKNOWN{ od[ONE+k]=th[THING*one+k]; } }
+	if who>=0{ for k in 0..WHOKNOWN{ od[WHO+k]=th[THING*who+k]; } }
+	return (pl,th,se,li,od,ls);
+}
 // One entry of the search on top, if there is one.
 def searched(const w:World)lifted:World{
 	what:=if w[4][JB_COUNT]=0 then 0:int[32] else w[4][JOB_TOP+JO_WHAT];
-	return if what<J_SEARCHES then dup(w) else if what=J_CHECK then checkOn(w) else if what=J_PATH then pathOn(w)
+	return if what<J_SEARCHES then dup(w) else searchedFor(lookedAt(w,what),what);
+}
+def searchedFor(const w:World,const what:int[32])lifted:World{
+	return if what=J_CHECK then checkOn(w) else if what=J_PATH then pathOn(w)
 		else if what=J_SEE then lookOn(w) else if what=J_RUN then runOn(w) else if what=J_NOISE then noiseOn(w)
 		else if what=J_FIND then findOn(w) else if what=J_TAGGED then taggedOn(w) else if what=J_LINES then linesOn(w)
 		else if what=J_STOMP then stompOn(w) else if what=J_BLAST then blastOn(w) else if what=J_HEIGHTS then heightsOn(w)

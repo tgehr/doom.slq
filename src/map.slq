@@ -93,9 +93,7 @@ def crossing(const px:int[32],const py:int[32],const pdx:int[32],const pdy:int[3
 	if side=other{ return -(1:int[32]); }
 	return pathFraction(px,py,pdx,pdy,x,y,dx,dy);
 }
-def diagonalOf(const th:int[32][],const slot:int[32],const pdx:int[32],const pdy:int[32])lifted:Divline{
-	o:=THING*slot;
-	r:=th[o+MO_RADIUS];
+def diagonalOf(const x:int[32],const y:int[32],const r:int[32],const pdx:int[32],const pdy:int[32])lifted:Divline{
 	rising:=(pdx<0)=(pdy<0)&&pdx≠pdy; // (dx ^ dy) > 0
-	return (th[o+MO_X]-r,if rising then th[o+MO_Y]+r else th[o+MO_Y]-r,2*r,if rising then -2*r else 2*r);
+	return (x-r,if rising then y+r else y-r,2*r,if rising then -2*r else 2*r);
 }

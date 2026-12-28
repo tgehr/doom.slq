@@ -428,7 +428,7 @@ def bodiesOn(const w:World)lifted:World{
 			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		od[j+JO_STAGE]=0:int[32];
-		od[j+CK_NEXT]=th[o+MO_BNEXT];
+		od[j+CK_NEXT]=od[ONE+MO_BNEXT];
 		return (pl,th,se,li,od,ls);
 	}
 	if next=0{
@@ -437,26 +437,26 @@ def bodiesOn(const w:World)lifted:World{
 		if !more{ return (pl,th,se,li,jobDone(od,false),ls); }
 		return (pl,th,se,li,thingsNext(od,map,ls),ls);
 	}
-	kind:=th[o+MO_TYPE];
+	(kind,x,y):=(od[ONE+MO_TYPE],od[ONE+MO_X],od[ONE+MO_Y]);
 	reach:=assetTypeRadius[kind]+assetTypeRadius[MT_VILE];
-	if (th[o+MO_FLAGS]&MF_CORPSE)≠0&&th[o+MO_TICS]=-1&&assetTypeRaiseState[kind]≠S_NULL&&
-		absolute(th[o+MO_X]-od[j+BO_X])<=reach&&absolute(th[o+MO_Y]-od[j+BO_Y])<=reach{
+	if (od[ONE+MO_FLAGS]&MF_CORPSE)≠0&&od[ONE+MO_TICS]=-1&&assetTypeRaiseState[kind]≠S_NULL&&
+		absolute(x-od[j+BO_X])<=reach&&absolute(y-od[j+BO_Y])<=reach{
 		th[o+MO_MOMX]=0:int[32];
 		th[o+MO_MOMY]=0:int[32];
 		// How high it would be then does not matter to this check.
 		if assetBoom=1{
-			od[j+BO_RADIUS]=th[o+MO_RADIUS];
-			od[j+BO_HEIGHT]=th[o+MO_HEIGHT];
-			od[j+BO_FLAGS]=th[o+MO_FLAGS];
+			od[j+BO_RADIUS]=od[ONE+MO_RADIUS];
+			od[j+BO_HEIGHT]=od[ONE+MO_HEIGHT];
+			od[j+BO_FLAGS]=od[ONE+MO_FLAGS];
 			th[o+MO_RADIUS]=assetTypeRadius[kind];
 			th[o+MO_HEIGHT]=assetTypeHeight[kind];
-			th[o+MO_FLAGS]=th[o+MO_FLAGS]|MF_SOLID;
+			th[o+MO_FLAGS]=od[ONE+MO_FLAGS]|MF_SOLID;
 		}
 		od[j+JO_STAGE]=1:int[32];
-		od=roomAsked(od,next-1,th[o+MO_X],th[o+MO_Y]);
+		od=roomAsked(od,next-1,x,y);
 		return (pl,th,se,li,od,ls);
 	}
-	od[j+CK_NEXT]=th[o+MO_BNEXT];
+	od[j+CK_NEXT]=od[ONE+MO_BNEXT];
 	return (pl,th,se,li,od,ls);
 }
 

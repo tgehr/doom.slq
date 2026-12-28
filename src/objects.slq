@@ -15,9 +15,8 @@ import src.map;
 import src.search;
 
 // Whether something neither moves nor is about to.
-def rests(const th:int[32][],const slot:int[32])lifted:𝔹{
-	t:=THING*slot;
-	return th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0&&th[t+MO_MOMZ]=0&&th[t+MO_Z]=th[t+MO_FLOORZ]&&(th[t+MO_FLAGS]&MF_SKULLFLY)=0;
+def rests(const od:Order)lifted:𝔹{
+	return od[ONE+MO_MOMX]=0&&od[ONE+MO_MOMY]=0&&od[ONE+MO_MOMZ]=0&&od[ONE+MO_Z]=od[ONE+MO_FLOORZ]&&(od[ONE+MO_FLAGS]&MF_SKULLFLY)=0;
 }
 
 // P_ZMovement, and whether a missile has hit the floor or the ceiling.

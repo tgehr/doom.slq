@@ -191,7 +191,14 @@ JOB_NEW:=96:!int[32];
 // Those of p_map.c for sliding along walls: how far away the nearest one is (bestslidefrac), and which one that is (bestslideline).
 SL_NEAREST:=112;
 SL_WALL:=113;
-registerCount:=114;
+// In a circuit, all kinds of searches are in every round of one.  So what they want to know of things is looked for once for all of them (lookedAt in src/tic.slq):
+// whom the round is about, by slot, and the beginning of that record, and of the record of whoever the search is for, as they are before the round.
+SLOT:=114;
+ONE:=115;
+WHO:=135;
+ONEKNOWN:=20;  // so many entries
+WHOKNOWN:=12;
+registerCount:=147;
 
 CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 PATHLIMIT:=assetPathLimit;

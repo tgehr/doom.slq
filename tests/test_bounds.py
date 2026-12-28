@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -89,6 +90,14 @@ class BoundsTests(unittest.TestCase):
         self.assertGreater(step.total(), 100_000_000)
         self.assertGreater(step.entries(), step.total())
         self.assertLess(step.gates[step.first], 300_000_000_000)
+
+    def test_searches_have_copies_of_what_they_need(self):
+        text = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "src").glob("*.slq"))
+        numbers = {name: int(number) for name, number in re.findall(r"^(\w+):=(\d+);", text, re.MULTILINE)}
+        for whose in ("WHO", "ONE"):
+            entries = {numbers[name] for name in re.findall(rf"od\[{whose}\+([A-Z]\w+)\]", text)}
+            self.assertTrue(entries)
+            self.assertLess(max(entries), numbers[f"{whose}KNOWN"])
 
     def test_no_step_looks_into_an_empty_table(self):
         """Or it could not be counted.  By the rules of Boom there are more tables, and most levels do not have something for all of them."""

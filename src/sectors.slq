@@ -192,7 +192,7 @@ def affectBegun(const od:Order,const tag:int[32],const effect:int[32],const kind
 }
 
 // --- Something that runs: the first entries of its record.
-MOVER:=16;
+MOVER:=17;
 Mover:=int[32]^MOVER;
 def moverOf(
 	const kind:int[32],const type:int[32],const direction:int[32],const speed:int[32],const low:int[32],const high:int[32],const wait:int[32],const count:int[32]

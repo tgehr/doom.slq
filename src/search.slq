@@ -153,18 +153,17 @@ STOPS:=1:!int[32];   // there is no room
 HITS:=2:!int[32];    // a missile or a lost soul hits that one
 TOUCHES:=3:!int[32]; // it can be picked up
 TAKES:=4:!int[32];   // the same, but it is in the way as well
-def bump(const th:int[32]^thingEntries,const od:Order,const other:int[32])lifted:int[32]{
-	(t,o):=(THING*(od[TM_SLOT]-1),THING*other);
-	(flags,what):=(th[t+MO_FLAGS],th[o+MO_FLAGS]);
-	reach:=th[o+MO_RADIUS]+th[t+MO_RADIUS];
-	if (what&(MF_SOLID|MF_SPECIAL|MF_SHOOTABLE))=0||absolute(th[o+MO_X]-od[TM_X])>=reach||absolute(th[o+MO_Y]-od[TM_Y])>=reach||o=t{ return PASSES; }
+def bump(const th:int[32]^thingEntries,const od:Order)lifted:int[32]{
+	(flags,what,z):=(od[WHO+MO_FLAGS],od[ONE+MO_FLAGS],od[ONE+MO_Z]);
+	reach:=od[ONE+MO_RADIUS]+od[WHO+MO_RADIUS];
+	if (what&(MF_SOLID|MF_SPECIAL|MF_SHOOTABLE))=0||absolute(od[ONE+MO_X]-od[TM_X])>=reach||absolute(od[ONE+MO_Y]-od[TM_Y])>=reach||od[SLOT]=od[TM_SLOT]-1{ return PASSES; }
 	if (flags&MF_SKULLFLY)≠0{ return HITS; }
 	if (flags&MF_MISSILE)≠0{
 		// It can fly over and under things, and never hits its shooter.
-		if th[t+MO_Z]>th[o+MO_Z]+th[o+MO_HEIGHT]||th[t+MO_Z]+th[t+MO_HEIGHT]<th[o+MO_Z]{ return PASSES; }
-		shooter:=slotOf(th,th[t+MO_TARGET]);
-		if other=shooter{ return PASSES; }
-		if shooter>=0&&sameKind(th[THING*larger(shooter,0:int[32])+MO_TYPE],th[o+MO_TYPE])&&th[o+MO_TYPE]≠MT_PLAYER&&MONSTERSINFIGHT=0{ return STOPS; } // it explodes without harm
+		if od[WHO+MO_Z]>z+od[ONE+MO_HEIGHT]||od[WHO+MO_Z]+od[WHO+MO_HEIGHT]<z{ return PASSES; }
+		(shooter,type):=(slotOf(th,od[WHO+MO_TARGET]),od[ONE+MO_TYPE]);
+		if od[SLOT]=shooter{ return PASSES; }
+		if shooter>=0&&sameKind(th[THING*larger(shooter,0:int[32])+MO_TYPE],type)&&type≠MT_PLAYER&&MONSTERSINFIGHT=0{ return STOPS; } // it explodes without harm
 		if (what&MF_SHOOTABLE)≠0{ return HITS; }
 		return if (what&MF_SOLID)≠0 then STOPS else PASSES;
 	}
@@ -195,8 +194,8 @@ def checkOn(const w:World)lifted:World{
 	if stage=0{
 		(next,way):=(od[j+CK_NEXT],PASSES:int[32]);
 		if next≠0{
-			od[j+CK_NEXT]=th[THING*(next-1)+MO_BNEXT];
-			way=bump(th,od,next-1);
+			od[j+CK_NEXT]=od[ONE+MO_BNEXT];
+			way=bump(th,od);
 			if way=STOPS{ return (pl,th,se,li,jobDone(od,false),ls); }
 			if way=HITS{ return (pl,th,se,li,jobBecome(od,J_HIT,od[TM_SLOT]-1,next-1,0:int[32],0:int[32]),ls); }
 			if way=TAKES{ od[j+JO_STAGE]=2:int[32]; }
@@ -221,9 +220,8 @@ def checkOn(const w:World)lifted:World{
 		new:=li[l+LI_STAMP]≠od[JB_STAMP];
 		li[l+LI_STAMP]=od[JB_STAMP];
 		if new&&boxOnLine(od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP],line){
-			t:=THING*(od[TM_SLOT]-1);
 			// Missiles only mind walls.
-			stops:=(th[t+MO_FLAGS]&MF_MISSILE)=0&&((lineFlags(line)&BLOCKING)≠0||th[t+MO_PLAYER]=0&&(lineFlags(line)&BLOCKMONSTERS)≠0);
+			stops:=(od[WHO+MO_FLAGS]&MF_MISSILE)=0&&((lineFlags(line)&BLOCKING)≠0||od[WHO+MO_PLAYER]=0&&(lineFlags(line)&BLOCKMONSTERS)≠0);
 			if backSector(line)=NONE||stops{ return (pl,th,se,li,jobDone(od,false),ls); }
 			(top,bottom,low):=lineOpening(se,line);
 			if top<od[TM_CEILING]{
@@ -327,13 +325,13 @@ def beside(const a:int[32],const da:int[32],const b:int[32],const db:int[32])lif
 }
 
 // By the rules of Boom, nobody can see through the surface of water and the like.
-def behindSurface(const th:int[32][],const se:int[32][],const looker:int[32],const target:int[32])lifted:𝔹{
+def behindSurface(const se:int[32][],const od:Order)lifted:𝔹{
 	for turn in 0..2{
-		(a,b):=if turn=0 then (THING*looker,THING*target) else (THING*target,THING*looker);
-		surface:=heightSector(th[a+MO_SECTOR]);
+		(a,b):=if turn=0 then (WHO,ONE) else (ONE,WHO);
+		surface:=heightSector(od[a+MO_SECTOR]);
 		if surface≠NONE{
 			(floor,ceiling):=(se[sectorRecord(surface)+SE_FLOOR],se[sectorRecord(surface)+SE_CEILING]);
-			(z,height,other):=(th[a+MO_Z],th[a+MO_HEIGHT],th[b+MO_Z]);
+			(z,height,other):=(od[a+MO_Z],od[a+MO_HEIGHT],od[b+MO_Z]);
 			if z+height<=floor&&other>=floor||z>=ceiling&&other+height<=ceiling{ return true; }
 		}
 	}
@@ -346,19 +344,18 @@ def lookBegun(const od:Order,const looker:int[32],const target:int[32])lifted:Or
 // The first round: from where to where, unless there is nothing to be seen (P_CheckSight).
 def lookStarted(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
-	(looker,target,map):=(od[JOB_TOP+JO_SLOT],od[JOB_TOP+SE_TARGET],pl[LV_MAP]);
-	(a,b):=(THING*looker,THING*target);
+	map:=pl[LV_MAP];
 	od[JOB_TOP+JO_STAGE]=1:int[32];
-	if outOfSight(map,th[a+MO_SECTOR],th[b+MO_SECTOR]){ return (pl,th,se,li,jobDone(od,false),ls); }
-	if assetBoom=1{ if behindSurface(th,se,looker,target){ return (pl,th,se,li,jobDone(od,false),ls); } }
-	z:=th[a+MO_Z]+th[a+MO_HEIGHT]-th[a+MO_HEIGHT] div 4;
-	od[LO_X]=th[a+MO_X];
-	od[LO_Y]=th[a+MO_Y];
+	if outOfSight(map,od[WHO+MO_SECTOR],od[ONE+MO_SECTOR]){ return (pl,th,se,li,jobDone(od,false),ls); }
+	if assetBoom=1{ if behindSurface(se,od){ return (pl,th,se,li,jobDone(od,false),ls); } }
+	(x,y,z):=(od[WHO+MO_X],od[WHO+MO_Y],od[WHO+MO_Z]+od[WHO+MO_HEIGHT]-od[WHO+MO_HEIGHT] div 4);
+	od[LO_X]=x;
+	od[LO_Y]=y;
 	od[LO_Z]=z;
-	od[LO_DX]=th[b+MO_X]-th[a+MO_X];
-	od[LO_DY]=th[b+MO_Y]-th[a+MO_Y];
-	od[LO_TOP]=th[b+MO_Z]+th[b+MO_HEIGHT]-z;
-	od[LO_BOTTOM]=th[b+MO_Z]-z;
+	od[LO_DX]=od[ONE+MO_X]-x;
+	od[LO_DY]=od[ONE+MO_Y]-y;
+	od[LO_TOP]=od[ONE+MO_Z]+od[ONE+MO_HEIGHT]-z;
+	od[LO_BOTTOM]=od[ONE+MO_Z]-z;
 	ls[LS_NODES][0]=assetMapRoot[map]:int[32];
 	od[LO_DEPTH]=1:int[32];
 	od[LO_SEGS]=0:int[32];
@@ -430,8 +427,8 @@ PT_COLUMN:=JO_A;
 PT_ROW:=JO_B;
 PT_PLACE:=JO_C;
 PT_LEFT:=JO_D;
-PT_NEXT:=JO_E;
-PT_THINGS:=JO_F;
+PT_THINGS:=JO_E;
+PT_NEXT:=CK_NEXT;
 
 def pathBegun(const w:World,const fromX:int[32],const fromY:int[32],const toX:int[32],const toY:int[32],const things:𝔹)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
@@ -492,10 +489,9 @@ def pathOn(const w:World)lifted:World{
 			li[l+LI_STAMP]=od[JB_STAMP];
 			(found,of)=(line,lineDivline(line));
 		}else if od[j+PT_NEXT]≠0{
-			next:=od[j+PT_NEXT];
 			new=true;
-			(found,of)=(-next,diagonalOf(th,next-1,od[PA_DX],od[PA_DY]));
-			od[j+PT_NEXT]=th[THING*(next-1)+MO_BNEXT];
+			(found,of)=(-od[j+PT_NEXT],diagonalOf(od[ONE+MO_X],od[ONE+MO_Y],od[ONE+MO_RADIUS],od[PA_DX],od[PA_DY]));
+			od[j+PT_NEXT]=od[ONE+MO_BNEXT];
 		}
 		if new{ fraction=crossing(od[PA_X],od[PA_Y],od[PA_DX],od[PA_DY],of,found<0); }
 		if fraction>=0&&od[PA_ALL]<PATHLIMIT{
@@ -633,34 +629,33 @@ def findOn(const w:World)lifted:World{
 	(what,about,at):=(od[j+FI_WHAT],od[j+FI_ABOUT],od[j+FI_AT]);
 	if at>=od[OD_COUNT]{ return (pl,th,se,li,jobDone(od,od[JB_FOUND]>=0||od[JB_NUMBER]≠0),ls); }
 	od[j+FI_AT]=at+1;
-	slot:=ls[LS_ORDER][at];
+	slot:=od[SLOT];
 	t:=THING*slot;
-	(kind,type):=(th[t+TH_KIND],th[t+MO_TYPE]);
+	(kind,type):=(od[ONE+TH_KIND],od[ONE+MO_TYPE]);
 	if what>=FIND_STOPPED{
 		stops:=what=FIND_RUNNING;
 		wanted:=od[j+FI_KIND];
 		// By the rules of Boom, a platform that goes to the other end each time turns round.
 		toggles:=assetBoom=1&&wanted=KIND_PLATFORM;
-		stands:=kind<0||toggles&&th[t+MV_DIRECTION]=PLAT_RESTING;
-		if absolute(kind)=wanted&&th[t+MV_TAG]=about&&stops≠stands{
+		stands:=kind<0||toggles&&od[ONE+MV_DIRECTION]=PLAT_RESTING;
+		if absolute(kind)=wanted&&od[ONE+MV_TAG]=about&&stops≠stands{
 			od[JB_NUMBER]+=1;
 			if stops{
 				th[t+TH_KIND]=-wanted;
-				th[t+MV_OLD]=th[t+MV_DIRECTION];
+				th[t+MV_OLD]=od[ONE+MV_DIRECTION];
 			}else{
 				th[t+TH_KIND]=wanted;
-				th[t+MV_DIRECTION]=if !toggles||th[t+MV_TYPE]≠PLATFORM_TOGGLE then th[t+MV_OLD] else if th[t+MV_OLD]=PLAT_UP then PLAT_DOWN else PLAT_UP;
+				th[t+MV_DIRECTION]=if !toggles||od[ONE+MV_TYPE]≠PLATFORM_TOGGLE then od[ONE+MV_OLD] else if od[ONE+MV_OLD]=PLAT_UP then PLAT_DOWN else PLAT_UP;
 			}
 		}
 	}else if kind=KIND_OBJECT{
 		if what=FIND_SURVIVOR{
-			who:=od[j+JO_SLOT];
-			if slot≠who&&type=th[THING*who+MO_TYPE]&&th[t+MO_HEALTH]>0{
+			if slot≠od[j+JO_SLOT]&&type=od[WHO+MO_TYPE]&&od[ONE+MO_HEALTH]>0{
 				od[JB_FOUND]=slot;
 				return (pl,th,se,li,jobDone(od,true),ls);
 			}
 		}else if what=FIND_DESTINATION{
-			sector:=th[t+MO_SECTOR];
+			sector:=od[ONE+MO_SECTOR];
 			if type=MT_TELEPORTMAN&&sectorTag(sector)=about&&sector<od[j+FI_WITHIN]{
 				od[JB_FOUND]=slot;
 				od[j+FI_WITHIN]=sector;

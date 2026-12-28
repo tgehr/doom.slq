@@ -234,12 +234,10 @@ def blastOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,next):=(od[j+JO_STAGE],od[j+CK_NEXT]);
-	slot:=larger(next-1,0:int[32]);
-	o:=THING*slot;
 	center:=pl[LV_BOMBSPOT];
 	if stage=1&&od[JB_RESULT]≠0{
 		od[j+JO_STAGE]=2:int[32];
-		od=damageBegun(od,slot,center,pl[LV_BOMBSOURCE],od[j+BL_HARM]);
+		od=damageBegun(od,next-1,center,pl[LV_BOMBSOURCE],od[j+BL_HARM]);
 		return (pl,th,se,li,od,ls);
 	}
 	if stage=0{
@@ -250,18 +248,17 @@ def blastOn(const w:World)lifted:World{
 			od[j+CK_NEXT]=blockFirst(pl[LV_MAP],ls,od[j+CK_ROW],od[j+CK_COLUMN]);
 			return (pl,th,se,li,od,ls);
 		}
-		kind:=th[o+MO_TYPE];
-		c:=THING*center;
-		gap:=larger(absolute(th[o+MO_X]-th[c+MO_X]),absolute(th[o+MO_Y]-th[c+MO_Y]))-th[o+MO_RADIUS];
+		kind:=od[ONE+MO_TYPE];
+		gap:=larger(absolute(od[ONE+MO_X]-od[WHO+MO_X]),absolute(od[ONE+MO_Y]-od[WHO+MO_Y]))-od[ONE+MO_RADIUS];
 		harm:=pl[LV_BOMBDAMAGE]-larger(gap div 65536,0:int[32]);
-		if (th[o+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER&&harm>0{
+		if (od[ONE+MO_FLAGS]&MF_SHOOTABLE)≠0&&kind≠MT_CYBORG&&kind≠MT_SPIDER&&harm>0{
 			od[j+BL_HARM]=harm;
 			od[j+JO_STAGE]=1:int[32];
-			return (pl,th,se,li,lookBegun(od,slot,center),ls);
+			return (pl,th,se,li,lookBegun(od,next-1,center),ls);
 		}
 	}
 	od[j+JO_STAGE]=0:int[32];
-	od[j+CK_NEXT]=th[o+MO_BNEXT];
+	od[j+CK_NEXT]=od[ONE+MO_BNEXT];
 	return (pl,th,se,li,od,ls);
 }
 

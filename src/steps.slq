@@ -313,16 +313,15 @@ def stompOn(const w:World)lifted:World{
 		return (pl,th,se,li,thingsNext(od,map,ls),ls);
 	}
 	who:=od[TM_SLOT]-1;
-	(o,m):=(THING*(next-1),THING*who);
-	reach:=th[o+MO_RADIUS]+th[m+MO_RADIUS];
-	hurts:=(th[o+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(th[o+MO_X]-od[TM_X])<reach&&absolute(th[o+MO_Y]-od[TM_Y])<reach&&o≠m;
-	if hurts&&th[m+MO_PLAYER]=0&&assetMapNumber[map]≠30{ return (pl,th,se,li,jobDone(od,false),ls); }
+	reach:=od[ONE+MO_RADIUS]+od[WHO+MO_RADIUS];
+	hurts:=(od[ONE+MO_FLAGS]&MF_SHOOTABLE)≠0&&absolute(od[ONE+MO_X]-od[TM_X])<reach&&absolute(od[ONE+MO_Y]-od[TM_Y])<reach&&next-1≠who;
+	if hurts&&od[WHO+MO_PLAYER]=0&&assetMapNumber[map]≠30{ return (pl,th,se,li,jobDone(od,false),ls); }
 	if hurts&&od[j+JO_STAGE]=0{
 		od[j+JO_STAGE]=1:int[32];
 		return (pl,th,se,li,damageBegun(od,next-1,who,who,10000:int[32]),ls);
 	}
 	od[j+JO_STAGE]=0:int[32];
-	od[j+CK_NEXT]=th[o+MO_BNEXT];
+	od[j+CK_NEXT]=od[ONE+MO_BNEXT];
 	return (pl,th,se,li,od,ls);
 }
 

@@ -134,7 +134,7 @@ def heightsOn(const w:World)lifted:World{
 	}
 	if stage=1{
 		od[j+HE_STUCK]=od[j+HE_STUCK]|od[JB_RESULT];
-		od[j+CK_NEXT]=th[THING*(next-1)+MO_BNEXT];
+		od[j+CK_NEXT]=od[ONE+MO_BNEXT];
 		od[j+JO_STAGE]=0:int[32];
 		return (pl,th,se,li,od,ls);
 	}
@@ -360,9 +360,8 @@ def moverOn(const w:World)lifted:World{
 // T_FireFlicker, T_LightFlash, T_StrobeFlash and T_Glow: what becomes of a light and of
 // the brightness that it has made.  The result is that brightness, the light's direction
 // and count, and what the next random number is made from.
-def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const dice:Dice)lifted:int[32]^3×Dice{
-	t:=THING*slot;
-	(kind,dark,bright,direction,count):=(th[t+TH_KIND],th[t+MV_LOW],th[t+MV_HIGH],th[t+MV_DIRECTION],th[t+MV_COUNT]);
+def lightMoved(const od:Order,const light:int[32],const dice:Dice)lifted:int[32]^3×Dice{
+	(kind,dark,bright,direction,count):=(od[ONE+TH_KIND],od[ONE+MV_LOW],od[ONE+MV_HIGH],od[ONE+MV_DIRECTION],od[ONE+MV_COUNT]);
 	if kind=KIND_GLOW{
 		next:=light+8*direction;
 		if direction<0&&next<=dark{ return ((next+8,1:int[32],count),dice); }
@@ -372,7 +371,7 @@ def lightMoved(const th:int[32][],const slot:int[32],const light:int[32],const d
 	if count≠1{ return ((light,direction,count-1),dice); }
 	if kind=KIND_STROBE{
 		if light=dark{ return ((bright,direction,5:int[32]),dice); }
-		return ((dark,direction,th[t+MV_WAIT]),dice);
+		return ((dark,direction,od[ONE+MV_WAIT]),dice);
 	}
 	(after,number):=random(dice);
 	if kind=KIND_FLICKER{
