@@ -35,8 +35,8 @@ def animatedFlat(const flat:uint[16],const tic:int[32])lifted:uint[16]{
 	return assetFlatAnimationFrames[assetFlatAnimationOffset[flat]+phase];
 }
 
-// What walls and things are drawn from: patches as they are in the WAD, and in the same table
-// the columns that follow from several of them.
+// What is drawn: patches as they are in the WAD, and the columns that follow from several of them.  The texels of walls and of the sky are in one table
+// (assetWall), and those of things and of textures with holes in another one.
 def drawnByte(const place:int[32])lifted:uint[8]{ return packedByte(assetDrawn[place div 8],wide(place&7)); }
 
 // R_GetColumn: where the pixels of a column of a texture start.  Its columns repeat.

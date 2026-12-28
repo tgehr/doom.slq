@@ -453,8 +453,8 @@ class ImageTests(unittest.TestCase):
         wad = Wad(scene.wad(), "patchwork.wad")
         source, metadata = emit_assets(wad, "E1M1")
         tables = read_tables(source)
-        drawn = struct.pack(f"<{len(tables['assetDrawn'])}Q", *tables["assetDrawn"])
-        self.assertEqual(metadata["drawn_bytes"], len(drawn))
+        wall, drawn = (struct.pack(f"<{len(tables[name])}Q", *tables[name]) for name in ("assetWall", "assetDrawn"))
+        self.assertEqual((metadata["wall_bytes"], metadata["drawn_bytes"]), (len(wall), len(drawn)))
         textures = compile_textures(wad, set(metadata["texture_names"]))
         for number, texture in enumerate(textures):
             self.assertEqual([tables[f"assetTexture{part}"][number] for part in ("Width", "Height")], [texture.width, texture.height])
@@ -462,9 +462,7 @@ class ImageTests(unittest.TestCase):
             for (lump, start), place in zip(texture.columns, tables["textureColumns"][first:first + texture.width], strict=True):
                 # What the original finds there, and zeros where it reads beyond the end.
                 block = wad.bytes(wad.lump(lump)) if lump else texture.composite
-                self.assertEqual(drawn[place:place + 128], block[start:start + 128].ljust(128, b"\0"))
-                if lump:
-                    self.assertEqual(drawn[place - 3:place], block[start - 3:start])
+                self.assertEqual(wall[place:place + 128], block[start:start + 128].ljust(128, b"\0"))
         for number, lump in enumerate(metadata["sprite_names"]):
             data, first = wad.bytes(wad.lump(lump)), tables["assetSpriteFirst"][number]
             self.assertEqual([tables[f"assetSprite{part}"][number] for part in ("Width", "LeftOffset", "TopOffset")], [

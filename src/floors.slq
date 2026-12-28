@@ -306,7 +306,7 @@ def skyPlaces[words:!ℕ,height:!ℕ](const sight:Sight)lifted:int[32]^(4*words)
 SKYWORDS:=32 sub 31*assetBoom;
 def skyTexels(const sky:Sky)lifted:uint[64]^SKYWORDS{
 	texels:=vector(SKYWORDS,0:uint[64]);
-	if assetBoom=0{ for k in 0..SKYWORDS{ texels[k]=assetDrawn[16*(sky[0] div 128)+(k as !int[32])]; } }
+	if assetBoom=0{ for k in 0..SKYWORDS{ texels[k]=assetWall[16*(sky[0] div 128)+(k as !int[32])]; } }
 	return texels;
 }
 
@@ -333,7 +333,7 @@ def flatColor(const place:uint[64],const look:uint[64])lifted:uint[8]{
 }
 def skyColor(const texels:uint[64]^SKYWORDS,const first:int[32],const down:int[32],const tall:int[32],const shade:int[32])lifted:uint[8]{
 	texel:=first+rowIn(down,tall);
-	four:=if assetBoom=1 then assetDrawn[texel div 8] else texels[texel div 8-16*(first div 128)];
+	four:=if assetBoom=1 then assetWall[texel div 8] else texels[texel div 8-16*(first div 128)];
 	return assetColormap[shade+int8(packedByte(four,wide(texel&7)))];
 }
 // 16 rows of a column in which there is something else than walls.  Of the sky, the texels of this column and its places are known, and of what has been there

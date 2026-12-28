@@ -166,12 +166,12 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 437 million | 18 million | 6.7 · 10^10 | 2.0 · 10^11 |
-| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 260 million | 10 million | 3.6 · 10^10 | 1.2 · 10^11 |
-| `renderView`, one view | 139 million | 4.4 million | 2.7 · 10^10 | 5.3 · 10^10 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 437 million | 18 million | 4.9 · 10^10 | 1.8 · 10^11 |
+| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 260 million | 10 million | 2.7 · 10^10 | 1.1 · 10^11 |
+| `renderView`, one view | 139 million | 4.4 million | 1.9 · 10^10 | 4.4 · 10^10 |
 | `ticOf`, the rules of the game | 44 million | 2.4 million | 3.3 · 10^9 | 4.0 · 10^10 |
 
-Half of what a view takes is for looking into constant tables, most of them of texels. The rules look into the records of things most of the time.
+Two fifths of what a view takes is for looking into constant tables, most of them of texels. The rules look into the records of things most of the time.
 
 For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR). The functions in `src/play.slq` have a fixed size of the frame, so one of them can be taken:
 
@@ -222,7 +222,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 `tools/embed_wad.py` takes one map (`--map E1M1`), an episode (`--episode 2`) or the whole game (`--episode all`) and writes typed global tables, with a JSON manifest next to them. In Doom II the maps are called `MAP01` and so on, and all of them are one episode. The result depends only on the WAD, and on others if they follow it: then all lumps are in one directory, in which the last one of a name counts, as in `w_wad.c`.
 
 - **Maps**: lines, sides, sectors, nodes, blockmap and REJECT, segs, plus what Doom derives from them when it loads a level, the things, and where players start. What only games with several players have is left out unless there is room for them. Several maps share one numbering of everything, so a number means the same line or sector wherever it is mentioned; the low bits of a line's or a sector's number are its place in the state. Numbers that belong together share an entry of 64 bits: where a line starts and how far it goes are one, and its flags, special and tag another. So there are fewer entries to select from, and slq2d needs less memory, which is up to 700 bytes for each entry.
-- **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Walls and things are drawn from the patches as they are in the WAD, all in one table of bytes, eight in an entry, and a texture has a table that says where each of its columns is. Those that several patches cover are composed first, as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode, and a side with the first texture of a WAD, which is number 0, counts as one without a texture. What has holes also has a list of the posts in each column, as in a patch, and with that how many of them end above a certain row, since those can be left out if a wall hides them.
+- **Artwork**: the textures, flats and sprites that the maps can show, including all frames of animated pictures, both faces of switches, and every state that anything in the maps can get into. Walls and things are drawn from the patches as they are in the WAD, in tables of bytes, eight in an entry: one for walls and the sky, and one for things and for textures with holes. A texture has a table that says where each of its columns is. Those that several patches cover are composed first, as in `r_data.c`, down to its peculiarities: where only one patch covers a column, it does not matter how high the patch is placed, which shows in the sky of the shareware episode, and a side with the first texture of a WAD, which is number 0, counts as one without a texture. What has holes also has a list of the posts in each column, as in a patch, and with that how many of them end above a certain row, since those can be left out if a wall hides them.
 - **Pictures**: the artwork of the title, the menus, the status bar, the font, the intermission and the ending, and the text screen that comes last. Eight pixels are packed into one `uint[64]`, and so are 64 bits that say where a picture is transparent, if it is anywhere; colour 0 is a colour like any other. What a WAD does not have is not drawn.
 - **Texts and menus** are not in a WAD; they come from the Doom source, as do the places on the intermission maps, the order of the levels in Doom II and the cast at its end.
 - **Demos** of version 1.9 on maps that are embedded, with all rules, for no more players than there is room for; others are passed over. By [the rules of Boom](#levels-for-boom), those of Boom 2.02 instead.
@@ -230,7 +230,7 @@ A song can be in MUS format, like those of the original, or in MIDI format, like
 - **Songs** of the embedded maps, the title, the intermission and the ending, as lists of events, and the instruments.
 - **Doom's tables**: states, object types, weapons and random numbers under their original names (`S_`, `MT_`, `SFX_`, `A_`, `MF_`). `finesine` and `tantoangle` are computed; the tests compare digests with the original tables.
 
-The nine maps of the shareware episode together take 11.9 MB of Silq source, E1M1 alone 6 MB, and Freedoom's two games 59 MB with 36 maps and 63 MB with 32.
+The nine maps of the shareware episode together take 12 MB of Silq source, E1M1 alone 6 MB, and Freedoom's two games 61 MB with 36 maps and 64 MB with 32.
 
 With a single map or episode the program works, too: whatever would lead to a map that is not embedded leads to the first one that is, and an episode that is not embedded shows a notice when it is chosen for a new game.
 

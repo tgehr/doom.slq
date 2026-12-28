@@ -568,7 +568,8 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     """What columns of walls and things are drawn from.
 
     That is the patches as they are in the WAD, and the blocks of textures that follow from several
-    patches, all in one table of bytes.  The original can read beyond the end of either, but not
+    patches, in two tables of bytes: one for walls and the sky, and one for things and for
+    textures with holes.  The original can read beyond the end of either, but not
     farther than 128 bytes after the start of a post.  Only things and the textures of lines with two
     sides (``gratings``) have posts.  The original also looks for them in a block, which has none, so it
     takes pixels for their heads, until it finds one that is the end.  That can be anywhere in the
@@ -582,20 +583,21 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     entry is there for columns without posts.  For ``gratings``, these numbers come after the places of the
     columns.
     """
-    drawn = bytearray(8)  # a column with nothing but the first colour, for a sky that has no texture
+    # The wall begins with a column that has nothing but the first colour, for a sky that has no texture.
+    wall, drawn = bytearray(8), bytearray()
 
-    def put(data: bytes, columns: Sequence[int], posted: bool = True) -> int:
-        """Add a block of bytes, whose columns start at these places.  The result is where it is."""
-        drawn.extend(bytes(8))  # something for what looks for the head of a post before the first column
+    def put(table: bytearray, data: bytes, columns: Sequence[int], posted: bool = True) -> int:
+        """Add a block of bytes, whose columns start at these places, to a table.  The result is where it is."""
+        table.extend(bytes(8))  # something for what looks for the head of a post before the first column
         whole = bytes(8) + data + bytes(REACH) + END
         posts = [posts_from(whole, column + 8) for column in columns] if posted else []
         ends = [column + 11 for column in columns] + [start for each in posts for start, length in each if length]
         size = max(8 + len(data), *(end + REACH for end in ends))
         if any(each[-1][0] + each[-1][1] >= 8 + len(data) for each in posts if each):
             size = len(whole)
-        place = len(drawn)
-        drawn.extend(whole[8:size])
-        drawn.extend(bytes(-len(drawn) % 8))
+        place = len(table)
+        table.extend(whole[8:size])
+        table.extend(bytes(-len(table) % 8))
         return place
 
     posts, posts_of, lowest = [0], {}, 0
@@ -621,36 +623,39 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         return posts_of.get(found, 0)
 
     def original_columns() -> list[list[int]]:
-        used: dict[str, set[int]] = {}
-        posted = set()
-        for texture in textures:
-            for name, start in texture.columns:
-                if name:
-                    used.setdefault(name, set()).add(start - 3)
-                    if texture.name in gratings:
-                        posted.add(name)
-        patches = {name: put(wad.bytes(wad.lump(name, "", "S")), sorted(columns), name in posted) for name, columns in sorted(used.items())}
-        columns = []
-        for texture in textures:
-            own = [start for name, start in texture.columns if not name]
-            block = put(texture.composite, [start - 3 for start in own], texture.name in gratings) if own else 0
-            walls = [(patches[name] if name else block) + start for name, start in texture.columns]
-            columns.append(walls + [add_posts(place) for place in walls if texture.name in gratings])
-        return columns
+        def places_in(table: bytearray, those: Sequence[Texture], posted: bool) -> dict[str, list[int]]:
+            """Where the pixels of each column of these textures start."""
+            used: dict[str, set[int]] = {}
+            for texture in those:
+                for name, start in texture.columns:
+                    if name:
+                        used.setdefault(name, set()).add(start - 3)
+            patches = {name: put(table, wad.bytes(wad.lump(name, "", "S")), sorted(columns), posted) for name, columns in sorted(used.items())}
+            places = {}
+            for texture in those:
+                own = [start - 3 for name, start in texture.columns if not name]
+                block = put(table, texture.composite, own, posted) if own else 0
+                places[texture.name] = [(patches[name] if name else block) + start for name, start in texture.columns]
+            return places
+
+        walls = places_in(wall, textures, False)
+        hanging = places_in(drawn, [texture for texture in textures if texture.name in gratings], True)
+        return [walls[texture.name] + [add_posts(place) for place in hanging.get(texture.name, ())] for texture in textures]
 
     def boom_columns() -> list[list[int]]:
-        places: dict[bytes, int] = {}  # those that are the same are there only once
+        places: dict[tuple[bool, bytes], int] = {}  # those that are the same are there only once
 
-        def place_of(column: bytes) -> int:
-            if column not in places:
-                places[column] = len(drawn)
-                drawn.extend(column)
-            return places[column]
+        def place_of(column: bytes, posted: bool = False) -> int:
+            table = drawn if posted else wall
+            if (posted, column) not in places:
+                places[posted, column] = len(table)
+                table.extend(column)
+            return places[posted, column]
 
         columns = []
         for texture in textures:
             walls = [place_of(texture.composite[start:start + texture.height]) for _, start in texture.columns]
-            columns.append(walls + [add_posts(place_of(column) + 3) for column in texture.posts])
+            columns.append(walls + [add_posts(place_of(column, True) + 3) for column in texture.posts])
         drawn.extend(bytes(-len(drawn) % 8))
         return columns
 
@@ -658,9 +663,11 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     hanging = []
     for sprite in sprites:
         starts_at = struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)
-        place = put(sprite.data, starts_at)
+        place = put(drawn, sprite.data, starts_at)
         hanging.append([add_posts(place + start + 3) for start in starts_at])
-    drawn.extend(bytes(-len(drawn) % 128 + 128))  # who takes a word, or 16 of them, can take the next ones, too
+    # Who takes a word, or 16 of a wall, can take the next ones, too.
+    drawn.extend(bytes(8))
+    wall.extend(bytes(-len(wall) % 128 + 128))
     return [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
         ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),
@@ -672,8 +679,9 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         ("assetSpriteFirst", "int[32]", starts(map(len, hanging))),
         packed_list("assetSpriteColumns", "uint[32]", [post for each in hanging for post in each]),
         ("assetPosts", "uint[64]", posts),
+        ("assetWall", "uint[64]", pack_bytes(bytes(wall))),
         ("assetDrawn", "uint[64]", pack_bytes(bytes(drawn))),
-    ], {"drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": len(posts), "lowest_post": lowest}
+    ], {"wall_bytes": len(wall), "drawn_bytes": len(drawn), "texture_columns": sum(map(len, columns)), "posts": len(posts), "lowest_post": lowest}
 
 
 def patch_of(wad: Wad, files: Sequence[tuple[bytes, str]] = (), lumps: bool = True, boom: bool = False) -> dehacked.Patch:

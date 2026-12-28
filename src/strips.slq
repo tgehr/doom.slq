@@ -123,7 +123,7 @@ def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Stri
 	first:=texel div 8;
 	// The word that comes after it, which is the first one if the texture begins again.
 	second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
-	(one,other):=(assetDrawn[first],assetDrawn[second]);
+	(one,other):=if solid then (assetWall[first],assetWall[second]) else (assetDrawn[first],assetDrawn[second]);
 	(old,new):=(result[at],0:uint[64]);
 	for k in 0..8{
 		(pixel,word):=(lowestPixel(old),texel div 8);
