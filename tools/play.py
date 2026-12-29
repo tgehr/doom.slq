@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Build the game as a program with a window, and start it.
 
-slq2d translates src/play.slq to D, and the D compiler that it uses itself builds
-that together with play/.  Builds are kept (see tools/builds.py), and build/play is
-a link to the one that has been asked for last.  A program for Windows can be built
+slq2d makes an object file of src/play.slq, and the D compiler that it uses itself
+builds play/ and links the two.  Builds are kept (see tools/builds.py), and build/play
+is a link to the one that has been asked for last.  A program for Windows can be built
 here as well, but is not started.
 """
 
@@ -107,21 +107,6 @@ def rules_of(project: Path) -> str:
     return meaning_of(project / "generated" / ASSETS, *sources)
 
 
-def translate(project: Path, slq2d: str, width: int, height: int, samples: int, how: Sequence[str] = ()) -> None:
-    """Write slqmain.d: the functions of src/play.slq, for frames of a size and so many samples a tic; ``how`` has options for slq2d."""
-    source = project / "src" / "play.slq"
-    text = source.read_text(encoding="utf-8")
-    for name, value in (("WIDTH", width), ("HEIGHT", height), ("SAMPLES", samples)):
-        text, count = re.subn(rf"^{name}:=\d+;", f"{name}:={value};", text, flags=re.MULTILINE)
-        if count != 1:
-            raise RuntimeError(f"there is no {name} in {source}")
-    source.write_text(text, encoding="utf-8")
-    roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
-    run([slq2d, *how, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
-    (project / "identity").write_text(state_of(project))
-    (project / "rules").write_text(rules_of(project))
-
-
 def shared(file: Path, copy: Path) -> None:
     """One file in two places, where there can be such a thing."""
     try:
@@ -130,10 +115,28 @@ def shared(file: Path, copy: Path) -> None:
         shutil.copy2(file, copy)
 
 
-def compile_game(project: Path, slq2d: str, flags: list[str]) -> None:
-    """Of the D code only the declarations are kept, which the rest of the program needs."""
-    run([compiler_of(slq2d), *flags, "-c", "-H", "-Hf=slqmain.di", "-of=slqmain.o", "slqmain.d"], project)
-    (project / "slqmain.d").unlink()
+def compile_game(project: Path, slq2d: str, width: int, height: int, samples: int, flags: list[str], how: Sequence[str] = ()) -> None:
+    """Make slqmain.o of the functions of src/play.slq, for frames of a size and so many samples a tic, and slqmain.di, which declares them.
+
+    ``flags`` are for the D compiler, and ``how`` has options for slq2d.  That compiles a large program in parts, on several
+    processors, and has the linker of this system put them together, which cannot do that for Windows.
+    """
+    source = project / "src" / "play.slq"
+    text = source.read_text(encoding="utf-8")
+    for name, value in (("WIDTH", width), ("HEIGHT", height), ("SAMPLES", samples)):
+        text, count = re.subn(rf"^{name}:=\d+;", f"{name}:={value};", text, flags=re.MULTILINE)
+        if count != 1:
+            raise RuntimeError(f"there is no {name} in {source}")
+    source.write_text(text, encoding="utf-8")
+    roots = [f"--root={name}" for name in re.findall(r"^def (\w+)", text, re.MULTILINE)]
+    if (project / CONFIGURATION).exists():
+        run([slq2d, *how, "--emit-d=slqmain.d", *roots, "src/play.slq"], project)
+        run([compiler_of(slq2d), *flags, "-c", "-H", "-Hf=slqmain.di", "-of=slqmain.o", "slqmain.d"], project)
+        (project / "slqmain.d").unlink()
+    else:
+        run([slq2d, *how, f"--dflags={' '.join(flags)}", "--object=slqmain.o", *roots, "src/play.slq"], project)
+    (project / "identity").write_text(state_of(project))
+    (project / "rules").write_text(rules_of(project))
 
 
 def link(project: Path, slq2d: str, flags: list[str]) -> None:
@@ -173,8 +176,7 @@ def update(
             shared(file, place / "generated" / file.name)
         if windows:
             (place / CONFIGURATION).write_text(configuration, encoding="utf-8")
-        translate(place, slq2d, *size, rate // 35, how)
-        compile_game(place, slq2d, flags)
+        compile_game(place, slq2d, *size, rate // 35, flags, how)
         link(place, slq2d, flags)
 
     if output.exists() and not output.is_symlink():
