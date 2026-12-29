@@ -83,30 +83,34 @@ def frameOf[width:!ℕ,height:!ℕ](const pixels:uint[8]^(width*height))lifted:F
 	return frame;
 }
 
+// Red, green and blue of each colour of a palette in one number, so that a pixel has them all from one place.
+def colorTable[colorEnabled:!𝔹](const palette:int[32],const gamma:int[32])lifted:uint[24]^256{
+	(bytes,colors):=(shownColors[colorEnabled](palette,gamma),vector(256,0:uint[24]));
+	for k in 0..256{ colors[k]=((bytes[3*k] as 𝔹^8)~(bytes[3*k+1] as 𝔹^8)~(bytes[3*k+2] as 𝔹^8)) as uint[24]; }
+	return colors;
+}
+def colorOf(const colors:uint[24]^256,const pixel:𝔹^8)lifted:𝔹^24{ return colors[int8(pixel as uint[8])] as 𝔹^24; }
 // What gets to the screen: red, green and blue for each pixel, or one byte for how bright it is.
 def presentFrame[width:!ℕ,height:!ℕ,colorEnabled:!𝔹](const frame:Frame(width,height),const palette:int[32],const gamma:int[32])lifted:uint[8][]{
-	(colors,words):=(shownColors[colorEnabled](palette,gamma),rowWords(width));
+	(colors,words):=(colorTable[colorEnabled](palette,gamma),rowWords(width));
 	parts:=if colorEnabled then 3 else 1;
 	shown:=array(width*height*parts,0:uint[8]);
 	for row in 0..height{
 		for part in 0..words{
-			(eight,start):=(frame[words*row+part],parts*(width*row+8*part));
+			(eight,start):=(frame[words*row+part] as 𝔹^64,parts*(width*row+8*part));
 			for k in 0..8{
 				if 8*part+k<width{
-					first:=3*int8(firstOfEight(eight));
-					for each in 0..parts{ shown[start+parts*k+each]=colors[first+each]; }
+					color:=colorOf(colors,eight[8*k..8*k+8]);
+					for each in 0..parts{ shown[start+parts*k+each]=color[8*each..8*each+8] as uint[8]; }
 				}
-				eight=followed(eight,0:uint[8]);
 			}
 		}
 	}
 	return shown;
 }
 // The same in colour, for a program that shows it: eight bytes in a word, so there are three of them for eight pixels of a row.
-def colorOf(const colors:uint[24]^256,const pixel:𝔹^8)lifted:𝔹^24{ return colors[int8(pixel as uint[8])] as 𝔹^24; }
 def presentWords[width:!ℕ,height:!ℕ](const frame:Frame(width,height),const palette:int[32],const gamma:int[32])lifted:uint[64]^(3*rowWords(width)*height){
-	(bytes,colors):=(shownColors[true](palette,gamma),vector(256,0:uint[24]));
-	for k in 0..256{ colors[k]=((bytes[3*k] as 𝔹^8)~(bytes[3*k+1] as 𝔹^8)~(bytes[3*k+2] as 𝔹^8)) as uint[24]; }
+	colors:=colorTable[true](palette,gamma);
 	many:=rowWords(width)*height;
 	shown:=vector(3*many,0:uint[64]);
 	for k in 0..many{

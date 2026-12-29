@@ -136,28 +136,45 @@ def overBackground(const pl:Players,const g:Game)lifted:Pictures{
 	return list;
 }
 
-// The flat behind everything else, or -1: that of the text at the end of an
-// episode, or of the border of a small view.
-def backgroundFlat(const g:Game)lifted:int[32]{
-	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_WRITING{ return if assetEndingFlat[g[FI_TEXT]]=NONE then -(1:int[32]) else assetEndingFlat[g[FI_TEXT]]; }
-	if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0&&g[GA_BLOCKS]<10{ return if FLAT_BORDER=NONE then -(1:int[32]) else FLAT_BORDER; }
-	return -(1:int[32]);
+// The flat behind everything else, as eight words for each of its rows, and whether there is one: that of the text at the end of an episode, or of the
+// border of a small view.  There are few that it can be, so none is looked for among all flats.
+def flatBehind(const g:Game)lifted:uint[64]^512×𝔹{
+	(tile,shown):=(vector(512,0:uint[64]),false:𝔹);
+	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_WRITING{
+		for text in 0..assetEndingFlat.length{
+			if assetEndingFlat[text]≠NONE{
+				if g[FI_TEXT]=(text as int[32]){
+					for k in 0..512{ tile[k]=assetFlatPacked[512*assetEndingFlat[text]+(k as !int[32])]; }
+					shown=true;
+				}
+			}
+		}
+	}
+	if FLAT_BORDER≠NONE{
+		if g[GA_STATE]=ON_LEVEL&&g[AM_ON]=0&&g[GA_BLOCKS]<10{
+			for k in 0..512{ tile[k]=assetFlatPacked[512*FLAT_BORDER+(k as !int[32])]; }
+			shown=true;
+		}
+	}
+	return (tile,shown);
 }
 
 // What is behind all that, given a frame with the view in its place, and whether there has been time for it.
 def background[width:!ℕ,height:!ℕ](const view:Frame(width,height),const w:World,const g:Game)lifted:Frame(width,height)×𝔹{
 	(base,whole):=(dup(view),true:𝔹);
-	flat:=backgroundFlat(g);
-	if flat>=0{
+	(tile,shown):=flatBehind(g);
+	if shown{
 		// Not over a small view, which is in the middle of this.
 		((left,top,columns,rows),low):=viewWindow[width,height](g);
 		for row in 0..height{
+			line:=8*(((2*row+1)*100 div height)%64);
 			for part in 0..rowWords(width){
 				(old,new):=(base[rowWords(width)*row+part],0:uint[64]);
 				for k in 0..8{
 					(column,pixel):=(8*part+k,firstOfEight(old));
 					if (g[GA_STATE]≠ON_LEVEL||row<top||row>=top+rows||column<left||column>=left+columns)&&column<width{
-						pixel=sampleFlat(narrow16(flat),((2*column+1)*160 div width) as int[64],((2*row+1)*100 div height) as int[64]);
+						texel:=((2*column+1)*160 div width)%64;
+						pixel=((tile[line+texel div 8] as 𝔹^64)[8*(texel%8)..8*(texel%8)+8]) as uint[8];
 					}
 					new=followed(new,pixel);
 					old=followed(old,0:uint[8]);
