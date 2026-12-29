@@ -28,6 +28,18 @@ MAPWIDTH:=320:!int[32];
 MAPHEIGHT:=168:!int[32];
 ZOOMIN:=66846:!int[32];  // 1.02
 ZOOMOUT:=64250:!int[32]; // 1 / 1.02
+// The colours that the map has have numbers here, so that a pixel takes four bits until all lines have been drawn.
+MAPCOLORS:=([0,104,99,176,184,64,231,96,209,246,112]:!uint[8][]);
+MAP_GRID:=1:!int[32];
+MAP_KNOWN:=2:!int[32];     // what only the computer area map shows
+MAP_WALL:=3:!int[32];
+MAP_TELEPORTER:=4:!int[32];
+MAP_FLOOR:=5:!int[32];     // where two floors meet
+MAP_CEILING:=6:!int[32];   // where two ceilings do
+MAP_LEVEL:=7:!int[32];     // where nothing changes, for somebody who cheats
+MAP_SELF:=8:!int[32];
+MAP_INVISIBLE:=9:!int[32]; // a player in a network game
+MAP_THING:=10:!int[32];
 
 // FTOM: so many pixels in units of the level.
 def fromPixels(const g:Game,const pixels:int[32])lifted:int[32]{ return fixedMul(pixels*65536,g[AM_UNSCALE]); }
@@ -234,11 +246,11 @@ def isNear(const g:Game,const line:int[32]^4)lifted:𝔹{
 	return !((ay>top&&by>top)||(ay<g[AM_Y]&&by<g[AM_Y])||(ax<g[AM_X]&&bx<g[AM_X])||(ax>right&&bx>right));
 }
 
-// Everything that the map consists of: line number n with its colour, or
-// colour -1 if there is none.  First the grid, then the level, then the players.
+// Everything that the map consists of: line number n with the number of its colour, or
+// -1 if there is none.  First the grid, then the level, then the players.
 // This takes what it needs from the tables of the level without a copy of any: it
 // runs a few thousand times for a frame.  own is the record of whoever looks at it.
-playerColors:=([112,96,64,176]:!int[32][]); // green, grey, brown and red
+playerColors:=([10,7,5,3]:!int[32][]); // green, grey, brown and red
 GRIDLINES:=560;
 CHEATARROW:=16; // lines of the arrow of somebody who cheats
 mapLines:=GRIDLINES+assetLineLimit+7*assetPlayers+CHEATARROW;
@@ -256,8 +268,8 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 		past:=low-origin-quotient(low-origin,8388608:int[32])*8388608;
 		at:=(if past≠0 then low+8388608-past else low)+8388608*k;
 		if k>0&&at<low||at>=high{ return (nothing,none); }
-		if upright{ return ((at,g[AM_Y],at,top):int[32]^4,104:int[32]); }
-		return ((g[AM_X],at,right,at):int[32]^4,104:int[32]);
+		if upright{ return ((at,g[AM_Y],at,top):int[32]^4,MAP_GRID); }
+		return ((g[AM_X],at,right,at):int[32]^4,MAP_GRID);
 	}
 	if n<GRIDLINES+assetLineLimit{
 		// AM_drawWalls.
@@ -270,21 +282,21 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 		(x,y,dx,dy):=lineDivline(line);
 		ends:=(x,y,x+dx,y+dy):int[32]^4;
 		if (flags&256)=0&&(w[3][lineRecord(line)+LI_SWITCHED]&8)=0&&!all{
-			return (ends,if own[PL_POWERS+4]≠0 then 99:int[32] else none);
+			return (ends,if own[PL_POWERS+4]≠0 then MAP_KNOWN else none);
 		}
 		back:=backSector(line);
-		if back=NONE{ return (ends,176:int[32]); }
-		if w[3][lineRecord(line)+LI_SPECIAL]=39{ return (ends,184:int[32]); }
-		if (flags&32)≠0{ return (ends,176:int[32]); }
+		if back=NONE{ return (ends,MAP_WALL); }
+		if w[3][lineRecord(line)+LI_SPECIAL]=39{ return (ends,MAP_TELEPORTER); }
+		if (flags&32)≠0{ return (ends,MAP_WALL); }
 		front:=frontSector(line);
-		if w[2][sectorRecord(back)+SE_FLOOR]≠w[2][sectorRecord(front)+SE_FLOOR]{ return (ends,64:int[32]); }
-		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,231:int[32]); }
-		return (ends,if all then 96:int[32] else none);
+		if w[2][sectorRecord(back)+SE_FLOOR]≠w[2][sectorRecord(front)+SE_FLOOR]{ return (ends,MAP_FLOOR); }
+		if w[2][sectorRecord(back)+SE_CEILING]≠w[2][sectorRecord(front)+SE_CEILING]{ return (ends,MAP_CEILING); }
+		return (ends,if all then MAP_LEVEL else none);
 	}
 	// AM_drawPlayers.  In a network game everybody has a colour, unless he is invisible, but
 	// those who are after each other do not see the others.
 	alone:=!isNetgame(w[0]);
-	(slot,color):=(own[PL_THING],209:int[32]);
+	(slot,color):=(own[PL_THING],MAP_SELF:int[32]);
 	if n>=GRIDLINES+assetLineLimit+7*assetPlayers{
 		if !alone||g[AM_CHEATING]=0{ return (nothing,none); }
 		return (cheatArrow(w[1],slot,n sub (GRIDLINES+assetLineLimit+7*assetPlayers)),color);
@@ -293,7 +305,7 @@ def mapLine(const w:World,const own:Record,const g:Game,n:!ℕ)lifted:int[32]^4�
 	if alone&&g[AM_CHEATING]≠0{ return (nothing,none); }
 	if !alone{
 		slot=w[0][recordOf(player)+PL_THING];
-		color=if w[0][recordOf(player)+PL_POWERS+2]≠0 then 246:int[32] else playerColors[player]:int[32];
+		color=if w[0][recordOf(player)+PL_POWERS+2]≠0 then MAP_INVISIBLE else playerColors[player];
 		if !plays(w[0],player)||(w[0][LV_DEATHMATCH]≠0&&slot≠own[PL_THING]){ color=none; }
 	}else if player>0{ color=none; }
 	if color=none{ return (nothing,none); }
@@ -335,12 +347,12 @@ def thingLine(const th:int[32]^thingEntries,n:!ℕ)lifted:int[32]^4×int[32]{
 	(back,side,front):=(-(524288:int[32]),734000:int[32],1048576:int[32]);
 	line:=if part=0 then (back,-side,front,0:int[32]):int[32]^4 else if part=1 then (front,0:int[32],back,side):int[32]^4
 		else (back,side,back,-side):int[32]^4;
-	return (placedLine(th,slot,line),112:int[32]);
+	return (placedLine(th,slot,line),MAP_THING);
 }
 
 // AM_Drawer without the marks: one palette index per pixel of a screen of the
 // given size, of which the map takes so many rows, and whether there has been time for all of it.  First comes a list of lines, with both ends in two numbers
-// each, and the colour, ...
+// each, and the number of the colour, ...
 LINELIST:=mapLines+3*assetThingLimit;
 lineBlocks:=(LINELIST+BLOCK sub 1) div BLOCK;
 Lines:=List(lineBlocks);
@@ -439,8 +451,8 @@ def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:Line
 	return (list,state[1][7]=0&&!goesOn[lineBlocks](next,state[0]));
 }
 // ... and then their pixels (AM_drawFline).  A round goes on with a line as far as it is in one tile of 16 by 16 pixels, which it takes from the map and puts back:
-// two words for each of its rows.
-TILE:=32;
+// a word for each of its rows.
+TILE:=16;
 def tilesAcross(width:!ℕ):!ℕ ⇒ (width+15) div 16;
 def Tiles(tiles:!ℕ) ⇒ uint[64]^(TILE*tiles);
 def tileAt[tiles:!ℕ](const map:Tiles(tiles),const at:int[32])lifted:uint[64]^TILE{
@@ -453,20 +465,36 @@ def withTile[tiles:!ℕ](const map:Tiles(tiles),const at:int[32],const tile:uint
 	for k in 0..TILE{ result[at+k]=tile[k]; }
 	return result;
 }
+// Sixteen pixels of the same colour, and those of which one, counted from 0, gets another one.
+def sixteenOf(const color:int[32])lifted:uint[64]{
+	four:=((color as 𝔹^32)[0..4]~(color as 𝔹^32)[0..4])~((color as 𝔹^32)[0..4]~(color as 𝔹^32)[0..4]);
+	return ((four~four)~(four~four)) as uint[64];
+}
+ONEOF16:=([
+	15,240,3840,61440,983040,15728640,251658240,4026531840,64424509440,1030792151040,16492674416640,263882790666240,4222124650659840,67553994410557440,
+	1080863910568919040,17293822569102704640
+]:!uint[64][]);
+def withOneOf16(const pixels:uint[64],const place:int[32],const color:uint[64])lifted:uint[64]{ return (pixels&~ONEOF16[place])|(color&ONEOF16[place]); }
+// Eight pixels as they are in a frame.
+def eightOnMap(const pixels:𝔹^32)lifted:uint[64]{
+	eight:=0:uint[64];
+	if pixels=vector(32,0:𝔹){ return eight; }
+	for k in 0..8{ eight=followed(eight,MAPCOLORS[(pixels[4*k..4*k+4]~vector(28,0:𝔹)) as int[32]]); }
+	return eight;
+}
 // Where a line is, which way it goes, how far it has to go across and down, what says when to go the shorter way, too, how many steps are left, and its colour.
-Pen:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×uint[8];
+Pen:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×uint[64];
 def lineBegun(const ends:uint[64],const look:uint[64])lifted:Pen{
 	(x,y,toX,toY):=(firstOfFour(ends),secondOfFour(ends),thirdOfFour(ends),lastOfFour(ends));
 	(dx,dy):=(absolute(toX-x),absolute(toY-y));
 	(sx,sy):=(if toX<x then -(1:int[32]) else 1:int[32],if toY<y then -(1:int[32]) else 1:int[32]);
-	return (x,y,sx,sy,dx,dy,if dx>dy then 2*dy-dx else 2*dx-dy,larger(dx,dy),narrow8(firstOfTwo(look)));
+	return (x,y,sx,sy,dx,dy,if dx>dy then 2*dy-dx else 2*dx-dy,larger(dx,dy),sixteenOf(firstOfTwo(look)));
 }
 def tileDrawn(const before:uint[64]^TILE,const column:int[32],const row:int[32],const pen:Pen)lifted:uint[64]^TILE×Pen{
 	(tile,(x,y,sx,sy,dx,dy,d,steps,shade)):=(dup(before),dup(pen));
 	for turn in 0..16{
 		if steps>=0&&x div 16=column&&y div 16=row{
-			place:=2*(y&15)+((x&15) div 8);
-			tile[place]=withPixel(tile[place],x&7,shade);
+			tile[y&15]=withOneOf16(tile[y&15],x&15,shade);
 			flat:=dx>dy;
 			if d>=0{
 				if flat{ y+=sy; d-=2*dx; }else{ x+=sx; d-=2*dy; }
@@ -502,7 +530,7 @@ def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,con
 	tiles:=across*((rows+15) div 16);
 	state:=(
 		vector(TILE*tiles,0:uint[64]):Tiles(tiles),begunWith[lineBlocks](lines,next),
-		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],-(1:int[32]),0:uint[8]):Pen
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],-(1:int[32]),0:uint[64]):Pen
 	):Tiles(tiles)×Reading×Pen;
 	for block in 0..lineBlocks+(lineRounds(width,rows)+BLOCK sub 1) div BLOCK{
 		if state[2][7]>=0||goesOn[lineBlocks](next,state[1]){
@@ -512,7 +540,10 @@ def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,con
 	}
 	frame:=blackFrame[width,height]();
 	for row in 0..rows{
-		for part in 0..wide{ frame[wide*row+part]=state[0][TILE*(across*(row div 16)+part div 2)+2*(row%16)+part%2]; }
+		for part in 0..wide{
+			sixteen:=state[0][TILE*(across*(row div 16)+part div 2)+row%16] as 𝔹^64;
+			frame[wide*row+part]=eightOnMap(sixteen[32*(part%2)..32*(part%2)+32]);
+		}
 	}
 	// AM_drawCrosshair.
 	middle:=wide*(rows div 2)+(width div 2) div 8;
