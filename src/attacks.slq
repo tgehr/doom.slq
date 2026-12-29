@@ -30,18 +30,17 @@ def attacksInDoom2(const action:int[32])lifted:𝔹{
 // A_SkullAttack: fly at the target.
 def flownAt(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
-	t:=THING*slot;
-	target:=slotOf(th,th[t+MO_TARGET]);
+	target:=slotOf(th,th[OWN+MO_TARGET]);
 	if target<0{ return (pl,th,se,li,od,ls); }
-	th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_SKULLFLY;
-	od=soundAsked(od,assetTypeAttackSound[th[t+MO_TYPE]],slot);
-	(pl,th)=faced(pl,th,slot);
+	th[OWN+MO_FLAGS]=th[OWN+MO_FLAGS]|MF_SKULLFLY;
+	od=soundAsked(od,assetTypeAttackSound[th[OWN+MO_TYPE]],slot);
+	(pl,th)=faced(pl,th);
 	o:=THING*target;
-	angle:=th[t+MO_ANGLE];
-	th[t+MO_MOMX]=fixedMul(20*UNIT,cosine(angle));
-	th[t+MO_MOMY]=fixedMul(20*UNIT,sine(angle));
-	tics:=larger(quotient(distanceEstimate(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]),20*UNIT),1:int[32]);
-	th[t+MO_MOMZ]=quotient(th[o+MO_Z]+th[o+MO_HEIGHT] div 2-th[t+MO_Z],tics);
+	angle:=th[OWN+MO_ANGLE];
+	th[OWN+MO_MOMX]=fixedMul(20*UNIT,cosine(angle));
+	th[OWN+MO_MOMY]=fixedMul(20*UNIT,sine(angle));
+	tics:=larger(quotient(distanceEstimate(th[o+MO_X]-th[OWN+MO_X],th[o+MO_Y]-th[OWN+MO_Y]),20*UNIT),1:int[32]);
+	th[OWN+MO_MOMZ]=quotient(th[o+MO_Z]+th[o+MO_HEIGHT] div 2-th[OWN+MO_Z],tics);
 	return (pl,th,se,li,od,ls);
 }
 
@@ -55,23 +54,22 @@ def attackOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,action):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+AT_ACTION]);
-	t:=THING*slot;
-	target:=slotOf(th,th[t+MO_TARGET]);
+	target:=slotOf(th,th[OWN+MO_TARGET]);
 	if target<0&&stage=0{ return (pl,th,se,li,jobOver(od),ls); }
 	near:=stage=3&&od[JB_RESULT]≠0;
 	if stage=0{
 		if action=A_SKULLATTACK{ return flownAt((pl,th,se,li,jobOver(od),ls):World,slot); }
 		if action=A_SPOSATTACK||action=A_CPOSATTACK{ od=soundAsked(od,SFX_SHOTGN,slot); }
-		if action≠A_BRUISATTACK{ (pl,th)=faced(pl,th,slot); } // barons do not turn to their target
+		if action≠A_BRUISATTACK{ (pl,th)=faced(pl,th); } // barons do not turn to their target
 		if action=A_POSATTACK||action=A_SPOSATTACK||action=A_CPOSATTACK{
-			angle:=th[t+MO_ANGLE];
+			angle:=th[OWN+MO_ANGLE];
 			od[j+JO_STAGE]=1:int[32];
 			od[j+AT_ANGLE]=angle;
 			od[j+AT_PELLETS]=if action=A_SPOSATTACK then 3:int[32] else 1:int[32];
 			return (pl,th,se,li,jobBegun(od,J_AIM,slot,angle,MISSILERANGE,0:int[32]),ls);
 		}
 		if action≠A_CYBERATTACK&&action≠A_BSPIATTACK{
-			if nearEnough(th,slot,target){
+			if nearEnough(th,target){
 				od[j+JO_STAGE]=3:int[32];
 				return (pl,th,se,li,lookBegun(od,slot,target),ls);
 			}
@@ -119,8 +117,7 @@ def sprayOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,ray):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SY_RAY]);
-	t:=THING*slot;
-	source:=slotOf(th,th[t+MO_TARGET]);
+	source:=slotOf(th,th[OWN+MO_TARGET]);
 	if stage=1&&od[JB_FOUND]>=0{
 		target:=od[JB_FOUND];
 		o:=THING*target;
@@ -143,7 +140,7 @@ def sprayOn(const w:World)lifted:World{
 	if source<0||ray=40{ return (pl,th,se,li,jobOver(od),ls); }
 	od[j+JO_STAGE]=1:int[32];
 	od[j+SY_RAY]=ray+1;
-	od=jobBegun(od,J_AIM,source,th[t+MO_ANGLE]-ANG90 div 2+(ANG90 div 40)*ray,AIMRANGE,0:int[32]);
+	od=jobBegun(od,J_AIM,source,th[OWN+MO_ANGLE]-ANG90 div 2+(ANG90 div 40)*ray,AIMRANGE,0:int[32]);
 	return (pl,th,se,li,od,ls);
 }
 
@@ -158,40 +155,39 @@ def specialOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,action):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SC_ACTION]);
-	t:=THING*slot;
-	target:=slotOf(th,th[t+MO_TARGET]);
+	target:=slotOf(th,th[OWN+MO_TARGET]);
 	o:=THING*larger(target,0:int[32]);
 	made:=od[JB_FOUND];
 	m:=THING*larger(made,0:int[32]);
-	angle:=th[t+MO_ANGLE];
+	angle:=th[OWN+MO_ANGLE];
 	over:=true:𝔹;
 	od[j+JO_STAGE]=stage+1;
 	if stage=0&&action≠A_TRACER&&action≠A_PAINDIE&&action≠A_BRAINSPIT&&action≠A_SPAWNSOUND&&action≠A_SPAWNFLY{
 		// Without a target only fat ones go on, and not in Boom.
 		if target<0&&(assetBoom=1||action≠A_FATATTACK1&&action≠A_FATATTACK2&&action≠A_FATATTACK3){ return (pl,th,se,li,jobOver(od),ls); }
-		(pl,th)=faced(pl,th,slot);
-		angle=th[t+MO_ANGLE];
+		(pl,th)=faced(pl,th);
+		angle=th[OWN+MO_ANGLE];
 	}
 	if action=A_TRACER{
 		// Every fourth tic it leaves smoke and turns to its target.
 		if stage=0{
 			over=((if assetBoom=1 then pl[LV_TIC] else pl[LV_GAMETIC])&3)≠0;
-			if !over{ od=splashBegun(od,th[t+MO_X],th[t+MO_Y],th[t+MO_Z],false,0:int[32]); }
+			if !over{ od=splashBegun(od,th[OWN+MO_X],th[OWN+MO_Y],th[OWN+MO_Z],false,0:int[32]); }
 		}else if stage=1{
-			od=spawnAsked(od,th[t+MO_X]-th[t+MO_MOMX],th[t+MO_Y]-th[t+MO_MOMY],th[t+MO_Z],MT_SMOKE);
+			od=spawnAsked(od,th[OWN+MO_X]-th[OWN+MO_MOMX],th[OWN+MO_Y]-th[OWN+MO_MOMY],th[OWN+MO_Z],MT_SMOKE);
 			over=false;
 		}else{
 			(position,early):=random(diceFor(pl,PR_TRACER));
 			pl[cellOf(position)]=position[0];
 			th[m+MO_MOMZ]=65536:int[32];
 			th[m+MO_TICS]=larger(th[m+MO_TICS]-(early&3),1:int[32]);
-			th=guided(pl[LV_PACE],th,slot);
+			th=guided(pl[LV_PACE],th);
 		}
 	}else if action=A_FATATTACK1||action=A_FATATTACK2||action=A_FATATTACK3{
 		// Two missiles, of which one or both are turned a little after their start.
 		both:=action=A_FATATTACK3;
 		aside:=if both then (if stage=1 then -(FATSPREAD div 2) else FATSPREAD div 2) else if action=A_FATATTACK1 then FATSPREAD:int[32] else -2*FATSPREAD;
-		if stage=0&&!both{ th[t+MO_ANGLE]+=if action=A_FATATTACK1 then FATSPREAD else -FATSPREAD; }
+		if stage=0&&!both{ th[OWN+MO_ANGLE]+=if action=A_FATATTACK1 then FATSPREAD else -FATSPREAD; }
 		if stage=2||stage=1&&both{
 			direction:=th[m+MO_ANGLE]+aside;
 			speed:=assetTypeSpeed[MT_FATSHOT];
@@ -206,14 +202,14 @@ def specialOn(const w:World)lifted:World{
 	}else if action=A_SKELMISSILE{
 		// From a little higher, and it starts with a whole tic's move more, without looking at what is in the way.
 		if stage=0{
-			th[t+MO_Z]+=16*UNIT;
+			th[OWN+MO_Z]+=16*UNIT;
 			od=throwBegun(od,slot,target,MT_TRACER);
 			over=false;
 		}else{
-			th[t+MO_Z]-=16*UNIT;
+			th[OWN+MO_Z]-=16*UNIT;
 			th[m+MO_X]+=th[m+MO_MOMX];
 			th[m+MO_Y]+=th[m+MO_MOMY];
-			th[m+MO_TRACER]=th[t+MO_TARGET];
+			th[m+MO_TRACER]=th[OWN+MO_TARGET];
 		}
 	}else if action=A_VILETARGET{
 		// The fire starts in the wrong place, with the original's slip.
@@ -221,9 +217,9 @@ def specialOn(const w:World)lifted:World{
 			od=spawnAsked(od,th[o+MO_X],th[o+MO_X],th[o+MO_Z],MT_FIRE);
 			over=false;
 		}else if stage=1{
-			th[t+MO_TRACER]=referenceTo(th,made);
+			th[OWN+MO_TRACER]=referenceTo(th,made);
 			th[m+MO_TARGET]=referenceTo(th,slot);
-			th[m+MO_TRACER]=th[t+MO_TARGET];
+			th[m+MO_TRACER]=th[OWN+MO_TARGET];
 			od=jobBegun(od,J_BURN,made,A_FIRE,0:int[32],0:int[32]);
 			over=false;
 		}
@@ -237,7 +233,7 @@ def specialOn(const w:World)lifted:World{
 			if !over{ od=damageBegun(soundAsked(od,SFX_BAREXP,slot),target,slot,slot,20:int[32]); }
 		}else if stage=2{
 			th[o+MO_MOMZ]=quotient(1000*UNIT,assetTypeMass[th[o+MO_TYPE]]); // whoever that is now
-			fire:=slotOf(th,th[t+MO_TRACER]);
+			fire:=slotOf(th,th[OWN+MO_TRACER]);
 			over=fire<0;
 			if !over{
 				th[THING*fire+MO_X]=th[o+MO_X]-fixedMul(24*UNIT,cosine(angle));
@@ -251,7 +247,7 @@ def specialOn(const w:World)lifted:World{
 			over=false;
 		}
 	}else if action=A_PAINDIE{
-		if stage=0{ th[t+MO_FLAGS]&=~MF_SOLID; }
+		if stage=0{ th[OWN+MO_FLAGS]&=~MF_SOLID; }
 		if stage<3{
 			od=jobBegun(od,J_SOUL,slot,angle+(stage+1)*ANG90,0:int[32],0:int[32]);
 			over=false;
@@ -278,7 +274,7 @@ def specialOn(const w:World)lifted:World{
 			// So many states later it arrives.
 			step:=th[m+MO_MOMY];
 			if step≠0{
-				th[m+MO_REACTION]=quotient(quotient(th[THING*goal+MO_Y]-th[t+MO_Y],step),ticsOf(pl[LV_PACE],th[m+MO_STATE]));
+				th[m+MO_REACTION]=quotient(quotient(th[THING*goal+MO_Y]-th[OWN+MO_Y],step),ticsOf(pl[LV_PACE],th[m+MO_STATE]));
 				if assetBoom=1{ th[m+MO_REACTION]=signed((th[m+MO_REACTION] as 𝔹^32)[0..16]); }
 			}
 			od=soundAsked(od,SFX_BOSPIT,EVERYWHERE);
@@ -290,8 +286,8 @@ def specialOn(const w:World)lifted:World{
 		over=false;
 		if stage=0{
 			if action=A_SPAWNSOUND{ od=soundAsked(od,SFX_BOSCUB,slot); }
-			th[t+MO_REACTION]-=1;
-			over=th[t+MO_REACTION]≠0;
+			th[OWN+MO_REACTION]-=1;
+			over=th[OWN+MO_REACTION]≠0;
 			if !over{ od=spawnAsked(od,x,y,z,MT_SPAWNFIRE); }
 		}else if stage=1{
 			od=soundAsked(od,SFX_TELEPT,made);
@@ -331,21 +327,20 @@ def soulOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
 	od[j+JO_STAGE]=stage+1;
 	if stage=0{
 		angle:=od[j+SO_ANGLE];
-		away:=4*UNIT+quotient(3*(assetTypeRadius[th[t+MO_TYPE]]+assetTypeRadius[MT_SKULL]),2:int[32]);
-		(x,y):=(th[t+MO_X]+fixedMul(away,cosine(angle)),th[t+MO_Y]+fixedMul(away,sine(angle)));
+		away:=4*UNIT+quotient(3*(assetTypeRadius[th[OWN+MO_TYPE]]+assetTypeRadius[MT_SKULL]),2:int[32]);
+		(x,y):=(th[OWN+MO_X]+fixedMul(away,cosine(angle)),th[OWN+MO_Y]+fixedMul(away,sine(angle)));
 		od[j+SO_X]=x;
 		od[j+SO_Y]=y;
-		if assetBoom=1{ return wallBegun((pl,th,se,li,od,ls):World,th[t+MO_X],th[t+MO_Y],x,y); }
+		if assetBoom=1{ return wallBegun((pl,th,se,li,od,ls):World,th[OWN+MO_X],th[OWN+MO_Y],x,y); }
 		return (pl,th,se,li,findBegun(od,FIND_SKULLS,slot,0:int[32],0:int[32]),ls);
 	}
 	(x,y):=(od[j+SO_X],od[j+SO_Y]);
 	if stage=1{
 		if (if assetBoom=1 then od[JB_RESULT]≠0 else od[JB_NUMBER]>20){ return (pl,th,se,li,jobOver(od),ls); }
-		od=spawnAsked(od,x,y,th[t+MO_Z]+8*UNIT,MT_SKULL);
+		od=spawnAsked(od,x,y,th[OWN+MO_Z]+8*UNIT,MT_SKULL);
 		return (pl,th,se,li,od,ls);
 	}
 	soul:=if stage=2 then od[JB_FOUND] else od[j+SO_SOUL];
@@ -359,8 +354,8 @@ def soulOn(const w:World)lifted:World{
 	}
 	od=jobOver(od);
 	if od[JB_RESULT]=0{ return (pl,th,se,li,damageBegun(od,soul,slot,slot,10000:int[32]),ls); }
-	th[s+MO_TARGET]=th[t+MO_TARGET];
-	return flownAt((pl,th,se,li,od,ls):World,soul);
+	th[s+MO_TARGET]=th[OWN+MO_TARGET];
+	return (pl,th,se,li,jobBegun(od,J_ATTACK,soul,A_SKULLATTACK,0:int[32],0:int[32]),ls); // where it does what it always does
 }
 
 // A_BrainScream and A_BrainExplode: explosions around the brain at the end of Doom II, which are rockets that go up,
@@ -371,7 +366,6 @@ def flameOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,number):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+FL_NUMBER]);
-	t:=THING*slot;
 	screams:=od[j+SC_ACTION]=A_BRAINSCREAM;
 	purpose:=if screams then PR_BRAINSCREAM else PR_BRAINEXP;
 	made:=if stage=1 then od[JB_FOUND] else od[j+FL_MADE];
@@ -396,11 +390,11 @@ def flameOn(const w:World)lifted:World{
 		th[m+MO_MOMZ]=rise*512;
 		return (pl,th,se,li,jobBegun(od,J_ENTER,made,S_BRAINEXPLODE1,0:int[32],0:int[32]),ls);
 	}
-	(x,y):=(th[t+MO_X]+8*number*65536-196*65536,th[t+MO_Y]-320*65536);
+	(x,y):=(th[OWN+MO_X]+8*number*65536-196*65536,th[OWN+MO_Y]-320*65536);
 	if !screams{
 		(position,aside):=randomDifference(diceFor(pl,purpose));
 		pl[cellOf(position)]=position[0];
-		(x,y)=(th[t+MO_X]+aside*2048,th[t+MO_Y]);
+		(x,y)=(th[OWN+MO_X]+aside*2048,th[OWN+MO_Y]);
 	}
 	(first,height):=random(diceFor(pl,purpose));
 	pl[cellOf(first)]=first[0];

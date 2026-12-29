@@ -204,6 +204,18 @@ def jobDoneFor(const w:World)lifted:World{
 		else dup(w)
 	);
 }
+// The same with the record of whomever it is about at a place of its own (OWN in src/world.slq), and then back where it belongs.  Whoever is in another role
+// in a job, such as its target, is somebody else, or none of what a job reads there has changed before in the same round.
+def jobAtHand(const w:World)lifted:World{
+	n:=dup(w);
+	(what,slot):=(n[4][JOB_TOP+JO_WHAT],n[4][JOB_TOP+JO_SLOT]);
+	who:=if what=J_PLAYER||what=J_FIRE then n[0][recordAt(slot)+PL_THING]
+		else if what=J_PLANE||what=J_SECTOR||what=J_STAIRS||what=J_GUN||what=J_RETURN then NOBODY:int[32] else slot;
+	if who>=0{ for k in 0..THING{ n[1][OWN+k]=n[1][THING*who+k]; } }
+	n=jobDoneFor(n);
+	if who>=0{ for k in 0..THING{ n[1][THING*who+k]=n[1][OWN+k]; } }
+	return n;
+}
 // What is only in some games, or only if several play.
 def rarerOn(const w:World,const what:int[32])lifted:World{
 	if assetEveryAction=1{
@@ -294,7 +306,7 @@ def jobsDone(const w:World)lifted:World{
 		}
 		if n[4][JB_COUNT]≠0{
 			if n[4][JOB_TOP+JO_WHAT]<J_SEARCHES{
-				n=jobsMoved(served(jobDoneFor(n)));
+				n=jobsMoved(served(jobAtHand(n)));
 			}
 			for k in 0..SEARCHES{ n=jobsMoved(searched(n)); }
 		}

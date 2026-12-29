@@ -22,50 +22,49 @@ def rests(const od:Order)lifted:𝔹{
 // P_ZMovement, and whether a missile has hit the floor or the ceiling.
 def movedUpDown(const w:World,const slot:int[32])lifted:World×𝔹{
 	(pl,th,se,li,od,ls):=dup(w);
-	t:=THING*slot;
-	flags:=th[t+MO_FLAGS];
-	player:=th[t+MO_PLAYER]-1;
+	flags:=th[OWN+MO_FLAGS];
+	player:=th[OWN+MO_PLAYER]-1;
 	me:=recordAt(larger(player,0:int[32]));
 	missile:=(flags&(MF_MISSILE|MF_NOCLIP))=MF_MISSILE;
-	if player>=0&&th[t+MO_Z]<th[t+MO_FLOORZ]{
+	if player>=0&&th[OWN+MO_Z]<th[OWN+MO_FLOORZ]{
 		// The view rises smoothly up a step.
-		pl[me+PL_VIEWHEIGHT]-=th[t+MO_FLOORZ]-th[t+MO_Z];
+		pl[me+PL_VIEWHEIGHT]-=th[OWN+MO_FLOORZ]-th[OWN+MO_Z];
 		pl[me+PL_DELTAVIEW]=(VIEWHEIGHT-pl[me+PL_VIEWHEIGHT]) div 8;
 	}
-	th[t+MO_Z]=th[t+MO_Z]+th[t+MO_MOMZ];
-	target:=slotOf(th,th[t+MO_TARGET]);
+	th[OWN+MO_Z]=th[OWN+MO_Z]+th[OWN+MO_MOMZ];
+	target:=slotOf(th,th[OWN+MO_TARGET]);
 	if (flags&MF_FLOAT)≠0&&target>=0&&(flags&(MF_SKULLFLY|MF_INFLOAT))=0{
 		// Floating monsters go to the height of their target when it is near.
 		o:=THING*target;
-		distance:=distanceEstimate(th[t+MO_X]-th[o+MO_X],th[t+MO_Y]-th[o+MO_Y]);
-		delta:=th[o+MO_Z]+th[t+MO_HEIGHT] div 2-th[t+MO_Z];
+		distance:=distanceEstimate(th[OWN+MO_X]-th[o+MO_X],th[OWN+MO_Y]-th[o+MO_Y]);
+		delta:=th[o+MO_Z]+th[OWN+MO_HEIGHT] div 2-th[OWN+MO_Z];
 		if delta<0&&distance<-(delta*3){
-			th[t+MO_Z]=th[t+MO_Z]-FLOATSPEED;
+			th[OWN+MO_Z]=th[OWN+MO_Z]-FLOATSPEED;
 		}else if (delta>0||assetBoom=1)&&distance<delta*3{ // a distance that is too large can be negative
-			th[t+MO_Z]=th[t+MO_Z]+FLOATSPEED;
+			th[OWN+MO_Z]=th[OWN+MO_Z]+FLOATSPEED;
 		}
 	}
 	bounce:=(flags&MF_SKULLFLY)≠0;
-	if th[t+MO_Z]<=th[t+MO_FLOORZ]{
+	if th[OWN+MO_Z]<=th[OWN+MO_FLOORZ]{
 		// Only later versions of the game make lost souls bounce off the floor.
-		if bounce&&(assetRetail≠0||assetFinal≠0||assetBoom=1){ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
-		if th[t+MO_MOMZ]<0{
-			if player>=0&&th[t+MO_MOMZ]<-(8*65536){
-				pl[me+PL_DELTAVIEW]=th[t+MO_MOMZ] div 8;
-				if assetBoom=0||th[t+MO_HEALTH]>0{ od=soundAsked(od,SFX_OOF,slot); }
+		if bounce&&(assetRetail≠0||assetFinal≠0||assetBoom=1){ th[OWN+MO_MOMZ]=-th[OWN+MO_MOMZ]; }
+		if th[OWN+MO_MOMZ]<0{
+			if player>=0&&th[OWN+MO_MOMZ]<-(8*65536){
+				pl[me+PL_DELTAVIEW]=th[OWN+MO_MOMZ] div 8;
+				if assetBoom=0||th[OWN+MO_HEALTH]>0{ od=soundAsked(od,SFX_OOF,slot); }
 			}
-			th[t+MO_MOMZ]=0:int[32];
+			th[OWN+MO_MOMZ]=0:int[32];
 		}
-		th[t+MO_Z]=th[t+MO_FLOORZ];
-		if bounce&&assetRetail=0&&assetFinal=0&&assetBoom=0{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+		th[OWN+MO_Z]=th[OWN+MO_FLOORZ];
+		if bounce&&assetRetail=0&&assetFinal=0&&assetBoom=0{ th[OWN+MO_MOMZ]=-th[OWN+MO_MOMZ]; }
 		if missile{ return ((pl,th,se,li,od,ls):World,true); }
 	}else if (flags&MF_NOGRAVITY)=0{
-		th[t+MO_MOMZ]=if th[t+MO_MOMZ]=0 then -(131072:int[32]) else th[t+MO_MOMZ]-65536;
+		th[OWN+MO_MOMZ]=if th[OWN+MO_MOMZ]=0 then -(131072:int[32]) else th[OWN+MO_MOMZ]-65536;
 	}
-	if th[t+MO_Z]+th[t+MO_HEIGHT]>th[t+MO_CEILINGZ]{
-		if th[t+MO_MOMZ]>0{ th[t+MO_MOMZ]=0:int[32]; }
-		th[t+MO_Z]=th[t+MO_CEILINGZ]-th[t+MO_HEIGHT];
-		if bounce{ th[t+MO_MOMZ]=-th[t+MO_MOMZ]; }
+	if th[OWN+MO_Z]+th[OWN+MO_HEIGHT]>th[OWN+MO_CEILINGZ]{
+		if th[OWN+MO_MOMZ]>0{ th[OWN+MO_MOMZ]=0:int[32]; }
+		th[OWN+MO_Z]=th[OWN+MO_CEILINGZ]-th[OWN+MO_HEIGHT];
+		if bounce{ th[OWN+MO_MOMZ]=-th[OWN+MO_MOMZ]; }
 		if missile{ return ((pl,th,se,li,od,ls):World,true); }
 	}
 	return ((pl,th,se,li,od,ls):World,false);
@@ -76,16 +75,15 @@ def objectOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
 	if stage=0{
 		stage=1:int[32];
-		if th[t+MO_MOMX]≠0||th[t+MO_MOMY]≠0||(th[t+MO_FLAGS]&MF_SKULLFLY)≠0{
+		if th[OWN+MO_MOMX]≠0||th[OWN+MO_MOMY]≠0||(th[OWN+MO_FLAGS]&MF_SKULLFLY)≠0{
 			od[j+JO_STAGE]=1:int[32];
 			return (pl,th,se,li,jobBegun(od,J_GLIDE,slot,0:int[32],0:int[32],0:int[32]),ls);
 		}
 	}
-	if th[t+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
-	if stage=1&&(th[t+MO_Z]≠th[t+MO_FLOORZ]||th[t+MO_MOMZ]≠0){
+	if th[OWN+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
+	if stage=1&&(th[OWN+MO_Z]≠th[OWN+MO_FLOORZ]||th[OWN+MO_MOMZ]≠0){
 		bursts:=false:𝔹;
 		((pl,th,se,li,od,ls),bursts)=movedUpDown((pl,th,se,li,od,ls):World,slot);
 		if bursts{
@@ -94,14 +92,14 @@ def objectOn(const w:World)lifted:World{
 		}
 	}
 	od=jobOver(od);
-	if th[t+MO_TICS]≠-1{
-		th[t+MO_TICS]=th[t+MO_TICS]-1;
-		if th[t+MO_TICS]=0{ od=jobBegun(od,J_ENTER,slot,assetStateNext[th[t+MO_STATE]],0:int[32],0:int[32]); }
+	if th[OWN+MO_TICS]≠-1{
+		th[OWN+MO_TICS]=th[OWN+MO_TICS]-1;
+		if th[OWN+MO_TICS]=0{ od=jobBegun(od,J_ENTER,slot,assetStateNext[th[OWN+MO_STATE]],0:int[32],0:int[32]); }
 		return (pl,th,se,li,od,ls);
 	}
-	if (pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[t+MO_FLAGS]&MF_COUNTKILL)≠0{
-		th[t+MO_MOVECOUNT]=th[t+MO_MOVECOUNT]+1;
-		if th[t+MO_MOVECOUNT]>=420&&(pl[LV_TIC]&31)=0{
+	if (pl[LV_OPTIONS]&OPTION_RESPAWN)≠0&&(th[OWN+MO_FLAGS]&MF_COUNTKILL)≠0{
+		th[OWN+MO_MOVECOUNT]=th[OWN+MO_MOVECOUNT]+1;
+		if th[OWN+MO_MOVECOUNT]>=420&&(pl[LV_TIC]&31)=0{
 			(position,chance):=random(diceFor(pl,PR_RESPAWN));
 			pl[cellOf(position)]=position[0];
 			if chance<=4{ od=jobBegun(od,J_COMEBACK,slot,0:int[32],0:int[32],0:int[32]); }
@@ -116,16 +114,15 @@ def comebackOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
-	placed:=th[t+MO_SPAWN]≠0;
-	index:=larger(th[t+MO_SPAWN]-1,0:int[32]);
-	(kind,made):=(th[t+MO_TYPE],od[JB_FOUND]);
+	placed:=th[OWN+MO_SPAWN]≠0;
+	index:=larger(th[OWN+MO_SPAWN]-1,0:int[32]);
+	(kind,made):=(th[OWN+MO_TYPE],od[JB_FOUND]);
 	(x,y):=if placed then (spawnX(index),spawnY(index)) else (0:int[32],0:int[32]);
 	od[j+JO_STAGE]=stage+1;
 	if stage=0{ return (pl,th,se,li,roomAsked(od,slot,x,y),ls); }
 	if stage=1{
 		if od[JB_RESULT]=0{ return (pl,th,se,li,jobOver(od),ls); }
-		od=spawnAsked(od,th[t+MO_X],th[t+MO_Y],ONFLOOR,MT_TFOG);
+		od=spawnAsked(od,th[OWN+MO_X],th[OWN+MO_Y],ONFLOOR,MT_TFOG);
 		return (pl,th,se,li,od,ls);
 	}
 	if stage<=3{
@@ -134,7 +131,7 @@ def comebackOn(const w:World)lifted:World{
 		return (pl,th,se,li,spawnAsked(od,x,y,if stage=3&&(assetTypeFlags[kind]&MF_SPAWNCEILING)≠0 then ONCEILING else ONFLOOR,if stage=2 then MT_TFOG else kind),ls);
 	}
 	a:=THING*made;
-	th[a+MO_SPAWN]=th[t+MO_SPAWN];
+	th[a+MO_SPAWN]=th[OWN+MO_SPAWN];
 	if placed{
 		th[a+MO_ANGLE]=spawnAngle(index);
 		if (spawnOptions(index)&8)≠0{ th[a+MO_FLAGS]=th[a+MO_FLAGS]|MF_AMBUSH; }

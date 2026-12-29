@@ -29,8 +29,7 @@ def tryOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,x,y):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+TR_X],od[j+TR_Y]);
-	t:=THING*slot;
-	flags:=th[t+MO_FLAGS];
+	flags:=th[OWN+MO_FLAGS];
 	if stage=0{
 		if od[j+TR_WAY]=TRY_ASKS{
 			od=jobOver(od);
@@ -43,17 +42,17 @@ def tryOn(const w:World)lifted:World{
 	if stage=1{
 		goes:=od[JB_RESULT]≠0;
 		if goes&&(flags&MF_NOCLIP)=0{
-			(height,z,floor,ceiling):=(th[t+MO_HEIGHT],th[t+MO_Z],od[TM_FLOOR],od[TM_CEILING]);
+			(height,z,floor,ceiling):=(th[OWN+MO_HEIGHT],th[OWN+MO_Z],od[TM_FLOOR],od[TM_CEILING]);
 			goes=ceiling-floor>=height;
 			if goes{ od[TM_FLOATS]=1:int[32]; }
 			if (flags&MF_TELEPORT)=0&&(ceiling-z<height||floor-z>STEP){ goes=false; }
 			if (flags&(MF_DROPOFF|MF_FLOAT))=0&&floor-od[TM_DROPOFF]>STEP&&(assetBoom=0||od[j+TR_WAY]≠TRY_CARRIED){ goes=false; }
 		}
 		if !goes{ return (pl,th,se,li,jobDone(od,false),ls); }
-		od[j+TR_OLDX]=th[t+MO_X];
-		od[j+TR_OLDY]=th[t+MO_Y];
-		th[t+MO_FLOORZ]=od[TM_FLOOR];
-		th[t+MO_CEILINGZ]=od[TM_CEILING];
+		od[j+TR_OLDX]=th[OWN+MO_X];
+		od[j+TR_OLDY]=th[OWN+MO_Y];
+		th[OWN+MO_FLOORZ]=od[TM_FLOOR];
+		th[OWN+MO_CEILINGZ]=od[TM_CEILING];
 		if assetBoom=1{ od[TM_SLOT]=slot+1; }
 		od=moveAsked(od,slot,x,y);
 		if od[TM_COUNT]≠0{
@@ -66,7 +65,7 @@ def tryOn(const w:World)lifted:World{
 	od[TM_COUNT]-=1;
 	line:=ls[LS_CROSSED][od[TM_COUNT]];
 	before:=lineSide(od[j+TR_OLDX],od[j+TR_OLDY],line);
-	if lineSide(th[t+MO_X],th[t+MO_Y],line)≠before&&li[lineRecord(line)+LI_SPECIAL]≠0{
+	if lineSide(th[OWN+MO_X],th[OWN+MO_Y],line)≠before&&li[lineRecord(line)+LI_SPECIAL]≠0{
 		od=jobBegun(od,J_CROSS,slot,line,before,0:int[32]);
 	}else if od[TM_COUNT]=0{
 		od=jobDone(od,true);
@@ -81,33 +80,36 @@ def hitOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,target):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+HI_TARGET]);
-	t:=THING*slot;
 	if stage=0{
-		skull:=(th[t+MO_FLAGS]&MF_SKULLFLY)≠0;
+		skull:=(th[OWN+MO_FLAGS]&MF_SKULLFLY)≠0;
 		(position,times):=random(diceFor(pl,if skull then PR_SKULLFLY else PR_DAMAGE));
 		pl[cellOf(position)]=position[0];
 		od[j+JO_STAGE]=if skull then 1:int[32] else 2:int[32];
-		source:=if skull then slot else slotOf(th,th[t+MO_TARGET]);
-		od=damageBegun(od,target,slot,source,(times%8+1)*assetTypeDamage[th[t+MO_TYPE]]);
+		source:=if skull then slot else slotOf(th,th[OWN+MO_TARGET]);
+		od=damageBegun(od,target,slot,source,(times%8+1)*assetTypeDamage[th[OWN+MO_TYPE]]);
 		return (pl,th,se,li,od,ls);
 	}
 	if stage=1{
 		// A lost soul stops.  If the victim has woken up and tried to move, the original mistakes it for the lost soul and
 		// stops that instead.
+		od[j+JO_SLOT]=od[TM_SLOT]-1;
+		od[j+JO_STAGE]=3:int[32];
+		return (pl,th,se,li,od,ls);
+	}
+	if stage=3{
 		od[j+JO_STAGE]=2:int[32];
-		return recovered((pl,th,se,li,od,ls):World,od[TM_SLOT]-1);
+		return recovered((pl,th,se,li,od,ls):World,slot);
 	}
 	return (pl,th,se,li,jobDone(od,false),ls);
 }
 // A lost soul that has hit something, or stopped, comes to its senses.
 def recovered(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
-	t:=THING*slot;
-	th[t+MO_FLAGS]&=~MF_SKULLFLY;
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
-	th[t+MO_MOMZ]=0:int[32];
-	od=jobBegun(od,J_ENTER,slot,assetTypeSpawnState[th[t+MO_TYPE]]:int[32],0:int[32],0:int[32]);
+	th[OWN+MO_FLAGS]&=~MF_SKULLFLY;
+	th[OWN+MO_MOMX]=0:int[32];
+	th[OWN+MO_MOMY]=0:int[32];
+	th[OWN+MO_MOMZ]=0:int[32];
+	od=jobBegun(od,J_ENTER,slot,assetTypeSpawnState[th[OWN+MO_TYPE]]:int[32],0:int[32],0:int[32]);
 	return (pl,th,se,li,od,ls);
 }
 
@@ -126,8 +128,8 @@ def crossOn(const w:World)lifted:World{
 		return (pl,th,se,li,jobOver(od),ls);
 	}
 	special:=li[l+LI_SPECIAL];
-	kind:=th[THING*slot+MO_TYPE];
-	monster:=th[THING*slot+MO_PLAYER]=0;
+	kind:=th[OWN+MO_TYPE];
+	monster:=th[OWN+MO_PLAYER]=0;
 	shot:=kind=MT_ROCKET||kind=MT_PLASMA||kind=MT_BFG||kind=MT_TROOPSHOT||kind=MT_HEADSHOT||kind=MT_BRUISERSHOT;
 	od[j+JO_STAGE]=1:int[32];
 	if assetBoom=1{
@@ -137,7 +139,7 @@ def crossOn(const w:World)lifted:World{
 			return (pl,th,se,li,jobBegun(od,J_TELEPORT,slot,line,side,special),ls);
 		}
 		if isGeneral(special)&&generalKind(special)=GENERAL_LOCKED{
-			message:=missingKeys(pl,th,slot,special);
+			message:=missingKeys(pl,th,special);
 			(pl,od)=refused(pl,od,th,slot,message);
 			if message≠0{ return (pl,th,se,li,jobOver(od),ls); }
 		}
@@ -167,10 +169,9 @@ def teleportOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,line):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+TE_LINE]);
-	t:=THING*slot;
 	effect:=if assetBoom=0 then EFFECT_TELEPORT:int[32] else assetSpecialEffect[od[j+TE_SPECIAL]];
 	if stage=0{
-		if (th[t+MO_FLAGS]&MF_MISSILE)≠0||od[j+TE_SIDE]=1{ return (pl,th,se,li,jobDone(od,false),ls); }
+		if (th[OWN+MO_FLAGS]&MF_MISSILE)≠0||od[j+TE_SIDE]=1{ return (pl,th,se,li,jobDone(od,false),ls); }
 		od[j+JO_STAGE]=1:int[32];
 		od[j+TE_FLOOR]=NONE:int[32];
 		if assetBoom=1{
@@ -186,19 +187,19 @@ def teleportOn(const w:World)lifted:World{
 		goal:=od[JB_FOUND];
 		if goal<0{ return (pl,th,se,li,jobDone(od,false),ls); }
 		od[j+TE_GOAL]=goal;
-		od[j+TE_X]=th[t+MO_X];
-		od[j+TE_Y]=th[t+MO_Y];
-		od[j+TE_Z]=th[t+MO_Z];
+		od[j+TE_X]=th[OWN+MO_X];
+		od[j+TE_Y]=th[OWN+MO_Y];
+		od[j+TE_Z]=th[OWN+MO_Z];
 		od[j+JO_STAGE]=2:int[32];
 		(x,y):=(th[THING*goal+MO_X],th[THING*goal+MO_Y]);
 		if assetBoom=1{
 			if effect≠EFFECT_TELEPORT{
-				od[j+TE_Z]=th[t+MO_Z]-th[t+MO_FLOORZ];
+				od[j+TE_Z]=th[OWN+MO_Z]-th[OWN+MO_FLOORZ];
 				(lx,ly,ldx,ldy):=lineDivline(line);
 				if effect=EFFECT_SILENTTELEPORT{
 					od[j+TE_TURN]=angleOf(ldx,ldy)-th[THING*goal+MO_ANGLE]+ANG90;
 				}else{
-					((goalX,goalY),turn,floor):=beyondLine(th,se,slot,line,goal,assetSpecialKind[od[j+TE_SPECIAL]]=SILENTLINE_REVERSED);
+					((goalX,goalY),turn,floor):=beyondLine(th,se,line,goal,assetSpecialKind[od[j+TE_SPECIAL]]=SILENTLINE_REVERSED);
 					(x,y)=(goalX,goalY);
 					od[j+TE_TURN]=turn;
 					od[j+TE_FLOOR]=floor;
@@ -211,10 +212,10 @@ def teleportOn(const w:World)lifted:World{
 		if od[JB_RESULT]=0{ return (pl,th,se,li,jobDone(od,false),ls); }
 		if assetBoom=1{ if effect≠EFFECT_TELEPORT{ return arrivedSilently((pl,th,se,li,od,ls):World,slot); } }
 		// In Final Doom, whoever has been higher or lower comes down, or up, on the other side.
-		if assetFinal=0||assetBoom=1{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
+		if assetFinal=0||assetBoom=1{ th[OWN+MO_Z]=th[OWN+MO_FLOORZ]; }
 		for player in 0..assetPlayers{
 			me:=recordOf(player);
-			if isBody(th,slot,player){ pl[me+PL_VIEWZ]=th[t+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
+			if th[OWN+MO_PLAYER]=player+1{ pl[me+PL_VIEWZ]=th[OWN+MO_Z]+pl[me+PL_VIEWHEIGHT]; }
 		}
 	}
 	// Two clouds of fog, one after the other: where it has been, and where it is now.
@@ -223,27 +224,26 @@ def teleportOn(const w:World)lifted:World{
 	if stage>=3{ od=soundAsked(od,SFX_TELEPT,od[JB_FOUND]); }
 	od[j+JO_STAGE]=stage+1;
 	if stage=2{ return (pl,th,se,li,spawnAsked(od,od[j+TE_X],od[j+TE_Y],od[j+TE_Z],MT_TFOG),ls); }
-	if stage=3{ od=spawnAsked(od,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[t+MO_Z],MT_TFOG); return (pl,th,se,li,od,ls); }
-	if th[t+MO_PLAYER]≠0{ th[t+MO_REACTION]=18:int[32]; } // do not move for a moment
-	th[t+MO_ANGLE]=angle;
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
-	th[t+MO_MOMZ]=0:int[32];
+	if stage=3{ od=spawnAsked(od,th[g+MO_X]+20*cosine(angle),th[g+MO_Y]+20*sine(angle),th[OWN+MO_Z],MT_TFOG); return (pl,th,se,li,od,ls); }
+	if th[OWN+MO_PLAYER]≠0{ th[OWN+MO_REACTION]=18:int[32]; } // do not move for a moment
+	th[OWN+MO_ANGLE]=angle;
+	th[OWN+MO_MOMX]=0:int[32];
+	th[OWN+MO_MOMY]=0:int[32];
+	th[OWN+MO_MOMZ]=0:int[32];
 	return (pl,th,se,li,jobDone(od,true),ls);
 }
 // Where something comes to that crosses a line which leads to another one: as far along that as it has crossed
 // this one; how much it turns, and the sector whose floor it comes to.
-def beyondLine(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const slot:int[32],const line:int[32],const other:int[32],const reversed:𝔹)lifted:(int[32]×int[32])×int[32]×int[32]{
-	t:=THING*slot;
+def beyondLine(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,const line:int[32],const other:int[32],const reversed:𝔹)lifted:(int[32]×int[32])×int[32]×int[32]{
 	(lx,ly,ldx,ldy):=lineDivline(line);
 	(ox,oy,odx,ody):=lineDivline(other);
-	part:=if absolute(ldx)>absolute(ldy) then fixedDiv(th[t+MO_X]-lx,ldx) else fixedDiv(th[t+MO_Y]-ly,ldy);
+	part:=if absolute(ldx)>absolute(ldy) then fixedDiv(th[OWN+MO_X]-lx,ldx) else fixedDiv(th[OWN+MO_Y]-ly,ldy);
 	if reversed{ part=65536-part; }
 	turn:=(if reversed then 0:int[32] else ANG180)+angleOf(odx,ody)-angleOf(ldx,ldy);
 	(x,y):=(ox+odx-fixedMul(part,odx),oy+ody-fixedMul(part,ody));
 	down:=se[sectorRecord(frontSector(other))+SE_FLOOR]<se[sectorRecord(backSector(other))+SE_FLOOR];
 	// On that side of it, for which rounding can need a push.
-	wanted:=if reversed||th[t+MO_PLAYER]≠0&&down then 1:int[32] else 0:int[32];
+	wanted:=if reversed||th[OWN+MO_PLAYER]≠0&&down then 1:int[32] else 0:int[32];
 	for push in 0..10{
 		if lineSide(x,y,other)≠wanted{
 			if absolute(odx)>absolute(ody){
@@ -258,20 +258,23 @@ def beyondLine(const th:int[32]^thingEntries,const se:int[32]^sectorEntries,cons
 // The end of such a move.
 def arrivedSilently(const w:World,const slot:int[32])lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
-	(t,j):=(THING*slot,JOB_TOP);
+	j:=JOB_TOP;
 	(height,turn,floor):=(od[j+TE_Z],od[j+TE_TURN],od[j+TE_FLOOR]);
-	th[t+MO_Z]=height+(if floor=NONE then th[t+MO_FLOORZ] else se[sectorRecord(floor)+SE_FLOOR]);
-	th[t+MO_ANGLE]+=turn;
-	(momx,momy,s,c):=(th[t+MO_MOMX],th[t+MO_MOMY],sine(turn),cosine(turn));
-	th[t+MO_MOMX]=fixedMul(momx,c)-fixedMul(momy,s);
-	th[t+MO_MOMY]=fixedMul(momy,c)+fixedMul(momx,s);
+	th[OWN+MO_Z]=height+(if floor=NONE then th[OWN+MO_FLOORZ] else se[sectorRecord(floor)+SE_FLOOR]);
+	th[OWN+MO_ANGLE]+=turn;
+	(momx,momy,s,c):=(th[OWN+MO_MOMX],th[OWN+MO_MOMY],sine(turn),cosine(turn));
+	th[OWN+MO_MOMX]=fixedMul(momx,c)-fixedMul(momy,s);
+	th[OWN+MO_MOMY]=fixedMul(momy,c)+fixedMul(momx,s);
 	for player in 0..assetPlayers{
-		if isBody(th,slot,player){
+		if th[OWN+MO_PLAYER]=player+1{
 			// The view goes along, but no faster up or down than before.
 			me:=recordOf(player);
 			delta:=pl[me+PL_DELTAVIEW];
 			pl[me+PL_DELTAVIEW]=0:int[32];
-			pl=viewed(pl,me as int[32],th);
+			// A player can have more than one body.
+			(body,eyes):=(pl[me+PL_THING],ownRecord(th));
+			if body≠slot{ for k in [MO_Z,MO_CEILINGZ,MO_MOMX,MO_MOMY,MO_FRICTION]{ eyes[k]=th[THING*body+k]; } }
+			pl=viewed(pl,me as int[32],eyes);
 			pl[me+PL_DELTAVIEW]=delta;
 		}
 	}
@@ -295,8 +298,8 @@ def putOn(const w:World)lifted:World{
 	od=jobOver(od);
 	if od[JB_RESULT]≠0{
 		od=moveAsked(od,slot,x,y);
-		th[THING*slot+MO_FLOORZ]=od[TM_FLOOR];
-		th[THING*slot+MO_CEILINGZ]=od[TM_CEILING];
+		th[OWN+MO_FLOORZ]=od[TM_FLOOR];
+		th[OWN+MO_CEILINGZ]=od[TM_CEILING];
 		if assetBoom=1{ od[TM_SLOT]=slot+1; }
 	}
 	return (pl,th,se,li,od,ls);
@@ -334,28 +337,27 @@ def stepOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
-	flies:=(th[t+MO_FLAGS]&MF_FLOAT)≠0;
+	flies:=(th[OWN+MO_FLAGS]&MF_FLOAT)≠0;
 	if stage=0{
-		if th[t+MO_MOVEDIR]=NODIR{ return (pl,th,se,li,jobDone(od,false),ls); }
-		(x,y):=ahead(pl[LV_PACE],th,slot,th[t+MO_MOVEDIR]);
+		if th[OWN+MO_MOVEDIR]=NODIR{ return (pl,th,se,li,jobDone(od,false),ls); }
+		(x,y):=ahead(pl[LV_PACE],th,th[OWN+MO_MOVEDIR]);
 		od[j+JO_STAGE]=1:int[32];
 		return (pl,th,se,li,jobBegun(od,J_TRY,slot,x,y,TRY_WALKS),ls);
 	}
 	if stage=1{
 		if od[JB_RESULT]≠0{
-			th[t+MO_FLAGS]&=~MF_INFLOAT;
-			if !flies{ th[t+MO_Z]=th[t+MO_FLOORZ]; }
+			th[OWN+MO_FLAGS]&=~MF_INFLOAT;
+			if !flies{ th[OWN+MO_Z]=th[OWN+MO_FLOORZ]; }
 			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		if flies&&od[TM_FLOATS]≠0{
 			// It has to get higher or lower first.
-			th[t+MO_Z]=if th[t+MO_Z]<od[TM_FLOOR] then th[t+MO_Z]+FLOATSPEED else th[t+MO_Z]-FLOATSPEED;
-			th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_INFLOAT;
+			th[OWN+MO_Z]=if th[OWN+MO_Z]<od[TM_FLOOR] then th[OWN+MO_Z]+FLOATSPEED else th[OWN+MO_Z]-FLOATSPEED;
+			th[OWN+MO_FLAGS]=th[OWN+MO_FLAGS]|MF_INFLOAT;
 			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 		if od[TM_COUNT]=0{ return (pl,th,se,li,jobDone(od,false),ls); }
-		th[t+MO_MOVEDIR]=NODIR;
+		th[OWN+MO_MOVEDIR]=NODIR;
 	}else if od[JB_RESULT]≠0{
 		od[j+ST_GOOD]=1:int[32];
 	}
@@ -388,9 +390,8 @@ def turnOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	slot:=od[j+JO_SLOT];
-	t:=THING*slot;
-	o:=THING*larger(slotOf(th,th[t+MO_TARGET]),0:int[32]);
-	(dx,dy):=(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
+	o:=THING*larger(slotOf(th,th[OWN+MO_TARGET]),0:int[32]);
+	(dx,dy):=(th[o+MO_X]-th[OWN+MO_X],th[o+MO_Y]-th[OWN+MO_Y]);
 	if od[j+JO_STAGE]=0{
 		first:=if dx>655360 then 0:int[32] else if dx<-655360 then 4:int[32] else NODIR;
 		second:=if dy<-655360 then 6:int[32] else if dy>655360 then 2:int[32] else NODIR;
@@ -398,18 +399,18 @@ def turnOn(const w:World)lifted:World{
 		od[j+TU_SECOND]=second;
 		od[j+TU_DIAGONAL]=if first=NODIR||second=NODIR then NODIR
 			else if dy<0 then (if dx>0 then 7:int[32] else 5:int[32]) else (if dx>0 then 1:int[32] else 3:int[32]);
-		od[j+TU_OLD]=th[t+MO_MOVEDIR];
+		od[j+TU_OLD]=th[OWN+MO_MOVEDIR];
 		od[j+JO_STAGE]=1:int[32];
 	}else if od[JB_RESULT]≠0{
 		(position,count):=random(diceFor(pl,PR_TRYWALK));
 		pl[cellOf(position)]=position[0];
-		th[t+MO_MOVECOUNT]=count&15;
+		th[OWN+MO_MOVECOUNT]=count&15;
 		return (pl,th,se,li,jobOver(od),ls);
 	}
 	next:=od[j+TU_NEXT];
 	od[j+TU_NEXT]=next+1;
 	if next=13{
-		th[t+MO_MOVEDIR]=NODIR;
+		th[OWN+MO_MOVEDIR]=NODIR;
 		return (pl,th,se,li,jobOver(od),ls);
 	}
 	// A random number is drawn before the second and before the fifth of these.
@@ -430,6 +431,6 @@ def turnOn(const w:World)lifted:World{
 		else if next=12 then back else if od[j+TU_UPWARDS]≠0 then next-4 else 11-next;
 	od[JB_RESULT]=0:int[32];
 	if direction=NODIR||direction=back&&next≠3&&next≠12{ return (pl,th,se,li,od,ls); }
-	th[t+MO_MOVEDIR]=direction;
+	th[OWN+MO_MOVEDIR]=direction;
 	return (pl,th,se,li,jobBegun(od,J_STEP,slot,0:int[32],0:int[32],0:int[32]),ls);
 }

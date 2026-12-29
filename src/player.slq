@@ -113,12 +113,11 @@ def commandOf(const input:int[32],const held:int[32],const mouse:Mouse)lifted:Co
 
 // P_GetMoveFactor, by the rules of Boom: how much a step does on ice or in mud, where it is easier for those who move
 // already, and the factor afterwards, which is for a tic only.
-def onGround(const th:int[32][],const slot:int[32])lifted:int[32]×int[32]{
-	t:=THING*slot;
-	(friction,factor):=(th[t+MO_FRICTION],th[t+MO_MOVEFACTOR]);
-	if (th[t+MO_FLAGS]&(MF_NOGRAVITY|MF_NOCLIP))≠0||friction=FRICTION{ return (MOVEFACTOR:int[32],factor); }
+def onGround(const th:int[32][])lifted:int[32]×int[32]{
+	(friction,factor):=(th[OWN+MO_FRICTION],th[OWN+MO_MOVEFACTOR]);
+	if (th[OWN+MO_FLAGS]&(MF_NOGRAVITY|MF_NOCLIP))≠0||friction=FRICTION{ return (MOVEFACTOR:int[32],factor); }
 	if friction>FRICTION{ return (factor,MOVEFACTOR:int[32]); }
-	speed:=distanceEstimate(th[t+MO_MOMX],th[t+MO_MOMY]);
+	speed:=distanceEstimate(th[OWN+MO_MOMX],th[OWN+MO_MOMY]);
 	return (if speed>60000 then 8*factor else if speed>30000 then 4*factor else if speed>15000 then 2*factor else factor,MOVEFACTOR:int[32]);
 }
 
@@ -177,51 +176,50 @@ def playerOn(const w:World)lifted:World{
 	(stage,player):=(od[j+JO_STAGE],od[j+JO_SLOT]);
 	me:=recordAt(player);
 	body:=pl[me+PL_THING];
-	t:=THING*body;
 	if stage=PLAY_BEGINS{ od[j+PY_DEAD]=(pl[me+PL_LIFE]=1) as int[32]; }
 	alive:=od[j+PY_DEAD]=0;
 	if stage=PLAY_BEGINS{
-		th[t+MO_FLAGS]=if (pl[me+PL_CHEATS]&CF_NOCLIP)≠0 then th[t+MO_FLAGS]|MF_NOCLIP else th[t+MO_FLAGS]&~MF_NOCLIP;
-		if (th[t+MO_FLAGS]&MF_JUSTATTACKED)≠0{
+		th[OWN+MO_FLAGS]=if (pl[me+PL_CHEATS]&CF_NOCLIP)≠0 then th[OWN+MO_FLAGS]|MF_NOCLIP else th[OWN+MO_FLAGS]&~MF_NOCLIP;
+		if (th[OWN+MO_FLAGS]&MF_JUSTATTACKED)≠0{
 			// The chain saw pulls.
 			pl[me+PL_TURN]=0:int[32];
 			pl[me+PL_FORWARD]=100:int[32];
 			pl[me+PL_SIDE]=0:int[32];
-			th[t+MO_FLAGS]&=~MF_JUSTATTACKED;
+			th[OWN+MO_FLAGS]&=~MF_JUSTATTACKED;
 		}
 		if !alive{
 			stage=PLAY_USED;
-		}else if th[t+MO_REACTION]≠0{
+		}else if th[OWN+MO_REACTION]≠0{
 			// After a teleport the player stands still for a moment.
-			th[t+MO_REACTION]=th[t+MO_REACTION]-1;
+			th[OWN+MO_REACTION]=th[OWN+MO_REACTION]-1;
 			stage=PLAY_WALKED;
 		}else{
-			th[t+MO_ANGLE]=th[t+MO_ANGLE]+pl[me+PL_TURN]*65536;
-			grounded:=th[t+MO_Z]<=th[t+MO_FLOORZ];
+			th[OWN+MO_ANGLE]=th[OWN+MO_ANGLE]+pl[me+PL_TURN]*65536;
+			grounded:=th[OWN+MO_Z]<=th[OWN+MO_FLOORZ];
 			pl[LV_ONGROUND]=grounded as int[32];
-			angle:=th[t+MO_ANGLE];
+			angle:=th[OWN+MO_ANGLE];
 			if grounded{
 				factor:=2048:int[32];
-				if assetBoom=1{ (factor,th[t+MO_MOVEFACTOR])=onGround(th,body); }
+				if assetBoom=1{ (factor,th[OWN+MO_MOVEFACTOR])=onGround(th); }
 				forward:=pl[me+PL_FORWARD]*factor;
 				side:=pl[me+PL_SIDE]*factor;
-				th[t+MO_MOMX]=th[t+MO_MOMX]+fixedMul(forward,cosine(angle))+fixedMul(side,cosine(angle-ANG90));
-				th[t+MO_MOMY]=th[t+MO_MOMY]+fixedMul(forward,sine(angle))+fixedMul(side,sine(angle-ANG90));
+				th[OWN+MO_MOMX]=th[OWN+MO_MOMX]+fixedMul(forward,cosine(angle))+fixedMul(side,cosine(angle-ANG90));
+				th[OWN+MO_MOMY]=th[OWN+MO_MOMY]+fixedMul(forward,sine(angle))+fixedMul(side,sine(angle-ANG90));
 			}
 			stage=PLAY_WALKED;
 			// By the rules of Boom, whoever stands runs as well.
-			if (pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0||assetBoom=1)&&th[t+MO_STATE]=S_PLAY{
+			if (pl[me+PL_FORWARD]≠0||pl[me+PL_SIDE]≠0||assetBoom=1)&&th[OWN+MO_STATE]=S_PLAY{
 				od[j+JO_STAGE]=PLAY_WALKED;
 				return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY_RUN1,0:int[32],0:int[32]),ls);
 			}
 		}
 	}
-	s:=sectorRecord(th[t+MO_SECTOR]);
+	s:=sectorRecord(th[OWN+MO_SECTOR]);
 	if stage=PLAY_WALKED{
-		pl=viewed(pl,me,th);
+		pl=viewed(pl,me,ownRecord(th));
 		// What the floor does to someone who stands on it.
 		special:=se[s+SE_SPECIAL];
-		od[j+PY_FLOOR]=if th[t+MO_Z]=se[s+SE_FLOOR] then special else 0:int[32];
+		od[j+PY_FLOOR]=if th[OWN+MO_Z]=se[s+SE_FLOOR] then special else 0:int[32];
 		stage=PLAY_HURT;
 		if od[j+PY_FLOOR]≠0{
 			bits:=assetBoom=1&&special>=32;
@@ -295,26 +293,26 @@ def playerOn(const w:World)lifted:World{
 	if alive{
 		shadowed:=pl[me+PL_POWERS+2]≠0;
 		pl=powersCounted(pl,me);
-		if shadowed&&pl[me+PL_POWERS+2]=0{ th[t+MO_FLAGS]&=~MF_SHADOW; }
+		if shadowed&&pl[me+PL_POWERS+2]=0{ th[OWN+MO_FLAGS]&=~MF_SHADOW; }
 		return (pl,th,se,li,od,ls);
 	}
 	// Whoever is dead falls, and turns to whoever did it.
 	if pl[me+PL_VIEWHEIGHT]>6*65536{ pl[me+PL_VIEWHEIGHT]-=65536; }
 	pl[me+PL_VIEWHEIGHT]=larger(pl[me+PL_VIEWHEIGHT],6*UNIT);
 	pl[me+PL_DELTAVIEW]=0:int[32];
-	pl[LV_ONGROUND]=(th[t+MO_Z]<=th[t+MO_FLOORZ]) as int[32];
-	pl=viewed(pl,me,th);
+	pl[LV_ONGROUND]=(th[OWN+MO_Z]<=th[OWN+MO_FLOORZ]) as int[32];
+	pl=viewed(pl,me,ownRecord(th));
 	attacker:=slotOf(th,pl[me+PL_ATTACKER]);
 	fades:=true:𝔹;
 	if attacker>=0&&attacker≠body{
 		a:=THING*attacker;
-		angle:=angleOf(th[a+MO_X]-th[t+MO_X],th[a+MO_Y]-th[t+MO_Y]);
-		delta:=angle-th[t+MO_ANGLE];
+		angle:=angleOf(th[a+MO_X]-th[OWN+MO_X],th[a+MO_Y]-th[OWN+MO_Y]);
+		delta:=angle-th[OWN+MO_ANGLE];
 		if -ANG5<delta&&delta<ANG5{
-			th[t+MO_ANGLE]=angle;
+			th[OWN+MO_ANGLE]=angle;
 		}else{
 			fades=false:𝔹;
-			th[t+MO_ANGLE]=if delta>=0 then th[t+MO_ANGLE]+ANG5 else th[t+MO_ANGLE]-ANG5;
+			th[OWN+MO_ANGLE]=if delta>=0 then th[OWN+MO_ANGLE]+ANG5 else th[OWN+MO_ANGLE]-ANG5;
 		}
 	}
 	if fades&&pl[me+PL_DAMAGE]≠0{ pl[me+PL_DAMAGE]-=1; }
@@ -332,8 +330,7 @@ def aheadOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(slot,at):=(od[j+JO_SLOT],od[j+AH_AT]);
-	t:=THING*slot;
-	(x,y,angle):=(th[t+MO_X],th[t+MO_Y],th[t+MO_ANGLE]);
+	(x,y,angle):=(th[OWN+MO_X],th[OWN+MO_Y],th[OWN+MO_ANGLE]);
 	if od[j+JO_STAGE]=0{
 		od[j+JO_STAGE]=1:int[32];
 		return pathBegun((pl,th,se,li,od,ls):World,x,y,x+64*cosine(angle),y+64*sine(angle),false);
@@ -354,7 +351,7 @@ def aheadOn(const w:World)lifted:World{
 	if backSector(line)≠NONE{
 		(top,bottom,low):=lineOpening(se,line);
 		open=top>bottom;
-		if again{ open=open&&(lineFlags(line)&BLOCKING)=0&&bottom<=th[t+MO_Z]+STEP&&top>=th[t+MO_Z]+th[t+MO_HEIGHT]; }
+		if again{ open=open&&(lineFlags(line)&BLOCKING)=0&&bottom<=th[OWN+MO_Z]+STEP&&top>=th[OWN+MO_Z]+th[OWN+MO_HEIGHT]; }
 	}
 	if !open&&!works{ od=soundAsked(jobOver(od),SFX_NOWAY,slot); }
 	return (pl,th,se,li,od,ls);

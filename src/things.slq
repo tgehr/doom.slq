@@ -58,8 +58,7 @@ def slideOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
-	(x,y,dx,dy,r):=(th[t+MO_X],th[t+MO_Y],th[t+MO_MOMX],th[t+MO_MOMY],th[t+MO_RADIUS]);
+	(x,y,dx,dy,r):=(th[OWN+MO_X],th[OWN+MO_Y],th[OWN+MO_MOMX],th[OWN+MO_MOMY],th[OWN+MO_RADIUS]);
 	went:=od[JB_RESULT]≠0;
 	if stage=SLIDE_AGAIN{
 		if went{ return (pl,th,se,li,jobOver(od),ls); }
@@ -93,11 +92,11 @@ def slideOn(const w:World)lifted:World{
 		rest:=smaller(65536-od[SL_NEAREST],65536:int[32]);
 		if went&&rest<=0{ return (pl,th,se,li,jobOver(od),ls); }
 		if went{
-			icy:=if assetBoom=1 then pl[LV_ONGROUND]≠0&&th[t+MO_FRICTION]>FRICTION else false:!𝔹;
+			icy:=if assetBoom=1 then pl[LV_ONGROUND]≠0&&th[OWN+MO_FRICTION]>FRICTION else false:!𝔹;
 			(mx,my,bounced):=alongLine(x,y,od[SL_WALL],fixedMul(dx,rest),fixedMul(dy,rest),icy);
 			if bounced{ od=soundAsked(od,SFX_OOF,slot); }
-			th[t+MO_MOMX]=mx;
-			th[t+MO_MOMY]=my;
+			th[OWN+MO_MOMX]=mx;
+			th[OWN+MO_MOMY]=my;
 			od[j+JO_STAGE]=SLIDE_AGAIN;
 			return (pl,th,se,li,jobBegun(od,J_TRY,slot,x+mx,y+my,TRY_CARRIED),ls);
 		}
@@ -120,21 +119,20 @@ def cornerOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(slot,at):=(od[j+JO_SLOT],od[j+CO_AT]);
-	t:=THING*slot;
 	if od[j+JO_STAGE]=0{
 		od[j+JO_STAGE]=1:int[32];
 		(x,y):=(od[j+CO_X],od[j+CO_Y]);
-		return pathBegun((pl,th,se,li,od,ls):World,x,y,x+th[t+MO_MOMX],y+th[t+MO_MOMY],false);
+		return pathBegun((pl,th,se,li,od,ls):World,x,y,x+th[OWN+MO_MOMX],y+th[OWN+MO_MOMY],false);
 	}
 	if at>=od[PA_COUNT]{ return (pl,th,se,li,jobOver(od),ls); }
 	(each,fraction):=(ls[LS_WHATS][at],ls[LS_FRACTIONS][at]);
 	od[j+CO_AT]=at+1;
 	blocks:=true:𝔹;
 	if (lineFlags(each)&TWOSIDED)=0{
-		blocks=lineSide(th[t+MO_X],th[t+MO_Y],each)=0; // its back does not stop anyone
+		blocks=lineSide(th[OWN+MO_X],th[OWN+MO_Y],each)=0; // its back does not stop anyone
 	}else if backSector(each)≠NONE{
 		(top,bottom,low):=lineOpening(se,each);
-		blocks=top-bottom<th[t+MO_HEIGHT]||top-th[t+MO_Z]<th[t+MO_HEIGHT]||bottom-th[t+MO_Z]>STEP;
+		blocks=top-bottom<th[OWN+MO_HEIGHT]||top-th[OWN+MO_Z]<th[OWN+MO_HEIGHT]||bottom-th[OWN+MO_Z]>STEP;
 	}
 	if blocks{
 		od=jobOver(od);
@@ -159,37 +157,36 @@ def glideOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	t:=THING*slot;
-	player:=th[t+MO_PLAYER]-1;
+	player:=th[OWN+MO_PLAYER]-1;
 	if stage=GLIDE_BEGINS{
-		if th[t+MO_MOMX]=0&&th[t+MO_MOMY]=0{ return recovered((pl,th,se,li,jobOver(od),ls):World,slot); }
-		th[t+MO_MOMX]=clamped(th[t+MO_MOMX],MAXMOVE);
-		th[t+MO_MOMY]=clamped(th[t+MO_MOMY],MAXMOVE);
-		od[j+GL_X]=th[t+MO_MOMX];
-		od[j+GL_Y]=th[t+MO_MOMY];
-		od[j+GL_OLDX]=th[t+MO_X];
-		od[j+GL_OLDY]=th[t+MO_Y];
+		if th[OWN+MO_MOMX]=0&&th[OWN+MO_MOMY]=0{ return recovered((pl,th,se,li,jobOver(od),ls):World,slot); }
+		th[OWN+MO_MOMX]=clamped(th[OWN+MO_MOMX],MAXMOVE);
+		th[OWN+MO_MOMY]=clamped(th[OWN+MO_MOMY],MAXMOVE);
+		od[j+GL_X]=th[OWN+MO_MOMX];
+		od[j+GL_Y]=th[OWN+MO_MOMY];
+		od[j+GL_OLDX]=th[OWN+MO_X];
+		od[j+GL_OLDY]=th[OWN+MO_Y];
 	}
 	if stage=GLIDE_TRIED&&od[JB_RESULT]=0{
 		// Something is in its way.
 		od[j+JO_STAGE]=GLIDE_ON;
 		if player>=0{ return (pl,th,se,li,jobBegun(od,J_SLIDE,slot,0:int[32],0:int[32],0:int[32]),ls); }
-		if (th[t+MO_FLAGS]&MF_MISSILE)≠0{
+		if (th[OWN+MO_FLAGS]&MF_MISSILE)≠0{
 			// Missiles vanish into the sky instead of hitting the wall below it.  A victim that has woken up and tried to move has
 			// left another line there.
 			line:=od[TM_LINE];
-			sky:=if line≠0 then skyBehind(se,line-1,th[t+MO_Z]) else false;
+			sky:=if line≠0 then skyBehind(se,line-1,th[OWN+MO_Z]) else false;
 			return (pl,th,se,li,if sky then removalAsked(od,slot) else jobBegun(od,J_BURST,slot,0:int[32],0:int[32],0:int[32]),ls);
 		}
-		th[t+MO_MOMX]=0:int[32];
-		th[t+MO_MOMY]=0:int[32];
+		th[OWN+MO_MOMX]=0:int[32];
+		th[OWN+MO_MOMY]=0:int[32];
 	}
-	if stage=GLIDE_ON&&th[t+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
+	if stage=GLIDE_ON&&th[OWN+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
 	(xmove,ymove):=(od[j+GL_X],od[j+GL_Y]);
 	if stage=GLIDE_BEGINS||stage≠GLIDE_STANDS&&(xmove≠0||ymove≠0){
-		(x,y):=(th[t+MO_X]+xmove,th[t+MO_Y]+ymove);
+		(x,y):=(th[OWN+MO_X]+xmove,th[OWN+MO_Y]+ymove);
 		if xmove>MAXMOVE div 2||ymove>MAXMOVE div 2{
-			(x,y)=(th[t+MO_X]+quotient(xmove,2:int[32]),th[t+MO_Y]+quotient(ymove,2:int[32]));
+			(x,y)=(th[OWN+MO_X]+quotient(xmove,2:int[32]),th[OWN+MO_Y]+quotient(ymove,2:int[32]));
 			od[j+GL_X]=xmove div 2;
 			od[j+GL_Y]=ymove div 2;
 		}else{
@@ -199,14 +196,14 @@ def glideOn(const w:World)lifted:World{
 		od[j+JO_STAGE]=GLIDE_TRIED;
 		return (pl,th,se,li,jobBegun(od,J_TRY,slot,x,y,TRY_CARRIED),ls);
 	}
-	(stuck,flags):=(th[t+MO_X]=od[j+GL_OLDX]&&th[t+MO_Y]=od[j+GL_OLDY],th[t+MO_FLAGS]);
-	(dx,dy):=(th[t+MO_MOMX],th[t+MO_MOMY]);
+	(stuck,flags):=(th[OWN+MO_X]=od[j+GL_OLDX]&&th[OWN+MO_Y]=od[j+GL_OLDY],th[OWN+MO_FLAGS]);
+	(dx,dy):=(th[OWN+MO_MOMX],th[OWN+MO_MOMY]);
 	if stage≠GLIDE_STANDS{
 		// Friction.  By the rules of Boom it depends on the ground, unless the thing has not moved.
-		rolls:=(flags&(MF_MISSILE|MF_SKULLFLY))≠0||th[t+MO_Z]>th[t+MO_FLOORZ];
+		rolls:=(flags&(MF_MISSILE|MF_SKULLFLY))≠0||th[OWN+MO_Z]>th[OWN+MO_FLOORZ];
 		if (flags&MF_CORPSE)≠0&&(absolute(dx)>16384||absolute(dy)>16384){
 			// A body that hangs over a step keeps sliding.
-			rolls=rolls||th[t+MO_FLOORZ]≠se[sectorRecord(th[t+MO_SECTOR])+SE_FLOOR];
+			rolls=rolls||th[OWN+MO_FLOORZ]≠se[sectorRecord(th[OWN+MO_SECTOR])+SE_FLOOR];
 		}
 		if rolls{ return (pl,th,se,li,jobOver(od),ls); }
 		me:=recordAt(larger(player,0:int[32]));
@@ -214,11 +211,11 @@ def glideOn(const w:World)lifted:World{
 		if absolute(dx)>=STOPSPEED||absolute(dy)>=STOPSPEED||walks{
 			friction:=FRICTION:int[32];
 			if assetBoom=1{
-				if !stuck{ friction=th[t+MO_FRICTION]; }
-				th[t+MO_FRICTION]=FRICTION;
+				if !stuck{ friction=th[OWN+MO_FRICTION]; }
+				th[OWN+MO_FRICTION]=FRICTION;
 			}
-			th[t+MO_MOMX]=fixedMul(dx,friction);
-			th[t+MO_MOMY]=fixedMul(dy,friction);
+			th[OWN+MO_MOMX]=fixedMul(dx,friction);
+			th[OWN+MO_MOMY]=fixedMul(dy,friction);
 			return (pl,th,se,li,jobOver(od),ls);
 		}
 		if player>=0{
@@ -231,8 +228,8 @@ def glideOn(const w:World)lifted:World{
 			}
 		}
 	}
-	th[t+MO_MOMX]=0:int[32];
-	th[t+MO_MOMY]=0:int[32];
+	th[OWN+MO_MOMX]=0:int[32];
+	th[OWN+MO_MOMY]=0:int[32];
 	return (pl,th,se,li,jobOver(od),ls);
 }
 def clamped(const x:int[32],const limit:int[32])lifted:int[32]{

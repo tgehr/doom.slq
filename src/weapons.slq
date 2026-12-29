@@ -158,7 +158,7 @@ def seekOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot):=(od[j+JO_STAGE],od[j+JO_SLOT]);
-	angle:=th[THING*slot+MO_ANGLE];
+	angle:=th[OWN+MO_ANGLE];
 	if stage=3||stage≠0&&od[JB_FOUND]>=0{ return (pl,th,se,li,jobOver(od),ls); }
 	angle+=if stage=0 then 0:int[32] else if stage=1 then SLIGHTLY else -SLIGHTLY;
 	od[AI_ANGLE]=angle;
@@ -179,7 +179,6 @@ def fireOn(const w:World)lifted:World{
 	(stage,player,action,at):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+WP_ACTION],od[j+WP_AT]);
 	me:=recordAt(player);
 	(body,ready):=(pl[me+PL_THING],pl[me+PL_READY]);
-	t:=THING*body;
 	wanted:=SAME:int[32];
 	(fires,checks,over):=(false:𝔹,false:𝔹,true:𝔹);
 	kind:=assetWeaponAmmo[ready];
@@ -190,7 +189,7 @@ def fireOn(const w:World)lifted:World{
 		// P_FireWeapon.  The noise that wakes monsters comes after that.
 		wanted=assetWeaponAttack[ready]+NOISY;
 	}else if action=A_WEAPONREADY{
-		if stage=0&&(th[t+MO_STATE]=S_PLAY_ATK1||th[t+MO_STATE]=S_PLAY_ATK2){ return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY,0:int[32],0:int[32]),ls); }
+		if stage=0&&(th[OWN+MO_STATE]=S_PLAY_ATK1||th[OWN+MO_STATE]=S_PLAY_ATK2){ return (pl,th,se,li,jobBegun(od,J_ENTER,body,S_PLAY,0:int[32],0:int[32]),ls); }
 		if ready=CHAINSAW&&pl[me+at]=S_SAW{ od=soundAsked(od,SFX_SAWIDL,body); }
 		attacks:=(pl[me+PL_BUTTONS]&BT_ATTACK)≠0;
 		if pl[me+PL_PENDING]≠-1||pl[me+PL_HEALTH]=0{
@@ -230,7 +229,7 @@ def fireOn(const w:World)lifted:World{
 				od[j+JO_STAGE]=4:int[32];
 				od[j+WP_LEFT]=left-1;
 				(position,strength):=random(diceFor(pl,if double then PR_SHOTGUN else PR_GUNSHOT));
-				(angle,slope):=(th[t+MO_ANGLE],pl[LV_BULLETSLOPE]);
+				(angle,slope):=(th[OWN+MO_ANGLE],pl[LV_BULLETSLOPE]);
 				if double{
 					(second,aside):=randomDifference(position);
 					(third,rise):=randomDifference(second);
@@ -261,7 +260,7 @@ def fireOn(const w:World)lifted:World{
 		}else if stage=2{
 			missile:=if action=A_FIREMISSILE then MT_ROCKET else if action=A_FIREBFG then MT_BFG else MT_PLASMA;
 			aimed:=od[JB_FOUND]>=0;
-			(angle,rise):=if aimed then (od[AI_ANGLE],fixedMul(assetTypeSpeed[missile],od[AI_SLOPE])) else (th[t+MO_ANGLE],0:int[32]);
+			(angle,rise):=if aimed then (od[AI_ANGLE],fixedMul(assetTypeSpeed[missile],od[AI_SLOPE])) else (th[OWN+MO_ANGLE],0:int[32]);
 			od=launchBegun(od,body,missile,angle,rise);
 		}
 	}else if action=A_PUNCH||action=A_SAW{
@@ -273,7 +272,7 @@ def fireOn(const w:World)lifted:World{
 			pl[cellOf(position)]=position[0];
 			(next,difference):=randomDifference(diceFor(pl,if saw then PR_SAW else PR_PUNCHANGLE));
 			pl[cellOf(next)]=next[0];
-			angle:=th[t+MO_ANGLE]+difference*262144;
+			angle:=th[OWN+MO_ANGLE]+difference*262144;
 			od[j+WP_ANGLE]=angle;
 			od[j+WP_AMOUNT]=2*(strength%10+1)*(if !saw&&pl[me+PL_POWERS+1]≠0 then 10:int[32] else 1:int[32]);
 			od=jobBegun(od,J_AIM,body,angle,reach,0:int[32]);
@@ -287,18 +286,18 @@ def fireOn(const w:World)lifted:World{
 			}else{
 				od=soundAsked(od,if saw then SFX_SAWHIT else SFX_PUNCH,body);
 				o:=THING*target;
-				towards:=angleOf(th[o+MO_X]-th[t+MO_X],th[o+MO_Y]-th[t+MO_Y]);
+				towards:=angleOf(th[o+MO_X]-th[OWN+MO_X],th[o+MO_Y]-th[OWN+MO_Y]);
 				if saw{
 					// The saw drags the player round to its victim.
-					delta:=towards-th[t+MO_ANGLE];
+					delta:=towards-th[OWN+MO_ANGLE];
 					if delta<0{
-						th[t+MO_ANGLE]=if delta<-53687091 then towards+51130563 else th[t+MO_ANGLE]-53687091;
+						th[OWN+MO_ANGLE]=if delta<-53687091 then towards+51130563 else th[OWN+MO_ANGLE]-53687091;
 					}else{
-						th[t+MO_ANGLE]=if delta>53687091 then towards-51130563 else th[t+MO_ANGLE]+53687091;
+						th[OWN+MO_ANGLE]=if delta>53687091 then towards-51130563 else th[OWN+MO_ANGLE]+53687091;
 					}
-					th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTATTACKED;
+					th[OWN+MO_FLAGS]=th[OWN+MO_FLAGS]|MF_JUSTATTACKED;
 				}else{
-					th[t+MO_ANGLE]=towards;
+					th[OWN+MO_ANGLE]=towards;
 				}
 			}
 		}

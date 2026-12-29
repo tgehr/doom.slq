@@ -293,7 +293,15 @@ ND_VISITED:=6;
 def nodeRecord(const node:int[32])lifted:int[32]{ return nodeStart+NODE*node; }
 
 // Table sizes.
-thingEntries:=THING*(assetThingLimit+1);
+thingEntries:=THING*(assetThingLimit+2);
+// The last record is a copy of that of whomever the job of a round is about (jobDone in src/tic.slq).  In a circuit, only what is at a place that does not depend on
+// the state is easy to get at, so a job reads and changes the copy.
+OWN:=(THING*(assetThingLimit+1)) as !int[32];
+def ownRecord(const th:int[32]^thingEntries)lifted:int[32]^THING{
+	own:=vector(THING,0:int[32]);
+	for k in 0..THING{ own[k]=th[OWN+k]; }
+	return own;
+}
 sectorEntries:=SECTOR*assetSectorPlaces;
 lineEntries:=scrollStart+assetBoom*2*assetScrollPlaces;
 orderEntries:=jobEntries+8;
@@ -1074,14 +1082,13 @@ def embodied(const pl:Players,const me:int[32],const slot:int[32])lifted:Players
 	return p;
 }
 
-// P_CalcHeight: the bobbing height of the eyes.
-def viewed(const pl:Players,const me:int[32],const th:int[32]^thingEntries)lifted:Players{
+// P_CalcHeight: the bobbing height of the eyes, given the record of the body.
+def viewed(const pl:Players,const me:int[32],const body:int[32]^THING)lifted:Players{
 	p:=dup(pl);
-	t:=THING*p[me+PL_THING];
-	z:=th[t+MO_Z];
-	top:=th[t+MO_CEILINGZ]-4*65536;
-	p[me+PL_BOB]=smaller((fixedMul(th[t+MO_MOMX],th[t+MO_MOMX])+fixedMul(th[t+MO_MOMY],th[t+MO_MOMY])) div 4,1048576:int[32]);
-	if assetBoom=1{ if th[t+MO_FRICTION]>FRICTION{ p[me+PL_BOB]=smaller(p[me+PL_BOB],262144:int[32]); } }
+	z:=body[MO_Z];
+	top:=body[MO_CEILINGZ]-4*65536;
+	p[me+PL_BOB]=smaller((fixedMul(body[MO_MOMX],body[MO_MOMX])+fixedMul(body[MO_MOMY],body[MO_MOMY])) div 4,1048576:int[32]);
+	if assetBoom=1{ if body[MO_FRICTION]>FRICTION{ p[me+PL_BOB]=smaller(p[me+PL_BOB],262144:int[32]); } }
 	if p[LV_ONGROUND]=0{
 		p[me+PL_VIEWZ]=if assetBoom=1 then smaller(z+VIEWHEIGHT,top) else z+p[me+PL_VIEWHEIGHT];
 		return p;

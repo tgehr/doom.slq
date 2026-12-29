@@ -54,34 +54,33 @@ def enterOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,slot,state):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+EN_STATE]);
-	t:=THING*slot;
 	if stage=0{
 		if state=S_NULL{ return (pl,th,se,li,removalAsked(jobOver(od),slot),ls); }
-		th[t+MO_STATE]=state;
-		th[t+MO_TICS]=ticsOf(pl[LV_PACE],state);
+		th[OWN+MO_STATE]=state;
+		th[OWN+MO_TICS]=ticsOf(pl[LV_PACE],state);
 		if od[j+EN_LINKS]=0{ od[j+EN_FIRST]=state; }
 		od[j+EN_LINKS]+=1;
 		od[j+JO_STAGE]=1:int[32];
 		od[JB_WANTED]=SAME:int[32];
 		action:=assetStateAction[state];
 		what:=jobOf(action);
-		if what=J_BLAST{ return blastBegun((pl,th,se,li,od,ls):World,slot,slotOf(th,th[t+MO_TARGET]),128:int[32]); }
+		if what=J_BLAST{ return blastBegun((pl,th,se,li,od,ls):World,slot,slotOf(th,th[OWN+MO_TARGET]),128:int[32]); }
 		if what≠0{ return (pl,th,se,li,jobBegun(od,what,slot,action,0:int[32],0:int[32]),ls); }
 		if action≠0{ (pl,th,se,li,od,ls)=calmAction((pl,th,se,li,od,ls):World,slot,action); }
 	}
 	(wanted,links):=(od[JB_WANTED],od[j+EN_LINKS]);
 	od[JB_WANTED]=SAME:int[32];
 	next:=assetStateNext[state];
-	over:=th[t+MO_TICS]≠0;
+	over:=th[OWN+MO_TICS]≠0;
 	if assetStateRound=1{
 		if stage<=1&&wanted≠SAME{
 			od[j+EN_FLAGS]=wanted&(SHOOTING|BITING);
 			od[j+JO_STAGE]=2:int[32];
 			return (pl,th,se,li,jobBegun(od,J_ENTER,slot,wanted&(SHOOTING-1),0:int[32],0:int[32]),ls);
 		}
-		if th[t+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
+		if th[OWN+TH_KIND]=0{ return (pl,th,se,li,jobOver(od),ls); }
 	}else if links=assetStateChain{
-		if th[t+TH_KIND]≠0&&!over{ th[t+MO_TICS]=assetStateChain as int[32]; }
+		if th[OWN+TH_KIND]≠0&&!over{ th[OWN+MO_TICS]=assetStateChain as int[32]; }
 		return (pl,th,se,li,jobOver(od),ls);
 	}else if wanted≠SAME{
 		od[j+EN_FLAGS]=od[j+EN_FLAGS]|(wanted&(SHOOTING|BITING));
@@ -90,8 +89,8 @@ def enterOn(const w:World)lifted:World{
 	}
 	if over||assetStateRound=1{
 		// The original only notes this after all of these states.
-		if (od[j+EN_FLAGS]&SHOOTING)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTATTACKED; }
-		if assetBoom=1{ if (od[j+EN_FLAGS]&BITING)≠0{ th[t+MO_FLAGS]=th[t+MO_FLAGS]|MF_JUSTHIT; } }
+		if (od[j+EN_FLAGS]&SHOOTING)≠0{ th[OWN+MO_FLAGS]=th[OWN+MO_FLAGS]|MF_JUSTATTACKED; }
+		if assetBoom=1{ if (od[j+EN_FLAGS]&BITING)≠0{ th[OWN+MO_FLAGS]=th[OWN+MO_FLAGS]|MF_JUSTHIT; } }
 		if assetStateRound=1{ od[j+EN_FLAGS]=0:int[32]; }
 	}
 	if over{ return (pl,th,se,li,jobOver(od),ls); }

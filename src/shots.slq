@@ -25,15 +25,14 @@ TRACEANGLE:=201326592:!int[32];   // 0xc000000: how far a missile turns that fol
 // --- Along the path of a shot.
 
 // The height from which a thing shoots.
-def muzzle(const th:int[32][],const slot:int[32])lifted:int[32]{
-	return th[THING*slot+MO_Z]+th[THING*slot+MO_HEIGHT] div 2+8*65536;
+def muzzle(const th:int[32][])lifted:int[32]{
+	return th[OWN+MO_Z]+th[OWN+MO_HEIGHT] div 2+8*65536;
 }
 // The path of a shot at an angle, which goes so far (attackrange).
-def shotBegun(const w:World,const shooter:int[32],const angle:int[32],const distance:int[32])lifted:World{
+def shotBegun(const w:World,const angle:int[32],const distance:int[32])lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	pl[LV_PUNCHED]=(distance=MELEERANGE) as int[32];
-	t:=THING*shooter;
-	(x,y,reach):=(th[t+MO_X],th[t+MO_Y],distance div 65536);
+	(x,y,reach):=(th[OWN+MO_X],th[OWN+MO_Y],distance div 65536);
 	return pathBegun((pl,th,se,li,od,ls):World,x,y,x+reach*cosine(angle),y+reach*sine(angle),true);
 }
 
@@ -52,10 +51,10 @@ def aimOn(const w:World)lifted:World{
 		od[j+AI_TOP]=SLOPE:int[32];
 		od[j+AI_BOTTOM]=-SLOPE:int[32];
 		od[j+AI_AT]=0:int[32];
-		return shotBegun((pl,th,se,li,od,ls):World,shooter,od[j+AI_TOWARDS],distance);
+		return shotBegun((pl,th,se,li,od,ls):World,od[j+AI_TOWARDS],distance);
 	}
 	at:=od[j+AI_AT];
-	z:=muzzle(th,shooter);
+	z:=muzzle(th);
 	(top,bottom):=(od[j+AI_TOP],od[j+AI_BOTTOM]);
 	(slope,target,over):=(0:int[32],NOBODY:int[32],at>=od[PA_COUNT]);
 	if !over{
@@ -113,7 +112,7 @@ def shootOn(const w:World)lifted:World{
 	(stage,shooter,distance,slope,amount):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+SH_DISTANCE],od[j+SH_SLOPE],od[j+SH_AMOUNT]);
 	if stage=0{
 		od[j+JO_STAGE]=1:int[32];
-		return shotBegun((pl,th,se,li,od,ls):World,shooter,od[j+SH_ANGLE],distance);
+		return shotBegun((pl,th,se,li,od,ls):World,od[j+SH_ANGLE],distance);
 	}
 	if stage=1{
 		if od[PA_OVER]≠0{ pl[LV_BULLETSLOPE]=od[PA_OVER]-1; }
@@ -123,7 +122,7 @@ def shootOn(const w:World)lifted:World{
 	at:=od[j+SH_AT];
 	if at>=od[PA_COUNT]{ return (pl,th,se,li,jobOver(od),ls); }
 	(part,what):=(ls[LS_FRACTIONS][at],ls[LS_WHATS][at]);
-	z:=muzzle(th,shooter);
+	z:=muzzle(th);
 	away:=fixedMul(distance,part);
 	hits:=true:𝔹;
 	line:=larger(what,0:int[32]);
@@ -290,19 +289,18 @@ def launchOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	(stage,source,kind,target):=(od[j+JO_STAGE],od[j+JO_SLOT],od[j+LA_KIND],od[j+LA_TARGET]);
-	s:=THING*source;
 	speed:=speedOf(pl[LV_PACE],kind);
 	if stage=0{
 		if od[j+LA_AIMED]=0{
 			o:=THING*larger(target,0:int[32]);
 			(x,y,z):=if target<0 then (0:int[32],0:int[32],0:int[32]) else (th[o+MO_X],th[o+MO_Y],th[o+MO_Z]);
-			(dx,dy):=(x-th[s+MO_X],y-th[s+MO_Y]);
+			(dx,dy):=(x-th[OWN+MO_X],y-th[OWN+MO_Y]);
 			tics:=larger(quotient(distanceEstimate(dx,dy),speed),1:int[32]);
 			od[j+LA_ANGLE]=angleOf(dx,dy);
-			od[j+LA_RISE]=quotient(z-th[s+MO_Z],tics);
+			od[j+LA_RISE]=quotient(z-th[OWN+MO_Z],tics);
 		}
 		od[j+JO_STAGE]=1:int[32];
-		od=spawnAsked(od,th[s+MO_X],th[s+MO_Y],th[s+MO_Z]+32*65536,kind);
+		od=spawnAsked(od,th[OWN+MO_X],th[OWN+MO_Y],th[OWN+MO_Z]+32*65536,kind);
 		return (pl,th,se,li,od,ls);
 	}
 	if stage=1{
@@ -354,34 +352,32 @@ def burstOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	slot:=od[j+JO_SLOT];
-	t:=THING*slot;
-	kind:=th[t+MO_TYPE];
+	kind:=th[OWN+MO_TYPE];
 	if od[j+JO_STAGE]=0{
-		th[t+MO_MOMX]=0:int[32];
-		th[t+MO_MOMY]=0:int[32];
-		th[t+MO_MOMZ]=0:int[32];
+		th[OWN+MO_MOMX]=0:int[32];
+		th[OWN+MO_MOMY]=0:int[32];
+		th[OWN+MO_MOMZ]=0:int[32];
 		od[j+JO_STAGE]=1:int[32];
 		return (pl,th,se,li,jobBegun(od,J_ENTER,slot,assetTypeDeathState[kind],0:int[32],0:int[32]),ls);
 	}
 	(position,early):=random(diceFor(pl,PR_EXPLODE));
 	pl[cellOf(position)]=position[0];
-	th[t+MO_TICS]=larger(th[t+MO_TICS]-(early&3),1:int[32]);
-	th[t+MO_FLAGS]&=~MF_MISSILE;
+	th[OWN+MO_TICS]=larger(th[OWN+MO_TICS]-(early&3),1:int[32]);
+	th[OWN+MO_FLAGS]&=~MF_MISSILE;
 	return (pl,th,se,li,soundAsked(jobOver(od),assetTypeDeathSound[kind],slot),ls);
 }
 
 // The second part of A_Tracer: a missile turns to its target.
-def guided(const pace:int[32],const things:int[32]^thingEntries,const slot:int[32])lifted:int[32]^thingEntries{
+def guided(const pace:int[32],const things:int[32]^thingEntries)lifted:int[32]^thingEntries{
 	th:=dup(things);
-	t:=THING*slot;
-	(x,y,z):=(th[t+MO_X],th[t+MO_Y],th[t+MO_Z]);
-	goal:=slotOf(th,th[t+MO_TRACER]);
+	(x,y,z):=(th[OWN+MO_X],th[OWN+MO_Y],th[OWN+MO_Z]);
+	goal:=slotOf(th,th[OWN+MO_TRACER]);
 	if goal<0{ return th; }
 	g:=THING*goal;
 	if th[g+MO_HEALTH]<=0{ return th; }
 	(dx,dy):=(th[g+MO_X]-x,th[g+MO_Y]-y);
 	exact:=angleOf(dx,dy);
-	angle:=th[t+MO_ANGLE];
+	angle:=th[OWN+MO_ANGLE];
 	if exact≠angle{
 		if unsigned(exact-angle)>2147483648{
 			angle-=TRACEANGLE;
@@ -391,12 +387,12 @@ def guided(const pace:int[32],const things:int[32]^thingEntries,const slot:int[3
 			if unsigned(exact-angle)>2147483648{ angle=exact; }
 		}
 	}
-	speed:=speedOf(pace,th[t+MO_TYPE]);
-	th[t+MO_ANGLE]=angle;
-	th[t+MO_MOMX]=fixedMul(speed,cosine(angle));
-	th[t+MO_MOMY]=fixedMul(speed,sine(angle));
+	speed:=speedOf(pace,th[OWN+MO_TYPE]);
+	th[OWN+MO_ANGLE]=angle;
+	th[OWN+MO_MOMX]=fixedMul(speed,cosine(angle));
+	th[OWN+MO_MOMY]=fixedMul(speed,sine(angle));
 	tics:=larger(quotient(distanceEstimate(dx,dy),speed),1:int[32]);
 	slope:=quotient(th[g+MO_Z]+40*UNIT-z,tics);
-	th[t+MO_MOMZ]=if slope<th[t+MO_MOMZ] then th[t+MO_MOMZ]-8192 else th[t+MO_MOMZ]+8192;
+	th[OWN+MO_MOMZ]=if slope<th[OWN+MO_MOMZ] then th[OWN+MO_MOMZ]-8192 else th[OWN+MO_MOMZ]+8192;
 	return th;
 }

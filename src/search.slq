@@ -100,7 +100,7 @@ def linesNext(const od:Order,const map:int[32])lifted:Order{
 // has been found.
 def boxBegun(const od:Order,const th:int[32]^thingEntries,const slot:int[32],const x:int[32],const y:int[32])lifted:Order{
 	o:=dup(od);
-	radius:=th[THING*slot+MO_RADIUS];
+	radius:=th[OWN+MO_RADIUS];
 	o[TM_SLOT]=slot+1;
 	o[TM_X]=x;
 	o[TM_Y]=y;
@@ -128,7 +128,7 @@ def checkBegun(const w:World,const slot:int[32],const x:int[32],const y:int[32])
 	map:=pl[LV_MAP];
 	od=boxBegun(od,th,slot,x,y);
 	od[JB_STAMP]+=1;
-	if (th[THING*slot+MO_FLAGS]&MF_NOCLIP)≠0{
+	if (th[OWN+MO_FLAGS]&MF_NOCLIP)≠0{
 		od[JB_RESULT]=1:int[32];
 		return (pl,th,se,li,od,ls);
 	}

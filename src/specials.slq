@@ -427,9 +427,9 @@ def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
 
 // What a player still needs for a line that asks for the card or the skull of a colour (1 to 3): 0, or else the message that
 // says so, or -1 for somebody who is not a player.
-def missingKey(const pl:Players,const th:int[32][],const slot:int[32],const key:int[32],const forDoor:𝔹)lifted:int[32]{
+def missingKey(const pl:Players,const th:int[32][],const key:int[32],const forDoor:𝔹)lifted:int[32]{
 	if key=0{ return 0:int[32]; }
-	player:=th[THING*slot+MO_PLAYER]-1;
+	player:=th[OWN+MO_PLAYER]-1;
 	if player<0{ return -(1:int[32]); }
 	me:=recordAt(player);
 	if pl[me+PL_CARDS+key-1]≠0||pl[me+PL_CARDS+key+2]≠0{ return 0:int[32]; }
@@ -438,15 +438,15 @@ def missingKey(const pl:Players,const th:int[32][],const slot:int[32],const key:
 		else (if forDoor then MSG_PD_REDK else MSG_PD_REDO);
 }
 // The same for a line whose number says which keys it needs.
-def missingKeys(const pl:Players,const th:int[32][],const slot:int[32],const special:int[32])lifted:int[32]{
-	player:=th[THING*slot+MO_PLAYER]-1;
+def missingKeys(const pl:Players,const th:int[32][],const special:int[32])lifted:int[32]{
+	player:=th[OWN+MO_PLAYER]-1;
 	return if player<0 then -(1:int[32]) else generalLock(pl,recordAt(player),special);
 }
 // Whoever has not got them is told and grunts, in the original so that everybody hears it.
 def refused(const players:Players,const order:Order,const th:int[32][],const slot:int[32],const message:int[32])lifted:Players×Order{
 	(pl,od):=(dup(players),dup(order));
 	if message>0{
-		pl[recordAt(th[THING*slot+MO_PLAYER]-1)+PL_MESSAGE]=message;
+		pl[recordAt(th[OWN+MO_PLAYER]-1)+PL_MESSAGE]=message;
 		od=soundAsked(od,SFX_OOF,if assetBoom=1 then slot else EVERYWHERE);
 	}
 	return (pl,od);
@@ -481,7 +481,7 @@ def useOn(const w:World)lifted:World{
 	special:=li[l+LI_SPECIAL];
 	number:=regular(special);
 	general:=isGeneral(special);
-	player:=th[THING*slot+MO_PLAYER]≠0;
+	player:=th[OWN+MO_PLAYER]≠0;
 	if od[j+JO_STAGE]≠0{
 		(any,later,again):=(od[JB_RESULT]≠0,od[j+US_THEN],od[j+US_AGAIN]≠0);
 		od=jobDone(od,true);
@@ -503,7 +503,7 @@ def useOn(const w:World)lifted:World{
 		if assetBoom=1{
 			refuses=!worksShot(line,special,!player);
 			if !refuses&&general&&generalKind(special)=GENERAL_LOCKED{
-				message=missingKeys(pl,th,slot,special);
+				message=missingKeys(pl,th,special);
 				refuses=message≠0||lineTag(line)=0;
 			}
 			if special=46{ later=THEN_SWITCH; }
@@ -520,7 +520,7 @@ def useOn(const w:World)lifted:World{
 			}
 		}else if side=0&&general{
 			if player||generalForMonsters(special,lineFlags(line)){
-				if generalKind(special)=GENERAL_LOCKED{ message=missingKeys(pl,th,slot,special); }
+				if generalKind(special)=GENERAL_LOCKED{ message=missingKeys(pl,th,special); }
 				way:=special&6;
 				refuses=message≠0||way≠6&&(way≠2||lineTag(line)=0);
 				later=if way=2 then THEN_IFANY else if again then THEN_NOTHING else THEN_ONCE;
@@ -541,7 +541,7 @@ def useOn(const w:World)lifted:World{
 	}
 	pushes:=!shot&&!general&&trigger=TRIGGER_PUSH&&!refuses;
 	if !refuses&&!general&&!shot{
-		message=missingKey(pl,th,slot,assetSpecialKey[number],pushes);
+		message=missingKey(pl,th,assetSpecialKey[number],pushes);
 		refuses=message≠0;
 	}
 	(pl,od)=refused(pl,od,th,slot,message);
