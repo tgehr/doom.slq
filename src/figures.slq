@@ -317,11 +317,10 @@ def rowsOfPost(
 // at the eye, and where that is on the screen (sprtopscreen); its scale, and how far it is from one of its rows to the next; the colour map, or -1
 // for a blur, and the paint, as in a strip; which of the things that is; and whether rows further down in it are further down on the screen, too.
 Hanging:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×𝔹;
-// All that from the place of its posts.
-def columnHung(
-	const sight:Sight,const column:int[32],const above:int[32],const below:int[32],const height:int[32],const scale:int[32],const down:int[32],
-	const level:int[32],const paint:int[32],const who:int[32]
-)lifted:Hanging{
+// All that from the place of its posts, or 0, instead of the next one, and the rest of it.
+Column:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32];
+def columnHung(const sight:Sight,const it:Column)lifted:Hanging{
+	(column,above,below,height,scale,down,level,paint,who):=dup(it);
 	edge:=sight[SI_CENTREY]*65536-fixedMul(height,scale);
 	// Only if the numbers get too large for 32 bits, it is not so.
 	sure:=wide(edge)+wide(scale)*assetPostEnd<=2147483647;
@@ -365,7 +364,7 @@ def clipAt(const near:Near,const first:int[32],const inside:uint[64]^WALLWORDS,c
 // The column of a texture with holes, and that of a thing or of the weapon.
 def gratingHung[width:!ℕ,shading:!𝔹](
 	const sight:Sight,const walls:Walls,const near:Near,const first:int[32],const inside:uint[64]^WALLWORDS,const counts:int[32]^WALLWORDS,const p:int[32],const x:int[32]
-)lifted:Hanging{
+)lifted:Column{
 	w:=WALL*p;
 	scale:=walls[w+WA_SCALE]+(x-walls[w+WA_LEFT])*walls[w+WA_STEP];
 	clip:=clipAt(near,first,inside,counts,p);
@@ -374,8 +373,8 @@ def gratingHung[width:!ℕ,shading:!𝔹](
 		if (walls[w+WA_ALL]&1)≠0 then -(1:int[32]) else secondOfFour(clip)
 	);
 	holes:=signed(((clip as 𝔹^64)[32..48]));
-	return columnHung(
-		sight,if holes≠DRAWN then gratingColumn(narrow16(walls[w+WA_GRATING]),holes) else 0:int[32],above,below,
+	return (
+		if holes≠DRAWN then gratingColumn(narrow16(walls[w+WA_GRATING]),holes) else 0:int[32],above,below,
 		walls[w+WA_GRATINGPLACE],scale,narrow(4294967295 div wideUnsigned(scale)),scaledLevel[width,shading](sight,walls[w+WA_GRATINGLIGHT],scale),
 		if assetBoom=1 then (if walls[w+WA_FILTER]≠0 then 3+walls[w+WA_FILTER] else 0:int[32]) else 0:int[32],-(1:int[32])
 	);
@@ -383,7 +382,7 @@ def gratingHung[width:!ℕ,shading:!𝔹](
 def thingHung(
 	const se:int[32][],const sight:Sight,const walls:Walls,const sprites:Sprites,const tops:Cuts,const bottoms:Cuts,const near:Near,
 	const first:int[32],const inside:uint[64]^WALLWORDS,const counts:int[32]^WALLWORDS,const who:int[32],const x:int[32]
-)lifted:Hanging{
+)lifted:Column{
 	s:=SPRITE*who;
 	patch:=narrow16(sprites[s+SP_PATCH]);
 	column:=(sprites[s+SP_START]+(x-sprites[s+SP_LEFT])*sprites[s+SP_STEP]) div 65536;
@@ -403,8 +402,8 @@ def thingHung(
 		if b>=0{ above=larger(above,if (walls[WALL*b+WA_ALL]&2)≠0 then sight[SI_ROWS] else firstOfFour(clipAt(near,first,inside,counts,b))-1); }
 		if d>=0{ below=smaller(below,if (walls[WALL*d+WA_ALL]&1)≠0 then -(1:int[32]) else secondOfFour(clipAt(near,first,inside,counts,d))); }
 	}
-	return columnHung(
-		sight,if column>=0&&column<assetSpriteWidth[patch] then spriteColumn(patch,column) else 0:int[32],above,below,
+	return (
+		if column>=0&&column<assetSpriteWidth[patch] then spriteColumn(patch,column) else 0:int[32],above,below,
 		sprites[s+SP_TOP]-sight[SI_Z],sprites[s+SP_SCALE],absolute(sprites[s+SP_STEP]) div (1+sight[SI_LOW]),sprites[s+SP_LEVEL],paint,who
 	);
 }
@@ -517,12 +516,11 @@ def hungOn[width:!ℕ,shading:!𝔹](
 	}
 	if now[0]=0{
 		p:=lastOf(todo);
-		if p>=0{
-			todo[p div 64]=todo[p div 64]&LOWBITS[p&63];
-			now=gratingHung[width,shading](sight,walls,near,first,inside,counts,p,x);
-		}else if thing>=0{
-			now=thingHung(se,sight,walls,scene[0],scene[1],scene[2],near,first,inside,counts,thing,x);
-			thing=-(1:int[32]);
+		if p>=0||thing>=0{
+			it:=if p>=0 then gratingHung[width,shading](sight,walls,near,first,inside,counts,p,x)
+				else thingHung(se,sight,walls,scene[0],scene[1],scene[2],near,first,inside,counts,thing,x);
+			now=columnHung(sight,it);
+			if p>=0{ todo[p div 64]=todo[p div 64]&LOWBITS[p&63]; }else{ thing=-(1:int[32]); }
 		}
 	}
 	(strip,shows):=((0:uint[64],0:uint[64],0:uint[64]):Entry,false:𝔹);
