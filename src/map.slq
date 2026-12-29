@@ -28,9 +28,8 @@ FLOATSPEED:=262144:!int[32];   // of what flies towards something higher or lowe
 def lineOpening(const se:int[32][],const line:int[32])lifted:int[32]^3{
 	f:=sectorRecord(frontSector(line));
 	b:=sectorRecord(backSector(line));
-	top:=smaller(se[f+SE_CEILING],se[b+SE_CEILING]);
-	if se[f+SE_FLOOR]>se[b+SE_FLOOR]{ return (top,se[f+SE_FLOOR],se[b+SE_FLOOR]); }
-	return (top,se[b+SE_FLOOR],se[f+SE_FLOOR]);
+	(one,other):=(se[f+SE_FLOOR],se[b+SE_FLOOR]);
+	return (smaller(se[f+SE_CEILING],se[b+SE_CEILING]),larger(one,other),smaller(one,other));
 }
 
 // Whether something at a height is in the sky on the other side of a line.  The original only asks whether there

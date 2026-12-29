@@ -51,6 +51,7 @@ def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width*height div 8+24*width+25
 def pictureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (2*(if width<320 then 320 else width)*height div 32)*assetViewRoom;
 // Somebody of the cast of Doom II: posts of him, or eight pixels of one.
 def figureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width div 2)*(height div 8+8)*assetViewRoom;
-// The automap: steps along its lines that go beyond its borders, and rounds with up to 16 pixels of a line, both on top of one for each line.
+// The automap: steps along its lines that go beyond its borders, on top of one for each line; and how often another part of it has to be at hand, on top of once for
+// two lines.
 clipRounds:=1024;
-def lineRounds(width:!ℕ,rows:!ℕ):!ℕ ⇒ (width*rows div 8)*assetViewRoom;
+def lineTiles(width:!ℕ,rows:!ℕ):!ℕ ⇒ (width*rows div 16)*assetViewRoom;

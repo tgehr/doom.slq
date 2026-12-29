@@ -85,7 +85,8 @@ def blockFound(const w:World)lifted:World{
 		od[JB_BLOCK]=0:int[32];
 		(what,column,row):=if asked=1 then (od[JOB_TOP+JO_WHAT],od[JOB_TOP+CK_COLUMN],od[JOB_TOP+CK_ROW]) else (od[JOB_NEW+JO_WHAT],od[JOB_NEW+CK_COLUMN],od[JOB_NEW+CK_ROW]);
 		// Explosions go through them the other way (blastBegun in src/shots.slq).
-		first:=if what=J_BLAST then blockFirst(pl[LV_MAP],ls,row,column) else blockFirst(pl[LV_MAP],ls,column,row);
+		if what=J_BLAST{ (column,row)=(row,column); }
+		first:=blockFirst(pl[LV_MAP],ls,column,row);
 		if asked=1{ od[JOB_TOP+CK_NEXT]=first; }else{ od[JOB_NEW+CK_NEXT]=first; }
 	}
 	return (pl,th,se,li,od,ls);

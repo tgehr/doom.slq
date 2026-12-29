@@ -450,9 +450,10 @@ def linesClipped[width:!ℕ,height:!ℕ,rows:!ℕ](const g:Game,const lines:Line
 	(list,full)=withBlock[lineBlocks](list,full,state[2],state[3],true);
 	return (list,state[1][7]=0&&!goesOn[lineBlocks](next,state[0]));
 }
-// ... and then their pixels (AM_drawFline).  A round goes on with a line as far as it is in one tile of 16 by 16 pixels, which it takes from the map and puts back:
-// a word for each of its rows.
+// ... and then their pixels (AM_drawFline).  A round goes on with a line as far as it is in one tile of 16 by 16 pixels, with a word for each row.  Many lines that
+// follow each other are in the same one, so that is taken from the map, and the one before it put back, once in a few rounds.
 TILE:=16;
+STROKES:=4;
 def tilesAcross(width:!ℕ):!ℕ ⇒ (width+15) div 16;
 def Tiles(tiles:!ℕ) ⇒ uint[64]^(TILE*tiles);
 def tileAt[tiles:!ℕ](const map:Tiles(tiles),const at:int[32])lifted:uint[64]^TILE{
@@ -505,8 +506,10 @@ def tileDrawn(const before:uint[64]^TILE,const column:int[32],const row:int[32],
 	}
 	return (tile,(x,y,sx,sy,dx,dy,d,steps,shade));
 }
-def linesDrawn[across:!ℕ,tiles:!ℕ](const state:Tiles(tiles)×Reading×Pen)lifted:Tiles(tiles)×Reading×Pen{
-	(map,(window,left,later,block,entry,has),pen):=dup(state);
+// The map, which of its tiles is at hand, or -1, and the tile, where the search in the list is, and the line.
+def Sheet(tiles:!ℕ) ⇒ Tiles(tiles)×int[32]×uint[64]^TILE×Reading×Pen;
+def linesDrawn[across:!ℕ,tiles:!ℕ](const state:Sheet(tiles))lifted:Sheet(tiles){
+	(map,number,tile,(window,left,later,block,entry,has),pen):=dup(state);
 	for round in 0..BLOCK{
 		if pen[7]<0&&has{
 			pen=lineBegun(entry[0],entry[1]);
@@ -515,13 +518,17 @@ def linesDrawn[across:!ℕ,tiles:!ℕ](const state:Tiles(tiles)×Reading×Pen)li
 		if !has{ (entry,left,later,has)=entryTaken(window,left,later); }
 		if pen[7]>=0{
 			(column,row):=(pen[0] div 16,pen[1] div 16);
-			at:=TILE*(across*row+column);
-			(tile,next):=tileDrawn(tileAt[tiles](map,at),column,row,pen);
-			map=withTile[tiles](map,at,tile);
-			pen=next;
+			wanted:=across*row+column;
+			if round%STROKES=0{
+				if wanted≠number{
+					if number>=0{ map=withTile[tiles](map,TILE*number,tile); }
+					(number,tile)=(dup(wanted),tileAt[tiles](map,TILE*wanted));
+				}
+			}
+			if wanted=number{ (tile,pen)=tileDrawn(tile,column,row,pen); }
 		}
 	}
-	return (map,(window,left,later,block,entry,has),pen);
+	return (map,number,tile,(window,left,later,block,entry,has),pen);
 }
 def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,const g:Game)lifted:Frame(width,height)×𝔹{
 	(lines,all):=linesClipped[width,height,rows](g,linesOnMap(w,own,g));
@@ -529,26 +536,28 @@ def mapView[width:!ℕ,height:!ℕ,rows:!ℕ](const w:World,const own:Record,con
 	(across,wide):=(tilesAcross(width),rowWords(width));
 	tiles:=across*((rows+15) div 16);
 	state:=(
-		vector(TILE*tiles,0:uint[64]):Tiles(tiles),begunWith[lineBlocks](lines,next),
+		vector(TILE*tiles,0:uint[64]):Tiles(tiles),-(1:int[32]),vector(TILE,0:uint[64]),begunWith[lineBlocks](lines,next),
 		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],-(1:int[32]),0:uint[64]):Pen
-	):Tiles(tiles)×Reading×Pen;
-	for block in 0..lineBlocks+(lineRounds(width,rows)+BLOCK sub 1) div BLOCK{
-		if state[2][7]>=0||goesOn[lineBlocks](next,state[1]){
-			state[1]=windowMoved[lineBlocks](lines,next,state[1]);
+	):Sheet(tiles);
+	for block in 0..(STROKES*(LINELIST div 2+lineTiles(width,rows))+BLOCK sub 1) div BLOCK{
+		if state[4][7]>=0||goesOn[lineBlocks](next,state[3]){
+			state[3]=windowMoved[lineBlocks](lines,next,state[3]);
 			state=linesDrawn[across,tiles](state);
 		}
 	}
+	(map,number,tile,reading,pen):=state;
+	if number>=0{ map=withTile[tiles](map,TILE*number,tile); }
 	frame:=blackFrame[width,height]();
 	for row in 0..rows{
 		for part in 0..wide{
-			sixteen:=state[0][TILE*(across*(row div 16)+part div 2)+row%16] as 𝔹^64;
+			sixteen:=map[TILE*(across*(row div 16)+part div 2)+row%16] as 𝔹^64;
 			frame[wide*row+part]=eightOnMap(sixteen[32*(part%2)..32*(part%2)+32]);
 		}
 	}
 	// AM_drawCrosshair.
 	middle:=wide*(rows div 2)+(width div 2) div 8;
 	frame[middle]=withPixel(frame[middle],((width div 2)%8) as int[32],96:uint[8]);
-	return (frame,all&&state[2][7]<0&&!goesOn[lineBlocks](next,state[1]));
+	return (frame,all&&pen[7]<0&&!goesOn[lineBlocks](next,reading));
 }
 
 // AM_drawMarks, and the name of the level.
