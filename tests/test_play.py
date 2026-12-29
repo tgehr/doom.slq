@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from array import array
 import ctypes.util
 import fcntl
 import os
@@ -317,8 +318,21 @@ class PlayTests(unittest.TestCase):
     def test_the_window(self):
         ran = self.run_program(FIRST[:40], "--record", "again.txt", **self.window())
         self.assertEqual((ran.returncode, ran.stdout), (0, ""), ran.stderr)
+        self.assertNotIn("no sound", ran.stderr)
         self.assertIn("40 steps of ", ran.stderr)
         self.assertEqual((self.path / "again.txt").read_text(), "0*5,4096,0,64,0,64,0,64,0*28\n")
+
+    def test_the_sound(self):
+        """SDL writes what it gets to play to a file here.  There is silence in it wherever a step comes late."""
+        played = self.path / "played.raw"
+        environment = self.window() | {"SDL_AUDIODRIVER": "disk", "SDL_DISKAUDIOFILE": str(played)}
+        ran = self.run_program(FIRST[:70], **environment)
+        self.assertEqual((ran.returncode, "no sound" in ran.stderr), (0, False), ran.stderr)
+        samples = array("h", played.read_bytes())
+        self.assertFalse(any(samples[:2 * len(self.track[0])]))
+        got, want = [sample for sample in samples if sample], [sample for step in self.track[:70] for sample in step if sample]
+        self.assertGreater(len(got), len(want) // 2)
+        self.assertEqual(got, want[:len(got)])
 
     def test_what_the_window_makes_of_events(self):
         environment = self.window() | {"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"}

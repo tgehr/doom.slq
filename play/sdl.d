@@ -31,7 +31,7 @@ union SDL_Event{
 	SDL_ControllerDeviceEvent device;
 	ubyte[128] padding;
 }
-struct SDL_AudioSpec{ int freq; ushort format; ubyte channels, silence; ushort samples, padding; uint size; void* callback, userdata; }
+struct SDL_AudioSpec{ int freq; ushort format; ubyte channels, silence; ushort samples, padding; uint size; extern(C) void function(void* data,ubyte* to,int length)nothrow @nogc callback; void* userdata; }
 
 enum: uint{
 	SDL_INIT_AUDIO=0x10, SDL_INIT_VIDEO=0x20, SDL_INIT_GAMECONTROLLER=0x2000,
@@ -82,8 +82,8 @@ extern(C) __gshared nothrow @nogc{
 	void function(SDL_GameController* pad) SDL_GameControllerClose;
 	uint function(const char* device,int capture,const SDL_AudioSpec* wanted,SDL_AudioSpec* got,int changes) SDL_OpenAudioDevice;
 	void function(uint device,int pause) SDL_PauseAudioDevice;
-	int function(uint device,const void* data,uint length) SDL_QueueAudio;
-	uint function(uint device) SDL_GetQueuedAudioSize;
+	void function(uint device) SDL_LockAudioDevice;
+	void function(uint device) SDL_UnlockAudioDevice;
 }
 
 version(Windows){

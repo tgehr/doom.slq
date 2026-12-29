@@ -7,6 +7,7 @@ import sdl;
 import bindings: mouseButton, mouseNames;
 import keys: Controls;
 import pads: Pads;
+import core.stdc.stdlib: calloc;
 import core.time: Duration;
 import std.algorithm: clamp, countUntil, max, min;
 import std.exception: enforce;
@@ -112,21 +113,60 @@ struct Window{
 	}
 }
 
+/// The samples that wait to be played, in a ring. SDL keeps such a queue itself for those who
+/// want it, but the thread that plays from that has a stack of 64 KB only, and in the C library
+/// of Ubuntu 22.04 all thread-local data of a program has to fit in there as well. One that
+/// calls a function of the program has a stack of the usual size.
+private struct Queue{
+	private short[] ring;
+	private size_t first;
+	size_t length;
+
+	/// With room for so many samples. SDL's thread is none that D knows of, so nothing here is
+	/// for D's collector to look after.
+	static Queue* ofSize(size_t size)nothrow @nogc{
+		auto memory=calloc(1,Queue.sizeof+size*short.sizeof);
+		if(!memory) return null;
+		auto queue=cast(Queue*)memory;
+		queue.ring=(cast(short*)(queue+1))[0..size];
+		return queue;
+	}
+
+	void put(short sample)nothrow @nogc{
+		if(length<ring.length) ring[(first+length++)%ring.length]=sample;
+	}
+
+	/// The next sample, or silence if there is none.
+	short take()nothrow @nogc{
+		if(!length) return 0;
+		scope(exit){ first=(first+1)%ring.length; length--; }
+		return ring[first];
+	}
+}
+
+extern(C) private void fill(void* queue,ubyte* to,int size)nothrow @nogc{
+	foreach(ref sample;(cast(short*)to)[0..size/short.sizeof]) sample=(cast(Queue*)queue).take();
+}
+
 /// What plays the samples. Some tics of them are waiting to be played, for when a frame
 /// comes late.
 struct Speaker{
 	private uint device;
+	private Queue* queue; // SDL's thread takes from it, but not while the device is locked
 	private Duration tic;
 	private int ahead=1; // how many should be waiting
 
 	/// For so many samples a tic, for each of two sides.
 	this(int samples,Duration tic){
 		this.tic=tic;
+		queue=enforce(Queue.ofSize(64*2*samples),"out of memory");
 		SDL_AudioSpec wanted;
 		wanted.freq=35*samples;
 		wanted.format=AUDIO_S16SYS;
 		wanted.channels=2;
 		wanted.samples=512;
+		wanted.callback=&fill;
+		wanted.userdata=queue;
 		if(SDL_Init(SDL_INIT_AUDIO)==0) device=SDL_OpenAudioDevice(null,0,&wanted,null,0);
 		if(device) SDL_PauseAudioDevice(device,0);
 		else stderr.writeln("There is no sound: ",problem);
@@ -138,14 +178,16 @@ struct Speaker{
 	/// should take: the sound card has a clock of its own, which is never quite the same.
 	Duration play(const short[] sound){
 		if(!device) return Duration.zero;
-		const size=cast(uint)(sound.length*short.sizeof), waiting=SDL_GetQueuedAudioSize(device);
+		SDL_LockAudioDevice(device);
+		scope(exit) SDL_UnlockAudioDevice(device);
+		const size=cast(long)sound.length, waiting=cast(long)queue.length;
 		if(waiting>35*size) return Duration.zero; // nothing gets played, so there is nothing to keep up with
 		// At the start, and when the game has been too slow for those that were waiting.
 		if(!waiting){
 			ahead=min(ahead+1,6);
-			foreach(i;0..ahead) SDL_QueueAudio(device,(new short[sound.length]).ptr,size);
+			foreach(i;0..ahead*size) queue.put(0);
 		}
-		SDL_QueueAudio(device,sound.ptr,size);
-		return clamp(tic*(cast(long)waiting-ahead*cast(long)size)/size/16,-tic/8,tic/8);
+		foreach(sample;sound) queue.put(sample);
+		return clamp(tic*(waiting-ahead*size)/size/16,-tic/8,tic/8);
 	}
 }
