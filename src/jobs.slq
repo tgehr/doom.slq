@@ -201,7 +201,22 @@ ONEKNOWN:=20;  // so many entries
 WHOKNOWN:=12;
 // Whether the first thing of a block has to be found, for the search on top (1) or for one that begins (2).
 JB_BLOCK:=147;
-registerCount:=148;
+// What searches want to know of a line that a round is about: which one that is, or -1, its flags, the sectors on both sides of it, where it is, how high the floors and the
+// ceilings in front of it and behind it are, and whether the search has not come to it before.
+LH_LINE:=148;
+LH_FLAGS:=149;
+LH_FRONT:=150;
+LH_BACK:=151;
+LH_X:=152;
+LH_Y:=153;
+LH_DX:=154;
+LH_DY:=155;
+LH_FLOOR:=156;
+LH_CEILING:=157;
+LH_BACKFLOOR:=158;
+LH_BACKCEILING:=159;
+LH_NEW:=160;
+registerCount:=161;
 
 CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 PATHLIMIT:=assetPathLimit;

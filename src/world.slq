@@ -584,8 +584,8 @@ def besideLine(const x:int[32],const y:int[32],const line:Divline)lifted:int[32]
 }
 
 // Whether a box touches a line: its bounding box, then P_BoxOnLineSide.
-def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:int[32])lifted:𝔹{
-	(x,y,dx,dy):=lineDivline(line);
+def boxOnLine(const left:int[32],const right:int[32],const bottom:int[32],const top:int[32],const line:Divline)lifted:𝔹{
+	(x,y,dx,dy):=line;
 	if right<=(if dx<0 then x+dx else x)||left>=(if dx<0 then x else x+dx){ return false; }
 	if top<=(if dy<0 then y+dy else y)||bottom>=(if dy<0 then y else y+dy){ return false; }
 	if dx=0{ return (right<x)≠(left<x); }
@@ -920,7 +920,7 @@ def sectorsTouched(
 					line:=listedLine(place);
 					place+=1;
 					left-=1;
-					if boxOnLine(x-radius,x+radius,y-radius,y+radius,line){
+					if boxOnLine(x-radius,x+radius,y-radius,y+radius,lineDivline(line)){
 						sector=frontSector(line);
 						if backSector(line)≠sector{ other=backSector(line); }
 					}

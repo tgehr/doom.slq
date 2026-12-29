@@ -250,6 +250,38 @@ def lookedAt(const w:World,const what:int[32])lifted:World{
 	if one>=0{ for k in 0..ONEKNOWN{ od[ONE+k]=th[THING*one+k]; } }
 	return (pl,th,se,li,od,ls);
 }
+// The same for the line that a round is about (LH_ in src/jobs.slq).  That a search has come to it is noted with the line.
+def lineAtHand(const w:World,const what:int[32])lifted:World{
+	(pl,th,se,li,od,ls):=dup(w);
+	j:=JOB_TOP;
+	(place,line):=(-(1:int[32]),-(1:int[32]));
+	if what=J_CHECK&&od[j+JO_STAGE]=1||assetBoom=1&&what=J_WALL{
+		if od[j+CK_LEFT]≠0{ place=od[j+CK_NEXT]; }
+	}else if what=J_PATH{
+		if od[PA_AT]<0&&od[j+PT_LEFT]≠0{ place=od[j+PT_PLACE]; }
+	}else if what=J_NOISE{
+		if od[j+NS_LEFT]≠0{ place=od[j+NS_PLACE]; }
+	}else if what=J_LINES{
+		if od[j+LN_AT]<od[j+LN_COUNT]&&od[j+LN_AT]<assetSectorLinesMax{ place=od[j+LN_LINES]+od[j+LN_AT]; }
+	}else if what=J_SEE{
+		if od[j+JO_STAGE]≠0&&od[LO_SEGS]≠0{ line=segSide(od[LO_SEG]) div 2; }
+	}
+	if place>=0{ line=listedLine(place); }
+	od[LH_LINE]=line;
+	if line>=0{
+		(front,back):=(frontSector(line),backSector(line));
+		(od[LH_FLAGS],od[LH_FRONT],od[LH_BACK])=(lineFlags(line),front,back);
+		(od[LH_X],od[LH_Y],od[LH_DX],od[LH_DY])=lineDivline(line);
+		if front≠NONE{ (od[LH_FLOOR],od[LH_CEILING])=(se[sectorRecord(front)+SE_FLOOR],se[sectorRecord(front)+SE_CEILING]); }
+		if back≠NONE{ (od[LH_BACKFLOOR],od[LH_BACKCEILING])=(se[sectorRecord(back)+SE_FLOOR],se[sectorRecord(back)+SE_CEILING]); }
+		if what=J_CHECK||what=J_PATH{
+			l:=lineRecord(line)+LI_STAMP;
+			od[LH_NEW]=(li[l]≠od[JB_STAMP]) as int[32];
+			li[l]=od[JB_STAMP];
+		}
+	}
+	return (pl,th,se,li,od,ls);
+}
 def whoSearches(const w:World,const what:int[32])lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	who:=if what=J_SEE||what=J_FIND then od[JOB_TOP+JO_SLOT] else if what=J_CHECK||what=J_STOMP then od[TM_SLOT]-1
@@ -259,7 +291,7 @@ def whoSearches(const w:World,const what:int[32])lifted:World{
 }
 // One entry of the search on top, unless that is over, or something else has begun that has to be done before it goes on.
 def searched(const w:World,const what:int[32])lifted:World{
-	return if w[4][JB_OVER]≠0||w[4][JB_NEW]≠0 then dup(w) else blockFound(searchedFor(lookedAt(w,what),what));
+	return if w[4][JB_OVER]≠0||w[4][JB_NEW]≠0 then dup(w) else blockFound(searchedFor(lineAtHand(lookedAt(w,what),what),what));
 }
 def searchedFor(const w:World,const what:int[32])lifted:World{
 	return if what=J_CHECK then checkOn(w) else if what=J_PATH then pathOn(w)

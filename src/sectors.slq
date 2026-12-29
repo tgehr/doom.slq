@@ -97,20 +97,21 @@ def linesOn(const w:World)lifted:World{
 	(own,above):=(se[s+SE_FLOOR],se[s+SE_CEILING]);
 	if at<od[j+LN_COUNT]&&at<assetSectorLinesMax{
 		od[j+LN_AT]=at+1;
-		line:=listedLine(od[j+LN_LINES]+at);
-		other:=beyond(line,sector);
-		back:=backSector(line);
+		(line,flags,front,back):=(od[LH_LINE],od[LH_FLAGS],od[LH_FRONT],od[LH_BACK]);
+		// getNextSector: the sector beyond a line, or NONE.  Boom does not go by the flag of the line, and nothing is beyond a line in the middle of a sector.
+		other:=if assetBoom=0&&(flags&TWOSIDED)=0 then NONE else if front≠sector then front else if assetBoom=1&&back=sector then NONE else back;
 		// A sector with a line in its middle is its own neighbour for some of these.
-		near:=if what=LINES_AROUND||what=LINES_CHANGE then other else if what=LINES_OUTSIDE||frontSector(line)=sector then back
-			else if what=LINES_MODEL then frontSector(line) else NONE;
+		near:=if what=LINES_AROUND||what=LINES_CHANGE then other else if what=LINES_OUTSIDE||front=sector then back
+			else if what=LINES_MODEL then front else NONE;
 		if what=LINES_OUTSIDE{
 			if back≠about&&(assetBoom=0||back≠NONE){
 				od[JB_FOUND]=back;
 				return (pl,th,se,li,jobDone(od,true),ls);
 			}
-		}else if near≠NONE&&(what≠LINES_MODEL||back≠NONE)&&(what≠LINES_STAIR||assetBoom=1||(lineFlags(line)&TWOSIDED)≠0){
+		}else if near≠NONE&&(what≠LINES_MODEL||back≠NONE)&&(what≠LINES_STAIR||assetBoom=1||(flags&TWOSIDED)≠0){
 			o:=sectorRecord(near);
-			(floor,ceiling,light):=(se[o+SE_FLOOR],se[o+SE_CEILING],se[o+SE_LIGHT]);
+			(floor,ceiling):=if near=front then (od[LH_FLOOR],od[LH_CEILING]) else (od[LH_BACKFLOOR],od[LH_BACKCEILING]);
+			light:=se[o+SE_LIGHT];
 			if what=LINES_AROUND{
 				if floor<od[AR_LOWFLOOR]{ od[AR_LOWFLOOR]=floor; }
 				if floor>od[AR_HIGHFLOOR]{ od[AR_HIGHFLOOR]=floor; }
@@ -146,7 +147,7 @@ def linesOn(const w:World)lifted:World{
 				}
 			}
 		}
-		if what=LINES_AROUND&&(if assetBoom=1 then back≠NONE else (lineFlags(line)&TWOSIDED)≠0){
+		if what=LINES_AROUND&&(if assetBoom=1 then back≠NONE else (flags&TWOSIDED)≠0){
 			for which in 0..2{
 				lower:=shownTexture(li,2*line+which,4:!int[32]);
 				if assetBoom=0{

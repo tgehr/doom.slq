@@ -107,6 +107,13 @@ def linesNext(const od:Order,const map:int[32])lifted:Order{
 	return o;
 }
 
+// Of the line that a round is about (lineAtHand in src/tic.slq): where it is, and as lineOpening in src/map.slq has it, how much is open there.
+def lineHere(const od:Order)lifted:Divline{ return (od[LH_X],od[LH_Y],od[LH_DX],od[LH_DY]); }
+def openingHere(const od:Order)lifted:int[32]^3{
+	(one,other):=(od[LH_FLOOR],od[LH_BACKFLOOR]);
+	return (smaller(od[LH_CEILING],od[LH_BACKCEILING]),larger(one,other),smaller(one,other));
+}
+
 // --- P_CheckPosition: whether somebody could be at (x, y).  What he touches there is in the places whose names
 // begin with TM_.
 
@@ -227,24 +234,21 @@ def checkOn(const w:World)lifted:World{
 		return (pl,th,se,li,od,ls);
 	}
 	if od[j+CK_LEFT]≠0{
-		line:=listedLine(od[j+CK_NEXT]);
-		l:=lineRecord(line);
+		(line,flags):=(od[LH_LINE],od[LH_FLAGS]);
 		od[j+CK_NEXT]+=1;
 		od[j+CK_LEFT]-=1;
-		new:=li[l+LI_STAMP]≠od[JB_STAMP];
-		li[l+LI_STAMP]=od[JB_STAMP];
-		if new&&boxOnLine(od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP],line){
+		if od[LH_NEW]≠0&&boxOnLine(od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP],lineHere(od)){
 			// Missiles only mind walls.
-			stops:=(od[WHO+MO_FLAGS]&MF_MISSILE)=0&&((lineFlags(line)&BLOCKING)≠0||od[WHO+MO_PLAYER]=0&&(lineFlags(line)&BLOCKMONSTERS)≠0);
-			if backSector(line)=NONE||stops{ return (pl,th,se,li,jobDone(od,false),ls); }
-			(top,bottom,low):=lineOpening(se,line);
+			stops:=(od[WHO+MO_FLAGS]&MF_MISSILE)=0&&((flags&BLOCKING)≠0||od[WHO+MO_PLAYER]=0&&(flags&BLOCKMONSTERS)≠0);
+			if od[LH_BACK]=NONE||stops{ return (pl,th,se,li,jobDone(od,false),ls); }
+			(top,bottom,low):=openingHere(od);
 			if top<od[TM_CEILING]{
 				od[TM_CEILING]=top;
 				od[TM_LINE]=line+1;
 			}
 			if bottom>od[TM_FLOOR]{ od[TM_FLOOR]=bottom; }
 			if low<od[TM_DROPOFF]{ od[TM_DROPOFF]=low; }
-			if li[l+LI_SPECIAL]≠0&&od[TM_COUNT]<CROSSLIMIT{
+			if li[lineRecord(line)+LI_SPECIAL]≠0&&od[TM_COUNT]<CROSSLIMIT{
 				number:=od[TM_COUNT]+1;
 				ls[LS_CROSSED][number-1]=line;
 				od[TM_COUNT]=number;
@@ -294,13 +298,12 @@ def wallOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	j:=JOB_TOP;
 	if od[j+CK_LEFT]≠0{
-		line:=listedLine(od[j+CK_NEXT]);
 		od[j+CK_NEXT]+=1;
 		od[j+CK_LEFT]-=1;
 		(x0,y0,x1,y1):=(od[j+WA_X],od[j+WA_Y],od[j+WA_TOX],od[j+WA_TOY]);
-		(x,y,dx,dy):=lineDivline(line);
+		(x,y,dx,dy):=lineHere(od);
 		near:=smaller(x0,x1)<=larger(x,x+dx)&&larger(x0,x1)>=smaller(x,x+dx)&&smaller(y0,y1)<=larger(y,y+dy)&&larger(y0,y1)>=smaller(y,y+dy);
-		if near&&(lineFlags(line)&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED&&lineSide(x0,y0,line)≠lineSide(x1,y1,line){
+		if near&&(od[LH_FLAGS]&(TWOSIDED|BLOCKING|BLOCKMONSTERS))≠TWOSIDED&&besideLine(x0,y0,(x,y,dx,dy))≠besideLine(x1,y1,(x,y,dx,dy)){
 			return (pl,th,se,li,jobDone(od,true),ls);
 		}
 	}
@@ -382,19 +385,17 @@ def lookOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	(x,y,z,dx,dy):=(od[LO_X],od[LO_Y],od[LO_Z],od[LO_DX],od[LO_DY]);
 	if od[LO_SEGS]≠0{
-		line:=segSide(od[LO_SEG]) div 2;
 		od[LO_SEG]+=1;
 		od[LO_SEGS]-=1;
-		(lx,ly,ldx,ldy):=lineDivline(line);
+		(lx,ly,ldx,ldy):=lineHere(od);
 		// Boom looks first whether it is anywhere near.
 		apart:=assetBoom=1&&(beside(x,dx,lx,ldx)||beside(y,dy,ly,ldy));
 		if !apart&&sightSide(lx,ly,x,y,dx,dy)≠sightSide(lx+ldx,ly+ldy,x,y,dx,dy)&&sightSide(x,y,lx,ly,ldx,ldy)≠sightSide(x+dx,y+dy,lx,ly,ldx,ldy){
-			if backSector(line)=NONE||(lineFlags(line)&TWOSIDED)=0{ return (pl,th,se,li,jobDone(od,false),ls); }
-			(f,b):=(sectorRecord(frontSector(line)),sectorRecord(backSector(line)));
-			steps:=se[f+SE_FLOOR]≠se[b+SE_FLOOR];
-			drops:=se[f+SE_CEILING]≠se[b+SE_CEILING];
+			if od[LH_BACK]=NONE||(od[LH_FLAGS]&TWOSIDED)=0{ return (pl,th,se,li,jobDone(od,false),ls); }
+			steps:=od[LH_FLOOR]≠od[LH_BACKFLOOR];
+			drops:=od[LH_CEILING]≠od[LH_BACKCEILING];
 			if steps||drops{
-				(high,low,lowest):=lineOpening(se,line);
+				(high,low,lowest):=openingHere(od);
 				if low>=high{ return (pl,th,se,li,jobDone(od,false),ls); }
 				fraction:=pathFraction(x,y,dx,dy,lx,ly,ldx,ldy);
 				if steps{ od[LO_BOTTOM]=larger(od[LO_BOTTOM],fixedDiv(low-z,fraction)); }
@@ -496,13 +497,10 @@ def pathOn(const w:World)lifted:World{
 	at:=od[PA_AT];
 	if at<0{
 		if od[j+PT_LEFT]≠0{
-			line:=listedLine(od[j+PT_PLACE]);
-			l:=lineRecord(line);
 			od[j+PT_PLACE]+=1;
 			od[j+PT_LEFT]-=1;
-			new=li[l+LI_STAMP]≠od[JB_STAMP];
-			li[l+LI_STAMP]=od[JB_STAMP];
-			(found,of)=(line,lineDivline(line));
+			new=od[LH_NEW]≠0;
+			(found,of)=(od[LH_LINE],lineHere(od));
 		}else if od[j+PT_NEXT]≠0{
 			new=true;
 			(found,of)=(-od[j+PT_NEXT],diagonalOf(od[ONE+MO_X],od[ONE+MO_Y],od[ONE+MO_RADIUS],od[PA_DX],od[PA_DY]));
@@ -587,13 +585,12 @@ def noiseOn(const w:World)lifted:World{
 	(j,base):=(JOB_TOP,assetMapSectorFirst[pl[LV_MAP]]:int[32]);
 	here:=ls[LS_REACHED][od[NO_AT]];
 	if od[j+NS_LEFT]≠0{
-		line:=listedLine(od[j+NS_PLACE]);
 		od[j+NS_PLACE]+=1;
 		od[j+NS_LEFT]-=1;
-		if (lineFlags(line)&TWOSIDED)≠0&&backSector(line)≠NONE{
-			(top,bottom,low):=lineOpening(se,line);
-			other:=(if frontSector(line)=base+here then backSector(line) else frontSector(line))-base;
-			next:=ls[LS_LEVELS][here]+(if (lineFlags(line)&SOUNDBLOCK)≠0 then 1:int[32] else 0:int[32]);
+		if (od[LH_FLAGS]&TWOSIDED)≠0&&od[LH_BACK]≠NONE{
+			(top,bottom,low):=openingHere(od);
+			other:=(if od[LH_FRONT]=base+here then od[LH_BACK] else od[LH_FRONT])-base;
+			next:=ls[LS_LEVELS][here]+(if (od[LH_FLAGS]&SOUNDBLOCK)≠0 then 1:int[32] else 0:int[32]);
 			before:=ls[LS_LEVELS][other];
 			if top>bottom&&(next&3)≠3&&(before div 4≠od[JB_STAMP]||before>next){
 				ls[LS_LEVELS][other]=next;
