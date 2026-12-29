@@ -27,9 +27,9 @@ from tools import builds, doom_screens, embed_wad
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = "doom1_assets.slq"
 FLAGS = "-O3 -mcpu=native"  # options for the D compiler, those of slq2d
-# Windows: options for another computer, which can be an old one, what the system does not have, room
-# for the stack, of which there is as much on Linux, and a file in the build that is there only then.
-WINDOWS_FLAGS, WINDOWS, STACK, CONFIGURATION = "-O3 -mcpu=x86-64-v2", ROOT / "play" / "windows", 8 << 20, "windows.conf"
+# Windows: options for another computer, which can be an old one, room for the stack, of which there
+# is as much on Linux, and a file in the build that is there only then.
+WINDOWS_FLAGS, STACK, CONFIGURATION = "-O3 -mcpu=x86-64-v2", 8 << 20, "windows.conf"
 
 
 def options_of(flags: str | None, windows: bool) -> list[str]:
@@ -40,7 +40,7 @@ def options_of(flags: str | None, windows: bool) -> list[str]:
     """
     x86 = windows or platform.machine().lower() in ("x86_64", "amd64")
     given = (flags or (WINDOWS_FLAGS if windows else FLAGS)).split()
-    target = [f"-conf={CONFIGURATION}", "-mtriple=x86_64-pc-windows-msvc", f"-I{WINDOWS}", f"-L/STACK:{STACK}"]
+    target = [f"-conf={CONFIGURATION}", "-mtriple=x86_64-pc-windows-msvc", f"-L/STACK:{STACK}"]
     return [*(["-disable-slp-vectorization"] if x86 else []), *given, *(target if windows else [])]
 
 
@@ -141,8 +141,7 @@ def compile_game(project: Path, slq2d: str, width: int, height: int, samples: in
 
 def link(project: Path, slq2d: str, flags: list[str]) -> None:
     """Add the rest of the program, unless it is there and has not changed."""
-    windows = sorted(WINDOWS.rglob("*.d")) if (project / CONFIGURATION).exists() else []
-    sources = [*sorted((ROOT / "play").glob("*.d")), *windows]
+    sources = sorted((ROOT / "play").glob("*.d"))
     version, built, program = builds.digest(*sources), project / "version", program_of(project)
     if not built.exists() or built.read_text() != version:
         new = program.with_stem("new")

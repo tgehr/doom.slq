@@ -67,7 +67,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
 - `tools/count.py` — counts [what a step comes to](#the-size-of-a-step) if nothing is left out, and about how many gates that takes, with `tools/silq_syntax.py`, which reads Silq.
-- `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it. In `play/windows/` is what the code from slq2d takes from POSIX, for Windows.
+- `play/` — a program in D with a window, sound, saved games and a network around the game, and `tools/play.py`, which builds it.
 - `tests/` — tests on synthetic WADs that they build themselves, and `tests/reference/`, harnesses around the original game, its music, and PrBoom+.
 
 ## The transition
