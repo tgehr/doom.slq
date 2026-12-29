@@ -655,11 +655,10 @@ def findOn(const w:World)lifted:World{
 		stands:=kind<0||toggles&&od[ONE+MV_DIRECTION]=PLAT_RESTING;
 		if absolute(kind)=wanted&&od[ONE+MV_TAG]=about&&stops≠stands{
 			od[JB_NUMBER]+=1;
+			th[t+TH_KIND]=if stops then -wanted else wanted;
 			if stops{
-				th[t+TH_KIND]=-wanted;
 				th[t+MV_OLD]=od[ONE+MV_DIRECTION];
 			}else{
-				th[t+TH_KIND]=wanted;
 				th[t+MV_DIRECTION]=if !toggles||od[ONE+MV_TYPE]≠PLATFORM_TOGGLE then od[ONE+MV_OLD] else if od[ONE+MV_OLD]=PLAT_UP then PLAT_DOWN else PLAT_UP;
 			}
 		}

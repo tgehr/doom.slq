@@ -210,12 +210,12 @@ KIND_FRICTION:=12:!int[32];
 KIND_PUSHER:=13:!int[32];
 
 // Movers and lights share the table, with entries of their own.
-MV_DIRECTION:=2;   // 1 up, -1 down; for platforms the original's status
+MV_LINE:=2;        // by the rules of Boom, what has opened a door that brings light, as line+1
 MV_SPEED:=3;
 MV_LOW:=4;         // where it goes down to; of lights the darkest
 MV_HIGH:=5;        // where it goes up to, or a floor either way; the brightest
 MV_WAIT:=6;        // tics at the top, or in the dark
-MV_COUNT:=7;       // tics that are left
+MV_OLDSPEED:=7;    // and the speed of a crusher before something has been in its way
 MV_CRUSH:=8;
 MV_SECTOR:=9;
 MV_TAG:=10;
@@ -223,8 +223,8 @@ MV_OLD:=11;        // the direction from before it was stopped
 MV_TYPE:=12;       // of doors, floors, ceilings and platforms (DOOR_, FLOOR_, ...)
 MV_NEWSPECIAL:=13; // what a floor becomes when it arrives
 MV_NEWFLAT:=14;
-MV_OLDSPEED:=15;   // by the rules of Boom, that of a crusher before something has been in its way
-MV_LINE:=16;       // and what has opened a door that brings light, as line+1
+MV_DIRECTION:=MO_STATE; // 1 up, -1 down; for platforms the original's status
+MV_COUNT:=MO_TICS;      // tics that are left; a tic changes these two of most of what runs, so they are in the same places as what it changes of an object
 DOORSPEED:=131072:!int[32];
 DOORWAIT:=150:!int[32];
 PLATWAIT:=105:!int[32];
