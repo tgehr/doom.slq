@@ -118,8 +118,8 @@ JB_FOUND:=3;   // somebody whom it has found or made, by slot, or NOBODY
 JB_NUMBER:=4;  // how many it has found
 JB_WANTED:=5;  // the state that an action wants next, or SAME
 JB_STAMP:=6;   // validcount: a line with this number has been looked at (LI_STAMP)
-// What a job asks for, which is done at the end of its round, in this order: a sound, that something is removed,
-// and what has to do with a place.  Many jobs need that.
+// What a job asks for, which is done at the end of its round, in this order: that a switch shows its other face (RQ_SWITCH), a sound, that something is
+// removed, and what has to do with a place.  Many jobs need that.
 RQ_SOUND:=7;   // which one, and where it comes from (soundMade in src/sounds.slq)
 RQ_FROM:=8;
 RQ_GONE:=9;    // slot+1, or 0
@@ -216,7 +216,10 @@ LH_CEILING:=157;
 LH_BACKFLOOR:=158;
 LH_BACKCEILING:=159;
 LH_NEW:=160;
-registerCount:=161;
+// The line whose switch shows its other face, plus 1, or 0, and whether it can be used again.
+RQ_SWITCH:=161;
+RQ_AGAIN:=162;
+registerCount:=163;
 
 CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 PATHLIMIT:=assetPathLimit;

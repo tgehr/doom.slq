@@ -167,9 +167,9 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
 | `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 525 million | 19 million | 2.2 · 10^10 | 1.1 · 10^11 |
-| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 302 million | 10 million | 1.2 · 10^10 | 6.8 · 10^10 |
+| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 302 million | 10 million | 1.2 · 10^10 | 6.7 · 10^10 |
 | `renderView`, one view | 165 million | 4.4 million | 9.3 · 10^9 | 3.5 · 10^10 |
-| `ticOf`, the rules of the game | 41 million | 1.5 million | 1.8 · 10^9 | 2.1 · 10^10 |
+| `ticOf`, the rules of the game | 40 million | 1.5 million | 1.7 · 10^9 | 2.1 · 10^10 |
 
 A quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things.
 

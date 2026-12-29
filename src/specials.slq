@@ -389,38 +389,37 @@ def switchOrder(const texture:uint[16])lifted:int[32]{
 	return assetSwitchOrder[texture];
 }
 
-// P_ChangeSwitchTexture: show the other face, and pop back later if the switch can be used again.
-def switched(const w:World,const line:int[32],const again:𝔹)lifted:World{
-	(pl,th,se,li,od,ls):=dup(w);
-	if !again{ li[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
+// P_ChangeSwitchTexture: show the other face, and pop back later if the switch can be used again (served in src/tic.slq).
+def switched(const li:int[32]^lineEntries,const od:Order,const line:int[32],const again:𝔹)lifted:int[32]^lineEntries×Order{
+	(n,o):=(dup(li),dup(od));
+	if !again{ n[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
 	upper:=switchOrder(shownTexture(li,2*line,1:!int[32]));
 	middle:=switchOrder(shownTexture(li,2*line,2:!int[32]));
 	lower:=switchOrder(shownTexture(li,2*line,4:!int[32]));
 	part:=if upper<=middle&&upper<=lower then 1:int[32] else if middle<=lower then 2:int[32] else 4:int[32];
-	if upper=NONE&&middle=NONE&&lower=NONE{ return (pl,th,se,li,od,ls); }
+	if upper=NONE&&middle=NONE&&lower=NONE{ return (n,o); }
 	// The original lets the first button in its list make the sound.
 	b:=buttonStart;
-	od=soundAsked(od,SFX_SWTCHN,if li[b+BU_TIMER]≠0 then -(frontSector(li[b+BU_LINE])+1) else EVERYWHERE);
-	l:=lineRecord(keeperOf(2*line));
-	before:=li[l+LI_SWITCHED]&part;
-	li[l+LI_SWITCHED]=if before=0 then li[l+LI_SWITCHED]|part else li[l+LI_SWITCHED]&~part;
+	o=soundAsked(o,SFX_SWTCHN,if li[b+BU_TIMER]≠0 then -(frontSector(li[b+BU_LINE])+1) else EVERYWHERE);
+	l:=lineRecord(keeperOf(2*line))+LI_SWITCHED;
+	faces:=li[l];
+	before:=faces&part;
+	n[l]=if before=0 then faces|part else faces&~part;
 	if again{
 		free:=NOBODY:int[32];
-		busy:=false:𝔹;
 		for i in 0..BUTTONS{
 			timer:=li[b+BUTTON*i+BU_TIMER];
-			if timer≠0&&li[b+BUTTON*i+BU_LINE]=line{ busy=true:𝔹; }
+			if timer≠0&&li[b+BUTTON*i+BU_LINE]=line{ return (n,o); }
 			if timer=0&&free<0{ free=i as int[32]; }
 		}
-		if !busy&&free>=0{
-			e:=b+BUTTON*free;
-			li[e+BU_LINE]=line;
-			li[e+BU_PART]=part;
-			li[e+BU_SAVED]=before;
-			li[e+BU_TIMER]=35:int[32];
+		for i in 0..BUTTONS{
+			if free=i{
+				e:=b+BUTTON*i;
+				(n[e+BU_LINE],n[e+BU_PART],n[e+BU_SAVED],n[e+BU_TIMER])=(line,part,before,35:int[32]);
+			}
 		}
 	}
-	return (pl,th,se,li,od,ls);
+	return (n,o);
 }
 
 // --- Keys.
@@ -485,7 +484,7 @@ def useOn(const w:World)lifted:World{
 	if od[j+JO_STAGE]≠0{
 		(any,later,again):=(od[JB_RESULT]≠0,od[j+US_THEN],od[j+US_AGAIN]≠0);
 		od=jobDone(od,true);
-		if later=THEN_SWITCH||later=THEN_IFANY&&any{ return switched((pl,th,se,li,od,ls):World,line,again); }
+		if later=THEN_SWITCH||later=THEN_IFANY&&any{ od=switchAsked(od,line,again); }
 		if later=THEN_ONCE&&any{ li[l+LI_SPECIAL]=0:int[32]; }
 		return (pl,th,se,li,od,ls);
 	}
@@ -549,7 +548,7 @@ def useOn(const w:World)lifted:World{
 	if ends{
 		// The switch comes first then.
 		pl[LV_EXIT]=if effect=EFFECT_EXIT then 1:int[32] else 2:int[32];
-		return switched((pl,th,se,li,jobDone(od,true),ls):World,line,again);
+		return (pl,th,se,li,switchAsked(jobDone(od,true),line,again),ls);
 	}
 	if !pushes{
 		od[j+US_THEN]=later;

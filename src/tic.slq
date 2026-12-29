@@ -121,18 +121,19 @@ def ticOn(const w:World)lifted:World{
 	if stage=TIC_BUTTONS{
 		// The end of P_UpdateSpecials: switches pop back, one after the other.  Their sound comes from nowhere on the map, as in the
 		// original, which takes its position from the wrong place in memory.
-		pops:=-(1:int[32]);
+		(pops,line,part,saved):=(-(1:int[32]),0:int[32],0:int[32],0:int[32]);
 		for i in 0..BUTTONS{
-			timer:=buttonStart+BUTTON*i+BU_TIMER;
-			if li[timer]≠0&&next=0{ li[timer]=li[timer]-1; }
-			if li[timer]=0&&li[timer-BU_TIMER+BU_PART]≠0&&pops<0{ pops=i as int[32]; }
+			e:=buttonStart+BUTTON*i;
+			if li[e+BU_TIMER]≠0&&next=0{ li[e+BU_TIMER]-=1; }
+			if li[e+BU_TIMER]=0&&li[e+BU_PART]≠0&&pops<0{
+				(pops,line,part,saved)=(i as int[32],li[e+BU_LINE],li[e+BU_PART],li[e+BU_SAVED]);
+				li[e+BU_PART]=0:int[32];
+			}
 		}
 		od[j+TI_NEXT]=1:int[32];
 		if pops>=0{
-			e:=buttonStart+BUTTON*pops;
-			l:=lineRecord(keeperOf(2*li[e+BU_LINE]));
-			li[l+LI_SWITCHED]=(li[l+LI_SWITCHED]&~li[e+BU_PART])|li[e+BU_SAVED];
-			li[e+BU_PART]=0:int[32];
+			l:=lineRecord(keeperOf(2*line))+LI_SWITCHED;
+			li[l]=(li[l]&~part)|saved;
 			return (pl,th,se,li,soundAsked(od,SFX_SWTCHN,NOWHERE-pops),ls);
 		}
 		if assetPlayers>1{
@@ -309,10 +310,11 @@ def rarerSearched(const w:World,const what:int[32])lifted:World{
 // What a job has asked for.
 def served(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
+	if od[RQ_SWITCH]≠0{ (li,od)=switched(li,od,od[RQ_SWITCH]-1,od[RQ_AGAIN]≠0); }
 	pl=soundMade(pl,th,od[RQ_SOUND],od[RQ_FROM]);
 	od[RQ_SOUND]=SFX_NONE:int[32];
 	(gone,kind,who,begins):=(od[RQ_GONE]-1,od[RQ_KIND]-1,od[RQ_MOVED]-1,od[RQ_BEGINS]≠0);
-	for each in [RQ_GONE,RQ_KIND,RQ_MOVED,RQ_BEGINS]{ od[each]=0:int[32]; }
+	for each in [RQ_SWITCH,RQ_GONE,RQ_KIND,RQ_MOVED,RQ_BEGINS]{ od[each]=0:int[32]; }
 	if gone>=0{ (pl,th,se,li,od,ls)=removed((pl,th,se,li,od,ls):World,gone); }
 	if kind>=0||who>=0||begins{
 		(x,y):=(od[RQ_X],od[RQ_Y]);

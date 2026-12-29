@@ -377,7 +377,7 @@ def jobsMoved(const w:World)lifted:World{
 	return (pl,th,se,li,od,ls);
 }
 
-// What a job asks for at the end of its round: a sound, from a thing (by slot), from a sector (as -(number+1)), from
+// What a job asks for at the end of its round: that a switch shows its other face; a sound, from a thing (by slot), from a sector (as -(number+1)), from
 // somebody who picks something up (PICKING+slot), for one player or from everywhere; that something is removed; and
 // that something new appears, or goes somewhere else at once.  Only the last two have to do with a place, for which its
 // sector is looked for, and so has P_CheckPosition (boxBegun in src/search.slq).  A job can ask for one of these in a round.
@@ -387,6 +387,12 @@ def soundAsked(const od:Order,const sound:int[32],const from:int[32])lifted:Orde
 	o:=dup(od);
 	o[RQ_SOUND]=sound;
 	o[RQ_FROM]=from;
+	return o;
+}
+def switchAsked(const od:Order,const line:int[32],const again:𝔹)lifted:Order{
+	o:=dup(od);
+	o[RQ_SWITCH]=line+1;
+	o[RQ_AGAIN]=again as int[32];
 	return o;
 }
 def removalAsked(const od:Order,const slot:int[32])lifted:Order{
