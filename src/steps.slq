@@ -293,7 +293,7 @@ def putOn(const w:World)lifted:World{
 		od[j+JO_STAGE]=1:int[32];
 		od=jobBegun(od,J_STOMP,slot,0:int[32],0:int[32],0:int[32]);
 		od=blocksWithin(od,map,od[TM_LEFT]-MAXRADIUS,od[TM_RIGHT]+MAXRADIUS,od[TM_BOTTOM]-MAXRADIUS,od[TM_TOP]+MAXRADIUS);
-		return (pl,th,se,li,thingsBegun(od,map,ls),ls);
+		return (pl,th,se,li,thingsBegun(od),ls);
 	}
 	od=jobOver(od);
 	if od[JB_RESULT]≠0{
@@ -313,7 +313,7 @@ def stompOn(const w:World)lifted:World{
 		more:=true:𝔹;
 		(od,more)=blockAfter(od);
 		if !more{ return (pl,th,se,li,jobDone(od,true),ls); }
-		return (pl,th,se,li,thingsNext(od,map,ls),ls);
+		return (pl,th,se,li,thingsNext(od),ls);
 	}
 	who:=od[TM_SLOT]-1;
 	reach:=od[ONE+MO_RADIUS]+od[WHO+MO_RADIUS];

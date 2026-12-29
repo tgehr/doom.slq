@@ -209,7 +209,8 @@ def moverOf(
 	return m;
 }
 // A record for a mover or a light at the end of the running order.  When no
-// slot is free nothing happens; the original allocates without limit.
+// slot is free nothing happens; the original allocates without limit.  This is for jobs that are about nobody, so
+// it can be where they have a record at hand (jobAtHand in src/tic.slq).
 def startMover(const w:World,const sector:int[32],const m:Mover)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
 	if od[OD_FREE]=0{ return (pl,th,se,li,od,ls); }
@@ -219,11 +220,11 @@ def startMover(const w:World,const sector:int[32],const m:Mover)lifted:World{
 	last:=od[OD_COUNT];
 	ls[LS_ORDER][last]=slot;
 	od[OD_COUNT]+=1;
-	t:=THING*slot;
-	stamp:=(th[t+TH_STAMP]+1)&32767;
-	for k in 0..THING{ th[t+k]=if k<MOVER then m[k] else 0:int[32]; }
-	th[t+TH_STAMP]=stamp;
-	th[t+MV_SECTOR]=sector;
+	stamp:=(th[THING*slot+TH_STAMP]+1)&32767;
+	for k in 0..THING{ th[OWN+k]=if k<MOVER then m[k] else 0:int[32]; }
+	th[OWN+TH_STAMP]=stamp;
+	th[OWN+MV_SECTOR]=sector;
+	od[SLOT]=slot;
 	// Lights do not keep other things from moving their sector.
 	s:=sectorRecord(sector);
 	if movesFloor(m[TH_KIND]){ se[s+SE_MOVER]=slot+1; }

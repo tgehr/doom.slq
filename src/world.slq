@@ -326,7 +326,8 @@ World:=Players×int[32]^thingEntries×int[32]^sectorEntries×int[32]^lineEntries
 Order:=int[32]^orderEntries;
 // The table with another one on top of it, which has to be over before that goes on.  What a, b and c are
 // depends on the job.  What else it has in its record, it has to begin with itself: that is what
-// another one has left there.  Until the round is over, its record is at JOB_NEW.  A round begins one at most.
+// another one has left there.  Until jobsMoved puts it on top, its record is at JOB_NEW.  Each of the two parts of a
+// round begins one at most.
 def jobBegun(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
 	o:=dup(od);
 	o[JB_NEW]=1:int[32];
@@ -353,7 +354,7 @@ def jobDone(const od:Order,const result:𝔹)lifted:Order{
 def jobBecome(const od:Order,const what:int[32],const slot:int[32],const a:int[32],const b:int[32],const c:int[32])lifted:Order{
 	return jobBegun(jobOver(od),what,slot,a,b,c);
 }
-// At the end of a round, what has been on top gets onto the stack if there is another one now, and what has been below it comes from there if it is
+// After each part of a round, what has been on top gets onto the stack if there is another one now, and what has been below it comes from there if it is
 // over.  Where there is no room for one more, it is left out.
 def jobsMoved(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);

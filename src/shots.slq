@@ -226,8 +226,7 @@ def blastBegun(const w:World,const spot:int[32],const source:int[32],const amoun
 	od[j+CK_FIRST]=(x-reach-assetMapBlockX[map]) div BLOCKSIZE;
 	od[j+CK_LAST]=(x+reach-assetMapBlockX[map]) div BLOCKSIZE;
 	od[j+CK_ROW]=od[j+CK_FIRST];
-	od[j+CK_NEXT]=blockFirst(map,ls,od[j+CK_ROW],od[j+CK_COLUMN]);
-	return (pl,th,se,li,od,ls);
+	return (pl,th,se,li,thingsBegun(od),ls);
 }
 def blastOn(const w:World)lifted:World{
 	(pl,th,se,li,od,ls):=dup(w);
@@ -244,8 +243,7 @@ def blastOn(const w:World)lifted:World{
 			more:=true:𝔹;
 			(od,more)=blockAfter(od);
 			if !more{ return (pl,th,se,li,jobOver(od),ls); }
-			od[j+CK_NEXT]=blockFirst(pl[LV_MAP],ls,od[j+CK_ROW],od[j+CK_COLUMN]);
-			return (pl,th,se,li,od,ls);
+			return (pl,th,se,li,thingsNext(od),ls);
 		}
 		kind:=od[ONE+MO_TYPE];
 		gap:=larger(absolute(od[ONE+MO_X]-od[WHO+MO_X]),absolute(od[ONE+MO_Y]-od[WHO+MO_Y]))-od[ONE+MO_RADIUS];

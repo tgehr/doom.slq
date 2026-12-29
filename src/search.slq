@@ -66,16 +66,29 @@ def blockAfter(const od:Order)lifted:Order×𝔹{
 	more:=o[j+CK_COLUMN]<=o[j+CK_RIGHT];
 	return (o,more);
 }
-// The first thing of the block that the search is at, for the same two.
-def thingsBegun(const od:Order,const map:int[32],const ls:Lists)lifted:Order{
+// The first thing of the block that the search is at, for the same two.  Several kinds of searches and jobs want to know that, so it is found once for all of them, at the
+// end of the round.
+def thingsBegun(const od:Order)lifted:Order{
 	o:=dup(od);
-	o[JOB_NEW+CK_NEXT]=blockFirst(map,ls,o[JOB_NEW+CK_COLUMN],o[JOB_NEW+CK_ROW]);
+	o[JB_BLOCK]=2:int[32];
 	return o;
 }
-def thingsNext(const od:Order,const map:int[32],const ls:Lists)lifted:Order{
+def thingsNext(const od:Order)lifted:Order{
 	o:=dup(od);
-	o[JOB_TOP+CK_NEXT]=blockFirst(map,ls,o[JOB_TOP+CK_COLUMN],o[JOB_TOP+CK_ROW]);
+	o[JB_BLOCK]=1:int[32];
 	return o;
+}
+def blockFound(const w:World)lifted:World{
+	(pl,th,se,li,od,ls):=dup(w);
+	asked:=od[JB_BLOCK];
+	if asked≠0{
+		od[JB_BLOCK]=0:int[32];
+		(what,column,row):=if asked=1 then (od[JOB_TOP+JO_WHAT],od[JOB_TOP+CK_COLUMN],od[JOB_TOP+CK_ROW]) else (od[JOB_NEW+JO_WHAT],od[JOB_NEW+CK_COLUMN],od[JOB_NEW+CK_ROW]);
+		// Explosions go through them the other way (blastBegun in src/shots.slq).
+		first:=if what=J_BLAST then blockFirst(pl[LV_MAP],ls,row,column) else blockFirst(pl[LV_MAP],ls,column,row);
+		if asked=1{ od[JOB_TOP+CK_NEXT]=first; }else{ od[JOB_NEW+CK_NEXT]=first; }
+	}
+	return (pl,th,se,li,od,ls);
 }
 // The first line there.
 def linesBegun(const od:Order,const map:int[32])lifted:Order{
@@ -135,7 +148,7 @@ def checkBegun(const w:World,const slot:int[32],const x:int[32],const y:int[32])
 	od=jobBegun(od,J_CHECK,slot,0:int[32],0:int[32],0:int[32]);
 	// The things that are in the way can be in other blocks than the box: that is about their middle.
 	od=blocksWithin(od,map,od[TM_LEFT]-MAXRADIUS,od[TM_RIGHT]+MAXRADIUS,od[TM_BOTTOM]-MAXRADIUS,od[TM_TOP]+MAXRADIUS);
-	return (pl,th,se,li,thingsBegun(od,map,ls),ls);
+	return (pl,th,se,li,thingsBegun(od),ls);
 }
 
 // Going somewhere is a job for src/steps.slq, which begins with that search.  It can also be no more than that.
@@ -203,7 +216,7 @@ def checkOn(const w:World)lifted:World{
 		if od[j+CK_NEXT]=0{
 			(od,more)=blockAfter(od);
 			if more{
-				od=thingsNext(od,map,ls);
+				od=thingsNext(od);
 			}else{
 				od=linesNext(blocksAgain(od,map,od[TM_LEFT],od[TM_RIGHT],od[TM_BOTTOM],od[TM_TOP]),map);
 				if od[j+JO_STAGE]=0{ od[j+JO_STAGE]=1:int[32]; }
@@ -423,8 +436,8 @@ OVERSLOPE:=142;
 
 // The record: a block, where the search is in its list of lines, and how many are left, the next one of its things,
 // as slot+1, and whether these count at all.
-PT_COLUMN:=JO_A;
-PT_ROW:=JO_B;
+PT_COLUMN:=CK_COLUMN;
+PT_ROW:=CK_ROW;
 PT_PLACE:=JO_C;
 PT_LEFT:=JO_D;
 PT_THINGS:=JO_E;
@@ -471,7 +484,8 @@ def pathBegun(const w:World,const fromX:int[32],const fromY:int[32],const toX:in
 	(place,count):=linesInBlock(map,bx,by);
 	od[j+PT_PLACE]=place;
 	od[j+PT_LEFT]=count;
-	od[j+PT_NEXT]=if things then blockFirst(map,ls,bx,by) else 0:int[32];
+	od[j+PT_NEXT]=0:int[32];
+	if things{ od=thingsBegun(od); }
 	return (pl,th,se,li,od,ls);
 }
 def pathOn(const w:World)lifted:World{
@@ -522,7 +536,7 @@ def pathOn(const w:World)lifted:World{
 				(place,left):=linesInBlock(map,bx,by);
 				od[j+PT_PLACE]=place;
 				od[j+PT_LEFT]=left;
-				od[j+PT_NEXT]=if od[j+PT_THINGS]≠0 then blockFirst(map,ls,bx,by) else 0:int[32];
+				if od[j+PT_THINGS]≠0{ od=thingsNext(od); }
 			}
 		}
 	}

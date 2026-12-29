@@ -183,7 +183,7 @@ NO_WHO:=62;
 // What there is around a sector: AR_ in src/sectors.slq.
 AR_FIRST:=63;
 // The stack.  The record of the job on top is not on it, but always in one place, so that a round does not have to look for it, and so is that of one that
-// a round puts on top of it.  When the round is over (jobsMoved in src/world.slq), they get to where they belong.
+// a round puts on top of it.  After each part of the round (jobsMoved in src/world.slq), they get to where they belong.
 JB_OVER:=78;   // whether the one on top is over
 JB_NEW:=79;    // whether there is another one
 JOB_TOP:=80:!int[32];
@@ -192,13 +192,16 @@ JOB_NEW:=96:!int[32];
 SL_NEAREST:=112;
 SL_WALL:=113;
 // In a circuit, all kinds of searches are in every round of one.  So what they want to know of things is looked for once for all of them (lookedAt in src/tic.slq):
-// whom the round is about, by slot, and the beginning of that record, and of the record of whoever the search is for, as they are before the round.
+// whom the round is about, by slot, and the beginning of that record, as it is before the round, and of the record of whoever the search is for.  In a round of a job, the
+// slot is the one whose record is at hand (OWN in src/world.slq).
 SLOT:=114;
 ONE:=115;
 WHO:=135;
 ONEKNOWN:=20;  // so many entries
 WHOKNOWN:=12;
-registerCount:=147;
+// Whether the first thing of a block has to be found, for the search on top (1) or for one that begins (2).
+JB_BLOCK:=147;
+registerCount:=148;
 
 CROSSLIMIT:=assetCrossLimit; // 24, or more if nothing is to have an end
 PATHLIMIT:=assetPathLimit;

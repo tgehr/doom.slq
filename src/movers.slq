@@ -91,7 +91,8 @@ def heightsBegun(const w:World,const sector:int[32],const crush:int[32])lifted:W
 	od[j+CK_ROW]=bottom;
 	od[j+CK_FIRST]=bottom;
 	od[j+CK_LAST]=top;
-	od[j+CK_NEXT]=if bx<=right&&bottom<=top then blockFirst(pl[LV_MAP],ls,bx,bottom) else 0:int[32];
+	od[j+CK_NEXT]=0:int[32];
+	if bx<=right&&bottom<=top{ od=thingsBegun(od); }
 	return (pl,th,se,li,od,ls);
 }
 def heightsOn(const w:World)lifted:World{
@@ -144,7 +145,7 @@ def heightsOn(const w:World)lifted:World{
 	more:=true:𝔹;
 	(od,more)=blockAfter(od);
 	if !more{ return (pl,th,se,li,jobDone(od,od[j+HE_STUCK]≠0),ls); }
-	od=thingsNext(od,pl[LV_MAP],ls);
+	od=thingsNext(od);
 	return (pl,th,se,li,od,ls);
 }
 

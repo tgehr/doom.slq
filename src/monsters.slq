@@ -428,7 +428,7 @@ def bodiesOn(const w:World)lifted:World{
 		more:=true:𝔹;
 		(od,more)=blockAfter(od);
 		if !more{ return (pl,th,se,li,jobDone(od,false),ls); }
-		return (pl,th,se,li,thingsNext(od,map,ls),ls);
+		return (pl,th,se,li,thingsNext(od),ls);
 	}
 	(kind,x,y):=(od[ONE+MO_TYPE],od[ONE+MO_X],od[ONE+MO_Y]);
 	reach:=assetTypeRadius[kind]+assetTypeRadius[MT_VILE];
@@ -468,7 +468,7 @@ def raiseOn(const w:World)lifted:World{
 			k:=JOB_NEW;
 			od[k+BO_X]=x;
 			od[k+BO_Y]=y;
-			od=thingsBegun(od,pl[LV_MAP],ls);
+			od=thingsBegun(od);
 			return (pl,th,se,li,od,ls);
 		}
 	}
