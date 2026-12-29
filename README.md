@@ -171,7 +171,9 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 | `renderView`, one view | 171 million | 4.5 million | 9.2 · 10^9 | 3.1 · 10^10 |
 | `ticOf`, the rules of the game | 40 million | 1.5 million | 1.7 · 10^9 | 2.1 · 10^10 |
 
-More than a quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things.
+More than a quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things. These also take 1.1 of the 1.8 million qubits of a state: there is room for 1,058 of them, with 32 numbers each.
+
+This counts a function each time it is called. In a circuit that can call subroutines, each has to be there only once for every combination of classical arguments: for `netStep` these are 15,600 subroutines, with 21 million operations and 3.8 · 10^9 gates.
 
 For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR). The functions in `src/play.slq` have a fixed size of the frame, so one of them can be taken:
 
@@ -182,7 +184,7 @@ slq2d/build/slq2d src/play.slq --compile=playStep --output=step.hqir
 
 For the shareware version that is 66 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes half a minute and 4 GB of memory. For this, Silq's frontend makes a function of every loop, and goes through what is in one again for each loop around it. So loops with a lot in them are in functions of their own here.
 
-`hqir`, which optimizes HQIR, makes OpenQASM of it, and slq2d runs that, too. For single functions this works: `tests/test_circuits.py` does it with eight of them, and what comes out is what the functions give directly. The estimate above is a low one, compared with these circuits. With the patches for `hqir` that came out of this port, they have between 1.05 times (`highestBit`) and 21 times (`distanceEstimate`) as many gates with two controls, because a sum or a comparison takes several for each bit, and because all that is only needed on the way has to be uncomputed. A whole step is out of reach for now, since `hqir` puts all functions into one, and has all of its gates in memory.
+`hqir`, which optimizes HQIR, makes OpenQASM of it, and slq2d runs that, too. For single functions this works: `tests/test_circuits.py` does it with eight of them, and what comes out is what the functions give directly. The estimate above is a low one, compared with these circuits. With the patches for `hqir` that came out of this port, they have between 1.05 times (`highestBit`) and 21 times (`distanceEstimate`) as many gates with two controls, because a sum or a comparison takes several for each bit, and because all that is only needed on the way has to be uncomputed. Only a long constant table takes fewer, since `hqir` looks into it by rows: 814 for 4,096 bytes. A whole step is out of reach for now, since `hqir` puts all functions into one, and has all of its gates in memory.
 
 ## Rendering
 

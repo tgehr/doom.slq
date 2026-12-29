@@ -16,6 +16,9 @@ many of them.
 From the widths of numbers it also estimates how many of its gates have two controls (Toffoli gates), as simple circuits for all of that
 would have them, before anything has been uncomputed: as many as there are bits for a sum, a comparison or a choice, half the square of
 that for a product, one for each entry of a constant table, and for those of an array from the state one for each of their bits.
+
+A circuit can also have each function once, and call it wherever it is needed.  Two calls are one of the same function if
+what they give it that is classical is the same.
 """
 
 from __future__ import annotations
@@ -169,6 +172,14 @@ def gates_of(sign: str, one: Any, other: Any) -> tuple[str, int]:
     if sign in ("&", "|", "~") and known is not None or sign == "~":
         return "sums", 0
     return "sums", bits
+
+
+def qubits(value: Any) -> int:
+    """How many bits of a value depend on the state."""
+    value = plain(value)
+    if isinstance(value, Qubits):
+        return value.bits * (1 if value.length is None else value.length)
+    return sum(map(qubits, value)) if isinstance(value, (tuple, list)) else 0
 
 
 def shape(value: Any) -> Any:
@@ -695,6 +706,15 @@ class Step:
     def entries(self) -> int:
         return sum(size * times for size, times in self.looks.items())
 
+    def qubits(self) -> int:
+        """How many bits of what comes out depend on the state."""
+        return qubits(self.counted[self.first].result)
+
+    def once(self) -> tuple[int, int, int]:
+        """How many functions there are, and the operations and gates in them, if each is there only once."""
+        each = [self.counted[key] for key in self.operations]
+        return len(each), sum(one.operations for one in each), sum(one.gates.total() for one in each)
+
     def lines(self, least: float, deepest: int, gates: bool = False) -> list[str]:
         """The functions that make up at least such a share of everything, with what each comes to below who calls it."""
         found, all_of = [], self.gates if gates else self.operations
@@ -730,6 +750,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"places in arrays that depend on the state: {sum(step.looks.values()):,}, which can be {step.entries():,} entries in all")
     for size, times in sorted(step.looks.items(), key=lambda pair: -pair[0] * pair[1])[:args.arrays]:
         print(f"  {times:,} times one of {size:,}: {size * times:,}")
+    functions, operations, gates = step.once()
+    print(f"with each function there only once: {functions:,} functions, {operations:,} operations, and about {gates:,} gates with two controls")
+    print(f"qubits that come out: {step.qubits():,}")
     return 0
 
 

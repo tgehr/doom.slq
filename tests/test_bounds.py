@@ -128,6 +128,14 @@ class CountTests(unittest.TestCase):
         self.assertLess(example(classical.format("1=2")).total(), example(classical.format("1=1")).total())
         self.assertGreater(example(classical.format("x=2")).total(), example(classical.format("1=1")).total())
 
+    def test_what_comes_out_and_what_is_there_once(self):
+        text = "def twice(const x:int[32],n:!ℕ)lifted:int[32]{{ return x+x; }}\ndef main(const x:int[32])lifted:int[32]^2{{ return (twice(x,1)+twice(x,1),twice(x,{})); }}"
+        same, other = (example(text.format(number)) for number in (1, 2))
+        self.assertEqual((same.once()[0], other.once()[0], same.total()), (2, 3, other.total()))
+        self.assertEqual(same.total() - same.once()[1], 2 * (other.once()[1] - same.once()[1]))
+        self.assertEqual(same.qubits(), 64)
+        self.assertEqual(example("def main(const x:int[32])lifted:!ℕ×𝔹{ return (7:!ℕ,x=1); }").qubits(), 1)
+
     def test_conditions(self):
         """If something classical is in a condition on qubits, that is on qubits, too, and both of its branches are there."""
         text = "def main(const x:int[32],const a:int[32]^8)lifted:int[32]{{ {} return 0:int[32]; }}"
