@@ -147,7 +147,7 @@ class LevelTests(unittest.TestCase):
         self.assertEqual([found[f"assetMap{part}"][front] for part in ("Below", "Between", "Above")], [2, 0, 1])
         self.assertEqual([sum(found[f"assetMap{part}"]) for part in ("Below", "Between", "Above")], [2, 0, 1])
         self.assertEqual(metadata["colormaps"], 3 * 34)
-        self.assertEqual(found["assetColormap"][34 * 256:68 * 256], list(extra["MUD"]))
+        self.assertEqual(struct.pack("<1088Q", *found["assetColormap"][34 * 32:68 * 32]), extra["MUD"])
         textures = metadata["texture_names"]
         self.assertEqual([found[f"side{part}"][2 * MIDDLE] for part in ("Upper", "Middle", "Lower")], [NONE, textures.index("UPPER"), NONE])
         # One sees through the lines with the tag, or through this one only, and with a filter of its own, if there is one.

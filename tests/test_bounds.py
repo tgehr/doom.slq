@@ -86,14 +86,15 @@ class BoundsTests(unittest.TestCase):
 
     def test_a_step_has_a_bounded_size(self):
         step = self.counted(self.assets)
-        self.assertLess(step.total(), 450_000_000)
+        self.assertLess(step.total(), 550_000_000)
         self.assertGreater(step.total(), 100_000_000)
         self.assertGreater(step.entries(), step.total())
-        self.assertLess(step.gates[step.first], 300_000_000_000)
+        self.assertLess(step.gates[step.first], 200_000_000_000)
 
     def test_searches_have_copies_of_what_they_need(self):
         text = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "src").glob("*.slq"))
         numbers = {name: int(number) for name, number in re.findall(r"^(\w+):=(\d+);", text, re.MULTILINE)}
+        numbers.update((name, numbers[other]) for name, other in re.findall(r"^(\w+):=([A-Z]\w+);", text, re.MULTILINE) if other in numbers)
         for whose in ("WHO", "ONE"):
             entries = {numbers[name] for name in re.findall(rf"od\[{whose}\+([A-Z]\w+)\]", text)}
             self.assertTrue(entries)
@@ -103,7 +104,7 @@ class BoundsTests(unittest.TestCase):
         """Or it could not be counted.  By the rules of Boom there are more tables, and most levels do not have something for all of them."""
         assets = emit_assets(self.wad, "E1M1", boom=True)[0]
         self.assertIn("assetCurrentKind:=[]:!", assets)
-        self.assertGreater(self.counted(assets).total(), 450_000_000)
+        self.assertGreater(self.counted(assets).total(), 550_000_000)
 
 
 class CountTests(unittest.TestCase):

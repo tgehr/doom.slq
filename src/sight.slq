@@ -255,7 +255,7 @@ def isSky(const flat:int[32])lifted:𝔹{
 }
 
 // The row of a texture's column, which begins again after so many rows.  That is always 128 in the original, but in
-// Boom it is the height of the texture, or 0 if it does not.
+// Boom it follows from the height of the texture, or it is 0 if it does not.
 def rowIn(const frac:int[32],const tall:int[32])lifted:int[32]{
 	row:=frac div 65536;
 	if assetBoom=0{ return row&127; }
@@ -266,7 +266,9 @@ def rowIn(const frac:int[32],const tall:int[32])lifted:int[32]{
 def endsBefore(const row:int[32],const tall:int[32])lifted:𝔹{ return if assetBoom=0 then row>=128 else tall≠0&&row>=tall; }
 def tallnessOf(const texture:uint[16])lifted:int[32]{
 	if assetBoom=0||texture=65535{ return 0:int[32]; }
-	return assetTextureHeight[texture];
+	// Where a column would have an odd number of words, it is there twice (drawn_tables in tools/embed_wad.py).
+	height:=assetTextureHeight[texture];
+	return if (height&15)=8 then 2*height else height;
 }
 
 // How far the textures of a side have been moved, 16.16.

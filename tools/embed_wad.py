@@ -584,13 +584,16 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     """What columns of walls and things are drawn from.
 
     That is the patches as they are in the WAD, and the blocks of textures that follow from several
-    patches, in two tables of bytes: one for walls and the sky, and one for things and for
-    textures with holes.  The original can read beyond the end of either, but not
-    farther than 128 bytes after the start of a post.  Only things and the textures of lines with two
-    sides (``gratings``) have posts.  The original also looks for them in a block, which has none, so it
-    takes pixels for their heads, until it finds one that is the end.  That can be anywhere in the
-    memory; here it comes 128 bytes after the block.  In Boom, all columns of textures are put together
-    first.
+    patches.  The original can read beyond the end of either, but not farther than 128 bytes after the
+    start of a post.  Only things and the textures of lines with two sides (``gratings``) have posts.
+    The original also looks for them in a block, which has none, so it takes pixels for their heads,
+    until it finds one that is the end.  That can be anywhere in the memory; here it comes 128 bytes
+    after the block.  In Boom, all columns of textures are put together first.
+
+    There are two tables of bytes, one for things and for textures with holes, and one for walls and the
+    sky.  The latter has columns of its own, of 128 bytes each, and in Boom of as many as a texture has
+    rows.  Each of them starts at a multiple of 16 and has a multiple of 16 bytes.  Where that takes
+    eight more, a column in Boom is there twice.
 
     Another table has all posts of a column one after the other: where the pixels of each are, the row in
     which it starts, how many there are, whether there is one more, and whether none of those after it
@@ -599,8 +602,21 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
     entry is there for columns without posts.  For ``gratings``, these numbers come after the places of the
     columns.
     """
-    # The wall begins with a column that has nothing but the first colour, for a sky that has no texture.
-    wall, drawn = bytearray(8), bytearray()
+    wall, drawn = bytearray(), bytearray()
+    places: dict[tuple[bool, bytes], int] = {}  # columns that are the same are there only once
+
+    def place_of(column: bytes, posted: bool = False) -> int:
+        """Where a whole column starts."""
+        table = drawn if posted else wall
+        if (posted, column) not in places:
+            places[posted, column] = len(table)
+            table.extend(column)
+            if not posted:
+                table.extend(column if len(column) % 16 == 8 else bytes(-len(column) % 16))
+        return places[posted, column]
+
+    # The first one has nothing but the first colour, for a sky that has no texture.
+    place_of(bytes(REACH))
 
     def put(table: bytearray, data: bytes, columns: Sequence[int], posted: bool = True) -> int:
         """Add a block of bytes, whose columns start at these places, to a table.  The result is where it is."""
@@ -654,20 +670,16 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
                 places[texture.name] = [(patches[name] if name else block) + start for name, start in texture.columns]
             return places
 
-        walls = places_in(wall, textures, False)
+        whole = bytearray()
+        walls = places_in(whole, textures, False)
+        whole.extend(bytes(REACH))
         hanging = places_in(drawn, [texture for texture in textures if texture.name in gratings], True)
-        return [walls[texture.name] + [add_posts(place) for place in hanging.get(texture.name, ())] for texture in textures]
+        return [
+            [place_of(bytes(whole[place:place + REACH])) for place in walls[texture.name]] + [add_posts(place) for place in hanging.get(texture.name, ())]
+            for texture in textures
+        ]
 
     def boom_columns() -> list[list[int]]:
-        places: dict[tuple[bool, bytes], int] = {}  # those that are the same are there only once
-
-        def place_of(column: bytes, posted: bool = False) -> int:
-            table = drawn if posted else wall
-            if (posted, column) not in places:
-                places[posted, column] = len(table)
-                table.extend(column)
-            return places[posted, column]
-
         columns = []
         for texture in textures:
             walls = [place_of(texture.composite[start:start + texture.height]) for _, start in texture.columns]
@@ -681,9 +693,8 @@ def drawn_tables(wad: Wad, textures: Sequence[Texture], sprites: Sequence[Patch]
         starts_at = struct.unpack_from(f"<{sprite.width}I", sprite.data, 8)
         place = put(drawn, sprite.data, starts_at)
         hanging.append([add_posts(place + start + 3) for start in starts_at])
-    # Who takes a word, or 16 of a wall, can take the next ones, too.
-    drawn.extend(bytes(8))
-    wall.extend(bytes(-len(wall) % 128 + 128))
+    # Who takes a word can take the next one, too, and whoever takes one takes an even and an odd one.
+    drawn.extend(bytes(-len(drawn) % 16 + 16))
     return [
         ("assetTextureWidth", "int[32]", [texture.width for texture in textures]),
         ("assetTextureHeight", "int[32]", [texture.height for texture in textures]),
@@ -882,7 +893,8 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         packed("assetPalettes", *(("uint[8]", [each[place] for each in colors]) for place in range(3))),
         ("assetGamma", "uint[8]", gamma_table()),
         ("assetTextScreen", "uint[8]", text_screen(wad, boom)),
-        ("assetColormap", "uint[8]", list(colormap)),
+        ("assetColormap", "uint[64]", pack_bytes(colormap)),
+        ("assetBlur", "uint[64]", pack_bytes(colormap[6 * 256:7 * 256])),
         ("assetFilters", "uint[8]", list(filter_bytes)),
         ("assetFineSine", "int[32]", fine_sine()),
         ("assetFineTangent", "int[32]", fine_tangent()),

@@ -73,14 +73,14 @@ class ScreenTests(unittest.TestCase):
         # A card and the shotgun, a message that is too long for a line, and part of a picture.
         state = "furnished(initialDoomState())"
         pictures = f"partPlaced(overBackground({state}[0][0],{state}[1][0]),PIC_STBAR,20:int[32],3:int[32],100:int[32],5:int[32],33:int[32],20:int[32])"
-        title = "painted[96,64](blackFrame[96,64](),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]),0:int[32],vector(96,0:int[32]))[0]"
+        title = "painted[96,64](blackFrame[96,64](),placed(noPictures(),PIC_TITLEPIC,0:int[32],0:int[32]),-(1:int[32]),vector(96,0:int[32]))[0]"
         # The lines of the first view have been seen when the map is opened.
         opened = "playKeys(screenOf[320,200,true](initialDoomState(),0)[1],single(8192:uint[64]))"
         looked = f"{opened}[0],recordFor({opened}[0][0],0:int[32]),{opened}[1][0]"
         expressions = {
             "pictures": f"measure({pictures})", "title": pixels((96, 64), title),
             **{
-                ("pictures", size): pixels(size, f"painted[{size[0]},{size[1]}]({filled(size, 77)},{pictures},0:int[32],vector({size[0]},0:int[32]))[0]")
+                ("pictures", size): pixels(size, f"painted[{size[0]},{size[1]}]({filled(size, 77)},{pictures},-(1:int[32]),vector({size[0]},0:int[32]))[0]")
                 for size in SIZES
             },
             **{
@@ -104,7 +104,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_pictures(self):
         # In a list are two words with four numbers for each picture (Pictures in src/pictures.slq).
-        words, count = self.got["pictures"]
+        words, count, _ = self.got["pictures"]
         numbers = [[(word >> 16 * k) % (1 << 16) for word in words[2 * number:2 * number + 2] for k in range(4)] for number in range(count)]
         entries = [
             [picture, *(each - (each >> 15 << 16) for each in (x, y)), left * 256 + top, width * 256 + height]

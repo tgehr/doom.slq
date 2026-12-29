@@ -108,7 +108,7 @@ def renderView[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	(groups,words,rows):=(groupsOf(width),columnWords(height),runBlocks(height));
 	(pieces,hides):=gapsFilled[width](sight,ended,planes,looks,ages,gaps);
 	(numbers,all4):=floorsSpread[groups,words,height,false,gapBlocks(width),floorRounds(width)](pieces);
-	(drawn,all5):=stripsDrawn[groups,words,height,true,stripBlocks(width),wallRounds(width,height)](numbers,solid,vector(256,0:uint[8]));
+	(drawn,all5):=stripsDrawn[groups,words,height,true,stripBlocks(width),wallRounds(width,height)](numbers,solid,vector(32*assetBoom,0:uint[64]));
 	(runs,many,all6):=if hides then runsAlso[width,groups,words,height,rows,gapBlocks(width),floorRounds(width)](drawn,pieces)
 		else runsFound[width,groups,words,height,rows](drawn);
 	picture:=floorsColored[width,height,groups,words,rows,keeping](

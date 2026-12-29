@@ -35,8 +35,13 @@ def animatedFlat(const flat:uint[16],const tic:int[32])lifted:uint[16]{
 	return assetFlatAnimationFrames[assetFlatAnimationOffset[flat]+phase];
 }
 
+// What a colour becomes by one of the colour maps, of which each word has eight.
+def shaded(const level:int[32],const color:uint[8])lifted:uint[8]{
+	return packedByte(assetColormap[32*level+int8(color) div 8],wide(int8(color)&7));
+}
+
 // What is drawn: patches as they are in the WAD, and the columns that follow from several of them.  The texels of walls and of the sky are in one table
-// (assetWall), and those of things and of textures with holes in another one.
+// (assetWall), where each column begins with an even word and has an even number of them, and those of things and of textures with holes in another one.
 def drawnByte(const place:int[32])lifted:uint[8]{ return packedByte(assetDrawn[place div 8],wide(place&7)); }
 
 // R_GetColumn: where the pixels of a column of a texture start.  Its columns repeat.

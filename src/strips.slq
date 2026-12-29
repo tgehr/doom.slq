@@ -65,12 +65,16 @@ def fuzzBelow(const position:int[32])lifted:𝔹{
 
 // What is drawn now: which column of the group, the next row, how many are left, the first texel, the place, the step, the colour map and the paint.
 Strip:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32];
-// Which colour each one becomes in some light.
-Shades:=uint[8]^256;
+// Which colour each one becomes for a blur.  That only depends on where somebody is by the rules of Boom.
+Shades:=uint[64]^(32*assetBoom);
 def shadesOf(const level:int[32])lifted:Shades{
-	shades:=vector(256,0:uint[8]);
-	for color in 0..256{ shades[color]=assetColormap[256*level+(color as !int[32])]; }
+	shades:=vector(32*assetBoom,0:uint[64]);
+	for k in 0..32*assetBoom{ shades[k]=assetColormap[32*level+(k as !int[32])]; }
 	return shades;
+}
+def blurred(const darker:Shades,const color:uint[8])lifted:uint[8]{
+	(word,at):=(int8(color) div 8,wide(int8(color)&7));
+	return if assetBoom=1 then packedByte(darker[word],at) else packedByte(assetBlur[word],at);
 }
 // Eight rows of a blur: the pixels that are there become darker.
 def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const darker:Shades)lifted:Group(words)×Strip{
@@ -86,7 +90,7 @@ def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const da
 		coming=if k=3 then dup(below) else pushed(coming,0:uint[16]);
 		if k>=start&&left>0{
 			both:=if fuzzBelow(place) then lowestPixel(old) else dup(before);
-			pixel=twoPixels(darker[int8(onePixel(both))],darker[int8(otherPixel(both))]);
+			pixel=twoPixels(blurred(darker,onePixel(both)),blurred(darker,otherPixel(both)));
 			place=if place=49 then 0:int[32] else place+1;
 			left-=1;
 		}
@@ -98,11 +102,11 @@ def eightBlurred[words:!ℕ](const group:Group(words),const strip:Strip,const da
 	return (result,(column,8*(row div 8)+8,left,source,place,step,level,paint));
 }
 // What becomes of a pixel by one of a strip, or of two of them if it is not of a wall.
-def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:int[32],const behind:uint[16])lifted:uint[16]{
-	if solid{ return twoPixels(assetColormap[shade+int8(texel)],0:uint[8]); }
+def drawnOver[solid:!𝔹](const texel:uint[8],const level:int[32],const paint:int[32],const behind:uint[16])lifted:uint[16]{
+	if solid{ return twoPixels(shaded(level,texel),0:uint[8]); }
 	color:=dup(texel);
 	if assetClothes=1{ if paint>0&&paint<4{ color=recolored(color,paint); } }
-	color=assetColormap[shade+int8(color)];
+	color=shaded(level,color);
 	if assetBoom=1{
 		if paint>3{
 			// R_DrawTLColumn: one can see through it what has been there before.
@@ -112,6 +116,14 @@ def drawnOver[solid:!𝔹](const texel:uint[8],const shade:int[32],const paint:i
 	}
 	return twoPixels(color,color);
 }
+// Two words of texels, of which one is the next one or, where a column begins again, its first one.  One of the two is even and the other one odd, so that each of
+// them can only be one of half of all words.
+def wordsOf[solid:!𝔹](const first:int[32],const second:int[32])lifted:uint[64]×uint[64]{
+	turned:=(first&1)≠0;
+	(even,odd):=(2*((if turned then second else first) div 2),2*((if turned then first else second) div 2)+1);
+	(one,other):=if solid then (assetWall[even],assetWall[odd]) else (assetDrawn[even],assetDrawn[odd]);
+	return if turned then (other,one) else (one,other);
+}
 // Eight rows of a strip that is no blur, as far as they come from a word of texels and the next one.
 def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Strip)lifted:Group(words)×Strip{
 	(result,(column,row,left,source,place,step,level,paint)):=(dup(group),dup(strip));
@@ -119,15 +131,17 @@ def eightDrawn[words:!ℕ,solid:!𝔹](const group:Group(words),const strip:Stri
 	(repeats,tall):=(solid||paint=0,if solid then dup(paint) else 0:int[32]);
 	texel:=source+(if repeats then rowIn(place,tall) else place div 65536);
 	first:=texel div 8;
-	// The word that comes after it, which is the first one if the texture begins again.
+	// The word that comes after it, which is the first one if the texture begins again.  Only things can have two words there that are both even or both odd.  Then
+	// the next round goes on with the second one.
 	second:=if repeats&&endsBefore(8*first+8-source,tall) then source div 8 else first+1;
-	(one,other):=if solid then (assetWall[first],assetWall[second]) else (assetDrawn[first],assetDrawn[second]);
+	if ((first+second)&1)=0{ second=dup(first); }
+	(one,other):=wordsOf[solid](first,second);
 	(old,new):=(result[at],0:uint[64]);
 	for k in 0..8{
 		(pixel,word):=(lowestPixel(old),texel div 8);
 		old=pushed(old,0:uint[16]);
 		if k>=start&&left>0&&(word=first||word=second){
-			pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),256*level,paint,pixel);
+			pixel=drawnOver[solid](packedByte(if word=first then one else other,wide(texel&7)),level,paint,pixel);
 			row+=1;
 			left-=1;
 			place+=step;

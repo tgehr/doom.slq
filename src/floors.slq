@@ -301,9 +301,8 @@ def skyPlaces[words:!ℕ,height:!ℕ](const sight:Sight)lifted:int[32]^(4*words)
 	for y in 0..height{ places[y]=100*65536+(y-sight[SI_TOP]-sight[SI_CENTREY])*step; }
 	return places;
 }
-// In the original, there is one sky for all.  Its texels in a column can be in 17 words.  To find 16 that begin at a multiple of 16 is no more work for a
-// circuit than to find one, so it has two such blocks.
-SKYWORDS:=32 sub 31*assetBoom;
+// In the original, there is one sky for all.  To find the 16 words of a column, which begin at a multiple of 16, is no more work for a circuit than to find one.
+SKYWORDS:=16 sub 15*assetBoom;
 def skyTexels(const sky:Sky)lifted:uint[64]^SKYWORDS{
 	texels:=vector(SKYWORDS,0:uint[64]);
 	if assetBoom=0{ for k in 0..SKYWORDS{ texels[k]=assetWall[16*(sky[0] div 128)+(k as !int[32])]; } }
@@ -329,12 +328,12 @@ def looksMoved[groups:!ℕ,words:!ℕ,blocks:!ℕ](const list:RunLooks(blocks),c
 def flatColor(const place:uint[64],const look:uint[64])lifted:uint[8]{
 	bits:=place as 𝔹^64;
 	texel:=firstOfTwo(look)+((bits[29..32]~bits[10..16]~vector(23,0:𝔹)) as int[32]);
-	return assetColormap[256*lastOfTwo(look)+int8(packedByte(assetFlatPacked[texel],(bits[26..29]~vector(61,0:𝔹)) as int[64]))];
+	return shaded(lastOfTwo(look),packedByte(assetFlatPacked[texel],(bits[26..29]~vector(61,0:𝔹)) as int[64]));
 }
-def skyColor(const texels:uint[64]^SKYWORDS,const first:int[32],const down:int[32],const tall:int[32],const shade:int[32])lifted:uint[8]{
+def skyColor(const texels:uint[64]^SKYWORDS,const first:int[32],const down:int[32],const tall:int[32],const level:int[32])lifted:uint[8]{
 	texel:=first+rowIn(down,tall);
 	four:=if assetBoom=1 then assetWall[texel div 8] else texels[texel div 8-16*(first div 128)];
-	return assetColormap[shade+int8(packedByte(four,wide(texel&7)))];
+	return shaded(level,packedByte(four,wide(texel&7)));
 }
 // 16 rows of a column in which there is something else than walls.  Of the sky, the texels of this column and its places are known, and of what has been there
 // before two pixels each.
@@ -346,7 +345,7 @@ def rowsColored[words:!ℕ](
 )lifted:Four×uint[64]^(4*words)×uint[64]^(4*words)×int[32]×Sky×uint[16]{
 	(result,placed,looked,next,code):=(dup(now),dup(places),dup(looks),dup(start),dup(shown));
 	(source,moves,tall):=above;
-	shade:=256*ofView(sight,0:int[32]);
+	level:=ofView(sight,0:int[32]);
 	(old,left,behind,new):=(now[0],last[0],before[0],0:uint[64]);
 	for k in 0..16{
 		y:=first+(k as !int[32]);
@@ -370,7 +369,7 @@ def rowsColored[words:!ℕ](
 					code=this;
 				}
 			}
-			color:=skyColor(texels,source,down+moves,tall,shade);
+			color:=skyColor(texels,source,down+moves,tall,level);
 			pixel=twoPixels(color,color);
 		}
 		placed[y]=place;
