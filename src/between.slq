@@ -438,7 +438,7 @@ def withFrags(const list:Pictures,const g:Game,const pl:Players,const looker:int
 // WI_Drawer for whoever looks at it.  Only the first three episodes have a map to show.
 def betweenPictures(const g:Game,const pl:Players,const looker:int[32])lifted:Pictures{
 	episode:=assetMapEpisode[pl[LV_MAP]];
-	l:=placed(noPictures(),assetEpisodePicture[episode],0:int[32],0:int[32]);
+	l:=withPage(noPictures(),assetEpisodePicture[episode]);
 	for k in 0..MOTIONS{
 		if k<assetEpisodeMotions[episode]&&g[WI_PICTURE+k]>=0{
 			motion:=assetEpisodeMotionFirst[episode]+k;

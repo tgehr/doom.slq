@@ -206,7 +206,7 @@ def endingText(const g:Game)lifted:Pictures{
 // which then something happens.
 def endingPictures(const g:Game,const episode:int[32])lifted:Pictures{
 	first:=assetEpisodeEnding[episode];
-	if episode≠3{ return placed(noPictures(),first,0:int[32],0:int[32]); }
+	if episode≠3{ return withPage(noPictures(),first); }
 	scrolled:=320-quotient(g[FI_TICS]-230,2:int[32]);
 	scrolled=larger(0:int[32],smaller(320:int[32],scrolled));
 	other:=first+1;
@@ -221,5 +221,5 @@ def endingPictures(const g:Game,const episode:int[32])lifted:Pictures{
 // F_CastDrawer without the one on the stage: the background and the name.
 def castPictures(const g:Game)lifted:Pictures{
 	line:=lineOf(assetTextLine[TEXT_CAST0+g[CA_NUMBER]]);
-	return written(placed(noPictures(),assetEpisodeEnding[0],0:int[32],0:int[32]),line,160-lineWidth(line) div 2,180:int[32],false);
+	return written(withPage(noPictures(),assetEpisodeEnding[0]),line,160-lineWidth(line) div 2,180:int[32],false);
 }

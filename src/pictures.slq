@@ -22,10 +22,12 @@ import src.bounds;
 import src.state;
 
 // Two words for each picture, and how many there are.  Each word has four numbers: that of the picture, and where its upper left corner goes, and
-// which part of it shows: the first column and row, and how many of both.
-PICTURELIMIT:=700;
-Pictures:=uint[64]^(2*PICTURELIMIT)×int[32];
-def noPictures()lifted:Pictures{ return (vector(2*PICTURELIMIT,0:uint[64]),0:int[32]); }
+// which part of it shows: the first column and row, and how many of both.  At last there is the page that is behind them, or -1: a picture that covers
+// the whole screen.  There is room behind the last one, since a few are taken from the list together.
+PICTURELIMIT:=704;
+FEW:=32;
+Pictures:=uint[64]^(2*(PICTURELIMIT+FEW))×int[32]×int[32];
+def noPictures()lifted:Pictures{ return (vector(2*(PICTURELIMIT+FEW),0:uint[64]),0:int[32],-(1:int[32])); }
 def signed(const number:int[32])lifted:int[32]{ return if number>=32768 then number-65536 else dup(number); }
 def cornerOf(const word:uint[64])lifted:int[32]×int[32]{ return (signed(secondOfFour(word)),signed(thirdOfFour(word))); }
 
@@ -34,16 +36,24 @@ def partPlaced(
 	const list:Pictures,const picture:int[32],const x:int[32],const y:int[32],
 	const left:int[32],const top:int[32],const width:int[32],const height:int[32]
 )lifted:Pictures{
-	(more,n):=dup(list);
+	(more,n,page):=dup(list);
 	if n<PICTURELIMIT{
 		more[2*n]=fourIn(picture,x-assetPictureLeftOffset[picture],y-assetPictureTopOffset[picture],0:int[32]);
 		more[2*n+1]=fourIn(left,top,width,height);
 		n+=1;
 	}
-	return (more,n);
+	return (more,n,page);
 }
 def placed(const list:Pictures,const picture:int[32],const x:int[32],const y:int[32])lifted:Pictures{
 	return partPlaced(list,picture,x,y,0:int[32],0:int[32],assetPictureWidth[picture],assetPictureHeight[picture]);
+}
+// A picture for the whole screen.  Unless it has holes or another size, nothing can be seen of what is in the list before it.  Such pictures are the first
+// ones in the table, and each has as many words there as the next power of two.
+PAGE:=8192:!int[32];
+def isPage(const picture:int[32])lifted:𝔹{ return assetPictureFirst[picture]<PAGE*assetPages; }
+def withPage(const list:Pictures,const picture:int[32])lifted:Pictures{
+	if isPage(picture){ return (list[0],0:int[32],assetPictureFirst[picture] div PAGE); }
+	return placed(list,picture,0:int[32],0:int[32]);
 }
 
 // A number that ends to the left of x, of at most so many digits; zero is the
@@ -64,7 +74,7 @@ def numbered(const list:Pictures,const zero:int[32],const x:int[32],const y:int[
 // Further pictures, as far as they lie in a part of the screen: its left and upper edge, and
 // how wide and high it is.
 def withPart(const list:Pictures,const others:Pictures,const part:int[32]^4)lifted:Pictures{
-	(more,count):=dup(list);
+	(more,count,page):=dup(list);
 	(left,top,width,height):=part;
 	for n in 0..100{
 		(what,shows):=(others[0][2*n],others[0][2*n+1]);
@@ -80,7 +90,7 @@ def withPart(const list:Pictures,const others:Pictures,const part:int[32]^4)lift
 			}
 		}
 	}
-	return (more,count);
+	return (more,count,page);
 }
 
 // A line of at most 80 characters: how many there are, and for each its place in the font,
@@ -167,10 +177,57 @@ def firstPixel(const place:int[32],pixels:!ℕ,units:!ℕ)lifted:int[32]{
 	return (2*pixels*place+(units-1)) div (2*units);
 }
 
+// The frame with a page on it, and whether that is only there above some row in each column, as when a screen melts.
+def pagePainted[width:!ℕ,height:!ℕ](const frame:Frame(width,height),const page:int[32],const melts:𝔹,const ends:int[32]^width)lifted:Frame(width,height){
+	(pixels,texels):=(dup(frame),vector(40,0:uint[64]));
+	for row in 0..height{
+		line:=(40*((2*row+1)*100 div height)) as !int[32];
+		for k in 0..40{ texels[k]=assetPicturePixels[PAGE*page+(line+(k as !int[32]))]; }
+		for part in 0..rowWords(width){
+			(old,new):=(pixels[rowWords(width)*row+part],0:uint[64]);
+			for k in 0..8{
+				(column,pixel):=(8*part+k,firstOfEight(old));
+				if column<width{
+					texel:=(2*column+1)*160 div width;
+					if !melts||(row as !int[32])<ends[column]{ pixel=((texels[texel div 8] as 𝔹^64)[8*(texel%8)..8*(texel%8)+8]) as uint[8]; }
+				}
+				new=followed(new,pixel);
+				old=followed(old,0:uint[8]);
+			}
+			pixels[rowWords(width)*row+part]=new;
+		}
+	}
+	return pixels;
+}
+
+// While pictures are painted, some rows of the frame are at hand, and others only come once in a few rounds: 24 rows from a multiple of eight on, so that a line of
+// text and the large digits of the status bar are in them wherever they are.  Meanwhile the frame has room for more words in each row, a power of two, and for 16
+// more rows.
+BAND:=24;
+def Band(across:!ℕ) ⇒ uint[64]^(BAND*across);
+def Paper(room:!ℕ,rows:!ℕ) ⇒ uint[64]^(room*rows);
+def paperRows(height:!ℕ):!ℕ ⇒ 8*((height+7) div 8)+16;
+def bandAt[across:!ℕ,room:!ℕ,rows:!ℕ](const paper:Paper(room,rows),const eighth:int[32])lifted:Band(across){
+	band:=vector(BAND*across,0:uint[64]);
+	for row in 0..BAND{
+		(from,to):=(((8*room) as !int[32])*eighth+((room*row) as !int[32]),(across*row) as !int[32]);
+		for part in 0..across{ band[to+(part as !int[32])]=paper[from+(part as !int[32])]; }
+	}
+	return band;
+}
+def bandPut[across:!ℕ,room:!ℕ,rows:!ℕ](const paper:Paper(room,rows),const eighth:int[32],const band:Band(across))lifted:Paper(room,rows){
+	result:=dup(paper);
+	for row in 0..BAND{
+		(from,to):=((across*row) as !int[32],((8*room) as !int[32])*eighth+((room*row) as !int[32]));
+		for part in 0..across{ result[to+(part as !int[32])]=band[from+(part as !int[32])]; }
+	}
+	return result;
+}
+
 // What a picture needs while it is painted: its place on that screen, the columns and the row after the last one of the frame, where its texels and the bits that
 // say which of them are there start in their tables, and how many are in a row, and whether it is only there above those rows.
 Painting:=int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×int[32]×𝔹;
-AT_ONCE:=4;  // words of the frame in a round
+AT_ONCE:=4;  // words of a row in a round
 TEXELS:=5;   // ... and words of texels, which are enough for them if a pixel is not more than one texel
 // Eight pixels of the frame, those from a column on that belong to a picture, and the column after them: the texels, and which ones are there, from one place each on,
 // whether all of them are there, and whether that does not depend on the row.
@@ -183,8 +240,9 @@ def eightPainted[width:!ℕ,across:!ℕ](
 		(pixel,at):=(firstOfEight(old),8*part+(turn as !int[32]));
 		if at=next&&at<right{
 			texel:=line+columns[at];
-			if texel div 8-word<TEXELS{
-				if (all||theirs[texel div 64-bits][texel&63])&&(stays||row<ends[at]){ pixel=packedByte(texels[texel div 8-word],wide(texel&7)); }
+			place:=texel div 8-word;
+			if place>=0&&place<TEXELS{
+				if (all||theirs[texel div 64-bits][texel&63])&&(stays||row<ends[at]){ pixel=packedByte(texels[place],wide(texel&7)); }
 				next+=1;
 			}
 		}
@@ -204,64 +262,95 @@ def pictureBegun[width:!ℕ,height:!ℕ](const what:uint[64],const shows:uint[64
 	bottom:=if left<right then smaller(firstPixel(fromY+lastOfFour(shows),height,200),height as int[32]) else dup(row);
 	return (row,left,(x,y,left,right,bottom,assetPictureFirst[picture],assetPictureMaskFirst[picture],assetPictureWidth[picture],melts));
 }
-// So many words of texels, and of bits that say which ones are there.
+// So many words of texels, and of bits that say which ones are there.  Of eight words that follow each other, one is at a multiple of eight, one behind such a
+// place, and so on, so each of them is found among an eighth of all.
 def pictureTexels(const first:int[32])lifted:uint[64]^TEXELS{
-	texels:=vector(TEXELS,0:uint[64]);
-	for k in 0..TEXELS{ texels[k]=assetPicturePixels[first+k]; }
+	(eight,texels):=(vector(8,0:uint[64]),vector(TEXELS,0:uint[64]));
+	for k in 0..8{ eight[k]=assetPicturePixels[8*((first+(7 sub k as !int[32])) div 8)+(k as !int[32])]; }
+	for k in 0..TEXELS{ texels[k]=eight[(first+(k as !int[32]))&7]; }
 	return texels;
 }
 def pictureMasks(const first:int[32],const start:int[32])lifted:uint[64]^2{
 	return if first>=0 then [assetPictureMasks[first+start],assetPictureMasks[first+start+1]]:uint[64]^2 else vector(2,0:uint[64]);
 }
-// 64 rounds.  In each come some pixels of a row of a picture, as far as they are in so many words.  The columns of that screen are given for those of the frame.
+// Which rows are at hand, and how many times eight are before them, or -3, which is before all of them; the row and the column that come next, the picture that they are in,
+// and the number of the next one.
+def Brush(across:!ℕ) ⇒ Band(across)×int[32]×int[32]×int[32]×Painting×int[32];
+// So many rounds, given as many of the next pictures from some number on, and the columns of that screen for those of the frame.  In each come some pixels of a row of a
+// picture, as far as they are in so many words, and if these have some of the next row as well, those.  If the picture is over, the next one begins.
 def roundsPainted[width:!ℕ,height:!ℕ,across:!ℕ](
-	const list:Pictures,const behind:int[32],const ends:int[32]^width,const columns:int[32]^(8*(across+AT_ONCE)),
-	const state:Frame(width,height)×int[32]×int[32]×int[32]×Painting
-)lifted:Frame(width,height)×int[32]×int[32]×int[32]×Painting{
-	(frame,next,row,column,painting):=dup(state);
-	for round in 0..64{
-		if row>=painting[4]&&next<list[1]{
-			(row,column,painting)=pictureBegun[width,height](list[0][2*next],list[0][2*next+1],next<behind);
-			next+=1;
-		}
+	const few:uint[64]^(4*FEW),const from:int[32],const many:int[32],const behind:int[32],const ends:int[32]^width,
+	const columns:int[32]^(8*(across+AT_ONCE)),const brush:Brush(across)
+)lifted:Brush(across){
+	(band,eighth,row,column,painting,next):=dup(brush);
+	for round in 0..FEW{
 		(x,y,left,right,bottom,first,masks,wide,melts):=dup(painting);
-		if row<bottom{
-			line:=(((2*row+1)*100) div height-y)*wide-x;
-			start:=AT_ONCE*(column div (8*AT_ONCE));
-			from:=line+columns[column];
-			(word,bits):=(from div 8,from div 64);
+		if row<bottom&&row>=8*eighth&&row<8*eighth+BAND{
+			texel:=(((2*row+1)*100) div height-y)*wide-x+columns[column];
+			(word,bits):=(texel div 8,texel div 64);
 			(texels,theirs):=(pictureTexels(first+word),pictureMasks(masks,bits));
-			for k in 0..AT_ONCE{
-				part:=start+(k as !int[32]);
-				if 8*part<right&&8*part+8>column{
-					place:=(across as !int[32])*row+part;
-					(frame[place],column)=eightPainted[width,across](frame[place],part,column,right,line,word,bits,masks<0,!melts,row,texels,theirs,ends,columns);
+			for turn in 0..2{
+				if row<bottom&&row<8*eighth+BAND{
+					line:=(((2*row+1)*100) div height-y)*wide-x;
+					start:=AT_ONCE*(column div (8*AT_ONCE));
+					for k in 0..AT_ONCE{
+						part:=start+(k as !int[32]);
+						if 8*part<right&&8*part+8>column{
+							place:=(across as !int[32])*(row-8*eighth)+part;
+							(band[place],column)=eightPainted[width,across](band[place],part,column,right,line,word,bits,masks<0,!melts,row,texels,theirs,ends,columns);
+						}
+					}
+					if column>=right{
+						row+=1;
+						column=dup(left);
+					}
 				}
 			}
-			if column>=right{
-				row+=1;
-				column=dup(left);
-			}
+		}
+		if row>=bottom&&next<many{
+			(row,column,painting)=pictureBegun[width,height](few[2*(next-from)],few[2*(next-from)+1],next<behind);
+			next+=1;
 		}
 	}
-	return (frame,next,row,column,painting);
+	return (band,eighth,row,column,painting,next);
+}
+// Once in so many rounds other rows come if those of the picture are not at hand, and more pictures.
+def blockPainted[width:!ℕ,height:!ℕ,across:!ℕ,room:!ℕ,rows:!ℕ](
+	const list:Pictures,const behind:int[32],const ends:int[32]^width,const columns:int[32]^(8*(across+AT_ONCE)),const state:Paper(room,rows)×Brush(across)
+)lifted:Paper(room,rows)×Brush(across){
+	(paper,(band,eighth,row,column,painting,next)):=dup(state);
+	if row<painting[4]&&(row<8*eighth||row>=8*eighth+BAND){
+		if eighth>=0{ paper=bandPut[across,room,rows](paper,eighth,band); }
+		eighth=row div 8;
+		band=bandAt[across,room,rows](paper,eighth);
+	}
+	(few,from):=(vector(4*FEW,0:uint[64]),FEW*(next div FEW));
+	if next<list[1]{ for k in 0..4*FEW{ few[k]=list[0][2*from+(k as !int[32])]; } }
+	return (paper,roundsPainted[width,height,across](few,from,list[1],behind,ends,columns,(band,eighth,row,column,painting,next):Brush(across)));
 }
 // The frame with the pictures of a list painted over it, in their order, and whether there has been time for all of them.  So
-// many of them are only there above some row in each column, for a screen that melts.
+// many of them, and the page behind them, are only there above some row in each column, for a screen that melts.  Without that, the number is -1.
 def painted[width:!ℕ,height:!ℕ](
 	const frame:Frame(width,height),const list:Pictures,const behind:int[32],const ends:int[32]^width
 )lifted:Frame(width,height)×𝔹{
-	across:=rowWords(width);
+	(across,room,rows):=(rowWords(width),roomFor(rowWords(width)),paperRows(height));
+	pixels:=dup(frame);
+	if assetPages>0{ if list[2]>=0{ pixels=pagePainted[width,height](pixels,list[2],behind>=0,ends); } }
+	paper:=vector(room*rows,0:uint[64]):Paper(room,rows);
+	for row in 0..height{ for part in 0..across{ paper[room*row+part]=pixels[across*row+part]; } }
 	columns:=vector(8*(across+AT_ONCE),0:int[32]);
 	for column in 0..8*(across+AT_ONCE){ columns[column]=((2*(column as !int[32])+1)*160) div (width as !int[32]); }
-	state:=(
-		dup(frame),0:int[32],0:int[32],0:int[32],
-		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Painting
-	):Frame(width,height)×int[32]×int[32]×int[32]×Painting;
-	for block in 0..(PICTURELIMIT+pictureRounds(width,height)+63) div 64{
-		if state[2]<state[4][4]||state[1]<list[1]{ state=roundsPainted[width,height,across](list,behind,ends,columns,state); }
+	state:=(paper,(
+		vector(BAND*across,0:uint[64]):Band(across),-(3:int[32]),0:int[32],0:int[32],
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Painting,0:int[32]
+	):Brush(across)):Paper(room,rows)×Brush(across);
+	for block in 0..(PICTURELIMIT+pictureRounds(width,height)+FEW sub 1) div FEW{
+		if state[1][2]<state[1][4][4]||state[1][5]<list[1]{ state=blockPainted[width,height,across,room,rows](list,behind,ends,columns,state); }
 	}
-	return (state[0],state[2]>=state[4][4]&&state[1]>=list[1]);
+	(painted,(band,eighth,reached,column,painting,next)):=state;
+	if eighth>=0{ painted=bandPut[across,room,rows](painted,eighth,band); }
+	for row in 0..height{ for part in 0..across{ pixels[across*row+part]=painted[room*row+part]; } }
+	return (pixels,reached>=painting[4]&&next>=list[1]);
 }
 // The frame with what a thing in some state looks like from in front, its origin at
 // (x, y) on that screen (V_DrawPatch and V_DrawPatchFlipped), and whether there has been time for that.  In a round come

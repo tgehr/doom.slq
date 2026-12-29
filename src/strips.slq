@@ -18,10 +18,8 @@ import src.walk;
 
 // --- The picture of a view: columns of the view one after the other, with the rows of the frame.
 
-// How many rows a column has room for, and how many words: there are four pixels in each.
-def columnRoom(height:!ℕ):!ℕ ⇒ if height<=64 then 64 else if height<=128 then 128 else if height<=256 then 256 else if height<=512 then 512
-	else if height<=1024 then 1024 else if height<=2048 then 2048 else 4096;
-def columnWords(height:!ℕ):!ℕ ⇒ columnRoom(height) div 4;
+// How many words a column has: there are four pixels in each.
+def columnWords(height:!ℕ):!ℕ ⇒ roomFor(height) div 4;
 def Column(words:!ℕ) ⇒ uint[64]^words;
 GROUP:=4;          // columns that are drawn on together
 def groupsOf(width:!ℕ):!ℕ ⇒ (width+GROUP sub 1) div GROUP;

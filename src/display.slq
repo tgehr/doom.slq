@@ -131,7 +131,7 @@ def overBackground(const pl:Players,const g:Game)lifted:Pictures{
 	if g[GA_STATE]=ON_INTERMISSION{ list=betweenPictures(g,pl,g[GA_OWNER]); }
 	// The cast is painted before this.
 	if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]≠FI_CASTING{ list=if g[FI_STAGE]=FI_WRITING then endingText(g) else endingPictures(g,assetMapEpisode[pl[LV_MAP]]); }
-	if g[GA_STATE]=ON_PAGE{ list=placed(list,g[GA_PAGE],0:int[32],0:int[32]); }
+	if g[GA_STATE]=ON_PAGE{ list=withPage(list,g[GA_PAGE]); }
 	if g[GA_PAUSED]≠0{ list=placed(list,PIC_M_PAUSE,x+(width-68) div 2,if g[AM_ON]≠0 then 4:int[32] else y+4); }
 	return list;
 }
@@ -186,7 +186,7 @@ def background[width:!ℕ,height:!ℕ](const view:Frame(width,height),const w:Wo
 	if g[GA_STATE]=ON_LEVEL&&g[AM_ON]≠0{ (base,whole)=mapView[width,height,viewRows(height)](w,recordFor(w[0],g[GA_OWNER]),g); }
 	if assetCommercial=1{
 		if g[GA_STATE]=ON_ENDING&&g[FI_STAGE]=FI_CASTING{
-			(stage,all0):=painted[width,height](base,castPictures(g),0:int[32],vector(width,0:int[32]));
+			(stage,all0):=painted[width,height](base,castPictures(g),-(1:int[32]),vector(width,0:int[32]));
 			(cast,all1):=figurePainted[width,height](stage,g[CA_STATE],160:int[32],170:int[32]);
 			(base,whole)=(cast,all0&&all1);
 		}
@@ -220,7 +220,7 @@ def screenOver[width:!ℕ,height:!ℕ,shading:!𝔹,keeping:!𝔹](
 	const state:DoomState,const seat:!ℕ,const before:Frame(width,height)
 )lifted:Frame(width,height)×DoomState{
 	(ground,(w,all)):=groundOver[width,height,shading,keeping](state,seat,before);
-	(screen,whole):=painted[width,height](ground,withMenu(overBackground(w[0],all[seat]),all[seat]),0:int[32],vector(width,0:int[32]));
+	(screen,whole):=painted[width,height](ground,withMenu(overBackground(w[0],all[seat]),all[seat]),-(1:int[32]),vector(width,0:int[32]));
 	if !whole{ all[seat][GA_CUT]=1:int[32]; }
 	return (screen,(w,all):DoomState);
 }
@@ -259,11 +259,11 @@ def shown[width:!ℕ,height:!ℕ,shading:!𝔹,melting:!𝔹,keeping:!𝔹](
 	here:=displayed(world[0],games);
 	(ground,(w,all)):=groundOver[width,height,shading,keeping]((world,here):DoomState,seat,before);
 	palette:=screenPalette(w[0],all[seat]);
-	// The menu comes in front of everything, even of a screen that melts.
+	// The menu comes in front of everything, even of a screen that melts, and nothing is seen of that behind a page.
 	list:=overBackground(w[0],all[seat]);
-	others:=list[1];
+	others:=if menuHasPage(all[seat]) then -(1:int[32]) else list[1];
 	list=withMenu(list,all[seat]);
-	(behind,ends,over):=(0:int[32],vector(width,0:int[32]),true:𝔹);
+	(behind,ends,over):=(-(1:int[32]),vector(width,0:int[32]),true:𝔹);
 	(tics,melts):=(state[1][0][GA_MELT]+1,melting&&changes&&state[1][0][GA_PHASE]=PHASE_OVER);
 	if melts{
 		if !keeping{

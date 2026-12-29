@@ -534,24 +534,40 @@ def frame_tables(wad: Wad, wanted: Sequence[tuple[str, str]]) -> tuple[list[tupl
     ]
 
 
-def packed_images(kind: str, images: Sequence[Picture]) -> tuple[list[Table], dict]:
+PAGE = 8192  # words for each picture that covers the whole screen, as in src/pictures.slq
+
+
+def is_page(picture: Picture) -> bool:
+    return (picture.width, picture.height, picture.left_offset, picture.top_offset) == (320, 200, 0, 0) and all(picture.opaque)
+
+
+def picture_tables(pictures: Sequence[Picture]) -> tuple[list[Table], dict]:
     """The pixels of pictures, one after the other, and which of them there are.
 
-    Where an image has all of its pixels, that is not said for each of them.
+    Those that cover the whole screen come first, and each of them starts at a multiple of a power of two.  Where
+    a picture has all of its pixels, that is not said for each of them.
     """
-    pixels = [pack_bytes(image.pixels) for image in images]
-    masks = [[] if all(image.opaque) else pack_bits(image.opaque) for image in images]
+    pixels, first = [], [0] * len(pictures)
+    for number, picture in sorted(enumerate(pictures), key=lambda each: not is_page(each[1])):
+        first[number] = len(pixels)
+        pixels += pack_bytes(picture.pixels)
+        if is_page(picture):
+            pixels += [0] * (first[number] + PAGE - len(pixels))
+    masks = [[] if all(picture.opaque) else pack_bits(picture.opaque) for picture in pictures]
     return [
-        (f"asset{kind}Width", "int[32]", [image.width for image in images]),
-        (f"asset{kind}Height", "int[32]", [image.height for image in images]),
-        (f"asset{kind}First", "int[32]", starts(map(len, pixels))),
+        ("assetPictureWidth", "int[32]", [picture.width for picture in pictures]),
+        ("assetPictureHeight", "int[32]", [picture.height for picture in pictures]),
+        ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
+        ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
+        ("assetPictureFirst", "int[32]", first),
         # Who takes an entry of these two can take the next ones, too.
-        (f"asset{kind}Pixels", "uint[64]", [word for each in [*pixels, [0] * 4] for word in each]),
-        (f"asset{kind}MaskFirst", "int[32]", [first if mask else -1 for first, mask in zip(starts(map(len, masks)), masks)]),
-        (f"asset{kind}Masks", "uint[64]", [word for each in [*masks, [0]] for word in each]),
+        ("assetPicturePixels", "uint[64]", pixels + [0] * 8),
+        ("assetPictureMaskFirst", "int[32]", [start if mask else -1 for start, mask in zip(starts(map(len, masks)), masks)]),
+        ("assetPictureMasks", "uint[64]", [word for each in [*masks, [0]] for word in each]),
     ], {
-        "pixels": sum(len(image.pixels) for image in images),
-        "words": sum(map(len, pixels)) + sum(map(len, masks)),
+        "pixels": sum(len(picture.pixels) for picture in pictures),
+        "words": len(pixels) + sum(map(len, masks)),
+        "pages": sum(map(is_page, pictures)),
     }
 
 
@@ -780,7 +796,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
     embedded_frames, sprites, sprite_frames = frame_tables(wad, wanted_frames)
     drawn, drawn_sizes = drawn_tables(wad, textures, sprites, gratings, boom)
     pictures = compile_pictures(wad, doom_screens.pictures(episodes))
-    picture_images, picture_sizes = packed_images("Picture", pictures)
+    picture_images, picture_sizes = picture_tables(pictures)
     picture_numbers = {picture.name: number for number, picture in enumerate(pictures)}
     demo_tables, demos = screens.demo_tables(wad, places, players, boom)
     wanted_sounds = sounds.audible(
@@ -811,6 +827,7 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
             ("assetFrameCount", len(embedded_frames)),
             ("assetSpriteCount", len(sprites)),
             ("assetColormapCount", len(colormap) // 256),
+            ("assetPages", picture_sizes["pages"]),
             ("assetPostEnd", drawn_sizes["lowest_post"]),
             # The first version of the program that came with Final Doom.
             ("assetFinal", int(pack != "doom2")),
@@ -846,8 +863,6 @@ def _emit(wad: Wad, markers: str | Sequence[str], every_song: bool, players: int
         ("assetTextureAnimationSpeed", "uint[32]", texture_animation[3]),
         ("assetTextureAnimationFrames", "uint[16]", texture_animation[4]),
         *picture_images,
-        ("assetPictureLeftOffset", "int[32]", [picture.left_offset for picture in pictures]),
-        ("assetPictureTopOffset", "int[32]", [picture.top_offset for picture in pictures]),
         *screens.text_tables([*doom_info.message_texts(), *(text for _, text in doom_screens.texts(episodes, pack))]),
         *screens.menu_tables(picture_numbers, doom_screens.menus(retail, commercial), commercial),
         *screens.cheat_tables(commercial),

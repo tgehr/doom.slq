@@ -435,6 +435,12 @@ def helpLeft(const list:Pictures,const menu:int[32],const second:int[32])lifted:
 	return if above<assetPictureHeight[skull] then partPlaced(l,skull,x,y,0:int[32],above,assetPictureWidth[skull],assetPictureHeight[skull]-above) else l;
 }
 
+// Whether the menu shows a page, behind which there is nothing to be seen.
+def menuHasPage(const g:Game)lifted:𝔹{
+	if g[GA_QUESTION]≠0||g[GA_MENU]=0{ return false; }
+	return g[GA_MENUNOW]=MENU_READ1&&isPage(PIC_HELPPAGE)||g[GA_MENUNOW]=MENU_READ2&&isPage(PIC_HELP1);
+}
+
 // M_Drawer: a question alone, or the menu.
 def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 	l:=dup(list);
@@ -478,8 +484,8 @@ def withMenu(const list:Pictures,const g:Game)lifted:Pictures{
 		l=withSlider(l,80:int[32],80:int[32],16,g[GA_SOUNDVOLUME]);
 		l=withSlider(l,80:int[32],112:int[32],16,g[GA_MUSICVOLUME]);
 	}
-	if menu=MENU_READ1{ l=placed(l,PIC_HELPPAGE,0:int[32],0:int[32]); }
-	if menu=MENU_READ2{ l=placed(l,PIC_HELP1,0:int[32],0:int[32]); }
+	if menu=MENU_READ1{ l=withPage(l,PIC_HELPPAGE); }
+	if menu=MENU_READ2{ l=withPage(l,PIC_HELP1); }
 	if menu=MENU_LOAD||menu=MENU_SAVE{
 		l=withSlots(placed(l,if menu=MENU_LOAD then PIC_M_LOADG else PIC_M_SAVEG,72:int[32],28:int[32]),g);
 	}

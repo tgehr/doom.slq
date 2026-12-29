@@ -14,6 +14,10 @@
 
 import generated.doom1_assets;
 
+// The least power of two from 64 on that is not less.  Where something begins at a multiple of one, a circuit finds it among fewer places.
+def roomFor(many:!ℕ):!ℕ ⇒ if many<=64 then 64 else if many<=128 then 128 else if many<=256 then 256 else if many<=512 then 512
+	else if many<=1024 then 1024 else if many<=2048 then 2048 else 4096;
+
 // --- A tic: rounds of a job each, and in every round so many searches.
 ROUNDS:=512;
 SEARCHES:=8;
@@ -42,9 +46,9 @@ def wallRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (5*width*height div 16+8*width+2
 def hangRounds(width:!ℕ):!ℕ ⇒ (32*width+1024)*CROWDS; // posts of things and of textures with holes (7,232; 21,504; 90,048)
 def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width*height div 8+24*width+256)*LISTS; // eight rows of them (10,432; 11,712; 20,224)
 
-// --- Pictures in front of the view, or instead of it: rounds with up to 32 pixels of a row, on top of one for each picture.  Narrow frames need as many, since
-// there are only so many texels in a round.
-def pictureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (3*(if width<320 then 320 else width)*height div 32)*assetViewRoom;
+// --- Pictures in front of the view, or instead of it, but for one that is behind everything: rounds with up to 32 pixels of a row, or a part of two rows, on top of
+// one for each picture.  Narrow frames need as many, since there are only so many texels in a round.
+def pictureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (2*(if width<320 then 320 else width)*height div 32)*assetViewRoom;
 // Somebody of the cast of Doom II: posts of him, or eight pixels of one.
 def figureRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width div 2)*(height div 8+8)*assetViewRoom;
 // The automap: steps along its lines that go beyond its borders, and rounds with up to 16 pixels of a line, both on top of one for each line.
