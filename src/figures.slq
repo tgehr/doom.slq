@@ -408,11 +408,14 @@ def thingHung(
 	);
 }
 
+// What there is in 64 columns, for each at the place that its lowest bits give: the walls, how many of these there are before each word, and the things.  Then
+// the first one of these columns.
+Held:=Beside×int[32]^(WALLWORDS*BLOCK)×uint[64]^(SPRITEWORDS*BLOCK)×int[32];
 // Some strips, and how many there have been in all; how many pixels each thing has had that is a blur; the column, what is still to come in it, what is
-// drawn now, and how far walls hide it.
+// drawn now, how far walls hide it, and the columns that are next.
 def postBlocks(width:!ℕ):!ℕ ⇒ (postsLimit(width)+BLOCK sub 1) div BLOCK;
 Blurs:=int[32]^(SPRITELIMIT+2);
-Hung:=(Rest×int[32])×Blurs×int[32]×Coming×Hanging×Near;
+Hung:=(Rest×int[32])×Blurs×int[32]×Coming×Hanging×Near×Held;
 // The next post of what is drawn now.
 def postHung(const sight:Sight,const x:int[32],const now:Hanging,const blurs:Blurs)lifted:Entry×𝔹×Hanging×Blurs{
 	(number,above,below,height,edge,scale,down,level,paint,who,sure):=dup(now);
@@ -471,24 +474,23 @@ def restIsNone(const coming:Coming)lifted:𝔹{ return coming[4]=0&&hasNone[SPRI
 def isIdle(const coming:Coming,const now:Hanging)lifted:𝔹{ return now[0]=0&&coming[1]<0&&hasNone[WALLWORDS](coming[0]); }
 // A round: the next column if nothing is left in this one, what comes next in it, and a post of that.
 def hungOn[width:!ℕ,shading:!𝔹](
-	const se:int[32][],const sight:Sight,const walls:Walls,const sets:WallsIn(width),const scene:Scene(width),const firsts:int[32]^(width+1),
-	const hung:Hung
+	const se:int[32][],const sight:Sight,const walls:Walls,const scene:Scene(width),const firsts:int[32]^(width+1),const hung:Hung
 )lifted:Hung{
-	((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near):=dup(hung);
+	((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near,held):=dup(hung);
 	idle:=now[0]=0&&thing<0&&hasNone[WALLWORDS](todo);
 	if idle&&parts=0&&hasNone[SPRITEWORDS](things)&&hasNone[WALLWORDS](gratings){
 		next:=scene[7][x+1];
 		if next<sight[SI_COLUMNS]{
-			// It waits for what the walls there hide.
-			if near[1]>=0&&firsts[next+1]<=BLOCK*(near[1]+NEAR){
+			// It waits for what is there, and for what the walls there hide.
+			if near[1]>=0&&firsts[next+1]<=BLOCK*(near[1]+NEAR)&&next<held[3]+BLOCK{
 				x=dup(next);
 				first=firsts[x]-BLOCK*near[1];
 				for word in 0..WALLWORDS{
-					inside[word]=sets[WALLWORDS*x+word];
-					counts[word]=scene[5][WALLWORDS*x+word];
+					inside[word]=held[0][WALLWORDS*(x&63)+word];
+					counts[word]=held[1][WALLWORDS*(x&63)+word];
 					gratings[word]=inside[word]&scene[4][word];
 				}
-				for word in 0..SPRITEWORDS{ things[word]=scene[6][SPRITEWORDS*x+word]; }
+				for word in 0..SPRITEWORDS{ things[word]=held[2][SPRITEWORDS*(x&63)+word]; }
 				parts=partsIn(scene[0],x);
 			}
 		}
@@ -529,27 +531,44 @@ def hungOn[width:!ℕ,shading:!𝔹](
 		strips=withEntry(strips,number,strip);
 		number+=1;
 	}
-	return ((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near);
+	return ((strips,number),blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,near,held);
 }
-// The part of Clips that has the walls of this column, or of the next one if nothing is left in this one.
-def nearMoved[width:!ℕ](const next:int[32]^(width+1),const clips:Clips(width),const firsts:int[32]^(width+1),const hung:Hung)lifted:Hung{
-	(list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start)):=dup(hung);
+// 64 columns from one on.
+def columnsHeld[width:!ℕ](const sets:WallsIn(width),const scene:Scene(width),const from:int[32])lifted:Held{
+	(counts,things):=(vector(WALLWORDS*BLOCK,0:int[32]),vector(SPRITEWORDS*BLOCK,0:uint[64]));
+	for k in 0..BLOCK{
+		x:=besideIt(from,k);
+		if x<width{
+			for word in 0..WALLWORDS{ counts[WALLWORDS*k+word]=scene[5][WALLWORDS*x+word]; }
+			for word in 0..SPRITEWORDS{ things[SPRITEWORDS*k+word]=scene[6][SPRITEWORDS*x+word]; }
+		}
+	}
+	return (setsBeside[width](sets,from),counts,things,from);
+}
+// 64 columns from this one on, or from the next one if nothing is left in this one, unless that is still among those at hand, and the part of Clips that has
+// the walls there.
+def nearMoved[width:!ℕ](
+	const sets:WallsIn(width),const scene:Scene(width),const clips:Clips(width),const firsts:int[32]^(width+1),const hung:Hung
+)lifted:Hung{
+	(list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start),held):=dup(hung);
 	over:=isIdle(hung[3],now)&&restIsNone(hung[3]);
-	from:=firsts[if over then next[x+1] else dup(x)] div BLOCK;
+	column:=if over then scene[7][x+1] else dup(x);
+	if column>=held[3]+BLOCK{ held=columnsHeld[width](sets,scene,column); }
+	from:=firsts[column] div BLOCK;
 	all:=columnRounds(width);
 	if from≠start{
 		first+=BLOCK*(start-from);
 		start=from;
 		for k in 0..NEAR*BLOCK{ near[k]=if BLOCK*from+k<all then clips[BLOCK*from+k] else 0:uint[64]; }
 	}
-	return (list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start));
+	return (list,blurs,x,(todo,thing,things,gratings,parts,inside,counts,first),now,(near,start),held);
 }
 def blockHung[width:!ℕ,shading:!𝔹](
 	const se:int[32][],const sight:Sight,const walls:Walls,const sets:WallsIn(width),const scene:Scene(width),const clips:Clips(width),
 	const firsts:int[32]^(width+1),const hung:Hung
 )lifted:Hung{
-	state:=nearMoved[width](scene[7],clips,firsts,hung);
-	for k in 0..BLOCK{ state=hungOn[width,shading](se,sight,walls,sets,scene,firsts,state); }
+	state:=nearMoved[width](sets,scene,clips,firsts,hung);
+	for k in 0..BLOCK{ state=hungOn[width,shading](se,sight,walls,scene,firsts,state); }
 	return state;
 }
 // Whether there is anything left to be drawn.
@@ -624,7 +643,8 @@ def stripsHung[width:!ℕ,shading:!𝔹](
 		(vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32]),vector(SPRITELIMIT+2,0:int[32]):Blurs,none,
 		(vector(WALLWORDS,0:uint[64]),none,vector(SPRITEWORDS,0:uint[64]),vector(WALLWORDS,0:uint[64]),0:int[32],vector(WALLWORDS,0:uint[64]),
 			vector(WALLWORDS,0:int[32]),0:int[32]):Coming,
-		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Hanging,(vector(NEAR*BLOCK,0:uint[64]),none):Near
+		(0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],0:int[32],false:𝔹):Hanging,(vector(NEAR*BLOCK,0:uint[64]),none):Near,
+		(vector(WALLWORDS*BLOCK,0:uint[64]),vector(WALLWORDS*BLOCK,0:int[32]),vector(SPRITEWORDS*BLOCK,0:uint[64]),-(BLOCK as int[32])):Held
 	):Hung;
 	(list,full):=(noList[postBlocks(width)](),0:int[32]);
 	for block in 0..(hangRounds(width)+BLOCK sub 1) div BLOCK{
@@ -635,7 +655,7 @@ def stripsHung[width:!ℕ,shading:!𝔹](
 	}
 	(list,full)=withBlock[postBlocks(width)](list,full,state[0][0],state[0][1],true);
 	over:=!isHanging[width](sight,scene[7],state)&&full<=postBlocks(width);
-	(last,blurs,x,coming,now,near):=state;
+	(last,blurs,x,coming,now,near,held):=state;
 	position:=dup(fuzz);
 	for n in 0..SPRITELIMIT+2{
 		own:=blurs[n];

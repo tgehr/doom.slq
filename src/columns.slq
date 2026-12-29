@@ -92,9 +92,36 @@ def rowsWithin(
 }
 
 // Where it is: the column, which walls are still to come in it, and the rows on either side of what is open there.  Then the first round of each column and
-// of the one after the last, and in which columns floors and ceilings show.  What the rounds of a block have found is on its own: some strips, and how many
-// there have been in all, two words for each gap, and which ones there are, and how far the walls hide what is behind them.
-def Passed(width:!ℕ) ⇒ (int[32]×uint[64]^WALLWORDS×int[32]×int[32])×int[32]^(width+1)×Shown(width)×Rest×int[32]×uint[64]^(2*BLOCK)×uint[64]×uint[64]^BLOCK;
+// of the one after the last.  What the rounds of a block have found is on its own: some strips, and how many there have been in all, two words for each gap,
+// and which ones there are, and how far the walls hide what is behind them.  Then in which of 64 columns the ceiling and the floor of each wall show, and the
+// first one of these columns.
+def Passed(width:!ℕ) ⇒ (int[32]×uint[64]^WALLWORDS×int[32]×int[32])×int[32]^(width+1)×Rest×int[32]×uint[64]^(2*BLOCK)×uint[64]×uint[64]^BLOCK×
+	uint[64]^(2*WALLLIMIT)×int[32];
+// Of 64 columns that follow each other, each has one place, by its lowest bits.  Which one it is, given the first one, ...
+def besideIt(const from:int[32],k:!ℕ)lifted:int[32]{ return BLOCK*(if from%BLOCK<=k then from div BLOCK else from div BLOCK+1)+k; }
+// ... which walls are in them, ...
+Beside:=uint[64]^(WALLWORDS*BLOCK);
+def setsBeside[width:!ℕ](const sets:WallsIn(width),const from:int[32])lifted:Beside{
+	beside:=vector(WALLWORDS*BLOCK,0:uint[64]);
+	for k in 0..BLOCK{
+		x:=besideIt(from,k);
+		if x<width{ for word in 0..WALLWORDS{ beside[WALLWORDS*k+word]=sets[WALLWORDS*x+word]; } }
+	}
+	return beside;
+}
+// ... and in which ones floors and ceilings show, which gets to where it belongs.
+def shownKept[width:!ℕ](const shown:Shown(width),const from:int[32],const beside:uint[64]^(2*WALLLIMIT))lifted:Shown(width){
+	result:=dup(shown);
+	within:=vector(setRoom(width),0:uint[64]);
+	for word in 0..(width+63) div 64{ within[word]=columnsFrom(from,from+BLOCK,word); }
+	for surface in 0..2*WALLLIMIT{
+		some:=beside[surface];
+		if some≠0{
+			for word in 0..(width+63) div 64{ result[setRoom(width)*surface+word]=result[setRoom(width)*surface+word]|some&within[word]; }
+		}
+	}
+	return result;
+}
 
 // A wall in a column: the gap, and whether something shows of it, the ceiling and the floor on their own; two strips; how far it hides what is behind it; and the
 // rows on either side of what is open after it.
@@ -143,13 +170,14 @@ def wallStrip(
 }
 // A round: the next wall, in the next column if there is no other in this one.
 def passedOn[width:!ℕ,shading:!𝔹](
-	k:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:WallsIn(width),const passed:Passed(width)
+	k:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:Beside,const passed:Passed(width)
 )lifted:Passed(width){
-	((x,rest,above,under),firsts,shown,strips,count,gaps,showing,clips):=dup(passed);
-	enters:=hasNone[WALLWORDS](rest)&&x+1<sight[SI_COLUMNS];
+	((x,rest,above,under),firsts,strips,count,gaps,showing,clips,shown,from):=dup(passed);
+	// If the next column is not at hand, it waits for the next block.
+	enters:=hasNone[WALLWORDS](rest)&&x+1<smaller(sight[SI_COLUMNS],from+BLOCK);
 	if enters{ (x,above,under)=(x+1,-(1:int[32]),sight[SI_ROWS]); }
 	for word in 0..WALLWORDS{
-		(old,fresh):=(rest[word],sets[WALLWORDS*x+word]);
+		(old,fresh):=(rest[word],sets[WALLWORDS*(x&63)+word]);
 		rest[word]=if enters then fresh else old;
 	}
 	p:=firstWall(rest);
@@ -161,14 +189,9 @@ def passedOn[width:!ℕ,shading:!𝔹](
 		rest[p div 64]=rest[p div 64]&(rest[p div 64]-1);
 		found=wallPassed[width,shading](sight,angles,walls,p,x,above,under);
 		(above,under)=(found[7],found[8]);
-		(bit,room):=(LOWBITS[x&63]+1,setRoom(width));
-		for word in 0..(width+63) div 64{
-			if x div 64=word{
-				(up,down):=(2*room*p+word,2*room*p+room+word);
-				if found[2]{ shown[up]=shown[up]|bit; }
-				if found[3]{ shown[down]=shown[down]|bit; }
-			}
-		}
+		here:=LOWBITS[x&63]+1;
+		if found[2]{ shown[2*p]=shown[2*p]|here; }
+		if found[3]{ shown[2*p+1]=shown[2*p+1]|here; }
 	}
 	if found[4][1]{
 		strips=withEntry(strips,count,found[4][0]);
@@ -183,7 +206,7 @@ def passedOn[width:!ℕ,shading:!𝔹](
 	gaps[2*k+1]=found[1];
 	if found[2]||found[3]{ showing=showing|bit; }
 	clips[k]=found[6];
-	return ((x,rest,above,under),firsts,shown,strips,count,gaps,showing,clips);
+	return ((x,rest,above,under),firsts,strips,count,gaps,showing,clips,shown,from);
 }
 def hasNone[words:!ℕ](const set:uint[64]^words)lifted:𝔹{
 	none:=true:𝔹;
@@ -192,7 +215,7 @@ def hasNone[words:!ℕ](const set:uint[64]^words)lifted:𝔹{
 }
 // 32 of them, with which one block of strips can get full.
 def halfPassed[width:!ℕ,shading:!𝔹](
-	half:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:WallsIn(width),const passed:Passed(width)
+	half:!ℕ,const start:int[32],const sight:Sight,const angles:int[32][],const walls:Walls,const sets:Beside,const passed:Passed(width)
 )lifted:Passed(width){
 	state:=dup(passed);
 	for k in 32*half..32*half+32{ state=passedOn[width,shading](k,start,sight,angles,walls,sets,state); }
@@ -221,24 +244,34 @@ def columnsPassed[width:!ℕ,shading:!𝔹](
 )lifted:List(stripBlocks(width))×List(gapBlocks(width))×Clips(width)×int[32]^(width+1)×Shown(width)×𝔹{
 	(strips,full):=(noList[stripBlocks(width)](),0:int[32]);
 	((gaps,showing),clips):=(noList[gapBlocks(width)](),vector(columnRounds(width),0:uint[64]):Clips(width));
+	shown:=vector(2*setRoom(width)*WALLLIMIT,0:uint[64]):Shown(width);
 	state:=(
-		(-(1:int[32]),vector(WALLWORDS,0:uint[64]),0:int[32],0:int[32]),vector(width+1,0:int[32]),vector(2*setRoom(width)*WALLLIMIT,0:uint[64]),
-		vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32],vector(2*BLOCK,0:uint[64]),0:uint[64],vector(BLOCK,0:uint[64])
+		(-(1:int[32]),vector(WALLWORDS,0:uint[64]),0:int[32],0:int[32]),vector(width+1,0:int[32]),
+		vector(2*ENTRY*BLOCK,0:uint[64]):Rest,0:int[32],vector(2*BLOCK,0:uint[64]),0:uint[64],vector(BLOCK,0:uint[64]),vector(2*WALLLIMIT,0:uint[64]),
+		-(BLOCK as int[32])
 	):Passed(width);
+	beside:=vector(WALLWORDS*BLOCK,0:uint[64]):Beside;
 	for block in 0..gapBlocks(width){
 		if isPassing[width](sight,state){
-			state[6]=0:uint[64];
-			state=halfPassed[width,shading](0,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
-			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
-			state=halfPassed[width,shading](1,(BLOCK*block) as int[32],sight,angles,walls,sets,state);
-			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],false);
-			gaps=gapsKept[gapBlocks(width)](gaps,block,state[5]);
-			clips=clipsKept[width](clips,block,state[7]);
-			showing[block]=state[6];
+			state[5]=0:uint[64];
+			next:=if hasNone[WALLWORDS](state[0][1]) then state[0][0]+1 else state[0][0];
+			if next>=state[8]+BLOCK{
+				shown=shownKept[width](shown,state[8],state[7]);
+				(state[7],state[8])=(vector(2*WALLLIMIT,0:uint[64]),dup(next));
+				beside=setsBeside[width](sets,next);
+			}
+			state=halfPassed[width,shading](0,(BLOCK*block) as int[32],sight,angles,walls,beside,state);
+			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[2],state[3],false);
+			state=halfPassed[width,shading](1,(BLOCK*block) as int[32],sight,angles,walls,beside,state);
+			(strips,full)=withBlock[stripBlocks(width)](strips,full,state[2],state[3],false);
+			gaps=gapsKept[gapBlocks(width)](gaps,block,state[4]);
+			clips=clipsKept[width](clips,block,state[6]);
+			showing[block]=state[5];
 		}
 	}
-	(strips,full)=withBlock[stripBlocks(width)](strips,full,state[3],state[4],true);
-	return (strips,(gaps,showing),clips,state[1],state[2],!isPassing[width](sight,state)&&full<=stripBlocks(width));
+	shown=shownKept[width](shown,state[8],state[7]);
+	(strips,full)=withBlock[stripBlocks(width)](strips,full,state[2],state[3],true);
+	return (strips,(gaps,showing),clips,state[1],shown,!isPassing[width](sight,state)&&full<=stripBlocks(width));
 }
 
 // --- What of floors and ceilings goes together (R_CheckPlane).

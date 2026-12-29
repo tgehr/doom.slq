@@ -25,7 +25,7 @@ SEARCHES:=8;
 // --- A view: how long its lists are.  Some depend on the size of the frame, but only in part: a small one can show as much.
 // Levels that are not made for the original get more of everything, and still more of what they have most of; there the second number
 // in brackets is from 8,000 places in The Community Chest, No End In Sight, Deathless, 32of64 LR and The Return.  The third one is what the
-// first map of 32of64 LR needs, where many fences are behind one another.
+// first map of 32of64 LR needs, where many fences are behind one another, and the second one is without that.
 LARGE:=1 sub assetOverruns;
 LISTS:=(1+LARGE)*assetViewRoom;
 CROWDS:=(1+7*LARGE)*assetViewRoom;
@@ -43,7 +43,7 @@ WALKS:=1536*CROWDS;            // segs, boxes, and more nodes (1,152; 11,456)
 GLANCES:=512*CROWDS;           // sectors, and the things in them (199; 3,263)
 def floorRounds(width:!ℕ):!ℕ ⇒ (18*width+256)*LISTS; // pieces of floors and ceilings (4,672; 8,704)
 def wallRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (5*width*height div 16+8*width+256)*LISTS; // eight rows of a wall in a column (17,664; 43,136)
-def hangRounds(width:!ℕ):!ℕ ⇒ (32*width+1024)*CROWDS; // posts of things and of textures with holes (7,232; 21,504; 90,048)
+def hangRounds(width:!ℕ):!ℕ ⇒ (32*width+1024)*CROWDS+LARGE*(width+64); // posts of things and of textures with holes (7,360; 18,368; 90,176)
 def pixelRounds(width:!ℕ,height:!ℕ):!ℕ ⇒ (width*height div 8+24*width+256)*LISTS; // eight rows of them (10,432; 11,712; 20,224)
 
 // --- Pictures in front of the view, or instead of it, but for one that is behind everything: rounds with up to 32 pixels of a row, or a part of two rows, on top of

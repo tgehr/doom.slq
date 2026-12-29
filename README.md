@@ -155,7 +155,7 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 - **A tic is done by jobs on a stack** (`src/jobs.slq`). In the original, the functions that run a level call each other to any depth: a step can lead over a line that teleports, what stands on the other side dies of that, and when it dies it can do something, too. Here, whatever needs another one of these puts it on top of itself and goes on when it is over. One loop works on the job on top, with one place in the code for each kind. If a search is on top then, it looks at up to eight lines, things or sectors in the rest of the round. Each of these two parts begins one other job at most, so the stack changes only at two places, and the record of the job on top is always in the same one: nothing has to look for it. Nor does a job look for the thing that it is about. The round puts a copy of that record in a place of its own, the job works on the copy, and the round puts it back.
 - **A step has 512 of these rounds.** If that is not enough for a tic, the next step goes on with it, so the game is slower then, but the same in every tic. In the demos of the shareware version, a tic takes 161 rounds on average and 548 at most, and in the fullest of Freedoom's levels, on the highest skill level, 920 and 1,616.
 - **A view is drawn by loops one after the other**, over lists of fixed length (see [Rendering](#rendering)). They have room for all that is seen from 60 places at random in each of Freedoom's 68 levels. Should a view need more, as when several large monsters are right in front, something is missing in that picture, and `isCut(state,seat)` says so.
-- **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that makes a list fills a block and then puts it at the end (`src/lists.slq`). What several kinds of searches want to know of a thing or a line is looked for once for all of them. In the same way, only four columns of the view are drawn on at a time, 24 rows of a screen with pictures, or a tile of 16×16 pixels of the automap, and frames have eight pixels in a number. So have the tables of texels and those that make colours darker, and where two of these numbers are needed, which follow each other as a rule, one of them is at an even place and the other one at an odd place, so each is looked for in half of the table. The picture from the step before, which is seen where a level has holes, is first moved as a whole until the view begins at its left edge. That takes one choice for each bit of the distance, and then each of its pixels is where a loop expects it.
+- **A round has to do with a small part of everything.** What is at a place that depends on the state can be anywhere, so to look into a long list costs as much as it is long, and to write there, too. So a loop that goes through a list has two blocks of 64 entries at hand, and gets the next block once in 64 rounds; one that goes from column to column has what it needs of 64 columns, and waits for the next ones; and one that makes a list fills a block and then puts it at the end (`src/lists.slq`). What several kinds of searches want to know of a thing or a line is looked for once for all of them. In the same way, only four columns of the view are drawn on at a time, 24 rows of a screen with pictures, or a tile of 16×16 pixels of the automap, and frames have eight pixels in a number. So have the tables of texels and those that make colours darker, and where two of these numbers are needed, which follow each other as a rule, one of them is at an even place and the other one at an odd place, so each is looked for in half of the table. The picture from the step before, which is seen where a level has holes, is first moved as a whole until the view begins at its left edge. That takes one choice for each bit of the distance, and then each of its pixels is where a loop expects it.
 - **What is known before is asked on its own.** A condition such as `assetBoom=1&&paint>3` is one on qubits, although its first part is classical, so its branch is in the circuit even if that never holds. So such a part is a condition of its own, around the other one. It has to be around a look into a table that can be empty, such as those that only Boom has: that there are no entries is classical as well, so the look fails wherever it is, whatever the state is.
 
 `src/bounds.slq` has all of these numbers. `VIEW_ROOM=N`, or `--view-room N` for `tools/embed_wad.py` and `tools/play.py`, makes the lists N times as long and gives a view N times as much time. The program for playing has 2 there, which is enough for the fullest scenes of all [tests](#tests), and makes its steps a little longer; if something has been missing nevertheless, it says at its end in how many frames.
@@ -166,12 +166,12 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 525 million | 19 million | 2.2 · 10^10 | 1.1 · 10^11 |
-| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 302 million | 10 million | 1.2 · 10^10 | 6.7 · 10^10 |
-| `renderView`, one view | 165 million | 4.4 million | 9.3 · 10^9 | 3.5 · 10^10 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 536 million | 19 million | 2.2 · 10^10 | 1.0 · 10^11 |
+| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 308 million | 10 million | 1.2 · 10^10 | 6.4 · 10^10 |
+| `renderView`, one view | 171 million | 4.5 million | 9.2 · 10^9 | 3.1 · 10^10 |
 | `ticOf`, the rules of the game | 40 million | 1.5 million | 1.7 · 10^9 | 2.1 · 10^10 |
 
-A quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things.
+More than a quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things.
 
 For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR). The functions in `src/play.slq` have a fixed size of the frame, so one of them can be taken:
 
@@ -453,16 +453,16 @@ One step is one frame, so none can be left out, and if steps take longer than a 
 
 | recording | average | 99 of 100 below | slowest |
 |---|---|---|---|
-| the title sequence with its three demos, 11,700 steps | 2.5 ms | 4 ms | 14 to 25 ms |
-| the automap of E1M1 for 400 steps, and the way there | 1.5 ms | 5 ms | 13 to 17 ms |
-| a short visit to E1M1 with menus and a saved game, 547 steps | 2.5 ms | 4 to 5 ms | 13 to 17 ms |
-| a game of three players on E1M3, as one of them sees it, 500 steps | 1.5 ms | 3 to 4 ms | 12 to 13 ms |
-| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 4 ms | 8 to 9 ms | 13 to 24 ms |
-| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 3 ms | 5 to 7 ms | 14 to 28 ms |
-| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 2.5 to 3 ms | 4 to 6 ms | 14 to 23 ms |
-| the first map of The Community Chest by the rules of Boom, 3,177 steps | 5 to 6 ms | 10 to 11 ms | 23 to 30 ms |
+| the title sequence with its three demos, 11,700 steps | 3 ms | 4 to 5 ms | 16 to 41 ms |
+| the automap of E1M1 for 400 steps, and the way there | 1.5 to 2 ms | 5 ms | 15 to 16 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 2.5 ms | 5 to 6 ms | 14 to 20 ms |
+| a game of three players on E1M3, as one of them sees it, 500 steps | 1.5 to 2 ms | 3 to 4 ms | 11 to 14 ms |
+| the title of Freedoom for Doom and its first demo, on E1M6, 2,500 steps | 4 to 5 ms | 8 to 9 ms | 14 to 17 ms |
+| the title of Freedoom for Doom II and its first demo, on MAP03, 3,050 steps | 3 to 4 ms | 6 to 7 ms | 18 to 27 ms |
+| the title of FreeDM and its first demo, of four players on MAP21, 3,050 steps | 3 ms | 4 to 5 ms | 15 to 17 ms |
+| the first map of The Community Chest by the rules of Boom, 3,177 steps | 6 ms | 11 to 12 ms | 29 to 31 ms |
 
-The slowest step has nearly always been the first one of the program, in which the branches that are not taken cost most; the longest of the others took 4 to 20 ms. Of the instructions in the first 900 steps of the title sequence, drawing takes about two thirds, the music nearly a quarter, and the rules of the game 7 %. Frames of 640×400 take more than twice as long, 6 to 7 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, such a step takes 6 to 8 ms.
+The slowest step has nearly always been the first one of the program, in which the branches that are not taken cost most; the longest of the others mostly took 4 to 20 ms. Of the instructions in the first 900 steps of the title sequence, drawing takes about two thirds, the music nearly a quarter, and the rules of the game 7 %. Frames of 640×400 take more than twice as long, 7 ms on average, so `SIZE=640x400` can be played, too. When a level starts, every step of the melting screen computes its beginning again; on Freedoom's E4M7, the map with the most things, such a step takes 6 to 7 ms.
 
 These times include everything classical in the branches that the state does not take, and after a `return` that it has taken, since a quantum computer would have to do that as well. `make play DEAD_BRANCHES=skip`, or `--skip-dead-branches` for `tools/play.py`, lets slq2d leave it out. The game is the same then, and a little faster, and the slowest step of the title sequence takes 4 to 9 ms.
 
