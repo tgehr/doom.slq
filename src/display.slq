@@ -159,6 +159,21 @@ def flatBehind(const g:Game)lifted:uint[64]^512×𝔹{
 	return (tile,shown);
 }
 
+// Eight pixels of a row with those of a row of a tile that repeats, but for the ones where the view is: there the row is not above or below it, and the
+// column not beside it.
+def tiled[width:!ℕ](part:!ℕ,const eight:uint[64],const tile:uint[64]^8,const above:𝔹,const beside:𝔹^8)lifted:uint[64]{
+	(old,new):=(dup(eight),0:uint[64]);
+	for k in 0..8{
+		(column,pixel):=(8*part+k,firstOfEight(old));
+		if (above||beside[k])&&column<width{
+			texel:=((2*column+1)*160 div width)%64;
+			pixel=((tile[texel div 8] as 𝔹^64)[8*(texel%8)..8*(texel%8)+8]) as uint[8];
+		}
+		new=followed(new,pixel);
+		old=followed(old,0:uint[8]);
+	}
+	return new;
+}
 // What is behind all that, given a frame with the view in its place, and whether there has been time for it.
 def background[width:!ℕ,height:!ℕ](const view:Frame(width,height),const w:World,const g:Game)lifted:Frame(width,height)×𝔹{
 	(base,whole):=(dup(view),true:𝔹);
@@ -166,20 +181,14 @@ def background[width:!ℕ,height:!ℕ](const view:Frame(width,height),const w:Wo
 	if shown{
 		// Not over a small view, which is in the middle of this.
 		((left,top,columns,rows),low):=viewWindow[width,height](g);
+		beside:=vector(8*rowWords(width),false:𝔹);
+		for column in 0..8*rowWords(width){ beside[column]=column<left||column>=left+columns; }
 		for row in 0..height{
 			line:=8*(((2*row+1)*100 div height)%64);
+			above:=g[GA_STATE]≠ON_LEVEL||row<top||row>=top+rows;
 			for part in 0..rowWords(width){
-				(old,new):=(base[rowWords(width)*row+part],0:uint[64]);
-				for k in 0..8{
-					(column,pixel):=(8*part+k,firstOfEight(old));
-					if (g[GA_STATE]≠ON_LEVEL||row<top||row>=top+rows||column<left||column>=left+columns)&&column<width{
-						texel:=((2*column+1)*160 div width)%64;
-						pixel=((tile[line+texel div 8] as 𝔹^64)[8*(texel%8)..8*(texel%8)+8]) as uint[8];
-					}
-					new=followed(new,pixel);
-					old=followed(old,0:uint[8]);
-				}
-				base[rowWords(width)*row+part]=new;
+				word:=rowWords(width)*row+part;
+				base[word]=tiled[width](part,base[word],tile[line..line+8],above,beside[8*part..8*part+8]);
 			}
 		}
 	}

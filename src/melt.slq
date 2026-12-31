@@ -43,6 +43,33 @@ def meltOver(const position:int[32],const tics:int[32])lifted:𝔹{
 	return over;
 }
 
+// A column of the old screen so many rows farther down, with the new one above it.  How far depends on the state, but the pixels move between places that
+// do not: it takes one turn for each bit of that number.
+def slidDown[height:!ℕ](const old:uint[8]^height,const new:uint[8]^height,const end:int[32])lifted:uint[8]^height{
+	(column,covered):=(dup(old),vector(height,true:𝔹));
+	for turn in 0..12{
+		if 2^turn<=height{
+			if (end&(2^turn as !int[32]))≠0{ (column,covered)=rowsDown[height](column,covered,2^turn); }
+		}
+	}
+	for row in 0..height{ if !covered[row]{ column[row]=new[row]; } }
+	return column;
+}
+def rowsDown[height:!ℕ](const old:uint[8]^height,const before:𝔹^height,far:!ℕ)lifted:uint[8]^height×𝔹^height{
+	(column,covered):=(dup(old),dup(before));
+	for k in 0..height{
+		row:=height sub 1 sub k;
+		column[row]=if row>=far then column[row sub far] else 0:uint[8];
+		covered[row]=if row>=far then covered[row sub far] else false:𝔹;
+	}
+	return (column,covered);
+}
+def columnOf[width:!ℕ,height:!ℕ](const pixels:uint[8]^(width*height),column:!ℕ)lifted:uint[8]^height{
+	own:=vector(height,0:uint[8]);
+	for row in 0..height{ own[row]=pixels[row*width+column]; }
+	return own;
+}
+
 // The screen after so many tics, and up to which row each column shows the new one.
 def melted[width:!ℕ,height:!ℕ](
 	const before:Frame(width,height),const after:Frame(width,height),const position:int[32],const tics:int[32]
@@ -50,12 +77,10 @@ def melted[width:!ℕ,height:!ℕ](
 	(old,new):=(pixelsOf[width,height](before),pixelsOf[width,height](after));
 	(frame,ends):=(vector(width*height,0:uint[8]),vector(width,0:int[32]));
 	starts:=meltStarts(position);
-	for column in 0..width{ ends[column]=firstPixel(meltDepth(tics+starts[(2*column+1)*160 div width div 2]),height,200); }
-	for row in 0..height{
-		for column in 0..width{
-			(end,fresh):=(ends[column],new[row*width+column]);
-			frame[row*width+column]=if row<end then fresh else old[(row-end)*width+column];
-		}
+	for column in 0..width{
+		ends[column]=firstPixel(meltDepth(tics+starts[(2*column+1)*160 div width div 2]),height,200);
+		mixed:=slidDown[height](columnOf[width,height](old,column),columnOf[width,height](new,column),ends[column]);
+		for row in 0..height{ frame[row*width+column]=mixed[row]; }
 	}
 	return (frameOf[width,height](frame),ends);
 }

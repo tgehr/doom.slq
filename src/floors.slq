@@ -127,9 +127,16 @@ def startsKept[blocks:!ℕ](const starting:Starting(blocks))lifted:Starting(bloc
 	}
 	return (runs,full,rest,many,enough);
 }
-// Those that start in 64 rows of a column, and before that in four of them, from what is there and what is there in the last column.
+// 64 rows of a column of a picture.  Where that ends, there are zeros, and so there are left of the first column.
+Part:=uint[64]^16;
+def partOf[groups:!ℕ,words:!ℕ](x:!int[32],part:!int[32],const picture:Picture(groups,words))lifted:Part{
+	rows:=vector(16,0:uint[64]);
+	for word in 0..16{ if x>=0&&16*part+word<words{ rows[word]=picture[words*x+16*part+word]; } }
+	return rows;
+}
+// Those that start in such a part, and before that in four rows of it, from what is there and what is there in the last column.
 def startsHere(
-	x:!int[32],first:!int[32],const now:uint[64],const before:uint[64],const found:uint[64]^(2*BLOCK),const count:int[32]
+	const x:int[32],first:!int[32],const now:uint[64],const before:uint[64],const found:uint[64]^(2*BLOCK),const count:int[32]
 )lifted:uint[64]^(2*BLOCK)×int[32]{
 	(rest,many,four,last):=(dup(found),dup(count),dup(now),dup(before));
 	for k in 0..4{
@@ -143,13 +150,13 @@ def startsHere(
 	}
 	return (rest,many);
 }
-def startsIn[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](x:!int[32],part:!int[32],const picture:Picture(groups,words),const starting:Starting(blocks))lifted:Starting(blocks){
+def startsIn[height:!ℕ,blocks:!ℕ](
+	const x:int[32],part:!int[32],const here:Part,const left:Part,const starting:Starting(blocks)
+)lifted:Starting(blocks){
 	(runs,full,rest,many,enough):=dup(starting);
-	here:=words*x+16*part;
 	for word in 0..16{
 		if BLOCK*part+4*word<height{
-			four:=picture[here+word];
-			last:=if x=0 then 0:uint[64] else picture[here-words+word];
+			(four,last):=(here[word],left[word]);
 			// Mostly there is a wall, or everything goes on from the left.
 			if four≠last&&(four&(18374966859414961920:!uint[64]))≠0{ (rest,many)=startsHere(x,BLOCK*part+4*(word as !int[32]),four,last,rest,many); }
 		}
@@ -158,28 +165,24 @@ def startsIn[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](x:!int[32],part:!in
 }
 // The same if there are some beneath others.  Then it has to be known in which column those that are there now have started, at each row, and those
 // beneath them.
-def startsAlso[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](
-	x:!int[32],part:!int[32],const picture:Picture(groups,words),const beneath:Picture(groups,words),const starting:Starting(blocks),
+def startsAlso[words:!ℕ,height:!ℕ,blocks:!ℕ](
+	const x:int[32],part:!int[32],const here:Part×Part,const left:Part×Part,const starting:Starting(blocks),
 	const froms:int[32]^(4*words)×int[32]^(4*words)
 )lifted:Starting(blocks)×int[32]^(4*words)×int[32]^(4*words){
 	(runs,full,rest,many,enough):=dup(starting);
 	(from,under):=dup(froms);
-	(first,here):=(BLOCK*part,words*x+16*part);
+	first:=BLOCK*part;
 	(four,below,last,lower):=(0:uint[64],0:uint[64],0:uint[64],0:uint[64]);
 	for k in 0..BLOCK{
 		y:=first+(k as !int[32]);
 		if y<height{
-			if k%4=0{
-				word:=here+((k div 4) as !int[32]);
-				(four,below)=(picture[word],beneath[word]);
-				if x≠0{ (last,lower)=(picture[word-words],beneath[word-words]); }
-			}
+			if k%4=0{ (four,below,last,lower)=(here[0][k div 4],here[1][k div 4],left[0][k div 4],left[1][k div 4]); }
 			(now,hidden,before,covered):=(lowestPixel(four),lowestPixel(below),lowestPixel(last),lowestPixel(lower));
 			(begun,older):=(from[y],under[y]);
 			starts:=now≠before&&now>=256&&now<32768;
-			comes:=if covered=now then older else x:int[32];
+			comes:=if covered=now then older else dup(x);
 			from[y]=if starts then comes else begun;
-			under[y]=if hidden≠0&&hidden≠covered then (if hidden=before then begun else x:int[32]) else older;
+			under[y]=if hidden≠0&&hidden≠covered then (if hidden=before then begun else dup(x)) else older;
 			if starts{
 				rest[many]=fourIn(int16(now)-FLOORS,comes,x,y);
 				many+=1;
@@ -194,7 +197,10 @@ def startsAlso[groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](
 def runsFound[width:!ℕ,groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ](const picture:Picture(groups,words))lifted:Runs(blocks)×int[32]×𝔹{
 	parts:=(height+BLOCK sub 1) div BLOCK;
 	state:=nothingStarts[blocks]();
-	for k in 0..width*parts{ state=startsIn[groups,words,height,blocks]((k div parts) as !int[32],(k%parts) as !int[32],picture,state); }
+	for k in 0..width*parts{
+		(x,part):=((k div parts) as !int[32],(k%parts) as !int[32]);
+		state=startsIn[height,blocks](x,part,partOf[groups,words](x,part,picture),partOf[groups,words](x-1,part,picture),state);
+	}
 	return allStarts[blocks](state);
 }
 // The same if some go on beneath others, which are on the list of pieces, too.
@@ -205,7 +211,10 @@ def runsAlso[width:!ℕ,groups:!ℕ,words:!ℕ,height:!ℕ,blocks:!ℕ,pieces:!�
 	(beneath,over):=floorsSpread[groups,words,height,true,pieces,rounds](list);
 	(state,from,under):=(nothingStarts[blocks](),vector(4*words,0:int[32]),vector(4*words,0:int[32]));
 	for k in 0..width*parts{
-		(state,from,under)=startsAlso[groups,words,height,blocks]((k div parts) as !int[32],(k%parts) as !int[32],picture,beneath,state,(from,under));
+		(x,part):=((k div parts) as !int[32],(k%parts) as !int[32]);
+		here:=(partOf[groups,words](x,part,picture),partOf[groups,words](x,part,beneath));
+		left:=(partOf[groups,words](x-1,part,picture),partOf[groups,words](x-1,part,beneath));
+		(state,from,under)=startsAlso[words,height,blocks](x,part,here,left,state,(from,under));
 	}
 	(runs,many,enough):=allStarts[blocks](state);
 	return (runs,many,enough&&over);
