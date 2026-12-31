@@ -204,7 +204,7 @@ def countsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×G
 	}
 	if n[WI_NETSTEP]=end{
 		if n[WI_HURRY]=0{ return (p,n); }
-		return (soundedAt(p,seat,if against then SFX_SLOP else SFX_SGCOCK),travelling(n,pl[LV_MAP]));
+		return (soundedAt(p,seat,if against then SFX_SLOP else SFX_SGCOCK),travelling(n,p[LV_MAP]));
 	}
 	if n[WI_NETSTEP]%2=1{
 		n[WI_PAUSE]-=1;
@@ -216,7 +216,7 @@ def countsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×G
 	}
 	if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
 	ticking:=false:𝔹;
-	(n,ticking)=someCounted(pl,n,n[WI_NETSTEP] div 2-1);
+	(n,ticking)=someCounted(p,n,n[WI_NETSTEP] div 2-1);
 	if ticking{ return (p,n); }
 	p=soundedAt(p,seat,if n[WI_NETSTEP]=8 then SFX_PLDETH else SFX_BAREXP);
 	n[WI_NETSTEP]+=if n[WI_NETSTEP]=6&&n[WI_DOFRAGS]=0 then 3:int[32] else 1:int[32];
@@ -239,7 +239,7 @@ def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Ga
 	if step=10{
 		if n[WI_HURRY]≠0{
 			p=soundedAt(p,seat,SFX_SGCOCK);
-			n=travelling(n,pl[LV_MAP]);
+			n=travelling(n,p[LV_MAP]);
 		}
 		return (p,n);
 	}
@@ -256,7 +256,7 @@ def statsTicked(const pl:Players,const seat:!ℕ,const g:Game)lifted:Players×Ga
 		k:=step div 2-1;
 		n[WI_COUNTS+4*k]+=2;
 		if (n[WI_TIC]&3)=0{ p=soundedAt(p,seat,SFX_PISTOL); }
-		if n[WI_COUNTS+4*k]>=n[WI_FINAL+k]||noSecrets(pl,k){
+		if n[WI_COUNTS+4*k]>=n[WI_FINAL+k]||noSecrets(p,k){
 			n[WI_COUNTS+4*k]=n[WI_FINAL+k];
 			p=soundedAt(p,seat,SFX_BAREXP);
 			n[WI_STEP]+=1;

@@ -393,23 +393,23 @@ def switchOrder(const texture:uint[16])lifted:int[32]{
 def switched(const li:int[32]^lineEntries,const od:Order,const line:int[32],const again:𝔹)lifted:int[32]^lineEntries×Order{
 	(n,o):=(dup(li),dup(od));
 	if !again{ n[lineRecord(line)+LI_SPECIAL]=0:int[32]; }
-	upper:=switchOrder(shownTexture(li,2*line,1:!int[32]));
-	middle:=switchOrder(shownTexture(li,2*line,2:!int[32]));
-	lower:=switchOrder(shownTexture(li,2*line,4:!int[32]));
+	upper:=switchOrder(shownTexture(n,2*line,1:!int[32]));
+	middle:=switchOrder(shownTexture(n,2*line,2:!int[32]));
+	lower:=switchOrder(shownTexture(n,2*line,4:!int[32]));
 	part:=if upper<=middle&&upper<=lower then 1:int[32] else if middle<=lower then 2:int[32] else 4:int[32];
 	if upper=NONE&&middle=NONE&&lower=NONE{ return (n,o); }
 	// The original lets the first button in its list make the sound.
 	b:=buttonStart;
-	o=soundAsked(o,SFX_SWTCHN,if li[b+BU_TIMER]≠0 then -(frontSector(li[b+BU_LINE])+1) else EVERYWHERE);
+	o=soundAsked(o,SFX_SWTCHN,if n[b+BU_TIMER]≠0 then -(frontSector(n[b+BU_LINE])+1) else EVERYWHERE);
 	l:=lineRecord(keeperOf(2*line))+LI_SWITCHED;
-	faces:=li[l];
+	faces:=n[l];
 	before:=faces&part;
 	n[l]=if before=0 then faces|part else faces&~part;
 	if again{
 		free:=NOBODY:int[32];
 		for i in 0..BUTTONS{
-			timer:=li[b+BUTTON*i+BU_TIMER];
-			if timer≠0&&li[b+BUTTON*i+BU_LINE]=line{ return (n,o); }
+			timer:=n[b+BUTTON*i+BU_TIMER];
+			if timer≠0&&n[b+BUTTON*i+BU_LINE]=line{ return (n,o); }
 			if timer=0&&free<0{ free=i as int[32]; }
 		}
 		for i in 0..BUTTONS{

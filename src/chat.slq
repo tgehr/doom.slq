@@ -28,7 +28,8 @@ def queued(const pl:Players,const seat:!ℕ,const g:Game,const character:int[32]
 	after:=(head+1)%CHATQUEUE;
 	if after=g[GA_CHATTAIL]{ return (told(pl,seat,MSG_MSGU:int[32]),g); }
 	n:=dup(g);
-	n[GA_CHATQUEUE+head div 4]+=(character-letterAt(g,GA_CHATQUEUE-1,head))*letterUnits[head&3];
+	before:=letterAt(n,GA_CHATQUEUE-1,head);
+	n[GA_CHATQUEUE+head div 4]+=(character-before)*letterUnits[head&3];
 	n[GA_CHATHEAD]=after;
 	return (pl,n);
 }
@@ -38,7 +39,7 @@ def dequeued(const g:Game)lifted:Game{
 	tail:=n[GA_CHATTAIL];
 	n[GA_CHATCHAR]=0:int[32];
 	if tail≠n[GA_CHATHEAD]{
-		n[GA_CHATCHAR]=letterAt(g,GA_CHATQUEUE-1,tail);
+		n[GA_CHATCHAR]=letterAt(n,GA_CHATQUEUE-1,tail);
 		n[GA_CHATTAIL]=(tail+1)%CHATQUEUE;
 	}
 	return n;

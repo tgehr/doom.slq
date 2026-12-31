@@ -257,14 +257,15 @@ def letterDropped(const g:Game,const text:int[32])lifted:Game{
 	n:=dup(g);
 	if n[text]>0{
 		k:=n[text]-1;
-		n[text+1+k div 4]-=letterAt(g,text,k)*letterUnits[k&3];
+		last:=letterAt(n,text,k);
+		n[text+1+k div 4]-=last*letterUnits[k&3];
 		n[text]=k;
 	}
 	return n;
 }
 def textCopied(const g:Game,const from:int[32],const to:int[32],size:!ℕ)lifted:Game{
 	n:=dup(g);
-	for k in 0..size{ n[to+k]=g[from+k]; }
+	for k in 0..size{ n[to+k]=n[from+k]; }
 	return n;
 }
 def textEmptied(const g:Game,const text:int[32],size:!ℕ)lifted:Game{
