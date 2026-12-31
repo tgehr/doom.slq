@@ -104,5 +104,19 @@ class CircuitTests(unittest.TestCase):
                     self.assertEqual(found, [*(direct if isinstance(direct, (tuple, list)) else [direct]), *each])
 
 
+class StepTests(unittest.TestCase):
+    """A whole step is one function on qubits, too, which ``make circuit`` begins with.  A circuit of it is too large for a test."""
+
+    def test_step(self):
+        project = Project(emit_assets(Wad(game_wad([courtyard()]), "courtyard.wad"), "E1M1")[0])
+        self.addCleanup(project.close)
+        ran = subprocess.run(
+            [project.slq2d, "src/circuit.slq", "--compile=main", "--output=step.hqir"], cwd=project.path, text=True, capture_output=True, timeout=600
+        )
+        self.assertEqual(ran.returncode, 0, ran.stdout[-2000:] + ran.stderr[-2000:])
+        main = re.search(r"^def silq_function\.main(.*)$", (project.path / "step.hqir").read_text(encoding="utf-8"), re.M)
+        self.assertRegex(main[1], r"^ <- %state\.\d+, %input\.\d+$")
+
+
 if __name__ == "__main__":
     unittest.main()

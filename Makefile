@@ -41,7 +41,7 @@ DEAD_BRANCHES ?=
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw count smoke test verify verify-real preview-real play windows clean clean-cache slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw count circuit smoke test verify verify-real preview-real play windows clean clean-cache slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -69,6 +69,16 @@ check-raw: require-slq2d generate-raw
 # What a step comes to if nothing is left out, as in a circuit.
 count: generate
 	$(PYTHON) tools/count.py
+
+# A step with frames of SIZE as HQIR, build/step.hqir, and as OpenQASM, build/step.qasm.
+# HQIR names the program hqir.
+HQIR ?= hqir
+circuit: require-slq2d generate
+	@command -v "$(HQIR)" >/dev/null 2>&1 || { printf 'hqir not found: %s\nSet HQIR=/path/to/hqir.\n' "$(HQIR)"; exit 2; }
+	@mkdir -p build
+	sed -e 's/^WIDTH:=[0-9]*;/WIDTH:=$(word 1,$(subst x, ,$(SIZE)));/' -e 's/^HEIGHT:=[0-9]*;/HEIGHT:=$(word 2,$(subst x, ,$(SIZE)));/' src/circuit.slq > generated/circuit.slq
+	$(SLQ2D) generated/circuit.slq --compile=main --output=build/step.hqir
+	$(HQIR) --qasm --experimental-loops build/step.hqir > build/step.qasm
 
 smoke: check
 	$(SLQ2D) src/replay.slq
@@ -118,7 +128,7 @@ windows: require-slq2d
 	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" $(if $(filter skip,$(DEAD_BRANCHES)),--skip-dead-branches) --slq2d "$(SLQ2D)" --windows "$(WINDOWS_LDC)" --output build/windows
 
 clean:
-	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq
+	rm -f generated/doom1_assets.slq generated/doom1_assets.json generated/doom1_raw.slq generated/circuit.slq build/step.hqir build/step.qasm
 	rm -rf tests/__pycache__ tools/__pycache__ test-output build/play build/windows
 
 # The builds of `make play` and what slq2d keeps for the tests; tools/builds.py

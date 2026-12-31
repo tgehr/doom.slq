@@ -63,6 +63,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/saved.slq` — what the original makes of a saved game: the level as it was, but for what is not in its files.
 - `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
 - `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
+- `src/circuit.slq` — a step as one function on qubits, for [a circuit](#the-size-of-a-step).
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
@@ -166,25 +167,31 @@ The state of the game is quantum data, so in a circuit nothing can be left out b
 
 | | operations | places that depend on the state | entries that matter | gates with two controls |
 |---|---|---|---|---|
-| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 536 million | 19 million | 2.2 · 10^10 | 1.0 · 10^11 |
-| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 308 million | 10 million | 1.2 · 10^10 | 6.4 · 10^10 |
-| `renderView`, one view | 171 million | 4.5 million | 9.2 · 10^9 | 3.1 · 10^10 |
+| `gameStep` without sound, which draws the view twice, as the screen can melt from one picture to another | 545 million | 19 million | 2.1 · 10^10 | 1.0 · 10^11 |
+| `netStep` with sounds and music, the step of the program in `play/`, which asks for the frames of a melting screen separately | 315 million | 10 million | 1.2 · 10^10 | 6.2 · 10^10 |
+| `renderView`, one view | 179 million | 4.5 million | 9.2 · 10^9 | 3.1 · 10^10 |
 | `ticOf`, the rules of the game | 40 million | 1.5 million | 1.7 · 10^9 | 2.1 · 10^10 |
 
 More than a quarter of what a view takes is for looking into constant tables, most of them of texels. More than half of what the rules take is for the records of things. These also take 1.1 of the 1.8 million qubits of a state: there is room for 1,058 of them, with 32 numbers each.
 
-This counts a function each time it is called. In a circuit that can call subroutines, each has to be there only once for every combination of classical arguments: for `netStep` these are 15,600 subroutines, with 21 million operations and 3.8 · 10^9 gates.
+This counts a function each time it is called. In a circuit that can call subroutines, each has to be there only once for every combination of classical arguments: for `netStep` these are 13,400 subroutines, with 14 million operations and 2.6 · 10^9 gates.
 
-For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR). The functions in `src/play.slq` have a fixed size of the frame, so one of them can be taken:
+For another compiler, slq2d writes a step in Silq's intermediate representation (HQIR), and `hqir`, which optimizes that, makes OpenQASM of it. `src/circuit.slq` has a step as one function without parameters that have to be known before. It is given a state and an input word, and gives these back with the next state, the frame, and the numbers of the sounds that start.
 
 ```sh
-make generate WAD=/path/to/doom1.wad EPISODE=all
-slq2d/build/slq2d src/play.slq --compile=playStep --output=step.hqir
+make circuit WAD=/path/to/doom1.wad EPISODE=all SIZE=320x200 HQIR=/path/to/hqir
 ```
 
-For the shareware version that is 66 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes a quarter of a minute and 3.5 GB of memory. For this, Silq's frontend makes a function of every loop, and goes through what is in one again for each loop around it. So loops with a lot in them are in functions of their own here. slq2d can run HQIR, too. Once, and not as part of the tests, that was done with a whole step at full size, 600 steps into a game: it took a quarter of an hour and 5 GB of memory, and the state and the frame are the ones that the step gives directly.
+This writes `build/step.hqir` and `build/step.qasm`. For the shareware version, the former is 63 MB of text, and on the virtual machine of [the table below](#starting-the-game) it takes slq2d 18 seconds and 3.4 GB of memory. For this, Silq's frontend makes a function of every loop, and goes through what is in one again for each loop around it. So loops with a lot in them are in functions of their own here. slq2d can run HQIR, too. Once, and not as part of the tests, that was done with a whole step at full size, 600 steps into a game: it took four and a half minutes and 5 GB of memory, and the state and the frame are the ones that the step gives directly.
 
-`hqir`, which optimizes HQIR, makes OpenQASM of it, and slq2d runs that, too. For single functions this works: `tests/test_circuits.py` does it with eight of them, and what comes out is what the functions give directly. The estimate above is a low one, compared with these circuits. With the patches for `hqir` that came out of this port, they have between 1.05 times (`highestBit`) and 21 times (`distanceEstimate`) as many gates with two controls, because a sum or a comparison takes several for each bit, and because all that is only needed on the way has to be uncomputed. Only a long constant table takes fewer, since `hqir` looks into it by rows: 814 for 4,096 bytes. A whole step is out of reach for now, since `hqir` puts all functions into one, and has all of its gates in memory.
+As a rule, `hqir` puts all functions into one to make OpenQASM, and has all gates in memory. That is out of reach for a step, but it works for single functions: `tests/test_circuits.py` does it with eight of them, slq2d runs the circuits, and what comes out is what the functions give directly. For a whole step, `make circuit` takes the option `--experimental-loops`, with which `hqir` writes functions as subroutines and loops as loops. With the patches for `hqir` that came out of this port, that gives:
+
+| frames | text | subroutines | qubits | gates with two controls | to make it |
+|---|---|---|---|---|---|
+| 320×200 | 302 MB | 44,000 | 3.3 · 10^9 | 3.1 · 10^11 | 11 minutes, 4.0 GB |
+| 160×100 | 257 MB | 34,000 | 1.7 · 10^9 | 1.7 · 10^11 | 7 minutes, 3.2 GB |
+
+The gates are the ones that there would be with every call and every round of a loop written out. They are about three times as many as in the estimate: what is only needed on the way has to be uncomputed, and a sum takes two or three of them for each bit. slq2d does not run a program of this size yet. A small simulator for basis states, which is not part of this repository, has run each of the two once, on a state 600 steps into a game, in 3 seconds and in 1.5. The next state and the frame are the ones that the step gives directly, and all other qubits are |0⟩ again.
 
 ## Rendering
 
@@ -275,6 +282,7 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make smoke` | also run the small default replay |
 | `make test`, `make verify` | the test suite |
 | `make count` | count what a step comes to for a circuit, see [The size of a step](#the-size-of-a-step) |
+| `make circuit` | write a step with frames of `SIZE` as HQIR and as OpenQASM, `build/step.hqir` and `build/step.qasm`; needs `HQIR`, see there |
 | `make golden` | record what the original does in the test scenarios; needs `DOOMGENERIC`, for the music and the patches for DeHackEd `CHOCOLATE_DOOM`, and for the rules of Boom `PRBOOM_PLUS` |
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
@@ -517,7 +525,7 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_bounds.py` checks that a tic can take several steps, that a view says when something is missing, that a step stays as small as it is, and that `tools/count.py` counts right.
-- `test_circuits.py` writes eight functions as HQIR, has `hqir` make OpenQASM of them and slq2d run that, and compares this with what they give directly, if `HQIR` names `hqir`.
+- `test_circuits.py` writes eight functions as HQIR, has `hqir` make OpenQASM of them and slq2d run that, and compares this with what they give directly, if `HQIR` names `hqir`. It also checks that a whole step can be written as HQIR.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// A whole step of the game as the one function that a compiler for circuits begins with, without parameters that have to be known
+// before. `make circuit` makes HQIR and OpenQASM of it.
+
+import src.world;
+import src.state;
+import src.doom;
+
+// `make circuit SIZE=160x100` puts other sizes here.
+WIDTH:=320;
+HEIGHT:=200;
+
+// The state and the input word are given back, as nothing else can be done with them in a circuit. Then come the next state, the frame, with a red, a
+// green and a blue byte for each pixel, and the numbers of the sounds that start.
+def main(state:DoomState,input:Input){
+	(next,frame,sounds):=gameStep[WIDTH,HEIGHT,true,true,true](state,input);
+	return (state,input,next,frame,sounds);
+}
