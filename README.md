@@ -64,6 +64,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
 - `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
 - `src/circuit.slq` — a step as one function on qubits, for [a circuit](#the-size-of-a-step).
+- `circuit/` — a simulator for such circuits, in D, and `tools/circuits.py`, which compiles what it writes.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
@@ -191,7 +192,7 @@ As a rule, `hqir` puts all functions into one to make OpenQASM, and has all gate
 | 320×200 | 302 MB | 44,000 | 3.3 · 10^9 | 3.1 · 10^11 | 11 minutes, 4.0 GB |
 | 160×100 | 257 MB | 34,000 | 1.7 · 10^9 | 1.7 · 10^11 | 7 minutes, 3.2 GB |
 
-The gates are the ones that there would be with every call and every round of a loop written out. They are about three times as many as in the estimate: what is only needed on the way has to be uncomputed, and a sum takes two or three of them for each bit. slq2d does not run a program of this size yet. A small simulator for basis states, which is not part of this repository, has run each of the two once, on a state 600 steps into a game, in 3 seconds and in 1.5. The next state and the frame are the ones that the step gives directly, and all other qubits are |0⟩ again.
+The gates are the ones that there would be with every call and every round of a loop written out. They are about three times as many as in the estimate: what is only needed on the way has to be uncomputed, and a sum takes two or three of them for each bit. slq2d does not run a program of this size yet. The simulator in `circuit/` does.
 
 ## Rendering
 
@@ -525,7 +526,8 @@ Everything runs through slq2d. Expected values are computed in Python, independe
 - `test_fixed.py` compares the arithmetic with models of the C functions at the edges and at random.
 - `test_game_step.py` checks input, purity, replays, samples, that time stands still while the screen melts but sounds go on, saving, loading and quitting, and that the computers of several players agree.
 - `test_bounds.py` checks that a tic can take several steps, that a view says when something is missing, that a step stays as small as it is, and that `tools/count.py` counts right.
-- `test_circuits.py` writes eight functions as HQIR, has `hqir` make OpenQASM of them and slq2d run that, and compares this with what they give directly, if `HQIR` names `hqir`. It also checks that a whole step can be written as HQIR.
+- `test_circuits.py` writes eight functions as HQIR, has `hqir` make OpenQASM of them and slq2d run that, and compares this with what they give directly, if `HQIR` names `hqir`. It does the same with OpenQASM that has loops and subroutines and the simulator in `circuit/`, and checks that a whole step can be written as HQIR.
+- `test_simulator.py` tries that simulator on random programs like those of `hqir` (`random_circuits.py`), whose gates are also done one after the other, and on some that do not keep what the names of their parameters promise.
 - `test_screens.py` compares pictures, the melting screen and the automap, at sizes that the original does not have, with models.
 - `test_original.py` compares the port with the original game, tic by tic, and `test_music.py` its music, sample by sample; see below.
 - `test_boom.py` compares the port with PrBoom+ by the rules of Boom, tic by tic, and what can be seen; see [below](#against-prboom), too. `test_boom_assets.py` covers what the generator makes of levels for Boom.
