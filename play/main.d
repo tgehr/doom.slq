@@ -353,12 +353,34 @@ void printDigests(ref Game game,ref Slots slots,ref Words words){
 	times.report();
 }
 
+version(Circuit){
+	import steps: Steps;
+
+	/// Go through a recording, and run every `each`th step as a circuit, too, those with the numbers `part` of `parts`. This is how it is known what there
+	/// is to do in the circuit, and that it does the same as the function. Here, a word with its last bit says that the level is over.
+	void rehearse(ref Game game,ref Slots slots,ref Words words,Steps circuit,int each,int part,int parts){
+		for(int n=0;!words.over;n++){
+			const word=words.next(0,()=>true)[0];
+			if(word>>63) game.leave();
+			slots.step(game,[word<<1>>1]);
+			if(n%each==0&&n/each%parts==part) try game.compare(circuit); catch(Exception e) throw new Exception(format("step %s: %s",n,e.msg));
+			if(!slots.serve(game)) break;
+		}
+	}
+}
+
 /// What is not used any more goes less often if there may be four times as much memory as what is in use needs, instead of twice.
 extern(C) __gshared string[] rt_options=["gcopt=heapSizeFactor:4"];
 
 int main(string[] arguments){
 	Options options;
 	try{
+		version(Circuit){
+			// tools/circuits.py gives these: where the circuit is, and if it is only to be tried out, with --replay, where the counts go, and which steps
+			// to take.
+			string directory, counts, share;
+			if(arguments.getopt(std.getopt.config.passThrough,"circuit",&directory,"counts",&counts,"share",&share).helpWanted) arguments~="--help";
+		}
 		auto help=arguments.getopt(
 			"fullscreen","fill the screen from the start (Alt+Enter changes it)",&options.fullscreen,
 			"no-sound","keep quiet",&options.silent,
@@ -417,6 +439,18 @@ int main(string[] arguments){
 			words.kept=Recording(game.maps[rules.map],rules.skill,[rules.deathmatch,rules.options,rules.minutes]);
 		}
 		scope(exit) if(options.record.length) write(options.record,words.kept.toString);
+		version(Circuit){
+			enforce(directory.length&&game.seats==1,"this program is for a circuit, and for one player");
+			auto steps=new Steps(directory);
+			if(counts.length){
+				const numbers=share.splitter('/').map!(to!int).array;
+				rehearse(game,slots,words,steps,numbers[0],numbers[1],numbers[2]);
+				steps.save(counts);
+				return 0;
+			}
+			game.circuit=steps;
+			scope(success) steps.saveNews();
+		}
 		if(options.digests) printDigests(game,slots,words);
 		else{
 			play(game,slots,options,settings,words);

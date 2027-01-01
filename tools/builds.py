@@ -22,6 +22,7 @@ import time
 from typing import Callable, Sequence
 
 COUNT, DAYS = 10, 30  # how many builds of a kind stay, and for how long after they were used last
+LARGE, FEW = ("circuit-", "steps-"), 4  # these have hundreds of megabytes each, and fewer of them stay
 HOUR = 3600
 # A kind if it is not a program, the hash, and while it is built the number of the process.
 NAME = re.compile(r"(?P<kind>[a-z]+-)?[0-9a-f]{40}(?P<unfinished>\.\d+)?")
@@ -76,7 +77,7 @@ def make_room(name: str) -> None:
             gone = now - used > HOUR
         else:
             count += match["kind"] == kind
-            gone = now - used > DAYS * 24 * HOUR or match["kind"] == kind and count > COUNT
+            gone = now - used > DAYS * 24 * HOUR or match["kind"] == kind and count > (FEW if kind in LARGE else COUNT)
         if gone:
             shutil.rmtree(place, ignore_errors=True)
 

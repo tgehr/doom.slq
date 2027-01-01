@@ -11,6 +11,7 @@ here as well, but is not started.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import platform
@@ -22,7 +23,7 @@ from typing import Sequence
 
 if __package__ in (None, ""):  # run as a script: only tools/ itself is on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import builds, doom_screens, embed_wad
+from tools import builds, circuits, doom_screens, embed_wad
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = "doom1_assets.slq"
@@ -139,26 +140,32 @@ def compile_game(project: Path, slq2d: str, width: int, height: int, samples: in
     (project / "rules").write_text(rules_of(project))
 
 
-def link(project: Path, slq2d: str, flags: list[str]) -> None:
-    """Add the rest of the program, unless it is there and has not changed."""
+def link(project: Path, slq2d: str, flags: list[str], circuit: bool = False) -> Path:
+    """Add the rest of the program, unless it is there and has not changed.  Another one takes its steps from a circuit."""
     sources = sorted((ROOT / "play").glob("*.d"))
     version, built, program = builds.digest(*sources), project / "version", program_of(project)
+    if circuit:
+        sources += [ROOT / "circuit" / f"{name}.d" for name in ("program", "qubits", "interpreter")]
+        version, built, program = builds.digest(*sources), project / "circuit-version", project / "doom-circuit"
+        flags = [*flags, "-d-version=Circuit", f"-I{ROOT}"]
     if not built.exists() or built.read_text() != version:
         new = program.with_stem("new")
         run([compiler_of(slq2d), *flags, "-w", "-I.", "-J.", "-od=objects", f"-of={new.name}", *sources, "slqmain.o"], project)
         shutil.rmtree(project / "objects")
         new.replace(program)
         built.write_text(version)
+    return program
 
 
 def update(
     output: Path, slq2d: str, wads: list[Path], more: dict[str, list[Path]], options: list[str], size: tuple[int, int], rate: int, flags: str | None,
-    again: bool = False, windows: Path | None = None, how: Sequence[str] = (),
-) -> Path:
+    again: bool = False, windows: Path | None = None, how: Sequence[str] = (), hqir: str | None = None,
+) -> list[str]:
     """The program for a WAD and what is added to it, as part of a build that ``output`` links to; only what is not there yet is built.
 
     ``more`` has the files for further options of tools/embed_wad.py, and ``how`` options for slq2d.  With the directory
-    of an LDC for ``windows``, it is a program for that.
+    of an LDC for ``windows``, it is a program for that.  With ``hqir``, which makes OpenQASM, it runs the circuit of each step, and has
+    an option that says where that is.
     """
     flags, configuration = options_of(flags, windows is not None), windows_configuration(windows) if windows else ""
 
@@ -181,7 +188,7 @@ def update(
     if output.exists() and not output.is_symlink():
         raise RuntimeError(f"{output} is in the way of the link to the build; please remove it")
     this = Path(__file__)
-    generator = [file for file in sorted(this.parent.glob("*.py")) if file.name not in ("play.py", "preview.py", "builds.py")]
+    generator = [file for file in sorted(this.parent.glob("*.py")) if file.name not in ("play.py", "preview.py", "builds.py", "circuits.py", "count.py")]
     counts = [len(files) for files in (wads, *more.values())]
     assets = builds.digest(options, counts, *wads, *(file for files in more.values() for file in files), *generator)
     generated = builds.kept(f"assets-{assets}", embed, again)
@@ -191,7 +198,14 @@ def update(
     output.parent.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
     output.symlink_to(project)
-    return program_of(output)
+    if hqir is None:
+        return [str(program_of(output))]
+    maps = json.loads((project / "generated" / ASSETS).with_suffix(".json").read_text(encoding="utf-8"))["maps"]
+    program = link(project, slq2d, flags, circuit=True)
+    meaning = meaning_of(project / "generated" / ASSETS, *sorted((project / "src").glob("*.slq")))
+    simulator = circuits.Simulator(compiler_of(slq2d), flags)
+    circuit = circuits.Circuit(project, program, meaning, slq2d, hqir, simulator, [each["name"] for each in maps])
+    return [str(program), f"--circuit={circuit.compiled()}"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -202,16 +216,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("wads", type=Path, nargs="*", metavar="wad", help="the WAD of a game, such as doom1.wad, then those that add to it")
     parser.add_argument("--episode", default="all", help="only this episode instead of all, which is quicker to build")
     parser.add_argument("--map", help="only this map")
-    parser.add_argument("--players", type=int, choices=range(1, 5), default=4, help="how many can play together (default: 4)")
+    parser.add_argument("--players", type=int, choices=range(1, 5), help="how many can play together (default: 4, or 1 with --circuit)")
     parser.add_argument("--pack", choices=doom_screens.PACKS, help="take a game with the maps of Doom II for this one")
     parser.add_argument("--merge", type=Path, action="append", default=[], metavar="FILE", help="a WAD with new sprites or flats; there can be several")
     parser.add_argument("--deh", type=Path, action="append", default=[], metavar="FILE", help="a patch for DeHackEd; there can be several")
     parser.add_argument("--nodeh", action="store_true", help="ignore the patches that are in the WADs")
     parser.add_argument("--things", type=int, default=0, metavar="N", help="room for N more things, monsters and all, than a level usually needs")
-    parser.add_argument("--view-room", type=int, metavar="N", help="lists for each view that are N times as long as they have to be as a rule (default: 2, or 1 with --no-limits or the rules of Boom, where they are longer anyway)")
+    parser.add_argument("--view-room", type=int, metavar="N", help="lists for each view that are N times as long as they have to be as a rule (default: 2, or 1 with --circuit, and with --no-limits or the rules of Boom, where they are longer anyway)")
     parser.add_argument("--no-limits", action="store_true", help="for levels in which more can be seen and crossed at once than the original has room for")
     parser.add_argument("--rules", choices=embed_wad.RULES, default="doom", help="what levels can have: all that is new in Boom, or only what is in the original (default: doom)")
-    parser.add_argument("--size", default="320x200", help="frame size in pixels (default: 320x200)")
+    parser.add_argument("--size", help="frame size in pixels (default: 320x200, or 160x100 with --circuit)")
     parser.add_argument("--rate", type=int, choices=(11025, 22050, 44100), default=44100, help="samples a second (default: 44100)")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "play", help="what becomes a link to the build (default: build/play)")
     parser.add_argument("--build-only", action="store_true", help="do not start the program")
@@ -221,6 +235,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--skip-dead-branches", action="store_true",
         help="let slq2d leave out what is only there for branches that the state does not take, which is faster, but not what a circuit does",
+    )
+    parser.add_argument(
+        "--circuit", metavar="HQIR", help="run each step from its OpenQASM, which the program HQIR makes; this is for one player, and the first time it takes a quarter of an hour",
     )
     parser.add_argument("--dflags", help=f"options for the D compiler (default: {FLAGS}, or {WINDOWS_FLAGS} with --windows)")
     parser.add_argument(
@@ -237,29 +254,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
     if not args.wads:
         parser.error("which WAD?")
-    width, height = map(int, args.size.split("x"))
+    players, size = args.players or (1 if args.circuit else 4), args.size or ("160x100" if args.circuit else "320x200")
+    width, height = map(int, size.split("x"))
     slq2d = shutil.which(args.slq2d)
     try:
         if slq2d is None:
             raise RuntimeError(f"slq2d not found at {args.slq2d}; run `make slq2d` or set SLQ2D")
-        options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(args.players)]
+        options = [*(["--map", args.map] if args.map else ["--episode", args.episode]), "--players", str(players)]
         options += [*(["--pack", args.pack] if args.pack else []), *(["--nodeh"] if args.nodeh else [])]
         options += [*(["--things", str(args.things)] if args.things else []), *(["--no-limits"] if args.no_limits else [])]
         options += ["--rules", args.rules] if args.rules != "doom" else []
-        options += ["--view-room", str(args.view_room or (1 if args.no_limits or args.rules == "boom" else 2))]
+        options += ["--view-room", str(args.view_room or (1 if args.no_limits or args.rules == "boom" or args.circuit else 2))]
         files = {"--merge": args.merge, "--deh": args.deh}
+        hqir = shutil.which(args.circuit) if args.circuit else None
+        if args.circuit and hqir is None:
+            raise RuntimeError(f"hqir not found at {args.circuit}")
+        if args.circuit and (players > 1 or args.windows):
+            raise RuntimeError("a circuit is for one player, and not for Windows")
         program = update(
             args.output, str(Path(slq2d).resolve()), args.wads, files, options, (width, height), args.rate, args.dflags, args.no_cache, args.windows,
-            ["--skip-dead-branches"] if args.skip_dead_branches else [],
+            ["--skip-dead-branches"] if args.skip_dead_branches else [], str(Path(hqir).resolve()) if hqir else None,
         )
     except (OSError, RuntimeError) as error:
         print(f"play: {error}", file=sys.stderr)
         return 1
     if args.build_only or args.windows:
-        print(program)
+        print(*program)
         return 0
     sys.stdout.flush()
-    os.execv(program, [str(program), *argv[len(own) + 1:]])
+    os.execv(program[0], [*program, *argv[len(own) + 1:]])
 
 
 if __name__ == "__main__":

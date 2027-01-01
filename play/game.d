@@ -11,12 +11,16 @@ import keys: For;
 import std.array: array, join;
 import std.algorithm: any, map;
 import std.conv: to;
+import std.exception: enforce;
 import std.format: format;
 import std.range: iota;
 import std.traits: Parameters;
+version(Circuit) import steps: Steps;
 
 /// Everything that the game goes on from. It is a value: nothing changes one that is kept.
 alias State=typeof(slq_playStart());
+
+private alias Step=typeof(slq_playStep(Parameters!slq_playStep.init));
 
 /// What a step can ask for (src/menu.slq); SAVE and LOAD are followed by one for each slot.
 enum Request{ nothing=0, quit=1, save=16, load=32 }
@@ -35,6 +39,7 @@ struct Game{
 	private Parameters!slq_playStep[3] given; // ditto
 	const(ubyte)[] frame; // three bytes for each pixel, row by row
 	short[] sound; // left and right by turns
+	version(Circuit) Steps circuit; /// What runs the steps instead of the function, if it is there.
 
 	static Game start(){
 		auto size=slq_playSize();
@@ -66,13 +71,26 @@ struct Game{
 		heard=music;
 		seen=screens;
 		given=withNumbers(given.init,padded);
-		take(slq_playStep(state,music,screens,given,seat),before);
+		version(Circuit) if(circuit){ take(ofCircuit,before); return; }
+		take(ofFunction,before);
+	}
+	private Step ofFunction(){ return slq_playStep(before,heard,seen,given,seat); }
+	version(Circuit){
+		private Step ofCircuit(){ return circuit.step!Step(before,heard,seen,given,3*((width+7)/8)*height,2*samples); }
+		/// Run the last step as a circuit as well, and see whether that gives the same.
+		void compare(Steps circuit){
+			this.circuit=circuit;
+			scope(exit) this.circuit=null;
+			enforce(ofCircuit==ofFunction,"the circuit gives something else than the function");
+		}
+		/// Let the level be over.
+		void leave(){ state=slq_playLeaving(state); }
 	}
 	/// The same step once more, but with the saved game that it loads.
 	void stepFrom(State copy){ take(slq_playStepFrom(before,copy,heard,seen,given,seat),copy); }
 	/// The saved game that the last step wants to have kept.
 	State savedGame(){ return slq_playSavedGame(before,given); }
-	private void take(typeof(slq_playStep(state,music,screens,given,seat)) next,State copy){
+	private void take(Step next,State copy){
 		// Every step has the same size, whatever happens in it, and so a tic can need more than one.
 		if(slq_playUnfinished(next.f0)){
 			auto played=next.f0;

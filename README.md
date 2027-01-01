@@ -6,7 +6,7 @@ It plays all of Doom or of Doom II, from the title and its demos through the men
 
 No Doom data is included: the game comes from a WAD file, which can be that of the shareware version or of a free game; see [Getting a WAD](#getting-a-wad). Porting follows the Doom source as distributed with [doomgeneric](https://github.com/ozkl/doomgeneric), for the music [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), and for the rules of Boom [PrBoom+](https://github.com/coelckers/prboom-plus); each file says which parts. [Quandoom](https://github.com/lumorti/quandoom) was a reference for scope.
 
-To play it in a window, see [Playing](#playing), and with others, [Playing together](#playing-together).
+To play it in a window, see [Playing](#playing), and with others, [Playing together](#playing-together). It can also be played with every step run from its OpenQASM, see [The game as a circuit](#the-game-as-a-circuit).
 
 ## Layout
 
@@ -64,7 +64,7 @@ To play it in a window, see [Playing](#playing), and with others, [Playing toget
 - `src/replay.slq` — callers of the step: run a script of inputs and measure the results; keep saved games.
 - `src/play.slq` — the same functions with their compile-time parameters given, for a program around the game.
 - `src/circuit.slq` — a step as one function on qubits, for [a circuit](#the-size-of-a-step).
-- `circuit/` — a simulator for such circuits, in D, and `tools/circuits.py`, which compiles what it writes.
+- `circuit/` — a simulator for such circuits, in D, which [plays the game](#the-game-as-a-circuit), and `tools/circuits.py`, which makes and compiles them.
 - `src/trace.slq` — the state as a list of integers in the original's terms, for comparing both.
 - `tools/embed_wad.py` — compiles a WAD into the Silq module `generated/doom1_assets.slq`. With `tools/wad.py` (container), `tools/level.py` (maps), `tools/doom_info.py` (Doom's own tables of states, object types, weapons, sounds and random numbers), `tools/doom_screens.py` (which pictures the screens need, the texts, the menus, the cheats, the intermission maps), `tools/screens.py` (tables from those, and demos), `tools/dehacked.py` (patches for DeHackEd), `tools/boom.py` (what Boom adds to a map), `tools/sounds.py` (samples), `tools/music.py` (songs and instruments) and `tools/tables.py` (how a table is written). Python standard library only.
 - `tools/preview.py` — writes the frames of a replay as PNG files, or its sound as a WAV file.
@@ -192,7 +192,39 @@ As a rule, `hqir` puts all functions into one to make OpenQASM, and has all gate
 | 320×200 | 302 MB | 44,000 | 3.3 · 10^9 | 3.1 · 10^11 | 11 minutes, 4.0 GB |
 | 160×100 | 257 MB | 34,000 | 1.7 · 10^9 | 1.7 · 10^11 | 7 minutes, 3.2 GB |
 
-The gates are the ones that there would be with every call and every round of a loop written out. They are about three times as many as in the estimate: what is only needed on the way has to be uncomputed, and a sum takes two or three of them for each bit. slq2d does not run a program of this size yet. The simulator in `circuit/` does.
+The gates are the ones that there would be with every call and every round of a loop written out. They are about three times as many as in the estimate: what is only needed on the way has to be uncomputed, and a sum takes two or three of them for each bit. slq2d does not run a program of this size yet, but there is a simulator that does, and fast enough to play with it.
+
+### The game as a circuit
+
+`make play-circuit` plays the game with every step run from its OpenQASM:
+
+```sh
+make play-circuit WAD=/path/to/doom1.wad HQIR=/path/to/hqir
+```
+
+The step is `playStep` in `src/play.slq`, the one of [the program in `play/`](#starting-the-game), with the view, the sounds and the music. slq2d writes it as HQIR, and `hqir --qasm --experimental-loops` makes OpenQASM of that, 268 MB of text. That program is given the state of the game, that of the music, what there has been where a level has holes, and the input words. Of what it makes of them, the player's program takes the next states, the frame and the samples. Everything else about playing is as usual, the options, recordings and saved games, too. Frames have 160×100 pixels if `SIZE` does not say something else.
+
+`circuit/` is a simulator for circuits of this kind, and knows nothing about the game. A step only computes: all gates are X and swaps, mostly under conditions, and the state is a basis state, so a qubit is one bit. To do all gates of the table above one after the other would still take minutes. These things make that less:
+
+- **What has no effect is not run.** A subroutine whose parts are all under one condition has that as its first parameter, and is not called where it does not hold.
+- **What is uncomputed is cleared.** A circuit has to undo whatever it has computed on the way. Here it is enough to set these qubits to |0⟩, if that is what they were before. If a call has changed something else, and is undone when that has been looked at, what was there before is kept and put back, if this is less to do. And nothing is done to qubits that are cleared before something looks at them.
+- **To look for an item in an array is to look it up.** A circuit goes down a tree of conditions to get to each item that a number can mean. The simulator tries every number to find out which subroutines do nothing else, and with which item, and then takes that.
+- **A loop over single qubits is done for all rounds at once**, 64 of them at most, such as the one over the carries of a sum.
+- **What a step needs is compiled.** Each subroutine becomes a function in D, which has the qubits in registers of the processor that it works on again and again. This is done for what comes up in a rehearsal, which goes through the menus, the automap, all weapons, several levels and what comes after them, and takes 7,312 steps with the shareware version. Of these, 61 are interpreted, and then every third one runs with what has been compiled for them. What comes up only later is interpreted, which takes about forty times as long, and is compiled when the program starts again.
+
+Which parameter is the condition is in the names that `hqir` gives them, and so is which one is for results, which are |0⟩ before, and which for what is |0⟩ before and after. When something is interpreted, the simulator looks whether these are |0⟩, unless it is clear from the code. Every step of the rehearsal that runs as a circuit is compared with what the function gives, state, frame and samples, and if anything is different, there is no program. `circuit read --plain` takes none of this for granted and leaves nothing out, except that of the calls whose condition does not hold only some are done for each subroutine, to see that they change nothing. What looks into a constant table is still known by its form. Once, and not as part of the tests, a step 600 steps into a game has been run like that, with up to 30 such calls. This takes 5 seconds. The state, the frame and the samples are right, and all other qubits are |0⟩ in the end.
+
+On the virtual machine of [the table below](#starting-the-game), which has two processors, with the shareware version, 44,100 samples a second, and one to four runs each:
+
+| recording | 160×100: average | 99 of 100 below | 320×200: average | 99 of 100 below |
+|---|---|---|---|---|
+| the title sequence with its three demos, 11,700 steps | 47 ms | 85 ms | 81 ms | 139 ms |
+| the automap of E1M1 for 400 steps, and the way there | 22 to 28 ms | 44 to 74 ms | 37 to 41 ms | 84 to 115 ms |
+| a short visit to E1M1 with menus and a saved game, 547 steps | 35 to 43 ms | 65 to 73 ms | 62 to 65 ms | 127 to 164 ms |
+
+In every step of these recordings the digests of the state, the frame and the samples are the same as those of the function, and in all 7,312 steps of the rehearsal with frames of 160×100, too. The function takes 1 to 3 ms. A tic of the original is 28.6 ms, so on this machine the game is slower than it should be. A step takes one of the processors, and no other things are done at the same time.
+
+This is for Linux, and for one player. What is left of a tic that needs more than one step is done by functions, and so is putting a saved game in place. The first time, it takes this machine 17 minutes to build it for 160×100 pixels, ten of which are for `hqir`, and up to 3.6 GB of memory. 480 MB of that are kept. For 320×200 it is 318 MB of OpenQASM, 25 minutes and 5.7 GB.
 
 ## Rendering
 
@@ -288,11 +320,12 @@ python3 tools/preview.py --keys '1*35,17*8,1*35' --every 13
 | `make verify-real` | the test suite, `check` and `smoke`, with the user's WAD |
 | `make preview-real` | play `KEYS` on the user's WAD and write PNG files of `SIZE` |
 | `make play` | build the game as a program with a window, and start it with `ARGS` |
+| `make play-circuit` | the same with [every step run as a circuit](#the-game-as-a-circuit), for one player; needs `HQIR` |
 | `make windows` | build it as [a program for Windows](#for-windows) |
 | `make clean` | remove everything generated here |
 | `make clean-cache` | remove the builds that are kept elsewhere, see [Starting the game](#starting-the-game) |
 
-Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `VIEW_ROOM` (how many times as long [the lists for a view](#the-size-of-a-step) are), `DEAD_BRANCHES` (`skip` for [a faster program](#starting-the-game)), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
+Variables: `WAD`, `PWAD` ([what is added to it](#adding-to-a-game)), `MAP` (one map, by default the first one), `EPISODE` (all maps of an episode instead, or `all` of the game), `PLAYERS` (how many can play together: 1, or 4 for `make play`), `PACK` (which game with the levels of Doom II this is), `THINGS` (how many more monsters, shots and the like there is room for than usual), `VIEW_ROOM` (how many times as long [the lists for a view](#the-size-of-a-step) are), `DEAD_BRANCHES` (`skip` for [a faster program](#starting-the-game)), `LIMITS` (`none` for levels that are [too much for the original](#adding-to-a-game)), `RULES` (`boom` for [levels for Boom](#levels-for-boom)), `KEYS`, `SIZE`, `ARGS`, `PYTHON`, `SLQ2D`, `HQIR` (the program `hqir`), `SILQ_SRC` (another Silq checkout to build slq2d with), `WINDOWS_LDC`, `RAW_CHUNK_SIZE`.
 
 ## Playing
 

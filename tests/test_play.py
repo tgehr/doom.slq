@@ -137,6 +137,12 @@ class PlayTests(unittest.TestCase):
         self.assertIn("in the way", refused.stderr)
         self.assertTrue((self.path / "src" / "play.slq").exists())
 
+    def test_what_a_circuit_needs(self):
+        for options, message in ((["--circuit", "nowhere"], "hqir not found at nowhere"), (["--circuit", sys.executable, "--players", "2"], "a circuit is for one player")):
+            refused = self.start(*options)
+            self.assertEqual((refused.returncode, refused.stdout), (1, ""), options)
+            self.assertIn(message, refused.stderr)
+
     def part(self, name: str, source: Path, *options: str) -> Path:
         """A program of a part of play/, for the tests of that."""
         program = self.path / name

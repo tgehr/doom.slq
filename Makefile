@@ -41,7 +41,7 @@ DEAD_BRANCHES ?=
 SILQ_SRC ?=
 SLQ2D ?= slq2d/build/slq2d
 
-.PHONY: golden generate generate-raw require-slq2d check check-raw count circuit smoke test verify verify-real preview-real play windows clean clean-cache slq2d
+.PHONY: golden generate generate-raw require-slq2d check check-raw count circuit smoke test verify verify-real preview-real play play-circuit windows clean clean-cache slq2d
 
 generate:
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
@@ -116,7 +116,14 @@ preview-real: require-slq2d generate
 # there, and start it.
 play: require-slq2d
 	@test -f "$(WAD)" || { printf 'Missing WAD: %s\nSet WAD=/path/to/doom1.wad or place it at ./doom1.wad.\n' "$(WAD)"; exit 2; }
-	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" $(if $(filter skip,$(DEAD_BRANCHES)),--skip-dead-branches) --slq2d "$(SLQ2D)" -- $(ARGS)
+	$(PYTHON) tools/play.py "$(WAD)" $(PWAD) $(OPTIONS) --size "$(SIZE)" $(if $(filter skip,$(DEAD_BRANCHES)),--skip-dead-branches) $(CIRCUIT) --slq2d "$(SLQ2D)" -- $(ARGS)
+
+# The same, but every step runs from its OpenQASM (circuit/), for one player.  HQIR names the program hqir.  The first
+# time, this takes a quarter of an hour.
+play-circuit: CIRCUIT = --circuit "$(HQIR)"
+play-circuit: PLAYERS = 1
+play-circuit: SIZE = 160x100
+play-circuit: play
 
 # The same as a program for Windows, build/windows/doom.exe, which needs SDL2.dll next to it.
 # WINDOWS_LDC is LDC for that system, unpacked.  By default it is the one that

@@ -69,6 +69,12 @@ def playStepAfter(
 }
 def playCut(const state:DoomState,const seat:!int[32])lifted:𝔹{ return isCut(state,seatOf(seat)); }
 def playSavedGame(const before:DoomState,const inputs:Inputs)lifted:DoomState{ return savedGame(before,inputs); }
+// The same state with its level at an end, to try out what comes then.
+def playLeaving(const state:DoomState)lifted:DoomState{
+	next:=dup(state);
+	next[0][0][LV_EXIT]=1:int[32];
+	return next;
+}
 def playRequest(const state:DoomState,const seat:!int[32])lifted:uint[8]{ return requestOf(state,seatOf(seat)); }
 def playNetRestored(const copy:DoomState)lifted:DoomState{ return netGameRestored(copy); }
 def playOffering(const state:DoomState,const copy:DoomState,const n:int[32])lifted:DoomState{ return offering(state,copy,n); }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -91,14 +92,18 @@ class BuildsTests(unittest.TestCase):
         return name
 
     def test_only_so_many_builds_stay(self):
-        # In this order, the first one is used once more after the others.
-        programs = [self.used(number, 1 - number / 100) for number in range(builds.COUNT)]
-        assets = [self.used(number, 1, "assets-") for number in range(builds.COUNT)]
-        builds.kept(programs[0], self.make)
-        self.build(builds.COUNT)
-        self.assertEqual(len(self.made), 1)
-        programs.append(builds.digest(builds.COUNT))
-        self.assertEqual(self.names(), set(programs) - {programs[1]} | set(assets))
+        for kind, other, count in (("", "assets-", builds.COUNT), ("circuit-", "steps-", builds.FEW)):
+            with self.subTest(kind):
+                self.made.clear()
+                # In this order, the first one is used once more after the others.
+                names = [self.used(number, 1 - number / 100, kind) for number in range(count)]
+                others = [self.used(number, 1, other) for number in range(count)]
+                builds.kept(names[0], self.make)
+                self.build(count, kind)
+                self.assertEqual(len(self.made), 1)
+                names.append(f"{kind}{builds.digest(count)}")
+                self.assertEqual(self.names(), set(names) - {names[1]} | set(others))
+                shutil.rmtree(self.path)
 
     def test_nothing_stays_unused_for_long(self):
         old, new = builds.DAYS + 0.01, builds.DAYS - 0.01
