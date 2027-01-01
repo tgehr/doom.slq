@@ -548,53 +548,68 @@ def voicePlayed(
 	(n,sums):=(dup(m),dup(heard));
 	start:=n[MU_TIME];
 	vibrato:=(start div 1024)&7;
-	until:=1024-(start&1023); // the vibrato moves then
+	until:=start+1024-(start&1023); // the vibrato moves then
 	v:=MU_VOICES+VO*voice;
 	o:=(MU_OPERATORS+2*OP*voice) as int[32];
 	(frequency,down,feedback):=(n[v+VO_FREQUENCY],n[v+VO_ON]≠0,n[v+VO_FEEDBACK]);
 	both:=(feedback&1)≠0;
 	back:=(feedback div 2)&7;
 	(modulator,carrier):=(settingOf(n,o,frequency,vibrato),settingOf(n,o+OP,frequency,vibrato));
-	(phaseA,quietA,stageA,out,before):=(n[o+OP_PHASE],n[o+OP_QUIET],n[o+OP_STAGE],n[o+OP_OUT],n[o+OP_BEFORE]);
-	(phaseB,quietB,stageB):=(n[o+OP+OP_PHASE],n[o+OP+OP_QUIET],n[o+OP+OP_STAGE]);
+	playing:=(
+		n[o+OP_PHASE],n[o+OP_QUIET],n[o+OP_STAGE],n[o+OP_OUT],n[o+OP_BEFORE],n[o+OP+OP_PHASE],n[o+OP+OP_QUIET],n[o+OP+OP_STAGE]
+	):int[32]^8;
+	// Every round does the same, with the time at hand and how many samples are missing.
+	(time,left):=(dup(start),dup(samples));
 	for k in 0..CHIPLIMIT{
-		if k<samples{
-			time:=start+k;
-			(moving,count):=(time&1,(time div 2+8191)&3);
-			(stepA,stepB):=if k<until then (modulator[SE_STEP],carrier[SE_STEP]) else (modulator[SE_NEXTSTEP],carrier[SE_NEXTSTEP]);
-			// The modulator's own output shifts its phase, and that of the carrier
-			// unless both are heard.
-			shift:=if back=0 then 0:int[32] else shiftedDown(before+out,9-back);
-			before=out;
-			(phaseA,quietA,stageA,out)=operatorPlayed(modulator,phaseA,quietA,stageA,down,shift,tremolos[k],stepA,moving,evenness[k],count);
-			sound:=0:int[32];
-			(phaseB,quietB,stageB,sound)=operatorPlayed(
-				carrier,phaseB,quietB,stageB,down,if both then 0:int[32] else out,tremolos[k],stepB,moving,evenness[k],count
-			);
-			sums[k]+=sound+(if both then out else 0:int[32]);
+		if left>0{
+			(next,sound):=voiceSample(playing,modulator,carrier,time,until,both,back,down,tremolos[k],evenness[k]);
+			playing=next;
+			sums[k]+=sound;
+			time+=1;
+			left-=1;
 		}
 	}
-	n[o+OP_PHASE]=phaseA;
-	n[o+OP_QUIET]=quietA;
-	n[o+OP_STAGE]=stageA;
-	n[o+OP_OUT]=out;
-	n[o+OP_BEFORE]=before;
-	n[o+OP+OP_PHASE]=phaseB;
-	n[o+OP+OP_QUIET]=quietB;
-	n[o+OP+OP_STAGE]=stageB;
+	n[o+OP_PHASE]=playing[0];
+	n[o+OP_QUIET]=playing[1];
+	n[o+OP_STAGE]=playing[2];
+	n[o+OP_OUT]=playing[3];
+	n[o+OP_BEFORE]=playing[4];
+	n[o+OP+OP_PHASE]=playing[5];
+	n[o+OP+OP_QUIET]=playing[6];
+	n[o+OP+OP_STAGE]=playing[7];
 	return (n,sums);
+}
+// One of these samples, and what its operators go on from: phase, attenuation and stage of the modulator, its last two samples, and the same three of the
+// carrier.
+def voiceSample(
+	const playing:int[32]^8,const modulator:int[32]^SE,const carrier:int[32]^SE,const time:int[32],const until:int[32],const both:𝔹,
+	const back:int[32],const down:𝔹,const tremolo:int[32],const evenness:int[32]
+)lifted:int[32]^8×int[32]{
+	(moving,count):=(time&1,(time div 2+8191)&3);
+	(stepA,stepB):=if time<until then (modulator[SE_STEP],carrier[SE_STEP]) else (modulator[SE_NEXTSTEP],carrier[SE_NEXTSTEP]);
+	(out,before):=(playing[3],playing[4]);
+	// The modulator's own output shifts its phase, and that of the carrier
+	// unless both are heard.
+	shift:=if back=0 then 0:int[32] else shiftedDown(before+out,9-back);
+	(phaseA,quietA,stageA,next):=operatorPlayed(modulator,playing[0],playing[1],playing[2],down,shift,tremolo,stepA,moving,evenness,count);
+	(phaseB,quietB,stageB,sound):=operatorPlayed(
+		carrier,playing[5],playing[6],playing[7],down,if both then 0:int[32] else next,tremolo,stepB,moving,evenness,count
+	);
+	return ((phaseA,quietA,stageA,next,out,phaseB,quietB,stageB):int[32]^8,sound+(if both then next else 0:int[32]));
 }
 // The next so many samples of the chip, with the registers as they are.
 def chipPlayed(const m:Music,const samples:int[32])lifted:Music×int[32]^CHIPLIMIT{
 	(n,sums):=(dup(m),vector(CHIPLIMIT,0:int[32]));
 	start:=n[MU_TIME];
 	(evenness,tremolos):=(vector(CHIPLIMIT,0:int[32]),vector(CHIPLIMIT,0:int[32]));
+	(time,left,position):=(dup(start),dup(samples),(start div 64)%210);
 	for k in 0..CHIPLIMIT{
-		if k<samples{
-			time:=start+k;
+		if left>0{
 			evenness[k]=halvings((time div 2+8191)&8191);
-			position:=(time div 64)%210;
 			tremolos[k]=(if position<105 then position else 210-position) div 16;
+			time+=1;
+			left-=1;
+			if (time&63)=0{ position=if position=209 then 0:int[32] else position+1; }
 		}
 	}
 	for voice in 0..VOICES{ (n,sums)=voicePlayed(voice,n,sums,samples,evenness,tremolos); }
